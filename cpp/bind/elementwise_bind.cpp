@@ -52,10 +52,12 @@ int kind_rank(PyScalar k) {
         return 2;
     case PyScalar::Complex:
         return 3;
+    case PyScalar::Str:
+        return 4;
     case PyScalar::None:
         break;
     }
-    return 4;
+    return 5;
 }
 
 /**
@@ -90,7 +92,7 @@ bool operand(nb::handle value, DType partner, NDArray& out, WarningFlags& flags,
 
 nb::object to_result(const NDArray& r) {
     if (r.ndim() == 0) {
-        return element_to_python(r.data(), r.dtype());
+        return first_to_python(r);
     }
     return nb::cast(r);
 }

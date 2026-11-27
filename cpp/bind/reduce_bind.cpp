@@ -82,7 +82,7 @@ const NDArray* optional_array(nb::handle value, const char* name, const char* pa
 
 nb::object result(const NDArray& r) {
     if (r.ndim() == 0) {
-        return element_to_python(r.data(), r.dtype());
+        return first_to_python(r);
     }
     return nb::cast(r);
 }

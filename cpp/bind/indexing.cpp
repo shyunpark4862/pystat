@@ -290,6 +290,7 @@ NDArray gather(const NDArray& a, nb::handle key) {
     Plan p = plan(a, key);
     std::vector<std::int64_t> where = offsets(p);
     NDArray out = NDArray::allocate(a.dtype(), p.result);
+    out.share_strings(a);
     std::int64_t item = a.itemsize();
     const char* base = static_cast<const char*>(a.buffer()->data());
     for (std::size_t k = 0; k < where.size(); ++k) {
@@ -313,10 +314,12 @@ void scatter(const NDArray& a, nb::handle key, nb::handle value) {
             throw ValueError("assignment: a value of this shape cannot fill the selection");
         }
         source = NDArray::allocate(a.dtype(), p.result);
+        source.share_strings(a);
         cast_into(v, source, flags);
     } else if (scalar_kind(value) != PyScalar::None) {
         NDArray one = scalar_array(value, a.dtype(), flags, "assignment");
         source = NDArray::allocate(a.dtype(), p.result);
+        source.share_strings(a);
         copy_into(one.with_geometry(one.offset(), {}, {}), source);
         flags.total = 1;
     } else {

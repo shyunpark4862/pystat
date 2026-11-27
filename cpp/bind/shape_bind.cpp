@@ -148,7 +148,15 @@ NDArray where(const NDArray& condition, const NDArray& a, const NDArray& b) {
     Shape shape = broadcast_shapes(broadcast_shapes(condition.shape(), a.shape(), "where"),
                                    b.shape(), "where");
     NDArray x = converted(a, *joint), y = converted(b, *joint);
+    if (*joint == DType::String && x.strings() != y.strings()) {
+        // Rebuild y's strings in x's heap so that elements of both can be copied directly.
+        NDArray z = NDArray::allocate(DType::String, y.shape());
+        z.share_strings(x);
+        copy_into(y, z);
+        y = z;
+    }
     NDArray out = NDArray::allocate(*joint, shape);
+    out.share_strings(x);
     std::int64_t item = out.itemsize();
     Shape sc = broadcast_strides(condition, shape), sa = broadcast_strides(x, shape),
           sb = broadcast_strides(y, shape);
@@ -542,6 +550,7 @@ void bind_shape(nb::module_& m) {
             cast_into(idx, full_idx, ignored);
             const auto* ip = reinterpret_cast<const std::int64_t*>(full_idx.data());
             NDArray out = NDArray::allocate(a.dtype(), shape);
+            out.share_strings(a);
             Shape sa = a.strides();
             std::int64_t item = a.itemsize();
             std::int64_t extent = a.shape()[static_cast<std::size_t>(ax)];
@@ -647,6 +656,7 @@ void bind_shape(nb::module_& m) {
             std::int64_t k = index_arg(k_value, "diag", "k");
             std::int64_t n = a.shape()[0] + (k < 0 ? -k : k);
             NDArray out = NDArray::allocate(a.dtype(), {n, n}, true);
+            out.share_strings(a);
             std::int64_t item = a.itemsize();
             for (std::int64_t i = 0; i < a.shape()[0]; ++i) {
                 std::int64_t r = k >= 0 ? i : i - k, c = k >= 0 ? i + k : i;
@@ -888,6 +898,8 @@ void bind_shape(nb::module_& m) {
                 std::optional<DType> d;
                 if (nb::isinstance<NDArray>(h)) {
                     d = nb::cast<NDArray>(h).dtype();
+                } else if (PyUnicode_Check(h.ptr())) {
+                    d = dtype_arg(h, "result_dtype", "arrays_or_dtypes");
                 } else if (scalar_kind(h) != PyScalar::None) {
                     PyScalar k = scalar_kind(h);
                     int r = k == PyScalar::Bool    ? 0

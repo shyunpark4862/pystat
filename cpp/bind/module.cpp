@@ -64,5 +64,6 @@ NB_MODULE(_core, m) {
     pyst::bind::bind_reduce(m);
     pyst::bind::bind_shape(m);
     pyst::bind::bind_sort(m);
+    pyst::bind::bind_strings(m);
     pyst::bind::bind_probe(m);
 }

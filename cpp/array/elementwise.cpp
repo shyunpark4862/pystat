@@ -18,6 +18,7 @@
 
 #include "array/cast.hpp"
 #include "array/iterate.hpp"
+#include "array/string_heap.hpp"
 #include "base/error.hpp"
 
 namespace pyst {
@@ -358,6 +359,18 @@ void binary_dtypes(Binary op, DType a, DType b, const std::string& name, DType& 
         undefined(name, a, b);
     }
     DType c = *joint;
+    if (c == DType::String) {
+        // Strings only compare (UTF-8 byte order, which is code point order).
+        bool comparison = op == Binary::Equal || op == Binary::NotEqual || op == Binary::Less ||
+                          op == Binary::LessEqual || op == Binary::Greater ||
+                          op == Binary::GreaterEqual;
+        if (!comparison) {
+            throw TypeError(name + ": not defined for strings; pyst.strings.concat joins them");
+        }
+        compute = DType::String;
+        result = DType::Bool;
+        return;
+    }
     bool both_bool = a == DType::Bool && b == DType::Bool;
     switch (op) {
     case Binary::Add:
@@ -519,6 +532,29 @@ NDArray binary(Binary op, const NDArray& a_in, const NDArray& b_in, const NDArra
     NDArray a = as_dtype(a_in, compute);
     NDArray b = as_dtype(b_in, compute);
     NDArray r = prepare_out(shape, result, out, name);
+
+    if (compute == DType::String) {
+        const StringHeap* ha = a.strings().get();
+        const StringHeap* hb = b.strings().get();
+        run_binary<StringElement, bool>(a, b, r, [&](StringElement x, StringElement y) {
+            int c = string_of(x, ha).compare(string_of(y, hb));
+            switch (op) {
+            case Binary::Equal:
+                return c == 0;
+            case Binary::NotEqual:
+                return c != 0;
+            case Binary::Less:
+                return c < 0;
+            case Binary::LessEqual:
+                return c <= 0;
+            case Binary::Greater:
+                return c > 0;
+            default:
+                return c >= 0;
+            }
+        });
+        return r;
+    }
 
     visit(compute, [&]<class C>() {
         if constexpr (is_int_v<C>) {

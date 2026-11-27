@@ -13,6 +13,7 @@
 #include <cstring>
 #include <vector>
 
+#include "array/string_heap.hpp"
 #include "base/error.hpp"
 
 namespace pyst {
@@ -97,7 +98,78 @@ std::string format_complex(std::complex<F> z) {
     return "(" + part(z.real()) + im + "j)";
 }
 
-std::string format_element(const char* p, DType d) {
+/** Python's repr of a str: single quotes unless the text contains them and no double quotes. */
+std::string quote(std::string_view text) {
+    bool single =
+        text.find('\'') == std::string_view::npos || text.find('"') != std::string_view::npos;
+    char q = single ? '\'' : '"';
+    std::string out(1, q);
+    for (char ch : text) {
+        auto c = static_cast<unsigned char>(ch);
+        if (ch == q || ch == '\\') {
+            out += '\\';
+            out += static_cast<char>(c);
+        } else if (c == '\n') {
+            out += "\\n";
+        } else if (c == '\r') {
+            out += "\\r";
+        } else if (c == '\t') {
+            out += "\\t";
+        } else if (c < 0x20 || c == 0x7f) {
+            const char* hex = "0123456789abcdef";
+            out += "\\x";
+            out += hex[c >> 4];
+            out += hex[c & 15];
+        } else {
+            out += static_cast<char>(c);
+        }
+    }
+    out += q;
+    return out;
+}
+
+std::string format_element(const char* p, DType d, const StringHeap* heap) {
+    if (d == DType::String) {
+        StringElement e;
+        std::memcpy(&e, p, sizeof(e));
+        return quote(string_of(e, heap));
+    }
+    return format_number(p, d);
+}
+
+} // namespace
+
+std::size_t display_width(std::string_view text) {
+    std::size_t width = 0;
+    for (std::size_t i = 0; i < text.size();) {
+        auto c = static_cast<unsigned char>(text[i]);
+        std::uint32_t cp = c;
+        std::size_t n = 1;
+        if (c >= 0xF0) {
+            n = 4;
+            cp = c & 0x07U;
+        } else if (c >= 0xE0) {
+            n = 3;
+            cp = c & 0x0FU;
+        } else if (c >= 0xC0) {
+            n = 2;
+            cp = c & 0x1FU;
+        }
+        for (std::size_t k = 1; k < n && i + k < text.size(); ++k) {
+            cp = (cp << 6U) | (static_cast<unsigned char>(text[i + k]) & 0x3FU);
+        }
+        bool wide = (cp >= 0x1100 && cp <= 0x115F) || (cp >= 0x2E80 && cp <= 0xA4CF) ||
+                    (cp >= 0xAC00 && cp <= 0xD7A3) || (cp >= 0xF900 && cp <= 0xFAFF) ||
+                    (cp >= 0xFE30 && cp <= 0xFE4F) || (cp >= 0xFF00 && cp <= 0xFF60) ||
+                    (cp >= 0xFFE0 && cp <= 0xFFE6) || (cp >= 0x1F300 && cp <= 0x1FAFF) ||
+                    (cp >= 0x20000 && cp <= 0x3FFFD);
+        width += wide ? 2 : 1;
+        i += n;
+    }
+    return width;
+}
+
+std::string format_number(const char* p, DType d) {
     switch (d) {
     case DType::Bool:
         return *reinterpret_cast<const bool*>(p) ? "True" : "False";
@@ -136,9 +208,10 @@ std::string format_element(const char* p, DType d) {
     case DType::String:
         break;
     }
-    // TODO: string arrays print once the string dtype is implemented in pyst.strings.
-    throw TypeError("printing string arrays is not available yet");
+    throw TypeError("format_number: not a numeric dtype");
 }
+
+namespace {
 
 /** Indices shown along an axis of extent n: all, or the edges around a "..." marker (-1). */
 std::vector<std::int64_t> shown(std::int64_t n, bool summarize, std::int64_t edge) {
@@ -168,7 +241,7 @@ struct Writer {
 
     void measure(const char* p, int axis) {
         if (axis == a.ndim()) {
-            width = std::max(width, format_element(p, a.dtype()).size());
+            width = std::max(width, display_width(format_element(p, a.dtype(), a.strings().get())));
             return;
         }
         for (std::int64_t i :
@@ -181,8 +254,8 @@ struct Writer {
 
     void write(const char* p, int axis, std::size_t indent) {
         if (axis == a.ndim()) {
-            std::string t = format_element(p, a.dtype());
-            out += std::string(width - t.size(), ' ') + t;
+            std::string t = format_element(p, a.dtype(), a.strings().get());
+            out += std::string(width - display_width(t), ' ') + t;
             return;
         }
         auto stride = a.strides()[static_cast<std::size_t>(axis)];

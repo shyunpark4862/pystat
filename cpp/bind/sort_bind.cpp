@@ -24,6 +24,7 @@
 #include "array/cast.hpp"
 #include "array/elementwise.hpp"
 #include "array/reduce.hpp"
+#include "array/string_heap.hpp"
 #include "base/error.hpp"
 #include "base/thread_pool.hpp"
 #include "bind/bindings.hpp"
@@ -184,6 +185,75 @@ NDArray flat(const NDArray& x) {
     return x.reshaped({x.size()}).copy();
 }
 
+/**
+ * The rank of every string among the distinct strings of `s` (equal strings share a rank), as an
+ * int64 array of the same shape. Ranks preserve order and equality, so the numeric code paths can
+ * sort, search and compare strings through them.
+ */
+NDArray string_codes(const NDArray& s) {
+    NDArray f = flat(s);
+    const auto* e = reinterpret_cast<const StringElement*>(f.data());
+    const StringHeap* heap = f.strings().get();
+    std::int64_t n = f.size();
+    std::vector<std::int64_t> order(static_cast<std::size_t>(n));
+    std::iota(order.begin(), order.end(), std::int64_t{0});
+    std::stable_sort(order.begin(), order.end(), [&](std::int64_t i, std::int64_t j) {
+        return string_of(e[i], heap) < string_of(e[j], heap);
+    });
+    NDArray codes = NDArray::allocate(DType::Int64, {n});
+    auto* c = reinterpret_cast<std::int64_t*>(codes.data());
+    std::int64_t rank = -1;
+    for (std::int64_t k = 0; k < n; ++k) {
+        std::int64_t i = order[static_cast<std::size_t>(k)];
+        if (k == 0 ||
+            string_of(e[i], heap) != string_of(e[order[static_cast<std::size_t>(k - 1)]], heap)) {
+            ++rank;
+        }
+        c[i] = rank;
+    }
+    return codes.reshaped(s.shape());
+}
+
+/** Elements of the flattened `a` at `positions`; string results share a's heap. */
+NDArray pick(const NDArray& a, const std::vector<std::int64_t>& positions) {
+    NDArray f = flat(a);
+    NDArray out = NDArray::allocate(a.dtype(), {static_cast<std::int64_t>(positions.size())});
+    out.share_strings(f);
+    std::int64_t item = a.itemsize();
+    for (std::size_t k = 0; k < positions.size(); ++k) {
+        std::memcpy(out.data() + static_cast<std::int64_t>(k) * item,
+                    f.data() + positions[k] * item, static_cast<std::size_t>(item));
+    }
+    return out;
+}
+
+/** Elements of `a` reordered along `axis` by `indices` of the same shape. */
+NDArray take_along(const NDArray& a, const NDArray& indices, int axis) {
+    Rows r = rows_of(a, axis);
+    Rows ri = rows_of(indices, axis);
+    NDArray out = NDArray::allocate(a.dtype(), r.data.shape());
+    out.share_strings(r.data);
+    std::int64_t item = a.itemsize();
+    const auto* idx = reinterpret_cast<const std::int64_t*>(ri.data.data());
+    for (std::int64_t row = 0; row < r.rows; ++row) {
+        for (std::int64_t c = 0; c < r.cols; ++c) {
+            std::memcpy(out.data() + (row * r.cols + c) * item,
+                        r.data.data() + (row * r.cols + idx[row * r.cols + c]) * item,
+                        static_cast<std::size_t>(item));
+        }
+    }
+    return restore(out, r.order);
+}
+
+/** Codes of the concatenation of two string arrays, split back into the two parts. */
+std::pair<NDArray, NDArray> joint_codes(const NDArray& a, const NDArray& b, NDArray& joint) {
+    joint = concat({flat(a), flat(b)}, 0, "strings");
+    NDArray codes = string_codes(joint);
+    NDArray ca = codes.with_geometry(codes.offset(), {a.size()}, {8}).copy();
+    NDArray cb = codes.with_geometry(codes.offset() + a.size() * 8, {b.size()}, {8}).copy();
+    return {ca.reshaped(a.shape()), cb.reshaped(b.shape())};
+}
+
 // ---------------------------------------------------------------------------------------------
 // sort, argsort, partition
 
@@ -248,6 +318,9 @@ NDArray partition(const NDArray& x, std::int64_t k, int axis, bool indices) {
         k += r.cols;
     }
     NDArray out = NDArray::allocate(indices ? DType::Int64 : x.dtype(), r.data.shape());
+    if (!indices) {
+        out.share_strings(r.data);
+    }
     visit(x.dtype(), [&]<class T>() {
         const T* p = reinterpret_cast<const T*>(r.data.data());
         for_rows(r.rows, r.cols, [&](std::int64_t row) {
@@ -533,8 +606,12 @@ void bind_sort(nb::module_& m) {
         "sort",
         [](nb::handle x, nb::handle axis, nb::handle descending) {
             NDArray a = array_arg(x, "sort");
-            return sort(a, axis_of(axis, a.ndim(), "sort"),
-                        bool_arg(descending, "sort", "descending"));
+            int ax = axis_of(axis, a.ndim(), "sort");
+            bool desc = bool_arg(descending, "sort", "descending");
+            if (a.dtype() == DType::String) {
+                return take_along(a, argsort({string_codes(a)}, ax, desc, true), ax);
+            }
+            return sort(a, ax, desc);
         },
         nb::arg("x"), nb::kw_only(), nb::arg("axis") = -1, nb::arg("descending") = false,
         "A sorted copy along an axis; nan sorts last, complex values by real then imaginary part.");
@@ -544,7 +621,8 @@ void bind_sort(nb::module_& m) {
         [](nb::args keys, nb::handle axis, nb::handle descending, nb::handle stable) {
             std::vector<NDArray> arrays;
             for (nb::handle h : keys) {
-                arrays.push_back(array_arg(h, "argsort", "keys"));
+                NDArray k = array_arg(h, "argsort", "keys");
+                arrays.push_back(k.dtype() == DType::String ? string_codes(k) : k);
             }
             if (arrays.empty()) {
                 throw ValueError("argsort: needs at least one key");
@@ -569,8 +647,12 @@ void bind_sort(nb::module_& m) {
             name,
             [indices, name](nb::handle x, nb::handle k, nb::handle axis) {
                 NDArray a = array_arg(x, name);
-                return partition(a, index_arg(k, name, "k"), axis_of(axis, a.ndim(), name),
-                                 indices);
+                int ax = axis_of(axis, a.ndim(), name);
+                if (a.dtype() == DType::String) {
+                    NDArray idx = partition(string_codes(a), index_arg(k, name, "k"), ax, true);
+                    return indices ? idx : take_along(a, idx, ax);
+                }
+                return partition(a, index_arg(k, name, "k"), ax, indices);
             },
             nb::arg("x"), nb::arg("k"), nb::kw_only(), nb::arg("axis") = -1,
             indices ? "Indices that place element k in its sorted position with smaller elements "
@@ -585,8 +667,14 @@ void bind_sort(nb::module_& m) {
             if (side != "left" && side != "right") {
                 throw ValueError("searchsorted: side must be \"left\" or \"right\"");
             }
-            return searchsorted(array_arg(sorted, "searchsorted", "sorted"),
-                                array_arg(values, "searchsorted", "values"), side == "right");
+            NDArray sa = array_arg(sorted, "searchsorted", "sorted");
+            NDArray va = array_arg(values, "searchsorted", "values");
+            if (sa.dtype() == DType::String && va.dtype() == DType::String) {
+                NDArray joint;
+                auto [cs, cv] = joint_codes(sa, va, joint);
+                return searchsorted(cs, cv, side == "right");
+            }
+            return searchsorted(sa, va, side == "right");
         },
         nb::arg("sorted"), nb::arg("values"), nb::kw_only(), nb::arg("side") = "left",
         "Insertion positions of values in a sorted one-dimensional array.");
@@ -603,7 +691,13 @@ void bind_sort(nb::module_& m) {
             if (order != "sorted" && order != "first") {
                 throw ValueError("unique: order must be \"sorted\" or \"first\"");
             }
-            Unique u = unique_flat(a, order == "first");
+            Unique u;
+            if (a.dtype() == DType::String) {
+                u = unique_flat(string_codes(a), order == "first");
+                u.values = pick(a, u.first_index);
+            } else {
+                u = unique_flat(a, order == "first");
+            }
             bool ri = bool_arg(return_index, "unique", "return_index");
             bool rv = bool_arg(return_inverse, "unique", "return_inverse");
             bool rc = bool_arg(return_counts, "unique", "return_counts");
@@ -633,7 +727,14 @@ void bind_sort(nb::module_& m) {
         "isin",
         [](nb::handle x, nb::handle values) {
             NDArray a = array_arg(x, "isin");
-            auto [fa, fb] = promoted_pair(a, array_arg(values, "isin", "values"), "isin");
+            NDArray vals = array_arg(values, "isin", "values");
+            if (a.dtype() == DType::String && vals.dtype() == DType::String) {
+                NDArray joint;
+                auto [ca, cb] = joint_codes(a, vals, joint);
+                a = ca;
+                vals = cb;
+            }
+            auto [fa, fb] = promoted_pair(a, vals, "isin");
             NDArray out = NDArray::allocate(DType::Bool, {fa.size()});
             visit(fa.dtype(), [&]<class T>() {
                 std::vector<slot_t<T>> set = sorted_distinct<T>(fb);
@@ -650,8 +751,14 @@ void bind_sort(nb::module_& m) {
     m.def(
         "set_union",
         [](nb::handle a, nb::handle b) {
-            auto [fa, fb] = promoted_pair(array_arg(a, "set_union", "a"),
-                                          array_arg(b, "set_union", "b"), "set_union");
+            NDArray x = array_arg(a, "set_union", "a"), y = array_arg(b, "set_union", "b");
+            if (x.dtype() == DType::String && y.dtype() == DType::String) {
+                NDArray joint;
+                joint_codes(x, y, joint);
+                Unique u = unique_flat(string_codes(joint), false);
+                return pick(joint, u.first_index);
+            }
+            auto [fa, fb] = promoted_pair(x, y, "set_union");
             return unique_flat(concat({fa, fb}, 0, "set_union"), false).values;
         },
         nb::arg("a"), nb::arg("b"), "Sorted distinct values that occur in a or b.");
@@ -659,9 +766,16 @@ void bind_sort(nb::module_& m) {
     m.def(
         "set_intersection",
         [](nb::handle a, nb::handle b, nb::handle return_indices) -> nb::object {
-            auto [fa, fb] =
-                promoted_pair(array_arg(a, "set_intersection", "a"),
-                              array_arg(b, "set_intersection", "b"), "set_intersection");
+            NDArray x = array_arg(a, "set_intersection", "a"),
+                    y = array_arg(b, "set_intersection", "b");
+            NDArray joint;
+            bool strings = x.dtype() == DType::String && y.dtype() == DType::String;
+            if (strings) {
+                auto [cx, cy] = joint_codes(x, y, joint);
+                x = cx;
+                y = cy;
+            }
+            auto [fa, fb] = promoted_pair(x, y, "set_intersection");
             Unique ua = unique_flat(fa, false), ub = unique_flat(fb, false);
             std::vector<std::int64_t> ia, ib;
             NDArray values;
@@ -686,6 +800,9 @@ void bind_sort(nb::module_& m) {
                 values = NDArray::allocate(fa.dtype(), {static_cast<std::int64_t>(common.size())});
                 std::memcpy(values.data(), common.data(), common.size() * sizeof(T));
             });
+            if (strings) {
+                values = pick(joint, ia);
+            }
             if (!bool_arg(return_indices, "set_intersection", "return_indices")) {
                 return nb::cast(values);
             }
@@ -698,9 +815,18 @@ void bind_sort(nb::module_& m) {
     m.def(
         "set_difference",
         [](nb::handle a, nb::handle b) {
-            auto [fa, fb] = promoted_pair(array_arg(a, "set_difference", "a"),
-                                          array_arg(b, "set_difference", "b"), "set_difference");
-            NDArray u = unique_flat(fa, false).values;
+            NDArray x = array_arg(a, "set_difference", "a"),
+                    y = array_arg(b, "set_difference", "b");
+            NDArray joint;
+            bool strings = x.dtype() == DType::String && y.dtype() == DType::String;
+            if (strings) {
+                auto [cx, cy] = joint_codes(x, y, joint);
+                x = cx;
+                y = cy;
+            }
+            auto [fa, fb] = promoted_pair(x, y, "set_difference");
+            Unique uq = unique_flat(fa, false);
+            NDArray u = uq.values;
             NDArray out;
             visit(fa.dtype(), [&]<class T>() {
                 std::vector<slot_t<T>> set = sorted_distinct<T>(fb);
@@ -714,6 +840,21 @@ void bind_sort(nb::module_& m) {
                 out = NDArray::allocate(fa.dtype(), {static_cast<std::int64_t>(keep.size())});
                 std::memcpy(out.data(), keep.data(), keep.size() * sizeof(T));
             });
+            if (strings) {
+                // Codes of the first part index the joint array directly.
+                std::vector<std::int64_t> positions;
+                const auto* codes = reinterpret_cast<const std::int64_t*>(out.data());
+                const auto* xs = reinterpret_cast<const std::int64_t*>(fa.data());
+                for (std::int64_t k = 0; k < out.size(); ++k) {
+                    for (std::int64_t i = 0; i < fa.size(); ++i) {
+                        if (xs[i] == codes[k]) {
+                            positions.push_back(i);
+                            break;
+                        }
+                    }
+                }
+                return pick(joint, positions);
+            }
             return out;
         },
         nb::arg("a"), nb::arg("b"), "Sorted distinct values of a that do not occur in b.");
@@ -743,6 +884,18 @@ void bind_sort(nb::module_& m) {
                 o[i] = mix(static_cast<std::uint64_t>(seed));
             }
             for (const NDArray& c : columns) {
+                if (c.dtype() == DType::String) {
+                    const auto* e = reinterpret_cast<const StringElement*>(c.data());
+                    for (std::int64_t i = 0; i < n; ++i) {
+                        // FNV-1a over the UTF-8 bytes, then the common mixing step.
+                        std::uint64_t h = 0xcbf29ce484222325ULL;
+                        for (char ch : string_of(e[i], c.strings().get())) {
+                            h = (h ^ static_cast<unsigned char>(ch)) * 0x100000001b3ULL;
+                        }
+                        o[i] = mix(o[i] ^ h);
+                    }
+                    continue;
+                }
                 visit(c.dtype(), [&]<class T>() {
                     const T* p = reinterpret_cast<const T*>(c.data());
                     for (std::int64_t i = 0; i < n; ++i) {

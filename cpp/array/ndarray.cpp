@@ -13,6 +13,7 @@
 
 #include "array/cast.hpp"
 #include "array/iterate.hpp"
+#include "array/string_heap.hpp"
 #include "base/error.hpp"
 
 namespace pyst {
@@ -57,6 +58,11 @@ NDArray NDArray::allocate(DType dtype, const Shape& shape, bool zeroed) {
     a.dtype_ = dtype;
     a.shape_ = shape;
     a.strides_ = contiguous_strides(shape, itemsize);
+    if (dtype == DType::String) {
+        // Zeroed memory reads as empty strings; other contents are written before use.
+        std::memset(a.buffer_->data(), 0, a.buffer_->size());
+        a.strings_ = std::make_shared<StringHeap>();
+    }
     return a;
 }
 
@@ -163,6 +169,7 @@ NDArray NDArray::reshaped(const Shape& requested) const {
 
 NDArray NDArray::copy() const {
     NDArray out = allocate(dtype_, shape_);
+    out.strings_ = strings_;
     copy_into(*this, out);
     out.writeable_ = true;
     return out;
@@ -206,6 +213,24 @@ Shape broadcast_strides(const NDArray& array, const Shape& target) {
 }
 
 void copy_into(const NDArray& source, const NDArray& target) {
+    if (target.dtype() == DType::String && source.strings() != target.strings()) {
+        // Elements of another heap are rebuilt in the target's heap.
+        StringHeap* heap = target.strings().get();
+        const StringHeap* from = source.strings().get();
+        std::array<char*, 2> base{target.data(), source.data()};
+        std::array<Shape, 2> strides{target.strides(), broadcast_strides(source, target.shape())};
+        strided_loop<2>(target.shape(), base, strides,
+                        [&](std::int64_t, std::array<char*, 2> p, std::array<std::int64_t, 2> s,
+                            std::int64_t n) {
+                            for (std::int64_t i = 0; i < n; ++i) {
+                                StringElement e;
+                                std::memcpy(&e, p[1] + i * s[1], sizeof(e));
+                                StringElement r = heap->make(string_of(e, from));
+                                std::memcpy(p[0] + i * s[0], &r, sizeof(r));
+                            }
+                        });
+        return;
+    }
     std::int64_t item = target.itemsize();
     std::array<char*, 2> base{target.data(), source.data()};
     std::array<Shape, 2> strides{target.strides(), broadcast_strides(source, target.shape())};
@@ -257,6 +282,15 @@ NDArray concat(const std::vector<NDArray>& arrays, std::int64_t axis, const char
         shape[static_cast<std::size_t>(ax)] += a.shape()[static_cast<std::size_t>(ax)];
     }
     NDArray out = NDArray::allocate(dtype, shape);
+    if (dtype == DType::String) {
+        bool shared = true;
+        for (const NDArray& a : arrays) {
+            shared = shared && a.strings() == first.strings();
+        }
+        if (shared) {
+            out.share_strings(first);
+        }
+    }
     std::int64_t position = 0;
     for (const NDArray& a : arrays) {
         Shape part = shape;

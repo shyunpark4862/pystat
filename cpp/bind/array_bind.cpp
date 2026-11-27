@@ -43,7 +43,7 @@ nb::tuple shape_tuple(const Shape& shape) {
 /** The result of an operation as a Python object: a scalar for shape (), otherwise an array. */
 nb::object result(const NDArray& a) {
     if (a.ndim() == 0) {
-        return element_to_python(a.data(), a.dtype());
+        return first_to_python(a);
     }
     return nb::cast(a);
 }
@@ -390,6 +390,7 @@ NDArray from_buffer(nb::handle obj) {
 struct Discovery {
     Shape shape;
     bool any_bool = false, any_number = false, any_float = false, any_complex = false;
+    bool any_str = false;
     bool int_overflow = false;
 };
 
@@ -428,22 +429,34 @@ void discover(nb::handle obj, std::size_t depth, Discovery& d) {
     case PyScalar::Complex:
         d.any_number = d.any_complex = true;
         break;
+    case PyScalar::Str:
+        d.any_str = true;
+        break;
     case PyScalar::None:
-        // TODO: lists of str become string arrays with the string dtype implementation.
-        throw TypeError("array: elements must be Python bool, int, float or complex, got " +
+        throw TypeError("array: elements must be Python bool, int, float, complex or str, got " +
                         python_type_name(obj));
     }
 }
 
-void fill(nb::handle obj, char*& p, DType dtype, WarningFlags& flags) {
+void fill(nb::handle obj, char*& p, DType dtype, WarningFlags& flags, StringHeap* heap) {
     PyObject* o = obj.ptr();
     if (PyList_Check(o) || PyTuple_Check(o)) {
         for (nb::handle item : nb::borrow<nb::sequence>(obj)) {
-            fill(item, p, dtype, flags);
+            fill(item, p, dtype, flags, heap);
         }
         return;
     }
-    store_scalar(obj, dtype, p, flags, "array");
+    if (dtype == DType::String) {
+        Py_ssize_t size = 0;
+        const char* text = PyUnicode_AsUTF8AndSize(o, &size);
+        if (text == nullptr) {
+            throw nb::python_error();
+        }
+        StringElement e = heap->make(std::string_view(text, static_cast<std::size_t>(size)));
+        std::memcpy(p, &e, sizeof(e));
+    } else {
+        store_scalar(obj, dtype, p, flags, "array");
+    }
     p += info(dtype).itemsize;
 }
 
@@ -472,10 +485,14 @@ NDArray array_from_python(nb::handle obj, nb::handle dtype_value) {
     if (d.any_bool && d.any_number) {
         throw TypeError("array: the elements mix bool and numbers; convert them explicitly");
     }
-    DType natural = d.any_complex  ? DType::Complex128
-                    : d.any_float  ? DType::Float64
-                    : d.any_number ? DType::Int64
-                                   : DType::Bool;
+    if (d.any_str && (d.any_bool || d.any_number)) {
+        throw TypeError("array: the elements mix strings and numbers; convert them explicitly");
+    }
+    DType natural = d.any_str       ? DType::String
+                    : d.any_complex ? DType::Complex128
+                    : d.any_float   ? DType::Float64
+                    : d.any_number  ? DType::Int64
+                                    : DType::Bool;
     if (natural == DType::Bool && !d.any_bool) {
         natural = DType::Float64; // only empty sequences: an empty float64 array
     }
@@ -487,7 +504,18 @@ NDArray array_from_python(nb::handle obj, nb::handle dtype_value) {
     NDArray out = NDArray::allocate(dtype, d.shape);
     WarningFlags flags;
     char* p = out.data();
-    fill(obj, p, dtype, flags);
+    if (d.any_str && dtype != DType::String) {
+        NDArray text = NDArray::allocate(DType::String, d.shape);
+        char* q = text.data();
+        fill(obj, q, DType::String, flags, text.strings().get());
+        out = cast(text, dtype, flags);
+        emit_cast_warning("array", flags);
+        return out;
+    }
+    if (!d.any_str && dtype == DType::String) {
+        throw TypeError("array: numbers become strings only through astype");
+    }
+    fill(obj, p, dtype, flags, out.strings().get());
     flags.total = out.size();
     emit_cast_warning("array", flags);
     return out;
@@ -682,7 +710,7 @@ void bind_array(nb::module_& m) {
                     throw ValueError("item: the array has " + std::to_string(a.size()) +
                                      " elements; item() needs exactly one");
                 }
-                return element_to_python(a.data(), a.dtype());
+                return first_to_python(a);
             },
             "Return the only element as a Python scalar.")
         .def(
@@ -743,10 +771,6 @@ void bind_array(nb::module_& m) {
         [](nb::handle shape, nb::handle dtype_value) {
             DType dtype =
                 dtype_value.is_none() ? DType::Float64 : dtype_arg(dtype_value, "zeros", "dtype");
-            if (dtype == DType::String) {
-                // TODO: string arrays arrive with the string dtype implementation.
-                throw TypeError("zeros: string arrays are not available yet");
-            }
             return NDArray::allocate(dtype, shape_arg(shape, "zeros"), true);
         },
         nb::arg("shape"), nb::arg("dtype") = nb::none(), "Return an array of zeros.");

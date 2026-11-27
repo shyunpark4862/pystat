@@ -29,7 +29,13 @@ std::string format_double(double value);
 /** The text of one float32 value: its shortest round-trip digits in Python's layout. */
 std::string format_float(float value);
 
-/** `pyst.array([...], dtype=<name>)` for `array`. String arrays are not supported yet. */
+/** `pyst.array([...], dtype=<name>)` for `array`. */
 std::string format_array(const NDArray& array);
+
+/** The text Python's str() gives for one numeric element (used by casts to string). */
+std::string format_number(const char* p, DType d);
+
+/** Columns occupied by UTF-8 text in a terminal: East Asian wide characters count as two. */
+std::size_t display_width(std::string_view text);
 
 } // namespace pyst

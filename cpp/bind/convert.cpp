@@ -30,6 +30,9 @@ PyScalar scalar_kind(nb::handle value) {
     if (PyComplex_Check(o)) {
         return PyScalar::Complex;
     }
+    if (PyUnicode_Check(o)) {
+        return PyScalar::Str;
+    }
     return PyScalar::None;
 }
 
@@ -43,6 +46,8 @@ DType natural_dtype(PyScalar kind) {
         return DType::Float64;
     case PyScalar::Complex:
         return DType::Complex128;
+    case PyScalar::Str:
+        return DType::String;
     case PyScalar::None:
         break;
     }
@@ -58,7 +63,7 @@ std::string python_type_name(nb::handle value) {
 /** One element of the scalar's natural dtype, as a one-element array. */
 NDArray natural_element(nb::handle value, DType target, WarningFlags& flags, const char* function) {
     PyScalar kind = scalar_kind(value);
-    if (kind == PyScalar::None) {
+    if (kind == PyScalar::None || kind == PyScalar::Str) {
         throw TypeError(std::string(function) + ": expected a Python number, got " +
                         python_type_name(value));
     }
@@ -107,6 +112,7 @@ NDArray natural_element(nb::handle value, DType target, WarningFlags& flags, con
         std::memcpy(p, &v, sizeof(v));
         break;
     }
+    case PyScalar::Str:
     case PyScalar::None:
         break;
     }
@@ -116,9 +122,22 @@ NDArray natural_element(nb::handle value, DType target, WarningFlags& flags, con
 } // namespace
 
 NDArray scalar_array(nb::handle value, DType d, WarningFlags& flags, const char* function) {
-    if (d == DType::String) {
-        // TODO: string elements arrive with the string dtype implementation in pyst.strings.
-        throw TypeError(std::string(function) + ": string arrays are not available yet");
+    bool is_str = scalar_kind(value) == PyScalar::Str;
+    if (d == DType::String || is_str) {
+        if (!(d == DType::String && is_str)) {
+            throw TypeError(std::string(function) + ": strings and numbers do not mix; convert "
+                                                    "explicitly with astype");
+        }
+        Py_ssize_t size = 0;
+        const char* text = PyUnicode_AsUTF8AndSize(value.ptr(), &size);
+        if (text == nullptr) {
+            throw nb::python_error();
+        }
+        NDArray one = NDArray::allocate(DType::String, {1});
+        StringElement e =
+            one.strings()->make(std::string_view(text, static_cast<std::size_t>(size)));
+        std::memcpy(one.data(), &e, sizeof(e));
+        return one;
     }
     NDArray natural = natural_element(value, d, flags, function);
     if (natural.dtype() == d) {
@@ -135,7 +154,11 @@ void store_scalar(nb::handle value, DType d, char* p, WarningFlags& flags, const
     std::memcpy(p, one.data(), static_cast<std::size_t>(info(d).itemsize));
 }
 
-nb::object element_to_python(const char* p, DType d) {
+nb::object first_to_python(const NDArray& a) {
+    return element_to_python(a.data(), a.dtype(), a.strings().get());
+}
+
+nb::object element_to_python(const char* p, DType d, const StringHeap* heap) {
     switch (d) {
     case DType::Bool:
         return nb::bool_(*reinterpret_cast<const bool*>(p));
@@ -172,11 +195,15 @@ nb::object element_to_python(const char* p, DType d) {
         std::memcpy(&v, p, sizeof(v));
         return nb::steal(PyComplex_FromDoubles(v.real(), v.imag()));
     }
-    case DType::String:
-        break;
+    case DType::String: {
+        StringElement e;
+        std::memcpy(&e, p, sizeof(e));
+        std::string_view text = string_of(e, heap);
+        return nb::steal(
+            PyUnicode_DecodeUTF8(text.data(), static_cast<Py_ssize_t>(text.size()), "strict"));
     }
-    // TODO: string elements arrive with the string dtype implementation in pyst.strings.
-    throw TypeError("string arrays are not available yet");
+    }
+    return nb::none();
 }
 
 std::int64_t index_arg(nb::handle value, const char* function, const char* parameter) {

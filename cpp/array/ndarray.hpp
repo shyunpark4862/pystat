@@ -14,6 +14,10 @@
 #include "base/dtype.hpp"
 
 namespace pyst {
+class StringHeap;
+}
+
+namespace pyst {
 
 /** Largest number of dimensions of an array. */
 inline constexpr int kMaxDims = 32;
@@ -77,6 +81,12 @@ public:
     /** A read-only view of the same data. */
     NDArray read_only() const;
 
+    /** The heap of a string array (null for other dtypes). */
+    const std::shared_ptr<StringHeap>& strings() const { return strings_; }
+
+    /** Make this array use the heap of `other`, whose elements it holds. */
+    void share_strings(const NDArray& other) { strings_ = other.strings_; }
+
 private:
     std::shared_ptr<Buffer> buffer_;
     std::int64_t offset_ = 0;
@@ -84,6 +94,7 @@ private:
     Shape shape_;
     Shape strides_;
     bool writeable_ = true;
+    std::shared_ptr<StringHeap> strings_;
 };
 
 /** Number of elements of `shape`; throws ValueError on negative extents or overflow. */
