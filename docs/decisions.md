@@ -18,7 +18,14 @@ list records what was decided.
   categorical and datetime.
 - Casting never raises; lossy casts warn. Implicit promotion is allowed.
 - Functions never turn non-pystat objects into arrays and never guess shapes.
-- One feature has one name. Computation is done by functions, not methods.
+- One feature has one name. Computation is done by functions, not methods. Special cases of a
+  general function get no second name; `abs` and `round` are the Python built-ins.
+- One function serves dense and sparse input alike where the operation is defined.
+- Top-level element-wise functions, reductions and cumulative operations accept frames and keep
+  column names.
+- The result dtype depends only on the input dtypes; real input gives real output, `nan` where no
+  real result exists.
+- How a `float32` kernel meets its contract is an implementation choice.
 - Frames are accepted only by functions that carry the input's labels into the result.
 - No zero-dimensional arrays; shape `()` results are Python scalars.
 - Frames have no row index. NA is never turned into `nan` implicitly.

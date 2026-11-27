@@ -16,7 +16,17 @@ not a one-off choice for a single function.
 - Every feature has exactly one public path. There are no aliases, no re-exports from a second
   module, and no alternative parameter names. If `pyst.mean` exists, `pyst.stats.mean` does not.
 - Operators (`x + y`, `x @ y`, `x[i]`, `x == y`) are syntax, not names. There is no function that
-  duplicates an operator (`pyst.add`, `pyst.matmul`).
+  duplicates an operator (`pyst.add`, `pyst.matmul`). Python built-ins that dispatch to special
+  methods count as operators: `abs(x)` and `round(x, ndigits)` work, and there is no `pyst.abs` or
+  `pyst.round`.
+- A special case of a general function is not a second name: `full(shape, 1)`, not `ones`;
+  `polygamma(0, x)`, not `digamma`. A separate function exists only when its implementation
+  differs in substance (`zeros` uses memory the operating system already cleared).
+- Compound names separate words with underscores (`log_sum_exp`, `set_union`).
+- One function serves every container on which its operation is defined. A function that exists
+  for dense arrays accepts a sparse matrix under the same name when the operation is defined for
+  sparse input; there is no sparse-only copy of it. Functions that need only matrix products also
+  accept a `pyst.sparse.LinearOperator`.
 - **Computation is done by functions, never by methods.**
   - Array methods cover the array's own properties and layout only: `shape`, `dtype`, `ndim`,
     `size`, `T`, `astype`, `copy`, `reshape`, `item`, `to_numpy`. There is no `x.sum()`; use
@@ -37,11 +47,17 @@ not a one-off choice for a single function.
 
 - dtype arguments take the dtype object or its name: `dtype=pyst.float64` and `dtype="float64"`
   are the same.
-- `float32` input is computed in `float32` and its accuracy contract is stated in `float32` units
-  in the last place (ULP). Long accumulations are carried out in a wider type internally.
+- `float32` results meet an accuracy contract stated in `float32` units in the last place (ULP).
+  How a kernel meets it (evaluation in `float64` and rounding, or a dedicated `float32` kernel where
+  benchmarks call for one) is an implementation choice.
+- The result dtype depends only on the input dtypes and options, never on the values. Results that
+  are complex in general are complex (`fft`; `eig` of a non-Hermitian matrix). Otherwise real input
+  gives real output and an element without a real result is `nan` (matrix functions such as
+  `sqrtm` follow element-wise `sqrt`). Complex input gives complex output.
 - Integer input to a function that computes real values is widened to `float64`.
-- Complex input is accepted by element-wise mathematics, linear algebra, Fourier transforms,
-  signal processing and polynomial roots. Statistics, distributions, tests, regression and
+- Complex input is accepted by top-level element-wise mathematics, linear algebra, Fourier
+  transforms, signal processing and polynomial roots; in `pyst.special` only where the scope file
+  says so. Statistics, distributions, tests, regression and
   learning reject it with `TypeError`. Sorting, `min` and `max` order complex values by real part,
   then imaginary part. `var` of complex input is real.
 - `string` never enters numerical functions (section 9).
@@ -134,8 +150,9 @@ external arrays are taken in, and in promotion.
 **Accepted**
 - `pyst.ndarray` for every data argument.
 - `pyst.Series` and `pyst.DataFrame`, only by functions whose results carry the input's labels
-  (column names). Each such function is marked in its module's scope file, and the consistency
-  checks verify that no other function accepts frames.
+  (column names). This includes every element-wise function (top level, `pyst.special`, `pyst.strings`) and
+  every top-level reduction and cumulative operation; their results keep the column names. Each such function is marked in its module's
+  scope file, and the consistency checks verify that no other function accepts frames.
 - Python scalars as operands of arithmetic and as input to element-wise functions. A scalar in
   gives a scalar out.
 - Broadcasting, because it is a documented rule of the operation.
@@ -170,7 +187,7 @@ result type never depends on input shape: scalars give scalars, arrays give arra
 |---|---|
 | Missing values in arrays | Arrays have no missing values; `nan` is a value. Statistical functions take `nan="propagate" \| "omit" \| "raise"` under that name everywhere |
 | Missing values in frames | A validity bitmap marks NA, separate from `nan` (section 10) |
-| Results | Numerical functions return arrays or tuples. Statistical procedures (tests, models, clusterings) return result objects with read-only attributes, `summary()`, `to_dict()`, and the state protocol (section 12). Result classes live in `pyst.<module>.results` |
+| Results | Numerical functions return arrays or tuples; factorizations return named tuples with documented fields. Statistical procedures (tests, models, clusterings) return result objects with read-only attributes, `summary()`, `to_dict()`, and the state protocol (section 12). Result classes live in `pyst.<module>.results` |
 | Distributions | Objects with fixed parameters and vectorized methods: `pyst.dist.Normal(0, 1).cdf(x)` |
 | ANOVA | One-way and two-way tests in `pyst.test`; model-based ANOVA tables are methods of regression results |
 | Views | Array indexing returns views where possible. Frames are copy-on-write |

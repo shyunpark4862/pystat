@@ -9,8 +9,8 @@ on lower layers; a test enforces this for C++ includes and Python imports.
 |---|---|
 | `pyst` | `ndarray`, dtypes, creation, indexing, views, broadcasting, element-wise mathematics, reductions, sorting and searching, set operations, cumulative operations and differences, `einsum`, basic descriptive statistics (`mean`, `var`, `std`, `median`, `quantile`) |
 | `pyst.strings` | functions on `string` arrays |
-| `pyst.linalg` | solving, factorizations (LU, QR, Cholesky, SVD, eigenvalues), norms, condition numbers, matrix functions, least squares, structured matrices (banded, Toeplitz, circulant) |
-| `pyst.sparse` | CSR, CSC and COO matrices, operations, direct and iterative solvers, sparse eigenvalues and singular values |
+| `pyst.linalg` | solving, factorizations (LU, QR, Cholesky, SVD, eigenvalues), truncated decompositions (partial eigenvalues and singular values of dense and sparse matrices), norms, condition numbers, matrix functions, least squares, structured matrices (banded, Toeplitz, circulant) |
+| `pyst.sparse` | CSR and CSC matrices, operations, direct and iterative solvers, matrix-free linear operators, the action of the matrix exponential |
 | `pyst.special` | gamma, beta, error functions, incomplete functions, Bessel, hypergeometric and related functions; combinatorial and integer functions |
 | `pyst.random` | the Philox generator, basic sampling (uniform, integers, shuffling, choice), quasi-random sequences (Sobol, Halton, Latin hypercube) |
 | `pyst.fft` | complex and real FFT, DCT, DST |
