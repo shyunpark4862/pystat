@@ -28,8 +28,18 @@ set_target_properties(pystat_utf8proc PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # One extension module for the whole library. NOMINSIZE keeps nanobind from adding -Os, which
 # would override -O3 and disable most loop unrolling and vectorization.
-nanobind_add_module(_core NB_STATIC NOMINSIZE ${PYSTAT_SOURCES})
-target_include_directories(_core PRIVATE "${CMAKE_SOURCE_DIR}/cpp")
+# Sobol direction numbers, converted from the published table at build time.
+set(PYSTAT_SOBOL_TABLE "${CMAKE_BINARY_DIR}/generated/random/sobol_table.inc")
+add_custom_command(
+  OUTPUT "${PYSTAT_SOBOL_TABLE}"
+  COMMAND "${Python_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/sobol_table.py"
+          "${CMAKE_SOURCE_DIR}/third_party/joe_kuo/new-joe-kuo-6.21201" "${PYSTAT_SOBOL_TABLE}"
+  DEPENDS "${CMAKE_SOURCE_DIR}/tools/sobol_table.py"
+          "${CMAKE_SOURCE_DIR}/third_party/joe_kuo/new-joe-kuo-6.21201"
+  COMMENT "Generating the Sobol direction-number table")
+
+nanobind_add_module(_core NB_STATIC NOMINSIZE ${PYSTAT_SOURCES} "${PYSTAT_SOBOL_TABLE}")
+target_include_directories(_core PRIVATE "${CMAKE_SOURCE_DIR}/cpp" "${CMAKE_BINARY_DIR}/generated")
 
 # The library is built for this machine only.
 target_compile_options(_core PRIVATE -mcpu=native)

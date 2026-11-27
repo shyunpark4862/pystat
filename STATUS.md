@@ -13,7 +13,7 @@
 | foundation (buffers, dtypes, thread pool, errors, warnings) | implemented |
 | `pyst` array core | implemented: creation, casting, printing, basic and array indexing, operators, element-wise functions, reductions, cumulative operations, shape functions, sorting, sets, counting, histograms, quantiles, `@`, einsum, the string dtype. Open: DLPack import, `unique(axis=)`, frame arguments |
 | `pyst.strings` | implemented |
-| `pyst.random` | implemented: Generator, seed, spawn, uniform, integers, permutation, choice, halton, latin_hypercube, discrepancy; internal normal, exponential and gamma kernels. Open: `sobol` (needs the Joe–Kuo direction numbers) |
+| `pyst.random` | implemented: Generator, seed, spawn, uniform, integers, permutation, choice, sobol, halton, latin_hypercube, discrepancy; internal normal, exponential and gamma kernels |
 | `pyst.special` | not started |
 | `pyst.linalg` | not started |
 | `pyst.fft` | not started |

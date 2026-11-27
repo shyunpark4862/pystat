@@ -33,6 +33,8 @@ def cases():
         lambda: R.choice(5, 3, replace=False, p=pyst.array([0.1, 0.2, 0.3, 0.25, 0.15]), rng=_g()),
     )
     yield "spawn", lambda: [R.uniform(4, rng=g) for g in R.spawn(3, rng=_g())]
+    yield "sobol", lambda: R.sobol(50_000, 6, rng=_g())
+    yield "sobol plain", lambda: R.sobol(50_000, 6, scramble=False, start=7)
     yield "halton", lambda: R.halton(10_000, 8, rng=_g())
     yield "latin hypercube", lambda: R.latin_hypercube(10_000, 4, rng=_g())
     yield "discrepancy", lambda: R.discrepancy(R.halton(500, 3, rng=_g()))

@@ -274,6 +274,71 @@ def test_scrambled_halton_continues_with_start():
     assert sorted(np.floor(first * 16).astype(int).tolist()) == list(range(16))
 
 
+def test_sobol_matches_the_published_points():
+    # The first points in three dimensions as printed by the authors of the direction numbers.
+    expected = [
+        [0, 0, 0],
+        [0.5, 0.5, 0.5],
+        [0.75, 0.25, 0.25],
+        [0.25, 0.75, 0.75],
+        [0.375, 0.375, 0.625],
+        [0.875, 0.875, 0.125],
+        [0.625, 0.125, 0.875],
+        [0.125, 0.625, 0.375],
+        [0.1875, 0.3125, 0.9375],
+        [0.6875, 0.8125, 0.4375],
+    ]
+    assert values(R.sobol(10, 3, scramble=False)) == expected
+
+
+def is_net(x, m):
+    """Each coordinate has one point per 2**-m interval, and the first two coordinates form a
+    (0, m, 2)-net: every box of size 2**-a by 2**-(m - a) holds exactly one point."""
+    x = np.asarray(x)
+    n = 2**m
+    for d in range(x.shape[1]):
+        if sorted(np.floor(x[:, d] * n).astype(int).tolist()) != list(range(n)):
+            return False
+    for a in range(m + 1):
+        cells = set(
+            zip(
+                np.floor(x[:, 0] * 2**a).astype(int).tolist(),
+                np.floor(x[:, 1] * 2 ** (m - a)).astype(int).tolist(),
+                strict=True,
+            )
+        )
+        if len(cells) != n:
+            return False
+    return True
+
+
+@pytest.mark.parametrize("scramble", [False, True])
+def test_sobol_points_form_nets(scramble):
+    assert is_net(R.sobol(1024, 6, scramble=scramble, rng=g()), 10)
+
+
+def test_sobol_dimensions_and_continuation():
+    x = np.asarray(R.sobol(8, 21201, scramble=False))
+    assert x.shape == (8, 21201) and x.min() >= 0 and x.max() < 1
+    with pytest.raises(ValueError, match="at most 21201"):
+        R.sobol(2, 21202)
+    rng = g()
+    whole = np.asarray(R.sobol(32, 4, rng=copy.copy(rng)))
+    tail = np.asarray(R.sobol(16, 4, start=16, rng=copy.copy(rng)))
+    assert np.array_equal(whole[16:], tail)
+
+
+def test_scrambled_sobol_gives_unbiased_estimates():
+    # The integral of prod(1 + (x_k - 1/2)) over [0, 1)^8 is 1.
+    estimates = [
+        np.prod(1 + (np.asarray(R.sobol(1024, 8, rng=c)) - 0.5), axis=1).mean()
+        for c in R.spawn(64, rng=g())
+    ]
+    spread = np.std(estimates) / math.sqrt(len(estimates))
+    assert abs(np.mean(estimates) - 1) < 4 * spread
+    assert np.std(estimates) < 0.005
+
+
 def test_latin_hypercube_has_one_point_per_stratum():
     x = np.asarray(R.latin_hypercube(50, 3, rng=g()))
     assert x.shape == (50, 3)

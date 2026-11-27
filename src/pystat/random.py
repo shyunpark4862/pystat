@@ -20,6 +20,7 @@ integers = _impl.integers
 permutation = _impl.permutation
 choice = _impl.choice
 halton = _impl.halton
+sobol = _impl.sobol
 latin_hypercube = _impl.latin_hypercube
 discrepancy = _impl.discrepancy
 
@@ -32,6 +33,7 @@ __all__ = [
     "latin_hypercube",
     "permutation",
     "seed",
+    "sobol",
     "spawn",
     "uniform",
 ]

@@ -8,8 +8,8 @@ version = "0.0.1"
 description = "Numerical computing and statistics for Python, implemented in C++"
 readme = "README.md"
 requires-python = ">=3.15"
-license = "MIT"
-license-files = ["LICENSE"]
+license = "MIT AND BSD-3-Clause"
+license-files = ["LICENSE", "third_party/utf8proc/LICENSE.md", "third_party/joe_kuo/LICENSE"]
 dependencies = []
 
 [dependency-groups]

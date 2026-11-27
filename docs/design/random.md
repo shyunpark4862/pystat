@@ -77,6 +77,17 @@ L2 modules, exposed to Python only as underscore names in `pystat._core.random` 
   integers and divided once. Without scrambling `π` is the identity; with scrambling each
   `(d, j)` has its own random permutation of the digits (section 4), drawn from one reserved
   position of `rng`, so a generator in the same state and `start=` continue a sequence.
+- `sobol`: Joe–Kuo direction numbers (`new-joe-kuo-6.21201`, converted to C++ at build time) as
+  64-bit fractions; dimension 1 is the van der Corput sequence. Point `k = start + i` is in
+  Gray-code order (`k ^ (k >> 1)` selects the direction numbers), which is the order the authors
+  publish; within a parallel block the first point is computed directly and each next point
+  differs by one direction number. The value is `(x >> 11) · 2⁻⁵³`.
+- Sobol scrambling is nested (Owen type) and hash-based: in bit-reversed order, four rounds of
+  `x += s_r` and `x ^= x · m_r` (`m_r` even) change each bit by a function of the less significant
+  bits only, which in the original order is a flip of each digit decided by the more significant
+  digits. The eight constants of a dimension are words 0 to 7 of element `d` of one reserved
+  position, so `start=` with a generator in the same state continues a sequence. Scrambled points
+  keep the net properties of the unscrambled ones.
 - `latin_hypercube`: `x[i, d] = (π_d(i) + u_{i,d}) / n`, `u = 1/2` when `centered=True`. Stream 0
   holds the permutation keys, stream 1 the offsets.
 - `discrepancy` returns the discrepancy itself (the square root of the closed-form squared

@@ -7,7 +7,9 @@
 #include "random/qmc.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <vector>
 
 #include "random/sample.hpp"
@@ -15,6 +17,55 @@
 namespace pyst::random {
 
 namespace {
+
+#include "random/sobol_table.inc"
+
+/** The 64 direction numbers of every dimension below `dim`, as 64-bit fractions. */
+std::vector<std::array<std::uint64_t, 64>> sobol_directions(std::int64_t dim) {
+    std::vector<std::array<std::uint64_t, 64>> v(static_cast<std::size_t>(dim));
+    for (std::size_t k = 0; k < 64; ++k) {
+        v[0][k] = std::uint64_t{1} << (63 - k);
+    }
+    std::size_t offset = 0;
+    for (std::size_t d = 1; d < static_cast<std::size_t>(dim); ++d) {
+        std::uint32_t poly = kSobolPolynomials[d - 1];
+        std::size_t s = poly >> 20U;
+        std::uint32_t a = poly & ((1U << 20U) - 1);
+        std::array<std::uint64_t, 64>& w = v[d];
+        for (std::size_t k = 0; k < s && k < 64; ++k) {
+            w[k] = static_cast<std::uint64_t>(kSobolInitial[offset + k]) << (63 - k);
+        }
+        offset += s;
+        for (std::size_t k = s; k < 64; ++k) {
+            std::uint64_t x = w[k - s] ^ (w[k - s] >> s);
+            for (std::size_t j = 1; j < s; ++j) {
+                if (((a >> (s - 1 - j)) & 1U) != 0) {
+                    x ^= w[k - j];
+                }
+            }
+            w[k] = x;
+        }
+    }
+    return v;
+}
+
+/** Rounds of the nested scrambling hash. */
+constexpr std::size_t kScrambleRounds = 4;
+
+/**
+ * Nested (Owen-type) scrambling of a 64-bit fraction: in bit-reversed order, adding a constant
+ * and `x ^= x * m` with m even change each bit by a function of the bits below it only, which in
+ * the original order is a flip decided by the more significant bits: the structure of a nested
+ * scramble. The constants are random per dimension.
+ */
+std::uint64_t scramble(std::uint64_t x, const std::array<std::uint64_t, 2 * kScrambleRounds>& s) {
+    x = __builtin_bitreverse64(x);
+    for (std::size_t r = 0; r < kScrambleRounds; ++r) {
+        x += s[2 * r];
+        x ^= x * (s[2 * r + 1] & ~std::uint64_t{1});
+    }
+    return __builtin_bitreverse64(x);
+}
 
 /** The first `count` primes. */
 std::vector<std::uint64_t> primes(std::int64_t count) {
@@ -129,6 +180,52 @@ void halton(std::int64_t n, std::int64_t dim, std::int64_t start, const Draws* d
                            ? ratio(r, pw[digits])
                            : static_cast<double>(r) / static_cast<double>(pw[digits]);
             out[e] = std::min(x, kBelowOne);
+        }
+    });
+}
+
+std::int64_t sobol_max_dim() {
+    return static_cast<std::int64_t>(kSobolTableDimensions);
+}
+
+void sobol(std::int64_t n, std::int64_t dim, std::int64_t start, const Draws* draws, double* out) {
+    std::vector<std::array<std::uint64_t, 64>> v = sobol_directions(dim);
+    std::vector<std::array<std::uint64_t, 2 * kScrambleRounds>> seeds(
+        static_cast<std::size_t>(dim));
+    if (draws != nullptr) {
+        for (std::int64_t d = 0; d < dim; ++d) {
+            auto ud = static_cast<std::uint64_t>(d);
+            ElementWords words(*draws, ud, draws->first(ud));
+            for (std::uint64_t& w : seeds[static_cast<std::size_t>(d)]) {
+                w = words.next();
+            }
+        }
+    }
+    // Points in blocks: the first point of a block directly from the Gray code of its index,
+    // the others by one direction number each (Antonov and Saleev).
+    for_blocks(n * dim, [&](std::int64_t begin, std::int64_t end) {
+        std::int64_t first = begin / dim;
+        std::int64_t last = (end + dim - 1) / dim;
+        for (std::int64_t d = 0; d < dim; ++d) {
+            const std::array<std::uint64_t, 64>& w = v[static_cast<std::size_t>(d)];
+            auto k = static_cast<std::uint64_t>(start + first);
+            std::uint64_t gray = k ^ (k >> 1U);
+            std::uint64_t x = 0;
+            for (std::size_t bit = 0; gray != 0; ++bit, gray >>= 1U) {
+                if ((gray & 1U) != 0) {
+                    x ^= w[bit];
+                }
+            }
+            for (std::int64_t i = first; i < last; ++i) {
+                std::int64_t e = i * dim + d;
+                if (e >= begin && e < end) {
+                    std::uint64_t y =
+                        draws != nullptr ? scramble(x, seeds[static_cast<std::size_t>(d)]) : x;
+                    out[e] = unit_double(y);
+                }
+                auto next = static_cast<std::uint64_t>(start + i + 1);
+                x ^= w[static_cast<std::size_t>(__builtin_ctzll(next))];
+            }
         }
     });
 }

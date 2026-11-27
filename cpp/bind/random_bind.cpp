@@ -547,6 +547,31 @@ NDArray halton(nb::handle n, nb::handle dim, nb::handle scramble, nb::handle sta
     return out;
 }
 
+NDArray sobol(nb::handle n, nb::handle dim, nb::handle scramble, nb::handle start, nb::handle rng) {
+    const char* name = "sobol";
+    auto [rows, cols] = points_shape(n, dim, name);
+    if (cols > random::sobol_max_dim()) {
+        throw ValueError(std::string(name) + ": 'dim' must be at most " +
+                         std::to_string(random::sobol_max_dim()) +
+                         ", the dimensions with published direction numbers");
+    }
+    bool scrambled = bool_arg(scramble, name, "scramble");
+    std::int64_t first = index_arg(start, name, "start");
+    if (first < 0) {
+        throw ValueError(std::string(name) + ": 'start' must not be negative");
+    }
+    std::optional<Draws> draws;
+    if (scrambled) {
+        draws = rng_arg(rng, name).reserve();
+    }
+    NDArray out = NDArray::allocate(DType::Float64, {rows, cols});
+    run(out.size(), [&] {
+        random::sobol(rows, cols, first, draws ? &*draws : nullptr,
+                      reinterpret_cast<double*>(out.data()));
+    });
+    return out;
+}
+
 NDArray latin_hypercube(nb::handle n, nb::handle dim, nb::handle centered, nb::handle rng) {
     const char* name = "latin_hypercube";
     auto [rows, cols] = points_shape(n, dim, name);
@@ -673,6 +698,11 @@ void bind_random(nb::module_& parent) {
           nb::arg("rng").none() = nb::none(),
           "Draw from range(a) for an int, or from the rows of an array, with or without "
           "replacement, optionally with probabilities `p`.");
+    m.def("sobol", &sobol, nb::arg("n"), nb::arg("dim"), nb::kw_only(), nb::arg("scramble") = true,
+          nb::arg("start") = nb::int_(0), nb::arg("rng").none() = nb::none(),
+          "Return n Sobol points in [0, 1)^dim (Joe-Kuo direction numbers, up to 21201 "
+          "dimensions), starting at index `start`; `scramble=True` applies nested scrambling "
+          "drawn from `rng`.");
     m.def("halton", &halton, nb::arg("n"), nb::arg("dim"), nb::kw_only(),
           nb::arg("scramble") = true, nb::arg("start") = nb::int_(0),
           nb::arg("rng").none() = nb::none(),

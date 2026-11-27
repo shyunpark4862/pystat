@@ -195,6 +195,7 @@ result type never depends on input shape: scalars give scalars, arrays give arra
 | Views | Array indexing returns views where possible. Frames are copy-on-write |
 | Threads | The default is the number of performance cores (10). Efficiency cores are not used by default |
 | Random numbers | Every function with randomness takes `rng=`. Without it, fresh entropy is used. `pyst.random.seed()` fixes the process-wide default; pass `rng=` when calling from several threads |
+| Probabilities | An argument that holds probabilities (`p=`) must be finite and non-negative and sum to 1 within `sqrt(eps)` (about 1.5e-8); it is then divided by its sum. Unnormalized weights are an error: divide them by their sum first |
 | `verbose` | `0` (default) prints nothing, `1` shows a progress bar, `2` prints a line per step. Long-running functions use this name and these meanings. Output goes to stderr |
 | Names | Standard mathematical abbreviations stay (`mean`, `var`, `std`, `det`, `inv`, `svd`, `fft`); everything else is spelled out (`t_test(a, b, paired=True)`) |
 | Errors | Standard exceptions (`TypeError`, `ValueError`, `ZeroDivisionError`, `MemoryError`). Linear-algebra failures raise `pyst.LinAlgError`, a subclass of `ValueError`. Message format: `<function>: <what is wrong and why>; <how to fix it>` |
