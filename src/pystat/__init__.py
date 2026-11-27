@@ -23,6 +23,23 @@ pi = _math.pi
 e = _math.e
 inf = _math.inf
 nan = _math.nan
+sort = _core.sort
+argsort = _core.argsort
+partition = _core.partition
+argpartition = _core.argpartition
+searchsorted = _core.searchsorted
+unique = _core.unique
+isin = _core.isin
+set_union = _core.set_union
+set_intersection = _core.set_intersection
+set_difference = _core.set_difference
+hash_values = _core.hash_values
+bincount = _core.bincount
+histogram = _core.histogram
+quantile = _core.quantile
+median = _core.median
+isclose = _core.isclose
+allclose = _core.allclose
 stack = _core.stack
 split = _core.split
 flip = _core.flip
@@ -129,11 +146,14 @@ __all__ = [
     "acos",
     "acosh",
     "all",
+    "allclose",
     "angle",
     "any",
     "arange",
     "argmax",
     "argmin",
+    "argpartition",
+    "argsort",
     "array",
     "asarray",
     "asin",
@@ -141,6 +161,7 @@ __all__ = [
     "atan",
     "atan2",
     "atanh",
+    "bincount",
     "bit_count",
     "bool",
     "broadcast_shapes",
@@ -172,12 +193,16 @@ __all__ = [
     "floor",
     "full",
     "get_num_threads",
+    "hash_values",
+    "histogram",
     "hypot",
     "imag",
     "inf",
     "int32",
     "int64",
+    "isclose",
     "isfinite",
+    "isin",
     "isinf",
     "isnan",
     "linspace",
@@ -190,6 +215,7 @@ __all__ = [
     "max",
     "maximum",
     "mean",
+    "median",
     "meshgrid",
     "min",
     "minimum",
@@ -199,21 +225,28 @@ __all__ = [
     "nextafter",
     "nonzero",
     "pad",
+    "partition",
     "pi",
     "prod",
+    "quantile",
     "ravel_index",
     "real",
     "repeat",
     "result_dtype",
     "rint",
     "roll",
+    "searchsorted",
+    "set_difference",
+    "set_intersection",
     "set_num_threads",
     "set_print_options",
+    "set_union",
     "shares_memory",
     "sign",
     "sin",
     "sinh",
     "softmax",
+    "sort",
     "split",
     "sqrt",
     "stack",
@@ -231,6 +264,7 @@ __all__ = [
     "triu_indices",
     "trunc",
     "uint8",
+    "unique",
     "unravel_index",
     "var",
     "warnings",

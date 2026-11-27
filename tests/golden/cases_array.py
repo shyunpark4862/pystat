@@ -27,6 +27,7 @@ def cases():
     yield from elementwise_cases()
     yield from reduction_cases()
     yield from shape_cases()
+    yield from sort_cases()
 
 
 def elementwise_cases():
@@ -82,3 +83,18 @@ def shape_cases():
     yield "tril", lambda: pyst.tril(x, k=1)
     yield "meshgrid xy", lambda: pyst.meshgrid(pyst.arange(3), pyst.arange(2.0), indexing="xy")
     yield "repeat counts", lambda: pyst.repeat(pyst.arange(4), pyst.array([3, 0, 1, 2]))
+
+
+def sort_cases():
+    x = pyst.array([2.5, math.nan, -1.0, 2.5, 0.0, -0.0])
+    yield "sort", lambda: pyst.sort(x)
+    yield "argsort stable", lambda: pyst.argsort(x)
+    yield "argsort keys", lambda: pyst.argsort(pyst.arange(6) % 2, pyst.arange(6) % 3)
+    yield "unique factorize", lambda: pyst.unique(x, order="first", return_inverse=True)
+    yield "isin", lambda: pyst.isin(pyst.arange(6), pyst.array([4.0, 1.0]))
+    yield "hash", lambda: pyst.hash_values(pyst.arange(4), x[:4])
+    yield "bincount weights", lambda: pyst.bincount(pyst.array([0, 3, 3]), weights=x[:3])
+    yield "histogram", lambda: pyst.histogram(pyst.linspace(0.0, 1.0, 11), bins=3)
+    yield "quantiles", lambda: pyst.quantile(pyst.arange(10.0), pyst.linspace(0.0, 1.0, 5))
+    yield "median axis", lambda: pyst.median(pyst.arange(12.0).reshape((3, 4)), axis=1)
+    yield "isclose", lambda: pyst.isclose(x, x + 1e-12, equal_nan=True)

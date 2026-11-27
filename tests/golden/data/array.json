@@ -83,6 +83,58 @@
  "argmax nan": {
   "int": "2"
  },
+ "argsort keys": {
+  "ndarray": "int64",
+  "shape": [
+   6
+  ],
+  "values": [
+   {
+    "int": "0"
+   },
+   {
+    "int": "4"
+   },
+   {
+    "int": "2"
+   },
+   {
+    "int": "3"
+   },
+   {
+    "int": "1"
+   },
+   {
+    "int": "5"
+   }
+  ]
+ },
+ "argsort stable": {
+  "ndarray": "int64",
+  "shape": [
+   6
+  ],
+  "values": [
+   {
+    "int": "2"
+   },
+   {
+    "int": "4"
+   },
+   {
+    "int": "5"
+   },
+   {
+    "int": "0"
+   },
+   {
+    "int": "3"
+   },
+   {
+    "int": "1"
+   }
+  ]
+ },
  "array complex": {
   "ndarray": "complex128",
   "shape": [
@@ -206,6 +258,27 @@
    },
    {
     "int": "3"
+   }
+  ]
+ },
+ "bincount weights": {
+  "ndarray": "float64",
+  "shape": [
+   4
+  ],
+  "values": [
+   {
+    "float": "0x1.4000000000000p+1"
+   },
+   {
+    "float": "0x0.0p+0"
+   },
+   {
+    "float": "0x0.0p+0"
+   },
+   {
+    "float": "nan",
+    "nan_bits": "000000000000f87f"
    }
   ]
  },
@@ -572,6 +645,95 @@
    }
   ]
  },
+ "hash": {
+  "ndarray": "int64",
+  "shape": [
+   4
+  ],
+  "values": [
+   {
+    "int": "8612356363963888372"
+   },
+   {
+    "int": "-1141372660728977501"
+   },
+   {
+    "int": "8378680246376390187"
+   },
+   {
+    "int": "4998771287659964188"
+   }
+  ]
+ },
+ "histogram": {
+  "tuple": [
+   {
+    "ndarray": "int64",
+    "shape": [
+     3
+    ],
+    "values": [
+     {
+      "int": "4"
+     },
+     {
+      "int": "3"
+     },
+     {
+      "int": "4"
+     }
+    ]
+   },
+   {
+    "ndarray": "float64",
+    "shape": [
+     4
+    ],
+    "values": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "0x1.5555555555555p-2"
+     },
+     {
+      "float": "0x1.5555555555555p-1"
+     },
+     {
+      "float": "0x1.0000000000000p+0"
+     }
+    ]
+   }
+  ]
+ },
+ "isclose": {
+  "ndarray": "bool",
+  "shape": [
+   6
+  ],
+  "values": [
+   true,
+   true,
+   true,
+   true,
+   false,
+   false
+  ]
+ },
+ "isin": {
+  "ndarray": "bool",
+  "shape": [
+   6
+  ],
+  "values": [
+   false,
+   true,
+   false,
+   false,
+   true,
+   false
+  ]
+ },
  "large sum": {
   "float": "0x1.e8485ffffffffp+19"
  },
@@ -712,6 +874,23 @@
    },
    {
     "float": "0x1.2000000000000p+2"
+   }
+  ]
+ },
+ "median axis": {
+  "ndarray": "float64",
+  "shape": [
+   3
+  ],
+  "values": [
+   {
+    "float": "0x1.8000000000000p+0"
+   },
+   {
+    "float": "0x1.6000000000000p+2"
+   },
+   {
+    "float": "0x1.3000000000000p+3"
    }
   ]
  },
@@ -940,6 +1119,29 @@
  "prod wrap": {
   "int": "2293070008301402073"
  },
+ "quantiles": {
+  "ndarray": "float64",
+  "shape": [
+   5
+  ],
+  "values": [
+   {
+    "float": "0x0.0p+0"
+   },
+   {
+    "float": "0x1.2000000000000p+1"
+   },
+   {
+    "float": "0x1.2000000000000p+2"
+   },
+   {
+    "float": "0x1.b000000000000p+2"
+   },
+   {
+    "float": "0x1.2000000000000p+3"
+   }
+  ]
+ },
  "repeat counts": {
   "ndarray": "int64",
   "shape": [
@@ -1105,6 +1307,33 @@
    },
    {
     "float": "0x1.49af213f4b34ap-1"
+   }
+  ]
+ },
+ "sort": {
+  "ndarray": "float64",
+  "shape": [
+   6
+  ],
+  "values": [
+   {
+    "float": "-0x1.0000000000000p+0"
+   },
+   {
+    "float": "0x0.0p+0"
+   },
+   {
+    "float": "-0x0.0p+0"
+   },
+   {
+    "float": "0x1.4000000000000p+1"
+   },
+   {
+    "float": "0x1.4000000000000p+1"
+   },
+   {
+    "float": "nan",
+    "nan_bits": "000000000000f87f"
    }
   ]
  },
@@ -1334,6 +1563,57 @@
    },
    {
     "float": "0x1.5555555555555p+60"
+   }
+  ]
+ },
+ "unique factorize": {
+  "tuple": [
+   {
+    "ndarray": "float64",
+    "shape": [
+     4
+    ],
+    "values": [
+     {
+      "float": "0x1.4000000000000p+1"
+     },
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f87f"
+     },
+     {
+      "float": "-0x1.0000000000000p+0"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "ndarray": "int64",
+    "shape": [
+     6
+    ],
+    "values": [
+     {
+      "int": "0"
+     },
+     {
+      "int": "1"
+     },
+     {
+      "int": "2"
+     },
+     {
+      "int": "0"
+     },
+     {
+      "int": "3"
+     },
+     {
+      "int": "3"
+     }
+    ]
    }
   ]
  },

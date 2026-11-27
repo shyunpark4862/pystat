@@ -33,6 +33,9 @@ void bind_reduce(nb::module_& m);
 /** Register the shape and selection functions. */
 void bind_shape(nb::module_& m);
 
+/** Register sorting, searching, set, counting, histogram and quantile functions. */
+void bind_sort(nb::module_& m);
+
 /** Register the internal probe kernel. */
 void bind_probe(nb::module_& m);
 
