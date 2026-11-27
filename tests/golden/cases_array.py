@@ -24,3 +24,25 @@ def cases():
     yield "transpose view", lambda: pyst.arange(6).reshape((2, 3)).T
     yield "slice view", lambda: pyst.arange(10)[8:1:-3]
     yield "repr", lambda: repr(pyst.array([[1.5, -2.0], [1e-7, 3.0]]))
+    yield from elementwise_cases()
+
+
+def elementwise_cases():
+    x = pyst.array([-2.5, -0.0, 0.5, 3.0, math.inf, math.nan])
+    i = pyst.array([-7, -1, 0, 5, 2**62], dtype=pyst.int64)
+    yield "add int wrap", lambda: i * 4
+    yield "floor div ints", lambda: i // pyst.array([2, -3, 4, -5, 7])
+    yield "mod ints", lambda: i % pyst.array([2, -3, 4, -5, 7])
+    yield "floor div floats", lambda: x // 2.0
+    yield "mod floats", lambda: x % -1.5
+    yield "true divide ints", lambda: i / 3
+    yield "power", lambda: pyst.array([2.0, -1.5]) ** pyst.array([0.5, 3.0])
+    yield "compare", lambda: x < 1.0
+    yield "exp", lambda: pyst.exp(x)
+    yield "log", lambda: pyst.log(x)
+    yield "sqrt complex", lambda: pyst.sqrt(pyst.array([-1 + 0j, 3 + 4j, -2j]))
+    yield "rint", lambda: pyst.rint(pyst.array([0.5, 1.5, -2.5]))
+    yield "round 2", lambda: round(pyst.array([2.675, 1.005, -0.125]), 2)
+    yield "maximum omit", lambda: pyst.maximum(x, 0.0, nan="omit")
+    yield "bit_count", lambda: pyst.bit_count(i)
+    yield "zero division", lambda: i // 0

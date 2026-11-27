@@ -24,6 +24,9 @@ void bind_base(nb::module_& m);
 /** Register the ndarray type and the creation functions. */
 void bind_array(nb::module_& m);
 
+/** Register the ndarray operators and the element-wise functions. */
+void bind_elementwise(nb::module_& m);
+
 /** Register the internal probe kernel. */
 void bind_probe(nb::module_& m);
 

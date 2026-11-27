@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: MIT
+/**
+ * @file
+ * Element-wise operations: the arithmetic, comparison and bitwise operators, and the element-wise
+ * mathematical functions of the top level (conventions sections 2 and 3).
+ */
+
+#pragma once
+
+#include <string>
+
+#include "array/ndarray.hpp"
+#include "base/warnings.hpp"
+
+namespace pyst {
+
+/** Operations with two operands. */
+enum class Binary {
+    Add,
+    Subtract,
+    Multiply,
+    TrueDivide,
+    FloorDivide,
+    Remainder,
+    Power,
+    Equal,
+    NotEqual,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual,
+    BitAnd,
+    BitOr,
+    BitXor,
+    LeftShift,
+    RightShift,
+    Maximum,
+    Minimum,
+    Atan2,
+    Hypot,
+    CopySign,
+    NextAfter,
+};
+
+/** Operations with one operand. */
+enum class Unary {
+    Negative,
+    Absolute,
+    Invert,
+    Exp,
+    Expm1,
+    Log,
+    Log1p,
+    Log2,
+    Log10,
+    Sqrt,
+    Cbrt,
+    Sin,
+    Cos,
+    Tan,
+    Asin,
+    Acos,
+    Atan,
+    Sinh,
+    Cosh,
+    Tanh,
+    Asinh,
+    Acosh,
+    Atanh,
+    Floor,
+    Ceil,
+    Trunc,
+    Rint,
+    Sign,
+    IsNan,
+    IsInf,
+    IsFinite,
+    Real,
+    Imag,
+    Conj,
+    Angle,
+    BitCount,
+};
+
+/** How `Maximum` and `Minimum` treat nan (the `nan=` option). */
+enum class NanPolicy { Propagate, Omit, Raise };
+
+/**
+ * The dtype in which `op` computes for operands of dtypes `a` and `b`, and the dtype of its
+ * result.
+ *
+ * @throws TypeError naming `name` when the operation is not defined for these dtypes.
+ */
+void binary_dtypes(Binary op, DType a, DType b, const std::string& name, DType& compute,
+                   DType& result);
+
+/** The compute and result dtypes of `op` for an operand of dtype `x`. */
+void unary_dtypes(Unary op, DType x, const std::string& name, DType& compute, DType& result);
+
+/**
+ * Apply `op` to `a` and `b` with broadcasting.
+ *
+ * @param out   When not null, the array that receives the result; it must have the broadcast shape
+ *              and the result dtype exactly.
+ * @param nan   The nan policy of Maximum and Minimum; ignored by other operations.
+ * @throws ZeroDivisionError for integer division or remainder by zero.
+ * @throws ValueError for integer powers with negative exponents and negative shift counts.
+ */
+NDArray binary(Binary op, const NDArray& a, const NDArray& b, const NDArray* out,
+               const std::string& name, NanPolicy nan = NanPolicy::Propagate);
+
+/** Apply `op` to every element of `x`; `out` as for binary. */
+NDArray unary(Unary op, const NDArray& x, const NDArray* out, const std::string& name);
+
+} // namespace pyst

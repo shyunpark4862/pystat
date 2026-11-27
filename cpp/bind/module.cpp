@@ -60,5 +60,6 @@ NB_MODULE(_core, m) {
 
     pyst::bind::bind_base(m);
     pyst::bind::bind_array(m);
+    pyst::bind::bind_elementwise(m);
     pyst::bind::bind_probe(m);
 }
