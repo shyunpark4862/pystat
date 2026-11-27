@@ -1,0 +1,55 @@
+cmake_minimum_required(VERSION 3.27)
+project(pystat LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+option(PYSTAT_WERROR "Treat compiler warnings in pystat sources as errors" ON)
+option(PYSTAT_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+set(PYSTAT_OUTPUT_DIR "" CACHE PATH "Directory that receives _core in development builds")
+
+find_package(Python 3.15 REQUIRED COMPONENTS Interpreter Development.Module)
+execute_process(
+  COMMAND "${Python_EXECUTABLE}" -m nanobind --cmake_dir
+  OUTPUT_STRIP_TRAILING_WHITESPACE
+  OUTPUT_VARIABLE nanobind_ROOT)
+find_package(nanobind CONFIG REQUIRED)
+
+file(GLOB_RECURSE PYSTAT_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/cpp/*.cpp")
+
+# One extension module for the whole library. NOMINSIZE keeps nanobind from adding -Os, which
+# would override -O3 and disable most loop unrolling and vectorization.
+nanobind_add_module(_core NB_STATIC NOMINSIZE ${PYSTAT_SOURCES})
+target_include_directories(_core PRIVATE "${CMAKE_SOURCE_DIR}/cpp")
+
+# The library is built for this machine only.
+target_compile_options(_core PRIVATE -mcpu=native)
+
+set(PYSTAT_WARNING_FLAGS
+  -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Wdouble-promotion
+  -Wimplicit-fallthrough -Wdocumentation -Wdocumentation-unknown-command)
+if(PYSTAT_WERROR)
+  list(APPEND PYSTAT_WARNING_FLAGS -Werror)
+endif()
+target_compile_options(_core PRIVATE ${PYSTAT_WARNING_FLAGS})
+
+if(PYSTAT_SANITIZE)
+  target_compile_options(_core PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer
+                                       -fno-sanitize-recover=undefined)
+  target_link_options(_core PRIVATE -fsanitize=address,undefined)
+endif()
+
+target_compile_definitions(_core PRIVATE
+  PYSTAT_BUILD_TYPE="${CMAKE_BUILD_TYPE}"
+  PYSTAT_SANITIZED=$<IF:$<BOOL:${PYSTAT_SANITIZE}>,1,0>)
+
+if(SKBUILD)
+  install(TARGETS _core LIBRARY DESTINATION pystat)
+else()
+  if(NOT PYSTAT_OUTPUT_DIR)
+    message(FATAL_ERROR "Set PYSTAT_OUTPUT_DIR (the CMake presets do this)")
+  endif()
+  set_target_properties(_core PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${PYSTAT_OUTPUT_DIR}")
+endif()

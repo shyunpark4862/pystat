@@ -1,0 +1,145 @@
+# Development process
+
+## 1. Principles, in priority order
+
+1. **Speed**: at least as fast as the fastest widely used implementation of each function. Keep
+   optimizing aggressively while there is room. If a target looks unreachable, ask the owner
+   before settling for less.
+2. **Accuracy**: every function states a guaranteed domain and meets a stated precision inside it.
+   Agreement with another library is not a criterion.
+3. **Consistency** of API, default behaviour and output across modules
+   ([conventions](conventions.md)).
+4. **English** everywhere, in the register of a professional programmer.
+5. **Rules stay sharp over long, repetitive work**: whatever can be checked by a tool is checked by
+   a tool (section 6).
+
+Fixed constraints: no external code except nanobind, the Korean analyzer (Kiwi) and utf8proc;
+operating-system libraries (Accelerate, zlib, libcompression, ImageIO, AudioToolbox, CoreGraphics,
+CoreText) are allowed; no assembly; no runtime Python dependencies; distribution only through the
+public GitHub repository; scope is version 1 only.
+
+## 2. Phases
+
+```
+P0 setup → P1 infrastructure → L0 foundation → (L1 data ∥ L2 numerical analysis)
+         → L3 statistics → L4 learning and plot → consistency review → API freeze
+         → public docstrings → website → v1
+```
+
+L1 and L2 run in parallel once L0 is soft-frozen. Requests from upper layers for additions to lower
+layers go to a wish list and are applied between layers.
+
+## 3. The cycle of each layer
+
+| Step | Work | Owner involvement |
+|---|---|---|
+| 1. Scope | Candidate table per module (include or exclude) in `docs/scope/<module>.md` | the owner reviews the rows where a different judgement is plausible |
+| 2. Design | Short design note per module: API, algorithms with sources, accuracy targets, performance plan, benchmark comparators. L0 adds the foundation (array memory model, dtype dispatch, thread pool, call path, string buffers, array repr). L1 adds the frame column model and frame repr | decisions not covered by the conventions; the L0 foundation design |
+| 3. Implement and test | In dependency order, one group of functions at a time: C++, bindings, tests, golden cases, accuracy contracts | — |
+| 4. Review 1 (structure) | Fresh reviewers per concern: correctness, conventions, structure and data layout, missing tests. Structural problems are cheapest to fix before optimization | findings that change the design |
+| 5. Accuracy | Wide sweeps fix the guaranteed domain; shortfalls are fixed | lowering a target |
+| 6. Benchmark and optimize | Slowest ratios first; continue while there is room | accepting a shortfall |
+| 7. Review 2 (final) | Code changed in steps 5 and 6: SIMD and parallel correctness, undefined behaviour, determinism, warnings and errors, comments. Tests, accuracy and benchmarks are re-run afterwards | summary |
+| 8. Soft freeze | The layer's public API only grows from now on | layer report |
+
+- Step 3 tests whether the code works; step 5 measures how accurate it is; step 6 measures speed.
+- Reviewers get the code and the conventions, not the implementer's conclusions. Only findings
+  with evidence are acted on.
+- Order inside L0: foundation (buffers, dtypes, thread pool, errors and warnings), array core,
+  strings, random, special, linear algebra, FFT, sparse. Order inside L1: frame column model,
+  frame operations, categorical and datetime, I/O.
+
+## 4. Done criteria for a group of functions (before each commit)
+
+1. The quick test tier passes. The sanitizer build is tested in review steps and once a day.
+2. Formatting, lint and comment checks pass; zero compiler warnings.
+3. Consistency checks pass.
+4. Results of the changed modules are bit-identical at 1, 3 and 10 threads, except registered
+   exceptions.
+5. Every new public function has golden cases and an accuracy contract.
+
+Commits are small, go to `main`, and have English messages.
+
+## 5. Quality system
+
+### 5.1 Reference values
+1. Checks without reference values first: residuals and backward errors (‖Ax−b‖, ‖A−QR‖,
+   ‖Av−λv‖, |f(x)|, optimality conditions, ODE residuals) and identities (`ppf(cdf(x)) = x`,
+   inverse transforms, recurrences, densities integrating to 1).
+2. Problems built with a known answer: matrices with chosen singular values, polynomials with
+   chosen roots, ODEs with closed-form solutions, integrals with closed forms, samples from
+   distributions with known parameters.
+3. High-precision values, computed once: ball arithmetic (python-flint), then exact rationals, then
+   mpmath as a last resort. Precision doubles until the relative radius is below 2⁻⁶⁰, with an
+   absolute floor and a precision cap for values near zero. One generator reads the contract files
+   and serves every function that has a closed-form expression; procedures without one (models,
+   tests, ODE solvers, learning) use items 1, 2 and 4 plus high-precision recomputation of small
+   problems. Points are sampled log-uniformly with extra density at boundaries, singularities and
+   regime changes. Generation runs on the 10 performance cores and is cached by generator hash and
+   contract entry. A small set per function lives in the repository; large sweep sets live in a
+   cache outside it. Values are stored as raw `float64` with a small JSON manifest and are reused
+   for every dtype.
+4. Exact rational statistics with ball-arithmetic p-values, certified datasets (NIST StRD),
+   property-based tests. Other libraries are used only for cross-checks.
+
+### 5.2 Accuracy
+- Relative error in ULP; for ill-conditioned problems, backward error and forward error divided
+  by the condition number.
+- One contract file per module (`contracts/<module>.toml`) states each function's guaranteed domain
+  and tolerance. Tests, accuracy sweeps, documentation and `AccuracyWarning` all read it.
+- Targets: elementary functions ≤ 2 ULP; special functions and distributions ≤ 1e-14 relative error
+  inside the guaranteed domain, with relative accuracy in distribution tails down to 1e-300; linear
+  algebra backward stable (≤ c·n·ε); iterative methods meet the requested tolerance.
+
+### 5.3 Tests
+- pytest, hypothesis and pytest-xdist. Tiers: `quick` (every commit), `deep` (end of a layer),
+  `external` (needs R or downloaded data).
+- Golden files store bit-exact results for refactoring checks and for the 1, 3 and 10 thread
+  comparison. Optimization may change bits: a golden case is re-recorded when the changed results
+  still meet their accuracy contracts and the commit message gives the reason.
+
+### 5.4 Benchmarks
+- Own harness: warm-up, automatic repetition count, minimum and median, noise estimate, size sweeps
+  from 10 to 10⁷, separate measurement processes, shuffled cases, several rounds.
+- **Comparators are chosen per function** in the design step: the fastest widely used
+  implementations of the same functionality, usually Python libraries and, where a package is the
+  standard of the field, R. Each choice is recorded with a one-line reason. Comparators run in
+  their recommended fastest mode.
+- Two conditions: 1 thread and the default thread count, with the comparator's threads matched.
+- Pass criterion: for every chosen comparator, the geometric mean of the speed ratio over the size
+  sweep is at least 1.0 in both conditions. Functions without a comparator get a target relative to
+  a bound derived from memory bandwidth and operation count.
+- Baselines are stored as JSON; a slowdown fails.
+- Benchmarks take an exclusive lock: nothing else may build or test while they run.
+
+### 5.5 Build
+- scikit-build-core, nanobind, CMake and Ninja. Nothing rebuilds on import; `tools/build.py`
+  builds explicitly and incrementally.
+- Presets: `release` (`-O3 -mcpu=native`, output into `src/pystat`), `debug`, `asan` (ASan and
+  UBSan). Each worktree has its own build directories. `PYSTAT_BUILD=debug|asan` selects a
+  non-release build at import.
+- Compile time: several binding files per module, explicit template instantiation, split heavy
+  headers, precompiled headers, ccache.
+
+## 6. Rules that are checked automatically
+
+Public names and signature shapes, one path per feature, no computation methods, error and warning
+message formats, which functions accept frames, layer dependencies, comment rules, presence of
+docstring skeletons. Formatting and comments are checked by the pre-commit hook, the quick tests by
+the pre-push hook, and formatting again in CI.
+
+## 7. Sessions
+
+- One main session plans, scopes, designs, integrates and freezes. L0 is built by the main session
+  in order.
+- After L0, modules can be built by parallel sessions, each in its own worktree, branch and build
+  directory. Only work that has passed review 2 is merged into `main`.
+- Status is kept in one line per module in `docs/status/<module>.md`; `STATUS.md` is generated from
+  those files. Binding registration and `__all__` stay inside each module so that parallel work does
+  not conflict.
+
+## 8. When to ask the owner
+
+Scope tables, the L0 foundation design, review findings that change the design, API decisions not
+covered by the conventions, accuracy or speed compromises, new external code or data outside the
+delegated categories, the end of each layer, and the API freeze.

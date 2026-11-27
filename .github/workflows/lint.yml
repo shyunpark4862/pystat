@@ -1,0 +1,16 @@
+# Formatting, lint and comment rules. Builds, tests and benchmarks run on the development
+# machine only, because the library is compiled for that machine's processor.
+name: lint
+on:
+  push:
+  pull_request:
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.15"
+      - run: pip install ruff==0.16.6 clang-format==23.1.5
+      - run: python tools/check.py

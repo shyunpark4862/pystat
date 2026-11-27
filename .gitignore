@@ -1,0 +1,25 @@
+# Build outputs
+/build/
+*.so
+*.dylib
+*.o
+
+# Python
+__pycache__/
+*.pyc
+/.venv/
+
+# Tool caches
+.pytest_cache/
+.hypothesis/
+.ruff_cache/
+
+# Downloaded models, large reference caches and benchmark scratch output
+/models/
+/refs/cache/
+/bench/scratch/
+
+# Editors and the operating system
+.DS_Store
+.vscode/
+.idea/

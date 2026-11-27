@@ -1,0 +1,29 @@
+BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 100
+AccessModifierOffset: -4
+PointerAlignment: Left
+ReferenceAlignment: Left
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortLambdasOnASingleLine: Inline
+BreakTemplateDeclarations: Yes
+FixNamespaceComments: true
+NamespaceIndentation: None
+InsertNewlineAtEOF: true
+SortIncludes: CaseSensitive
+IncludeBlocks: Regroup
+IncludeCategories:
+  # C++ standard library
+  - Regex: '^<[a-z_]+>$'
+    Priority: 2
+  # Operating system libraries
+  - Regex: '^<(Accelerate|AudioToolbox|CoreFoundation|CoreGraphics|CoreText|ImageIO|compression|zlib|dispatch|pthread|sys)[/.]'
+    Priority: 3
+  # Third-party libraries
+  - Regex: '^<'
+    Priority: 4
+  # This project
+  - Regex: '^"'
+    Priority: 5

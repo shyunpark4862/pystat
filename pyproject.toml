@@ -1,0 +1,60 @@
+[build-system]
+requires = ["scikit-build-core>=1.1", "nanobind>=3.1"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "pystat"
+version = "0.0.1"
+description = "Numerical computing and statistics for Python, implemented in C++"
+readme = "README.md"
+requires-python = ">=3.15"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = []
+
+[dependency-groups]
+# Development tools. Formatter versions are pinned so that local hooks and CI agree.
+dev = [
+    "scikit-build-core>=1.1",
+    "nanobind>=3.1",
+    "pytest",
+    "pytest-xdist",
+    "hypothesis",
+    "python-flint",
+    "mpmath",
+    "ruff==0.16.6",
+    "clang-format==23.1.5",
+]
+
+[tool.scikit-build]
+minimum-version = "build-system.requires"
+build-dir = "build/wheel"
+cmake.build-type = "Release"
+wheel.packages = ["src/pystat"]
+
+[tool.scikit-build.cmake.define]
+PYSTAT_WERROR = "OFF"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers -p no:cacheprovider"
+
+[tool.ruff]
+line-length = 100
+# ruff 0.16 treats py315 as experimental; nothing here needs 3.15-only syntax yet.
+target-version = "py314"
+extend-exclude = ["third_party", "build"]
+
+[tool.ruff.format]
+quote-style = "double"
+line-ending = "lf"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = [
+    "E731",  # Assigning lambdas is common in numerical code.
+    "E741",  # Names such as l and I follow mathematical notation.
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["pystat"]

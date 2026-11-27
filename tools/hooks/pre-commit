@@ -1,0 +1,3 @@
+#!/bin/sh
+# Formatting, lint and comment rules must pass before a commit.
+exec .venv/bin/python tools/check.py

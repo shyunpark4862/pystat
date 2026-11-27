@@ -1,0 +1,45 @@
+# Decisions
+
+One line per decision. The rationale lives in the conventions, process and style documents; this
+list records what was decided.
+
+## Project
+- Name `pystat`, imported as `pyst`. MIT license. Public GitHub repository; no package index.
+- Built only for the development machine (Apple M4 Pro, macOS 26): `-mcpu=native`.
+- C++23 with nanobind, Python 3.15, Apple clang, CMake with Ninja, scikit-build-core.
+- Scope is version 1; nothing beyond it is planned.
+- External code: nanobind, Kiwi (Korean analysis, with only the submodules it needs), utf8proc.
+  Operating-system libraries are not external code. No runtime Python dependencies.
+- No assembly; NEON and SME intrinsics are allowed.
+
+## Behaviour
+- Bit reproducibility: required for a fixed thread count, default across thread counts.
+- dtypes: bool, uint8, int32, int64, float32, float64, complex64, complex128, string. Frames add
+  categorical and datetime.
+- Casting never raises; lossy casts warn. Implicit promotion is allowed.
+- Functions never turn non-pystat objects into arrays and never guess shapes.
+- One feature has one name. Computation is done by functions, not methods.
+- Frames are accepted only by functions that carry the input's labels into the result.
+- No zero-dimensional arrays; shape `()` results are Python scalars.
+- Frames have no row index. NA is never turned into `nan` implicitly.
+- Warnings use the standard `warnings` module; `AccuracyWarning` is on by default unless its check
+  costs more than 1%.
+- `verbose=0|1|2` means silent, progress bar, step log.
+- Strings are stored as 16-byte string views.
+
+## I/O
+- Arrow IPC is the binary frame format; Parquet is out of scope; ZSTD is not supported.
+- Images and audio go through ImageIO and AudioToolbox and are returned as stored.
+- `.pyst` is the safe object format; every public type also supports pickle.
+
+## Text
+- Korean: Kiwi. English: tokenizer rules and rule-based lemmatizer ported from spaCy's tables, a
+  pre-trained averaged-perceptron tagger, utf8proc normalization. One `Analyzer` interface with
+  Universal Dependencies parts of speech.
+
+## Process
+- Layers L0 foundation, L1 data, L2 numerical analysis, L3 statistics, L4 learning; L1 and L2 run
+  in parallel after L0.
+- Each layer: scope, design, implementation and tests, review, accuracy, benchmarks, final review,
+  soft freeze.
+- Benchmark comparators are chosen per function.
