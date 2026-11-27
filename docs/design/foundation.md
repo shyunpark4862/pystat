@@ -105,33 +105,47 @@ for the interpreter's own built-in functions. Small calls decide comparisons for
 
 ## 9. Printing
 
-Printing follows Python's convention for `repr`: the text is an expression that rebuilds the
-object. `str` gives the same text.
+An array has two text forms. `repr` is an expression that rebuilds the array; `str` shows the
+values alone, for reading.
 
 ```
-pyst.array([[1.0, 2.5, nan],
-            [-3.0, 1e+20, 0.125]], dtype=float64)
-
-pyst.array(["a", "bc"], dtype=string)
+>>> x = pyst.array([[1.0, 2.5, nan], [-3.0, 10.0, 0.125]])
+>>> x
+pyst.array([[ 1.   ,  2.5  ,    nan],
+            [-3.   , 10.   ,  0.125]])
+>>> print(x)
+[[ 1.     2.5      nan]
+ [-3.    10.     0.125]]
+>>> pyst.array([1, 2], dtype=pyst.int32)
+pyst.array([1, 2], dtype=int32)
 ```
 
-- The dtype is always written, so that equal digits of different dtypes stay distinguishable.
-- Floats use the shortest text that reads back to the same value, as Python's own `float` repr.
-  Values use Python's spelling: `nan`, `inf`, `True`, `False`, `(1+2j)`; strings are quoted.
+- `repr` writes `, dtype=<name>` only when the values alone would give another dtype: bool, int64,
+  float64, complex128 and string are the dtypes `pyst.array` chooses for Python values, and float64
+  for an empty list. So the text always rebuilds the same dtype.
+- Floats keep the shortest digits that read back to the same value, so `repr` rebuilds the array
+  exactly. Integral values end in a bare point (`1.`).
+- One notation per array: fixed when every finite value would print in fixed notation on its own
+  (decimal exponent in [-4, 16)), scientific otherwise. Points line up: integer parts are
+  right-aligned, fractions are padded with spaces (fixed) or zeros (scientific). Complex values lay
+  out their real and imaginary parts the same way (`1.+2.j`).
+- Values use Python's spelling: `nan`, `inf`, `True`, `False`; strings are quoted.
 - Columns are aligned within an array; rows wrap at the console width with continuation lines
   indented under the first bracket.
 - Arrays with more than `threshold` elements (default 1000) show the first and last three entries
   per axis with `...` between; the result then no longer reads back, as for Python's own
   abbreviated output.
 - Widths of East Asian characters count as two columns.
-- Frames print as a table, because a table is what a frame is read as: a first line
-  `DataFrame(rows=2, columns=3)`, then the column names with their dtypes, then the rows.
+- Frames print as a table, because a table is what a frame is read as: the column names, their
+  dtypes, the rows with their labels, and a last line with the size. Each column is laid out as
+  an array is.
 ```
-DataFrame(rows=2, columns=3)
-      x        y        g
-float64  float64   string
-    1.0     2.50      "a"
-   -3.0     0.13      "b"
+         x        y        g
+   float64  float64   string
+0       1.    2.5        'a'
+1      -3.    0.125      'b'
+
+[2 rows x 3 columns]
 ```
 - `pyst.set_print_options(threshold=, edge_items=, width=)` changes the defaults.
 

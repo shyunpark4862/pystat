@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
  * @file
- * Text form of arrays: a Python expression that rebuilds the array.
+ * Text forms of arrays: the expression that rebuilds an array, and its bare values.
  */
 
 #pragma once
@@ -29,8 +29,14 @@ std::string format_double(double value);
 /** The text of one float32 value: its shortest round-trip digits in Python's layout. */
 std::string format_float(float value);
 
-/** `pyst.array([...], dtype=<name>)` for `array`. */
+/**
+ * `pyst.array([...])` for `array`, with `, dtype=<name>` unless the values alone give that dtype
+ * (bool, int64, float64, complex128 or string; float64 for an empty array).
+ */
 std::string format_array(const NDArray& array);
+
+/** The values of `array` in nested brackets separated by spaces, without the expression. */
+std::string format_array_values(const NDArray& array);
 
 /** The text Python's str() gives for one numeric element (used by casts to string). */
 std::string format_number(const char* p, DType d);

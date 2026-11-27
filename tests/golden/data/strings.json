@@ -70,7 +70,7 @@
    ""
   ]
  },
- "repr": "pyst.array(['  Hello World  ',    '\u00c9COLE stra\u00dfe',   '\ud55c\uad6d\uc5b4 \ud14d\uc2a4\ud2b8',\n                     'a,b,,c',                ''], dtype=string)",
+ "repr": "pyst.array(['  Hello World  ',    '\u00c9COLE stra\u00dfe',   '\ud55c\uad6d\uc5b4 \ud14d\uc2a4\ud2b8',\n                     'a,b,,c',                ''])",
  "sort": {
   "list": [
    "",

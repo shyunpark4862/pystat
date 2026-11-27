@@ -48,7 +48,7 @@ def test_mixing_strings_and_numbers_is_rejected():
 
 
 def test_printing_quotes_like_python():
-    assert repr(pyst.array(["a", "it's"])) == "pyst.array([   'a', \"it's\"], dtype=string)"
+    assert repr(pyst.array(["a", "it's"])) == "pyst.array([   'a', \"it's\"])"
     assert "'\\n'" in repr(pyst.array(["\n"]))
 
 

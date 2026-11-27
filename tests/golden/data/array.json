@@ -1298,7 +1298,7 @@
    }
   ]
  },
- "repr": "pyst.array([[  1.5,  -2.0],\n            [1e-07,   3.0]], dtype=float64)",
+ "repr": "pyst.array([[ 1.5e+00, -2.0e+00],\n            [ 1.0e-07,  3.0e+00]])",
  "rint": {
   "ndarray": "float64",
   "shape": [

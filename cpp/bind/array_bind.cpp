@@ -721,7 +721,7 @@ void bind_array(nb::module_& m) {
             },
             "Return a NumPy array that shares this array's memory (NumPy must be installed).")
         .def("__repr__", &format_array)
-        .def("__str__", &format_array)
+        .def("__str__", &format_array_values)
         .def("__len__", [](const NDArray& a) { return a.shape()[0]; })
         .def(
             "__getitem__",
