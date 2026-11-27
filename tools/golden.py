@@ -44,6 +44,13 @@ def encode(value: object) -> object:
         return {type(value).__name__: [encode(v) for v in value]}
     if isinstance(value, dict):
         return {"dict": [[encode(k), encode(v)] for k, v in sorted(value.items(), key=repr)]}
+    if type(value).__module__.startswith("pystat") and type(value).__name__ == "ndarray":
+        flat = value.reshape(-1)
+        return {
+            "ndarray": value.dtype.name,
+            "shape": list(value.shape),
+            "values": [encode(flat[i]) for i in range(flat.size)],
+        }
     to_golden = getattr(value, "_golden", None)
     if callable(to_golden):
         return {"object": type(value).__qualname__, "state": encode(to_golden())}

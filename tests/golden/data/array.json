@@ -1,0 +1,394 @@
+{
+ "arange floats": {
+  "ndarray": "float64",
+  "shape": [
+   10
+  ],
+  "values": [
+   {
+    "float": "0x0.0p+0"
+   },
+   {
+    "float": "0x1.999999999999ap-4"
+   },
+   {
+    "float": "0x1.999999999999ap-3"
+   },
+   {
+    "float": "0x1.3333333333334p-2"
+   },
+   {
+    "float": "0x1.999999999999ap-2"
+   },
+   {
+    "float": "0x1.0000000000000p-1"
+   },
+   {
+    "float": "0x1.3333333333334p-1"
+   },
+   {
+    "float": "0x1.6666666666667p-1"
+   },
+   {
+    "float": "0x1.999999999999ap-1"
+   },
+   {
+    "float": "0x1.ccccccccccccdp-1"
+   }
+  ]
+ },
+ "arange ints": {
+  "ndarray": "int64",
+  "shape": [
+   4
+  ],
+  "values": [
+   {
+    "int": "-3"
+   },
+   {
+    "int": "1"
+   },
+   {
+    "int": "5"
+   },
+   {
+    "int": "9"
+   }
+  ]
+ },
+ "array complex": {
+  "ndarray": "complex128",
+  "shape": [
+   2
+  ],
+  "values": [
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+0"
+     },
+     {
+      "float": "0x1.0000000000000p+1"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f87f"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   }
+  ]
+ },
+ "array floats as float32": {
+  "ndarray": "float32",
+  "shape": [
+   3
+  ],
+  "values": [
+   {
+    "float": "0x1.99999a0000000p-4"
+   },
+   {
+    "float": "0x1.93e5940000000p+99"
+   },
+   {
+    "float": "-0x0.0p+0"
+   }
+  ]
+ },
+ "array ints": {
+  "ndarray": "int64",
+  "shape": [
+   2,
+   2
+  ],
+  "values": [
+   {
+    "int": "1"
+   },
+   {
+    "int": "2"
+   },
+   {
+    "int": "3"
+   },
+   {
+    "int": "4"
+   }
+  ]
+ },
+ "array ragged": {
+  "error": "ValueError",
+  "message": "array: the nested sequences are ragged (different lengths or depths)"
+ },
+ "astype float to int": {
+  "ndarray": "int32",
+  "shape": [
+   3
+  ],
+  "values": [
+   {
+    "int": "2"
+   },
+   {
+    "int": "-2147483648"
+   },
+   {
+    "int": "0"
+   }
+  ]
+ },
+ "astype narrowing": {
+  "ndarray": "uint8",
+  "shape": [
+   10
+  ],
+  "values": [
+   {
+    "int": "250"
+   },
+   {
+    "int": "251"
+   },
+   {
+    "int": "252"
+   },
+   {
+    "int": "253"
+   },
+   {
+    "int": "254"
+   },
+   {
+    "int": "255"
+   },
+   {
+    "int": "0"
+   },
+   {
+    "int": "1"
+   },
+   {
+    "int": "2"
+   },
+   {
+    "int": "3"
+   }
+  ]
+ },
+ "eye offset": {
+  "ndarray": "int64",
+  "shape": [
+   3,
+   4
+  ],
+  "values": [
+   {
+    "int": "0"
+   },
+   {
+    "int": "0"
+   },
+   {
+    "int": "0"
+   },
+   {
+    "int": "0"
+   },
+   {
+    "int": "1"
+   },
+   {
+    "int": "0"
+   },
+   {
+    "int": "0"
+   },
+   {
+    "int": "0"
+   },
+   {
+    "int": "0"
+   },
+   {
+    "int": "1"
+   },
+   {
+    "int": "0"
+   },
+   {
+    "int": "0"
+   }
+  ]
+ },
+ "full complex": {
+  "ndarray": "complex128",
+  "shape": [
+   2
+  ],
+  "values": [
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "0x1.0000000000000p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "0x1.0000000000000p+0"
+     }
+    ]
+   }
+  ]
+ },
+ "full uint8 wrap": {
+  "ndarray": "uint8",
+  "shape": [
+   1
+  ],
+  "values": [
+   {
+    "int": "44"
+   }
+  ]
+ },
+ "linspace": {
+  "ndarray": "float64",
+  "shape": [
+   9
+  ],
+  "values": [
+   {
+    "float": "-0x1.0000000000000p+0"
+   },
+   {
+    "float": "-0x1.8000000000000p-1"
+   },
+   {
+    "float": "-0x1.0000000000000p-1"
+   },
+   {
+    "float": "-0x1.0000000000000p-2"
+   },
+   {
+    "float": "0x0.0p+0"
+   },
+   {
+    "float": "0x1.0000000000000p-2"
+   },
+   {
+    "float": "0x1.0000000000000p-1"
+   },
+   {
+    "float": "0x1.8000000000000p-1"
+   },
+   {
+    "float": "0x1.0000000000000p+0"
+   }
+  ]
+ },
+ "linspace no endpoint": {
+  "ndarray": "float64",
+  "shape": [
+   3
+  ],
+  "values": [
+   {
+    "float": "0x0.0p+0"
+   },
+   {
+    "float": "0x1.5555555555555p-2"
+   },
+   {
+    "float": "0x1.5555555555556p-1"
+   }
+  ]
+ },
+ "repr": "pyst.array([[  1.5,  -2.0],\n            [1e-07,   3.0]], dtype=float64)",
+ "slice view": {
+  "ndarray": "int64",
+  "shape": [
+   3
+  ],
+  "values": [
+   {
+    "int": "8"
+   },
+   {
+    "int": "5"
+   },
+   {
+    "int": "2"
+   }
+  ]
+ },
+ "transpose view": {
+  "ndarray": "int64",
+  "shape": [
+   3,
+   2
+  ],
+  "values": [
+   {
+    "int": "0"
+   },
+   {
+    "int": "3"
+   },
+   {
+    "int": "1"
+   },
+   {
+    "int": "4"
+   },
+   {
+    "int": "2"
+   },
+   {
+    "int": "5"
+   }
+  ]
+ },
+ "zeros int32": {
+  "ndarray": "int32",
+  "shape": [
+   2,
+   3
+  ],
+  "values": [
+   {
+    "int": "0"
+   },
+   {
+    "int": "0"
+   },
+   {
+    "int": "0"
+   },
+   {
+    "int": "0"
+   },
+   {
+    "int": "0"
+   },
+   {
+    "int": "0"
+   }
+  ]
+ }
+}
