@@ -15,6 +15,7 @@ Optimizations may change bits. Re-record when the changed cases still meet their
 and say why in the commit message (docs/process.md section 5.3).
 """
 
+import hashlib
 import importlib
 import json
 import math
@@ -25,6 +26,10 @@ import sys
 import _cli
 
 GOLDEN = _cli.ROOT / "tests" / "golden"
+
+# Arrays up to this size are stored element by element; larger ones as a digest.
+INLINE_ELEMENTS = 64
+INLINE_HEAD = 8
 DATA = GOLDEN / "data"
 
 
@@ -46,15 +51,24 @@ def encode(value: object) -> object:
         return {"dict": [[encode(k), encode(v)] for k, v in sorted(value.items(), key=repr)]}
     if type(value).__module__.startswith("pystat") and type(value).__name__ == "ndarray":
         flat = value.reshape(-1)
-        return {
-            "ndarray": value.dtype.name,
-            "shape": list(value.shape),
-            "values": [encode(flat[i]) for i in range(flat.size)],
-        }
+        out = {"ndarray": value.dtype.name, "shape": list(value.shape)}
+        if flat.size <= INLINE_ELEMENTS:
+            out["values"] = [encode(flat[i]) for i in range(flat.size)]
+            return out
+        # Large arrays keep a digest of their bits and the first few values for diagnosis.
+        out["head"] = [encode(flat[i]) for i in range(INLINE_HEAD)]
+        out["sha256"] = hashlib.sha256(_array_bytes(flat)).hexdigest()
+        return out
     to_golden = getattr(value, "_golden", None)
     if callable(to_golden):
         return {"object": type(value).__qualname__, "state": encode(to_golden())}
     raise TypeError(f"golden: cannot encode {type(value).__qualname__}")
+
+
+def _array_bytes(flat) -> bytes:
+    if flat.dtype.name == "string":
+        return "\x00".join(flat[i] for i in range(flat.size)).encode()
+    return bytes(memoryview(flat.copy()))
 
 
 def _float_bits(value: float) -> str:

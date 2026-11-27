@@ -1,0 +1,518 @@
+{
+ "choice weighted": {
+  "head": [
+   {
+    "int": "1"
+   },
+   {
+    "int": "2"
+   },
+   {
+    "int": "4"
+   },
+   {
+    "int": "1"
+   },
+   {
+    "int": "2"
+   },
+   {
+    "int": "4"
+   },
+   {
+    "int": "2"
+   },
+   {
+    "int": "1"
+   }
+  ],
+  "ndarray": "int64",
+  "sha256": "fc3185fd4465ab000e05075e68320cf7fe9b5934a2b631290464bb63265c2c51",
+  "shape": [
+   200000
+  ]
+ },
+ "choice weighted without replacement": {
+  "ndarray": "int64",
+  "shape": [
+   3
+  ],
+  "values": [
+   {
+    "int": "2"
+   },
+   {
+    "int": "4"
+   },
+   {
+    "int": "1"
+   }
+  ]
+ },
+ "choice without replacement": {
+  "head": [
+   {
+    "int": "8547"
+   },
+   {
+    "int": "137678"
+   },
+   {
+    "int": "105669"
+   },
+   {
+    "int": "25186"
+   },
+   {
+    "int": "149055"
+   },
+   {
+    "int": "21021"
+   },
+   {
+    "int": "110118"
+   },
+   {
+    "int": "148200"
+   }
+  ],
+  "ndarray": "int64",
+  "sha256": "3a7109ef8a1ce14b565f4256d7046934d765d908dfb546a5451f9f684ca07b24",
+  "shape": [
+   1000
+  ]
+ },
+ "discrepancy": {
+  "float": "0x1.1bb434a611ed7p-8"
+ },
+ "exponential": {
+  "head": [
+   {
+    "float": "0x1.3658de8cd56c6p-1"
+   },
+   {
+    "float": "0x1.584eff388aa79p-3"
+   },
+   {
+    "float": "0x1.7c235fdc0da8ep-1"
+   },
+   {
+    "float": "0x1.102d4f19006d7p+0"
+   },
+   {
+    "float": "0x1.457af8cb544bdp-2"
+   },
+   {
+    "float": "0x1.15466239a889ap-3"
+   },
+   {
+    "float": "0x1.2290c3eb364d3p+0"
+   },
+   {
+    "float": "0x1.3298948f061fbp-2"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "bec4ccd948510f29ea0860b12d0631bf55d593fc1f52d1b4bc21ed9f95019b80",
+  "shape": [
+   200000
+  ]
+ },
+ "gamma": {
+  "head": [
+   {
+    "float": "0x1.0142d9ee73365p+1"
+   },
+   {
+    "float": "0x1.f50ecf15b07d5p-1"
+   },
+   {
+    "float": "0x1.147375735dc93p-1"
+   },
+   {
+    "float": "0x1.83aa6e56ab993p-3"
+   },
+   {
+    "float": "0x1.4a9d8d4f8d702p-1"
+   },
+   {
+    "float": "0x1.1542accb8a620p-1"
+   },
+   {
+    "float": "0x1.04522dcdd5b31p-1"
+   },
+   {
+    "float": "0x1.2c39043498fb1p-1"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "37ad98ddbd477ba4962e0cd069dc5425163b8afc6c12cd1559c5d62042f30114",
+  "shape": [
+   200000
+  ]
+ },
+ "halton": {
+  "head": [
+   {
+    "float": "0x1.78c555271bce0p-2"
+   },
+   {
+    "float": "0x1.3fbe82bf65bbep-2"
+   },
+   {
+    "float": "0x1.c9ba90069ae45p-4"
+   },
+   {
+    "float": "0x1.0b73856fa5f51p-3"
+   },
+   {
+    "float": "0x1.e6d1448274760p-2"
+   },
+   {
+    "float": "0x1.69e9b93b267c5p-3"
+   },
+   {
+    "float": "0x1.69165021791c6p-1"
+   },
+   {
+    "float": "0x1.cd92eb03145b6p-4"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "f199f39234614781983cb4d98add666ee55e97c6e2ca5071258e7d4a8f347425",
+  "shape": [
+   10000,
+   8
+  ]
+ },
+ "integers": {
+  "head": [
+   {
+    "int": "297"
+   },
+   {
+    "int": "367"
+   },
+   {
+    "int": "808"
+   },
+   {
+    "int": "260"
+   },
+   {
+    "int": "494"
+   },
+   {
+    "int": "819"
+   },
+   {
+    "int": "488"
+   },
+   {
+    "int": "227"
+   }
+  ],
+  "ndarray": "int64",
+  "sha256": "717d01cbb3dadfd31153ee9c0c8d82f4bdfcd8a25fd70fb635e8f4a7267fae1a",
+  "shape": [
+   200000
+  ]
+ },
+ "integers wide": {
+  "head": [
+   {
+    "int": "-3732420199566128028"
+   },
+   {
+    "int": "-2435573124502159894"
+   },
+   {
+    "int": "5698936556659893186"
+   },
+   {
+    "int": "-4421175044107492331"
+   },
+   {
+    "int": "-94094534253342501"
+   },
+   {
+    "int": "5901115076809110779"
+   },
+   {
+    "int": "-212970851143069358"
+   },
+   {
+    "int": "-5032166550192447331"
+   }
+  ],
+  "ndarray": "int64",
+  "sha256": "79f1090d0d208f65f17a22655ffcbb786caeec4189f9e8da69ce92e5f97b1e76",
+  "shape": [
+   1000
+  ]
+ },
+ "latin hypercube": {
+  "head": [
+   {
+    "float": "0x1.edccf334374ecp-1"
+   },
+   {
+    "float": "0x1.8934b22f4d387p-1"
+   },
+   {
+    "float": "0x1.55ea2714b44afp-1"
+   },
+   {
+    "float": "0x1.c6b66eff57d8ep-1"
+   },
+   {
+    "float": "0x1.cf9c3f642acdfp-1"
+   },
+   {
+    "float": "0x1.9cd969db59021p-1"
+   },
+   {
+    "float": "0x1.b56f1cd8e21a3p-1"
+   },
+   {
+    "float": "0x1.3565c07356bf7p-1"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "f3e219ae3dcf9884a1ced73a60ed5745b5c19be8e814ad93a970efe5a6130b77",
+  "shape": [
+   10000,
+   4
+  ]
+ },
+ "normal": {
+  "head": [
+   {
+    "float": "0x1.06d0d48882c18p-1"
+   },
+   {
+    "float": "-0x1.0802236e17a80p-2"
+   },
+   {
+    "float": "-0x1.bca4458d7d72ep-1"
+   },
+   {
+    "float": "0x1.566bc2542bcc7p-1"
+   },
+   {
+    "float": "0x1.b5c05fa786fddp-2"
+   },
+   {
+    "float": "0x1.3af18963cce7fp-2"
+   },
+   {
+    "float": "-0x1.d1ab7d5b1fba1p-1"
+   },
+   {
+    "float": "0x1.3663b3eb63939p-2"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "8aad2f167660829b65686a7c0131e44ba321f9e52dbb7d090b800f861e8af6b1",
+  "shape": [
+   200000
+  ]
+ },
+ "permutation": {
+  "head": [
+   {
+    "int": "160601"
+   },
+   {
+    "int": "112491"
+   },
+   {
+    "int": "110355"
+   },
+   {
+    "int": "17679"
+   },
+   {
+    "int": "71498"
+   },
+   {
+    "int": "119562"
+   },
+   {
+    "int": "26678"
+   },
+   {
+    "int": "96744"
+   }
+  ],
+  "ndarray": "int64",
+  "sha256": "32f40b50b755e301821e81408eb0321cfeee43ede8e861680b170cd75d6ad7d0",
+  "shape": [
+   200000
+  ]
+ },
+ "permutation independent": {
+  "head": [
+   {
+    "int": "58"
+   },
+   {
+    "int": "88"
+   },
+   {
+    "int": "44"
+   },
+   {
+    "int": "72"
+   },
+   {
+    "int": "114"
+   },
+   {
+    "int": "47"
+   },
+   {
+    "int": "89"
+   },
+   {
+    "int": "85"
+   }
+  ],
+  "ndarray": "int64",
+  "sha256": "98175fd284534a79cbe2a749196d460f66f5412da95327b312f5ee9938de1545",
+  "shape": [
+   300,
+   200
+  ]
+ },
+ "spawn": {
+  "list": [
+   {
+    "ndarray": "float64",
+    "shape": [
+     4
+    ],
+    "values": [
+     {
+      "float": "0x1.d6a6da9e0b0d0p-1"
+     },
+     {
+      "float": "0x1.f6dc44f32a200p-9"
+     },
+     {
+      "float": "0x1.18a1fa1a3a494p-2"
+     },
+     {
+      "float": "0x1.aaab77e82ccdep-1"
+     }
+    ]
+   },
+   {
+    "ndarray": "float64",
+    "shape": [
+     4
+    ],
+    "values": [
+     {
+      "float": "0x1.562f47e3c6228p-2"
+     },
+     {
+      "float": "0x1.38ecc1fc1dab6p-1"
+     },
+     {
+      "float": "0x1.8cf2fb93179e8p-4"
+     },
+     {
+      "float": "0x1.56d378834b4d0p-3"
+     }
+    ]
+   },
+   {
+    "ndarray": "float64",
+    "shape": [
+     4
+    ],
+    "values": [
+     {
+      "float": "0x1.efa2b77a7b0d6p-2"
+     },
+     {
+      "float": "0x1.3a6dab6421bd4p-1"
+     },
+     {
+      "float": "0x1.c815e2501c7f4p-3"
+     },
+     {
+      "float": "0x1.eeb2a3275e417p-1"
+     }
+    ]
+   }
+  ]
+ },
+ "uniform": {
+  "head": [
+   {
+    "float": "0x1.30cf1e6a31792p-2"
+   },
+   {
+    "float": "0x1.78cc6c97063dep-2"
+   },
+   {
+    "float": "0x1.9e2d61354266cp-1"
+   },
+   {
+    "float": "0x1.0a9352e3189a8p-2"
+   },
+   {
+    "float": "0x1.fac6d6141a184p-2"
+   },
+   {
+    "float": "0x1.a3c9f1cb37d16p-1"
+   },
+   {
+    "float": "0x1.f42d808e986b4p-2"
+   },
+   {
+    "float": "0x1.d151397929690p-3"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "48fa1c72bede4ec2023c4a0bf8127aad229290661d57968a16b08f7faa35f24f",
+  "shape": [
+   200000
+  ]
+ },
+ "uniform float32": {
+  "head": [
+   {
+    "float": "0x1.30cf1c0000000p-2"
+   },
+   {
+    "float": "0x1.78cc6c0000000p-2"
+   },
+   {
+    "float": "0x1.9e2d600000000p-1"
+   },
+   {
+    "float": "0x1.0a93500000000p-2"
+   },
+   {
+    "float": "0x1.fac6d40000000p-2"
+   },
+   {
+    "float": "0x1.a3c9f00000000p-1"
+   },
+   {
+    "float": "0x1.f42d800000000p-2"
+   },
+   {
+    "float": "0x1.d151380000000p-3"
+   }
+  ],
+  "ndarray": "float32",
+  "sha256": "977f1648d293bf4aee0e4b1c4f9026e85214dab5099469d532dce6c55d8cdf2d",
+  "shape": [
+   200000
+  ]
+ }
+}

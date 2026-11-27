@@ -39,6 +39,9 @@ void bind_sort(nb::module_& m);
 /** Register the pystat.strings submodule. */
 void bind_strings(nb::module_& m);
 
+/** Register the pystat.random submodule. */
+void bind_random(nb::module_& m);
+
 /** Register the internal probe kernel. */
 void bind_probe(nb::module_& m);
 

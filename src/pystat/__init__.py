@@ -7,7 +7,12 @@ _core = _load_core()
 
 import math as _math  # noqa: E402
 
-from pystat import strings, tqdm, warnings  # noqa: E402  (submodules after the core is loaded)
+from pystat import (  # noqa: E402  (submodules after the core is loaded)
+    random,
+    strings,
+    tqdm,
+    warnings,
+)
 
 DType = _core.DType
 ndarray = _core.ndarray
@@ -254,6 +259,7 @@ __all__ = [
     "stack",
     "std",
     "string",
+    "random",
     "strings",
     "sum",
     "take_along_axis",

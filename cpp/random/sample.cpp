@@ -1,0 +1,416 @@
+// SPDX-License-Identifier: MIT
+/**
+ * @file
+ * Sampling kernels.
+ */
+
+#include "random/sample.hpp"
+
+#include <array>
+#include <cmath>
+#include <limits>
+#include <numeric>
+#include <utility>
+
+namespace pyst::random {
+
+namespace {
+
+/** choice without replacement uses Floyd's algorithm when n is at least this many times k. */
+constexpr std::int64_t kFloydRatio = 16;
+
+/** Elements whose word 0 is generated together before the per-element work. */
+constexpr std::int64_t kWordChunk = 1024;
+
+/** Run `body(i, word0)` for every element of [0, n), in parallel blocks. */
+template <class Body>
+void each_element(const Draws& d, std::int64_t n, Body body) {
+    for_blocks(n, [&](std::int64_t begin, std::int64_t end) {
+        std::array<std::uint64_t, kWordChunk> words{};
+        for (std::int64_t s = begin; s < end; s += kWordChunk) {
+            std::int64_t m = std::min(kWordChunk, end - s);
+            d.fill_first(static_cast<std::uint64_t>(s), m, words.data());
+            for (std::int64_t k = 0; k < m; ++k) {
+                body(s + k, words[static_cast<std::size_t>(k)]);
+            }
+        }
+    });
+}
+
+using Keyed = std::pair<std::uint64_t, std::int64_t>;
+
+/** A set of non-negative integers with room for `capacity` of them (open addressing). */
+class TakenSet {
+public:
+    explicit TakenSet(std::int64_t capacity) {
+        std::size_t size = 16;
+        while (size < static_cast<std::size_t>(2 * capacity)) {
+            size *= 2;
+        }
+        slots_.assign(size, -1);
+        mask_ = size - 1;
+    }
+
+    /** Insert `v`; false when it was already present. */
+    bool insert(std::int64_t v) {
+        std::size_t h =
+            static_cast<std::size_t>(static_cast<std::uint64_t>(v) * 0x9E3779B97F4A7C15ULL >> 20U) &
+            mask_;
+        while (slots_[h] != -1) {
+            if (slots_[h] == v) {
+                return false;
+            }
+            h = (h + 1) & mask_;
+        }
+        slots_[h] = v;
+        return true;
+    }
+
+private:
+    std::vector<std::int64_t> slots_;
+    std::size_t mask_ = 0;
+};
+
+/** Sort by (key, index). The order is total, so the result does not depend on the method. */
+void sort_keyed(std::vector<Keyed>& v) {
+    auto n = static_cast<std::int64_t>(v.size());
+    if (n < kSerialElements) {
+        std::sort(v.begin(), v.end());
+        return;
+    }
+    // Distribute by the leading key bits (keys are uniform, so buckets are small), then sort
+    // each bucket; buckets are independent and are sorted in parallel.
+    int bits = 1;
+    while (bits < 24 && (std::int64_t{1} << (bits + 3)) < n) {
+        ++bits;
+    }
+    std::size_t buckets = std::size_t{1} << static_cast<unsigned>(bits);
+    unsigned shift = 64U - static_cast<unsigned>(bits);
+    std::vector<std::int64_t> start(buckets + 1, 0);
+    for (const Keyed& e : v) {
+        ++start[(e.first >> shift) + 1];
+    }
+    for (std::size_t b = 0; b < buckets; ++b) {
+        start[b + 1] += start[b];
+    }
+    std::vector<Keyed> out(v.size());
+    std::vector<std::int64_t> fill(start.begin(), start.end() - 1);
+    for (const Keyed& e : v) {
+        out[static_cast<std::size_t>(fill[e.first >> shift]++)] = e;
+    }
+    constexpr std::size_t kBucketsPerTask = 256;
+    parallel_for(static_cast<std::int64_t>((buckets + kBucketsPerTask - 1) / kBucketsPerTask),
+                 [&](std::int64_t t) {
+                     std::size_t first = static_cast<std::size_t>(t) * kBucketsPerTask;
+                     std::size_t last = std::min(buckets, first + kBucketsPerTask);
+                     std::sort(out.begin() + start[first], out.begin() + start[last]);
+                 });
+    v = std::move(out);
+}
+
+std::vector<Keyed> keys_of(const Draws& d, std::uint64_t start, std::int64_t n) {
+    std::vector<Keyed> v(static_cast<std::size_t>(n));
+    for_blocks(n, [&](std::int64_t begin, std::int64_t end) {
+        std::array<std::uint64_t, kWordChunk> words{};
+        for (std::int64_t s = begin; s < end; s += kWordChunk) {
+            std::int64_t m = std::min(kWordChunk, end - s);
+            d.fill_first(start + static_cast<std::uint64_t>(s), m, words.data());
+            for (std::int64_t k = 0; k < m; ++k) {
+                v[static_cast<std::size_t>(s + k)] = {words[static_cast<std::size_t>(k)], s + k};
+            }
+        }
+    });
+    return v;
+}
+
+/** The tables of a 256-layer ziggurat for the density f (unnormalized, decreasing on x >= 0). */
+struct Ziggurat {
+    std::array<double, 257> x{};
+    std::array<double, 257> y{};
+};
+
+template <class Density, class Inverse>
+Ziggurat build_ziggurat(double r, double v, Density f, Inverse inverse) {
+    Ziggurat z;
+    z.x[0] = v / f(r);
+    z.x[1] = r;
+    for (std::size_t i = 1; i < 255; ++i) {
+        z.x[i + 1] = inverse(v / z.x[i] + f(z.x[i]));
+    }
+    z.x[256] = 0.0;
+    for (std::size_t i = 0; i < 257; ++i) {
+        z.y[i] = f(z.x[i]);
+    }
+    return z;
+}
+
+const Ziggurat& normal_table() {
+    static const Ziggurat z = build_ziggurat(
+        3.6541528853610088, 0.00492867323399, [](double x) { return std::exp(-0.5 * x * x); },
+        [](double y) { return std::sqrt(-2.0 * std::log(y)); });
+    return z;
+}
+
+const Ziggurat& exponential_table() {
+    static const Ziggurat z = build_ziggurat(
+        7.69711747013104972, 0.0039496598225815571993, [](double x) { return std::exp(-x); },
+        [](double y) { return -std::log(y); });
+    return z;
+}
+
+} // namespace
+
+void fill_uniform(const Draws& d, std::int64_t n, double* out) {
+    for_blocks(n, [&](std::int64_t begin, std::int64_t end) {
+        std::array<std::uint64_t, kWordChunk> words{};
+        for (std::int64_t s = begin; s < end; s += kWordChunk) {
+            std::int64_t m = std::min(kWordChunk, end - s);
+            d.fill_first(static_cast<std::uint64_t>(s), m, words.data());
+            for (std::int64_t k = 0; k < m; ++k) {
+                out[s + k] = unit_double(words[static_cast<std::size_t>(k)]);
+            }
+        }
+    });
+}
+
+void fill_uniform(const Draws& d, std::int64_t n, float* out) {
+    for_blocks(n, [&](std::int64_t begin, std::int64_t end) {
+        std::array<std::uint64_t, kWordChunk> words{};
+        for (std::int64_t s = begin; s < end; s += kWordChunk) {
+            std::int64_t m = std::min(kWordChunk, end - s);
+            d.fill_first(static_cast<std::uint64_t>(s), m, words.data());
+            for (std::int64_t k = 0; k < m; ++k) {
+                out[s + k] = unit_float(words[static_cast<std::size_t>(k)]);
+            }
+        }
+    });
+}
+
+std::uint64_t bounded(const Draws& d, std::uint64_t i, std::uint64_t word0, std::uint64_t range) {
+    unsigned __int128 m = static_cast<unsigned __int128>(word0) * range;
+    auto low = static_cast<std::uint64_t>(m);
+    if (low < range) {
+        std::uint64_t threshold = (0 - range) % range;
+        std::uint64_t k = 1;
+        while (low < threshold) {
+            m = static_cast<unsigned __int128>(d.extra(i, k++)) * range;
+            low = static_cast<std::uint64_t>(m);
+        }
+    }
+    return static_cast<std::uint64_t>(m >> 64U);
+}
+
+void fill_integers(const Draws& d, std::int64_t n, const std::int64_t* low, std::int64_t low_step,
+                   const std::int64_t* high, std::int64_t high_step, std::int64_t* out) {
+    each_element(d, n, [&](std::int64_t i, std::uint64_t w) {
+        auto lo = static_cast<std::uint64_t>(low[i * low_step]);
+        std::uint64_t range = static_cast<std::uint64_t>(high[i * high_step]) - lo;
+        out[i] =
+            static_cast<std::int64_t>(lo + bounded(d, static_cast<std::uint64_t>(i), w, range));
+    });
+}
+
+void random_order(const Draws& d, std::uint64_t start, std::int64_t n, std::int64_t* out) {
+    std::vector<Keyed> v = keys_of(d, start, n);
+    sort_keyed(v);
+    for (std::int64_t k = 0; k < n; ++k) {
+        out[k] = v[static_cast<std::size_t>(k)].second;
+    }
+}
+
+void random_order_prefix(const Draws& d, std::int64_t n, std::int64_t k, std::int64_t* out) {
+    if (k * kFloydRatio <= n) {
+        // Floyd's algorithm: step j (n - k <= j < n) draws t in [0, j] from element j's words
+        // and takes t, or j when t is already taken. The k items are then shuffled by
+        // Fisher-Yates with the words of stream 1 (element i for the swap at position i). Both
+        // passes are serial and use fixed words, so the result is a uniform ordered sample that
+        // does not depend on the thread count, in O(k).
+        std::vector<std::uint64_t> words(static_cast<std::size_t>(k));
+        auto first = static_cast<std::uint64_t>(n - k);
+        d.fill_first(first, k, words.data());
+        TakenSet taken(k);
+        for (std::int64_t s = 0; s < k; ++s) {
+            std::uint64_t j = first + static_cast<std::uint64_t>(s);
+            auto t =
+                static_cast<std::int64_t>(bounded(d, j, words[static_cast<std::size_t>(s)], j + 1));
+            auto sj = static_cast<std::int64_t>(j);
+            out[s] = taken.insert(t) ? t : (taken.insert(sj), sj);
+        }
+        Draws order = d;
+        order.stream = 1;
+        order.fill_first(0, k, words.data());
+        for (std::int64_t i = k - 1; i > 0; --i) {
+            auto ui = static_cast<std::uint64_t>(i);
+            auto j = static_cast<std::int64_t>(
+                bounded(order, ui, words[static_cast<std::size_t>(i)], ui + 1));
+            std::swap(out[i], out[j]);
+        }
+        return;
+    }
+    // Partial Fisher-Yates over the identity: the swap at position i < k takes a position in
+    // [i, n) from element i's words. Serial with fixed words, O(n + k).
+    std::vector<std::int64_t> items(static_cast<std::size_t>(n));
+    std::iota(items.begin(), items.end(), std::int64_t{0});
+    std::vector<std::uint64_t> words(static_cast<std::size_t>(k));
+    d.fill_first(0, k, words.data());
+    for (std::int64_t i = 0; i < k; ++i) {
+        auto ui = static_cast<std::uint64_t>(i);
+        auto j = i + static_cast<std::int64_t>(bounded(d, ui, words[static_cast<std::size_t>(i)],
+                                                       static_cast<std::uint64_t>(n - i)));
+        std::swap(items[static_cast<std::size_t>(i)], items[static_cast<std::size_t>(j)]);
+        out[i] = items[static_cast<std::size_t>(i)];
+    }
+}
+
+void weighted_order_prefix(const Draws& d, const double* p, std::int64_t n, std::int64_t k,
+                           std::int64_t* out) {
+    std::vector<std::pair<double, std::int64_t>> v(static_cast<std::size_t>(n));
+    each_element(d, n, [&](std::int64_t j, std::uint64_t w) {
+        double e = -std::log(unit_double_open_low(w));
+        v[static_cast<std::size_t>(j)] = {
+            p[j] > 0 ? e / p[j] : std::numeric_limits<double>::infinity(), j};
+    });
+    std::nth_element(v.begin(), v.begin() + k, v.end());
+    std::sort(v.begin(), v.begin() + k);
+    for (std::int64_t j = 0; j < k; ++j) {
+        out[j] = v[static_cast<std::size_t>(j)].second;
+    }
+}
+
+AliasTable alias_table(const double* p, std::int64_t n) {
+    // Vose's construction with work lists processed in index order.
+    AliasTable t;
+    auto un = static_cast<std::size_t>(n);
+    t.threshold.assign(un, ~std::uint64_t{0});
+    t.alias.resize(un);
+    std::vector<double> q(un);
+    std::vector<std::int64_t> small;
+    std::vector<std::int64_t> large;
+    for (std::int64_t j = 0; j < n; ++j) {
+        q[static_cast<std::size_t>(j)] = p[j] * static_cast<double>(n);
+        t.alias[static_cast<std::size_t>(j)] = j;
+        (q[static_cast<std::size_t>(j)] < 1.0 ? small : large).push_back(j);
+    }
+    std::size_t s = 0;
+    std::size_t l = 0;
+    while (s < small.size() && l < large.size()) {
+        std::int64_t a = small[s++];
+        std::int64_t b = large[l];
+        auto ua = static_cast<std::size_t>(a);
+        auto ub = static_cast<std::size_t>(b);
+        t.threshold[ua] = static_cast<std::uint64_t>(std::ldexp(q[ua], 64));
+        t.alias[ua] = b;
+        q[ub] = (q[ub] + q[ua]) - 1.0;
+        if (q[ub] < 1.0) {
+            ++l;
+            small.push_back(b);
+        }
+    }
+    // Columns left in either list are full (their probability is 1 up to rounding).
+    return t;
+}
+
+void fill_alias(const Draws& d, const AliasTable& table, std::int64_t count, std::int64_t* out) {
+    auto n = static_cast<std::uint64_t>(table.alias.size());
+    each_element(d, count, [&](std::int64_t i, std::uint64_t w) {
+        unsigned __int128 m = static_cast<unsigned __int128>(w) * n;
+        auto column = static_cast<std::size_t>(m >> 64U);
+        auto low = static_cast<std::uint64_t>(m);
+        out[i] =
+            low < table.threshold[column] ? static_cast<std::int64_t>(column) : table.alias[column];
+    });
+}
+
+double standard_normal(ElementWords& words) {
+    const Ziggurat& z = normal_table();
+    for (;;) {
+        std::uint64_t w = words.next();
+        std::size_t layer = w & 255U;
+        bool negative = ((w >> 8U) & 1U) != 0;
+        double x = unit_double(w) * z.x[layer];
+        if (x < z.x[layer + 1]) {
+            return negative ? -x : x;
+        }
+        if (layer == 0) {
+            // Tail beyond r (Marsaglia's method).
+            double r = z.x[1];
+            double a = 0;
+            double b = 0;
+            do {
+                a = -std::log(unit_double_open_low(words.next())) / r;
+                b = -std::log(unit_double_open_low(words.next()));
+            } while (b + b < a * a);
+            return negative ? -(r + a) : r + a;
+        }
+        double y = z.y[layer] + unit_double(words.next()) * (z.y[layer + 1] - z.y[layer]);
+        if (y < std::exp(-0.5 * x * x)) {
+            return negative ? -x : x;
+        }
+    }
+}
+
+double standard_exponential(ElementWords& words) {
+    const Ziggurat& z = exponential_table();
+    for (;;) {
+        std::uint64_t w = words.next();
+        std::size_t layer = w & 255U;
+        double x = unit_double(w) * z.x[layer];
+        if (x < z.x[layer + 1]) {
+            return x;
+        }
+        if (layer == 0) {
+            return z.x[1] - std::log(unit_double_open_low(words.next()));
+        }
+        double y = z.y[layer] + unit_double(words.next()) * (z.y[layer + 1] - z.y[layer]);
+        if (y < std::exp(-x)) {
+            return x;
+        }
+    }
+}
+
+double standard_gamma(ElementWords& words, double shape) {
+    if (shape < 1.0) {
+        // Gamma(a) = Gamma(a + 1) * U^(1/a).
+        double g = standard_gamma(words, shape + 1.0);
+        return g * std::pow(unit_double_open_low(words.next()), 1.0 / shape);
+    }
+    // Marsaglia and Tsang.
+    double d = shape - 1.0 / 3.0;
+    double c = 1.0 / std::sqrt(9.0 * d);
+    for (;;) {
+        double x = standard_normal(words);
+        double v = 1.0 + c * x;
+        if (v <= 0.0) {
+            continue;
+        }
+        v = v * v * v;
+        double u = unit_double_open_low(words.next());
+        double x2 = x * x;
+        if (u < 1.0 - 0.0331 * x2 * x2 || std::log(u) < 0.5 * x2 + d * (1.0 - v + std::log(v))) {
+            return d * v;
+        }
+    }
+}
+
+void fill_normal(const Draws& d, std::int64_t n, double* out) {
+    each_element(d, n, [&](std::int64_t i, std::uint64_t w) {
+        ElementWords words(d, static_cast<std::uint64_t>(i), w);
+        out[i] = standard_normal(words);
+    });
+}
+
+void fill_exponential(const Draws& d, std::int64_t n, double* out) {
+    each_element(d, n, [&](std::int64_t i, std::uint64_t w) {
+        ElementWords words(d, static_cast<std::uint64_t>(i), w);
+        out[i] = standard_exponential(words);
+    });
+}
+
+void fill_gamma(const Draws& d, double shape, std::int64_t n, double* out) {
+    each_element(d, n, [&](std::int64_t i, std::uint64_t w) {
+        ElementWords words(d, static_cast<std::uint64_t>(i), w);
+        out[i] = standard_gamma(words, shape);
+    });
+}
+
+} // namespace pyst::random

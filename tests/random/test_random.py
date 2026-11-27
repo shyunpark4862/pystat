@@ -1,0 +1,402 @@
+# SPDX-License-Identifier: MIT
+"""pystat.random: the generator, sampling primitives and quasi-random points."""
+
+import copy
+import math
+import pickle
+from fractions import Fraction
+
+import numpy as np
+import pytest
+
+import pystat as pyst
+
+R = pyst.random
+CORE = pyst._core.random
+
+
+def g(seed=7):
+    return R.Generator(seed)
+
+
+def values(x):
+    return np.asarray(x).tolist()
+
+
+# --- generator ----------------------------------------------------------------------------------
+
+
+def test_philox_known_answer():
+    block = CORE._philox([0, 0, 0, 0], [0, 0])
+    assert block == [
+        0x16554D9ECA36314C,
+        0xDB20FE9D672D0FDC,
+        0xD7E772CEE186176B,
+        0x7E68B68AEC7BA23B,
+    ]
+
+
+def test_philox_matches_an_independent_implementation():
+    rng = np.random.default_rng(1)
+    for _ in range(20):
+        counter = [int(v) for v in rng.integers(1, 2**63, 4)]
+        key = [int(v) for v in rng.integers(0, 2**63, 2)]
+        # numpy's Philox increments its counter before the first block.
+        bg = np.random.Philox(
+            counter=np.array([counter[0] - 1, *counter[1:]], dtype=np.uint64),
+            key=np.array(key, dtype=np.uint64),
+        )
+        assert CORE._philox(counter, key) == [int(v) for v in bg.random_raw(4)]
+
+
+def test_seeds_give_reproducible_and_distinct_streams():
+    assert R.uniform(rng=g(1)) == R.uniform(rng=g(1))
+    firsts = {R.uniform(rng=R.Generator(s)) for s in [0, 1, 2, [0], [1], [0, 0], 2**64, 2**200]}
+    assert len(firsts) == 8
+    assert R.uniform(rng=R.Generator()) != R.uniform(rng=R.Generator())
+
+
+@pytest.mark.parametrize("seed", [-1, True, 1.5, "1", [1, -2]])
+def test_bad_seeds(seed):
+    with pytest.raises((TypeError, ValueError)):
+        R.Generator(seed)
+
+
+def test_rng_must_be_a_generator():
+    with pytest.raises(TypeError, match="Generator"):
+        R.uniform(rng=1)
+
+
+def test_each_call_reserves_one_position():
+    rng = g()
+    R.uniform(10**5, rng=rng)
+    R.integers(0, 3, rng=rng)
+    assert repr(rng) == "<pyst.random.Generator position=2>"
+
+
+def test_state_protocol():
+    rng = g()
+    R.uniform(rng=rng)
+    for twin in [copy.copy(rng), copy.deepcopy(rng), pickle.loads(pickle.dumps(rng))]:
+        assert values(R.uniform(5, rng=twin)) == values(R.uniform(5, rng=copy.copy(rng)))
+
+
+def test_default_generator_is_fixed_by_seed():
+    R.seed(123)
+    a = values(R.uniform(4))
+    R.seed(123)
+    assert values(R.uniform(4)) == a
+    R.seed(None)
+    assert values(R.uniform(4)) != a
+
+
+def test_spawn_gives_independent_reproducible_children():
+    a = [values(R.uniform(3, rng=c)) for c in R.spawn(4, rng=g())]
+    b = [values(R.uniform(3, rng=c)) for c in R.spawn(4, rng=g())]
+    assert a == b
+    assert len({tuple(v) for v in a}) == 4
+
+
+def test_results_do_not_depend_on_the_thread_count():
+    def draw():
+        return [
+            values(R.uniform(300_000, rng=g())),
+            values(R.integers(0, 7, 300_000, rng=g())),
+            values(R.permutation(300_000, rng=g())),
+            values(CORE._standard_normal(300_000, rng=g())),
+        ]
+
+    old = pyst.get_num_threads()
+    try:
+        pyst.set_num_threads(1)
+        one = draw()
+        pyst.set_num_threads(3)
+        assert draw() == one
+        pyst.set_num_threads(old)
+        assert draw() == one
+    finally:
+        pyst.set_num_threads(old)
+
+
+# --- uniform and integers -----------------------------------------------------------------------
+
+
+def test_uniform_values_lie_on_the_grid():
+    x = np.asarray(R.uniform(100_000, rng=g()))
+    assert x.dtype == np.float64 and x.min() >= 0 and x.max() < 1
+    assert np.all(x * 2.0**53 == np.floor(x * 2.0**53))
+    y = np.asarray(R.uniform((10, 20), dtype=pyst.float32, rng=g()))
+    assert y.shape == (10, 20) and y.dtype == np.float32
+    assert np.all(y * np.float32(2.0**24) == np.floor(y * np.float32(2.0**24)))
+    assert isinstance(R.uniform(rng=g()), float) and isinstance(R.uniform((), rng=g()), float)
+    with pytest.raises(ValueError):
+        R.uniform(3, dtype=pyst.int64)
+
+
+def test_integers_are_in_range_and_uniform():
+    x = np.asarray(R.integers(-3, 4, 70_000, rng=g()))
+    assert x.min() == -3 and x.max() == 3
+    counts = np.bincount(x + 3)
+    chi2 = ((counts - 10_000) ** 2 / 10_000).sum()
+    assert chi2 < 40  # 6 degrees of freedom
+    assert isinstance(R.integers(0, 5, rng=g()), int)
+
+
+def test_integers_full_range_and_dtypes():
+    x = np.asarray(R.integers(-(2**63), 2**63 - 1, 1000, rng=g()))
+    assert x.min() < -(2**61) and x.max() > 2**61
+    assert np.asarray(R.integers(0, 256, 10, dtype=pyst.uint8, rng=g())).dtype == np.uint8
+    assert np.asarray(R.integers(-5, 5, 10, dtype="int32", rng=g())).dtype == np.int32
+    with pytest.raises(ValueError, match="does not fit"):
+        R.integers(0, 257, 10, dtype=pyst.uint8)
+    with pytest.raises(ValueError, match="less than"):
+        R.integers(3, 3)
+
+
+def test_integers_with_array_bounds():
+    low = pyst.array([0, 100, 1000])
+    x = np.asarray(R.integers(low, low + 2, (4, 3), rng=g()))
+    assert x.shape == (4, 3)
+    assert np.all((x >= [0, 100, 1000]) & (x < [2, 102, 1002]))
+    assert R.integers(low, 2000, rng=g()).shape == (3,)
+    with pytest.raises(ValueError, match="broadcast"):
+        R.integers(low, 2000, (3, 2))
+    with pytest.raises(TypeError):
+        R.integers(pyst.array([0.0]), 1)
+
+
+# --- permutation and choice ---------------------------------------------------------------------
+
+
+def test_permutation_of_an_int():
+    p = np.asarray(R.permutation(1000, rng=g()))
+    assert sorted(p.tolist()) == list(range(1000)) and p.tolist() != list(range(1000))
+    assert R.permutation(0, rng=g()).shape == (0,)
+
+
+def test_permutation_of_an_array_moves_whole_slices():
+    a = pyst.arange(12).reshape((3, 4))
+    p = np.asarray(R.permutation(a, rng=g()))
+    assert sorted(p[:, 0].tolist()) == [0, 4, 8] and np.all(p - p[:, :1] == [0, 1, 2, 3])
+    q = np.asarray(R.permutation(a, axis=1, rng=g()))
+    assert np.all(q - q[:1] == [[0], [4], [8]])
+    assert values(a) == np.arange(12).reshape(3, 4).tolist()
+
+
+def test_independent_permutation_shuffles_each_slice():
+    a = pyst.arange(2000).reshape((20, 100))
+    p = np.asarray(R.permutation(a, axis=1, independent=True, rng=g()))
+    assert all(
+        sorted(row) == list(range(100 * i, 100 * i + 100)) for i, row in enumerate(p.tolist())
+    )
+    assert len({tuple(np.argsort(row)) for row in p}) == 20
+
+
+def test_permutation_keeps_strings():
+    s = pyst.array(["a long string of text", "b", "c"])
+    assert sorted(values(R.permutation(s, rng=g()))) == ["a long string of text", "b", "c"]
+
+
+def test_choice_with_and_without_replacement():
+    x = np.asarray(R.choice(5, 1000, rng=g()))
+    assert set(x.tolist()) == set(range(5))
+    y = np.asarray(R.choice(100, 100, replace=False, rng=g()))
+    assert sorted(y.tolist()) == list(range(100))
+    with pytest.raises(ValueError, match="without replacement"):
+        R.choice(3, 4, replace=False)
+    with pytest.raises(ValueError, match="empty"):
+        R.choice(0, 1)
+
+
+def test_choice_with_probabilities():
+    p = pyst.array([0.5, 0.0, 0.3, 0.2])
+    x = np.asarray(R.choice(4, 100_000, p=p, rng=g()))
+    freq = np.bincount(x, minlength=4) / x.size
+    assert freq[1] == 0 and np.allclose(freq, [0.5, 0, 0.3, 0.2], atol=0.01)
+    y = np.asarray(R.choice(4, 3, replace=False, p=p, rng=g()))
+    assert sorted(y.tolist()) == [0, 2, 3]
+    with pytest.raises(ValueError, match="positive probability"):
+        R.choice(4, 4, replace=False, p=p)
+    with pytest.raises(ValueError, match="sum to 1"):
+        R.choice(2, p=pyst.array([0.5, 0.6]))
+    with pytest.raises(ValueError):
+        R.choice(2, p=pyst.array([1.5, -0.5]))
+    with pytest.raises(ValueError, match="one entry per"):
+        R.choice(3, p=pyst.array([0.5, 0.5]))
+
+
+def test_weighted_choice_without_replacement_has_the_right_first_draw():
+    p = pyst.array([0.6, 0.3, 0.1])
+    firsts = [R.choice(3, 1, replace=False, p=p, rng=c)[0] for c in R.spawn(20_000, rng=g())]
+    freq = np.bincount(firsts, minlength=3) / len(firsts)
+    assert np.allclose(freq, [0.6, 0.3, 0.1], atol=0.015)
+
+
+def test_choice_of_rows():
+    a = pyst.array([[1, 2], [3, 4], [5, 6]])
+    rows = np.asarray(R.choice(a, (4, 2), rng=g()))
+    assert rows.shape == (4, 2, 2) and set(map(tuple, rows.reshape(-1, 2))) <= {
+        (1, 2),
+        (3, 4),
+        (5, 6),
+    }
+    assert R.choice(a, rng=g()).shape == (2,)
+    assert R.choice(pyst.array(["x", "y"]), rng=g()) in ("x", "y")
+
+
+# --- quasi-random points ------------------------------------------------------------------------
+
+
+def radical_inverse(k, b):
+    x, scale = Fraction(0), Fraction(1, b)
+    while k:
+        x += scale * (k % b)
+        k //= b
+        scale /= b
+    return x
+
+
+def test_halton_without_scrambling_is_correctly_rounded():
+    x = np.asarray(R.halton(300, 6, scramble=False, start=5))
+    for i in range(300):
+        for d, b in enumerate([2, 3, 5, 7, 11, 13]):
+            assert x[i, d] == float(radical_inverse(i + 5, b))
+
+
+def test_scrambled_halton_continues_with_start():
+    rng = g()
+    whole = np.asarray(R.halton(20, 4, rng=copy.copy(rng)))
+    tail = np.asarray(R.halton(10, 4, start=10, rng=copy.copy(rng)))
+    assert np.array_equal(whole[10:], tail)
+    assert whole.min() >= 0 and whole.max() < 1
+    # Scrambling keeps the stratification of each coordinate: 16 points, one per sixteenth.
+    first = np.asarray(R.halton(16, 1, rng=rng))[:, 0]
+    assert sorted(np.floor(first * 16).astype(int).tolist()) == list(range(16))
+
+
+def test_latin_hypercube_has_one_point_per_stratum():
+    x = np.asarray(R.latin_hypercube(50, 3, rng=g()))
+    assert x.shape == (50, 3)
+    for d in range(3):
+        assert sorted(np.floor(x[:, d] * 50).astype(int).tolist()) == list(range(50))
+    c = np.asarray(R.latin_hypercube(4, 2, centered=True, rng=g()))
+    assert sorted(c[:, 0].tolist()) == [0.125, 0.375, 0.625, 0.875]
+
+
+def exact_discrepancy(points, method):
+    n, d = len(points), len(points[0])
+    x = [[Fraction(v) for v in row] for row in points]
+    half = Fraction(1, 2)
+
+    def prod(values_):
+        out = Fraction(1)
+        for v in values_:
+            out *= v
+        return out
+
+    if method == "centered":
+        c = Fraction(13, 12) ** d
+        s = sum(prod(1 + abs(v - half) / 2 - abs(v - half) ** 2 / 2 for v in r) for r in x)
+        t = sum(
+            prod(
+                1 + abs(a - half) / 2 + abs(b - half) / 2 - abs(a - b) / 2
+                for a, b in zip(r, q, strict=True)
+            )
+            for r in x
+            for q in x
+        )
+        sq = c - 2 * s / n + t / n**2
+    elif method == "wrap-around":
+        t = sum(
+            prod(Fraction(3, 2) - abs(a - b) * (1 - abs(a - b)) for a, b in zip(r, q, strict=True))
+            for r in x
+            for q in x
+        )
+        sq = -(Fraction(4, 3) ** d) + t / n**2
+    elif method == "mixture":
+        c = Fraction(19, 12) ** d
+        s = sum(
+            prod(Fraction(5, 3) - abs(v - half) / 4 - abs(v - half) ** 2 / 4 for v in r) for r in x
+        )
+        t = sum(
+            prod(
+                Fraction(15, 8)
+                - abs(a - half) / 4
+                - abs(b - half) / 4
+                - 3 * abs(a - b) / 4
+                + abs(a - b) ** 2 / 2
+                for a, b in zip(r, q, strict=True)
+            )
+            for r in x
+            for q in x
+        )
+        sq = c - 2 * s / n + t / n**2
+    else:
+        s = sum(prod(1 - v * v for v in r) for r in x)
+        t = sum(prod(1 - max(a, b) for a, b in zip(r, q, strict=True)) for r in x for q in x)
+        sq = Fraction(1, 3**d) - Fraction(2, 2**d) * s / n + t / n**2
+    return math.sqrt(sq)
+
+
+@pytest.mark.parametrize("method", ["centered", "wrap-around", "mixture", "L2-star"])
+def test_discrepancy_matches_exact_arithmetic(method):
+    x = R.halton(40, 3, rng=g())
+    expected = exact_discrepancy(np.asarray(x).tolist(), method)
+    assert R.discrepancy(x, method=method) == pytest.approx(expected, rel=1e-12)
+
+
+def test_discrepancy_of_a_known_design():
+    # A 6-point Latin square design scaled into the unit square; its squared centered
+    # discrepancy is a published value.
+    pts = (np.array([[1, 3], [2, 6], [3, 2], [4, 5], [5, 1], [6, 4]]) - 0.5) / 6
+    value = R.discrepancy(pyst.array(pts.tolist()))
+    assert value**2 == pytest.approx(0.008142039609053464, rel=1e-12)
+
+
+def test_discrepancy_arguments():
+    with pytest.raises(ValueError, match="unit cube"):
+        R.discrepancy(pyst.array([[1.5, 0.2]]))
+    with pytest.raises(ValueError, match="method"):
+        R.discrepancy(pyst.array([[0.5]]), method="star")
+    with pytest.raises(ValueError, match="two-dimensional"):
+        R.discrepancy(pyst.array([0.5]))
+
+
+# --- internal samplers --------------------------------------------------------------------------
+
+
+def ks_statistic(sample, cdf):
+    x = np.sort(np.asarray(sample))
+    n = x.size
+    f = np.array([cdf(v) for v in x])
+    i = np.arange(1, n + 1)
+    return max((i / n - f).max(), (f - (i - 1) / n).max())
+
+
+def test_standard_normal_and_exponential_distributions():
+    n = 20_000
+    bound = 1.95 / math.sqrt(n)  # Kolmogorov-Smirnov at about 0.1% significance
+    normal = CORE._standard_normal(n, rng=g())
+    assert ks_statistic(normal, lambda v: 0.5 * math.erfc(-v / math.sqrt(2))) < bound
+    expo = CORE._standard_exponential(n, rng=g())
+    assert ks_statistic(expo, lambda v: -math.expm1(-v)) < bound
+    gamma1 = CORE._standard_gamma(1.0, n, rng=g())
+    assert ks_statistic(gamma1, lambda v: -math.expm1(-v)) < bound
+
+
+def test_normal_tails_are_reached():
+    x = np.asarray(CORE._standard_normal(2_000_000, rng=g()))
+    assert np.abs(x).max() > 4.5
+    # Beyond the ziggurat's base strip the tail sampler takes over.
+    r = 3.6541528853610088
+    expected = math.erfc(r / math.sqrt(2))
+    sigma = math.sqrt(expected * (1 - expected) / x.size)
+    assert abs((np.abs(x) > r).mean() - expected) < 4 * sigma
+
+
+@pytest.mark.parametrize("a", [0.3, 0.9, 2.5, 40.0])
+def test_gamma_moments(a):
+    x = np.asarray(CORE._standard_gamma(a, 400_000, rng=g()))
+    assert x.min() >= 0
+    assert x.mean() == pytest.approx(a, rel=0.01)
+    assert x.var() == pytest.approx(a, rel=0.03)

@@ -1,0 +1,83 @@
+# Design of `pyst.random`
+
+The scope is [docs/scope/random.md](../scope/random.md). This file fixes how the generator lays out
+its counter, so that every sampler, now and in later layers, draws numbers the same way.
+
+## 1. Generator
+
+- Philox4x64-10: a 128-bit key, a 256-bit counter, ten rounds; each block of output is four 64-bit
+  words. The block function is checked against the published known-answer vectors.
+- A `Generator` holds its key and a 64-bit **position**. Every call that draws numbers reserves one
+  position with an atomic increment, whatever the size of its output, so two calls never share
+  counters and calls from several Python threads are safe.
+- The counter of a block is `(c0, c1, c2, c3) = (draw, element, position, stream)`:
+  - `position`: the call's reserved position.
+  - `stream`: separates independent families of numbers within one call (for example the
+    permutation keys and the jitter of `latin_hypercube`).
+  - `element`, `draw`: see section 2.
+
+## 2. Words of an element
+
+Element `i` of a stream gets an unbounded sequence of 64-bit words:
+
+- word 0 is word `i mod 4` of the block `(0, i div 4, position, stream)`: elements that need one
+  word share blocks, four to a block;
+- word `k ≥ 1` is word `(k - 1) mod 4` of the block `(1 + (k - 1) div 4, i, position, stream)`.
+
+Rejection samplers take further words from their own element only, so a rejection never shifts
+another element. Element `i`'s value therefore depends on the key, the position, the stream and
+`i` alone, and parallel filling in blocks of any size gives the same bits at every thread count.
+
+## 3. Seeds and spawning
+
+- A seed is a non-negative int of any size or a sequence of them. It is absorbed 64 bits at a
+  time into the key by the block function (each word, its index, a kind tag and the word count
+  form the counter; the current key is the key), so nearby seeds give unrelated keys.
+- `Generator()` takes 128 bits from the operating system (`getentropy`).
+- `spawn(n, rng=g)` reserves one position `p` of `g`; child `j` has the key formed by the first two
+  words of block `(j, 0, p, 0)` under `g`'s key, and position 0.
+- State protocol: the key and the position. `copy.copy` gives a generator that continues
+  identically; `pickle` stores `("pystat.random.Generator", 1, key0, key1, position)`.
+
+## 4. Conversions
+
+- `float64` in `[0, 1)`: `(w >> 11) · 2⁻⁵³`. `float32`: `(w >> 40) · 2⁻²⁴`. Every value is an exact
+  multiple of the grid step and every grid point has the same probability.
+- Bounded integers in `[low, high)`: Lemire's multiply-and-reject with the 64-bit range
+  `r = high − low`: `m = w · r` (128 bits); reject while `low64(m) < 2⁶⁴ mod r`; the value is
+  `low + high64(m)`. Unbiased for every range.
+- Random order (`permutation`, `latin_hypercube`, the digit permutations
+  of `halton`): element `j` gets the key word 0, and elements are ordered by `(key, j)`. The order
+  is total, so any sorting algorithm and any thread count give the same result.
+- Unweighted choice without replacement of `k` from `n` with `16 k <= n`: Floyd's algorithm. Step
+  `j` (`n − k ≤ j < n`) draws `t` in `[0, j]` from element `j`'s words and takes `t`, or `j` when
+  `t` is taken; the items are then shuffled by Fisher–Yates, the swap at position `i` drawing from
+  element `i` of stream 1. Both passes are serial with fixed words, so they are thread-count
+  independent, and they cost O(k). Otherwise a partial Fisher–Yates over the identity: the swap at
+  position `i < k` takes a position in `[i, n)` from element `i`'s words. Which method runs
+  depends on `n` and `k` only.
+- Weighted choice with replacement: Walker's alias table built serially from `p`; one word per
+  draw, its high part (`high64(w · n)`) picks the column and its low part decides between the
+  column and its alias.
+- Weighted choice without replacement: Efraimidis–Spirakis keys `E_j / p_j` with `E_j` a standard
+  exponential from word 0; the `k` smallest keys win, in key order.
+
+## 5. Internal samplers
+
+Standard normal and standard exponential by the 256-layer ziggurat, gamma by Marsaglia and Tsang
+(with the `u^(1/a)` boost for shape below one). Each takes the words of its element in order
+(section 2), so all three are thread-count independent. They are C++ functions for `pyst.dist` and
+L2 modules, exposed to Python only as underscore names in `pystat._core.random` for testing.
+
+## 6. Quasi-random points
+
+- `halton`: dimension `d` uses the `d`-th prime `b`. Point `k = start + i` is
+  `Σ_j π_{d,j}(a_j) b^{-j-1}` over digit positions `j < J`, with `a_j` the base-`b` digits of `k`
+  and `J` the smallest number of positions with `b^J ≥ 2⁵³`. The sum is formed exactly in 128-bit
+  integers and divided once. Without scrambling `π` is the identity; with scrambling each
+  `(d, j)` has its own random permutation of the digits (section 4), drawn from one reserved
+  position of `rng`, so a generator in the same state and `start=` continue a sequence.
+- `latin_hypercube`: `x[i, d] = (π_d(i) + u_{i,d}) / n`, `u = 1/2` when `centered=True`. Stream 0
+  holds the permutation keys, stream 1 the offsets.
+- `discrepancy` returns the discrepancy itself (the square root of the closed-form squared
+  discrepancy), with compensated row sums combined in row order.
