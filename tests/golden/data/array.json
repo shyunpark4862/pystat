@@ -483,6 +483,40 @@
    }
   ]
  },
+ "einsum batch": {
+  "ndarray": "float64",
+  "shape": [
+   2,
+   2,
+   2
+  ],
+  "values": [
+   {
+    "float": "0x1.0000000000000p+1"
+   },
+   {
+    "float": "0x1.4000000000000p+1"
+   },
+   {
+    "float": "0x1.4000000000000p+3"
+   },
+   {
+    "float": "0x1.d000000000000p+3"
+   },
+   {
+    "float": "0x1.6000000000000p+7"
+   },
+   {
+    "float": "0x1.7900000000000p+7"
+   },
+   {
+    "float": "0x1.d000000000000p+7"
+   },
+   {
+    "float": "0x1.f100000000000p+7"
+   }
+  ]
+ },
  "exp": {
   "ndarray": "float64",
   "shape": [
@@ -642,6 +676,56 @@
   "values": [
    {
     "int": "44"
+   }
+  ]
+ },
+ "gather mask": {
+  "ndarray": "int64",
+  "shape": [
+   5
+  ],
+  "values": [
+   {
+    "int": "0"
+   },
+   {
+    "int": "5"
+   },
+   {
+    "int": "10"
+   },
+   {
+    "int": "15"
+   },
+   {
+    "int": "20"
+   }
+  ]
+ },
+ "gather pairs": {
+  "ndarray": "int64",
+  "shape": [
+   2,
+   3
+  ],
+  "values": [
+   {
+    "int": "15"
+   },
+   {
+    "int": "19"
+   },
+   {
+    "int": "23"
+   },
+   {
+    "int": "0"
+   },
+   {
+    "int": "4"
+   },
+   {
+    "int": "8"
    }
   ]
  },
@@ -819,6 +903,52 @@
  },
  "log_sum_exp": {
   "float": "0x1.f400000000000p+9"
+ },
+ "matmul complex": {
+  "ndarray": "complex128",
+  "shape": [
+   1,
+   1
+  ],
+  "values": [
+   {
+    "complex": [
+     {
+      "float": "0x1.4000000000000p+2"
+     },
+     {
+      "float": "0x1.0000000000000p+0"
+     }
+    ]
+   }
+  ]
+ },
+ "matmul floats": {
+  "ndarray": "float64",
+  "shape": [
+   3,
+   2
+  ],
+  "values": [
+   {
+    "float": "-0x1.ba2e8ba2e8ba3p+2"
+   },
+   {
+    "float": "-0x1.3a2e8ba2e8ba3p+3"
+   },
+   {
+    "float": "0x1.d1745d1745d16p+0"
+   },
+   {
+    "float": "0x1.d1745d1745d16p+0"
+   },
+   {
+    "float": "0x1.51745d1745d17p+3"
+   },
+   {
+    "float": "0x1.ae8ba2e8ba2e8p+3"
+   }
+  ]
  },
  "max omit axis": {
   "ndarray": "float64",

@@ -27,6 +27,10 @@ target_include_directories(_core PRIVATE "${CMAKE_SOURCE_DIR}/cpp")
 # The library is built for this machine only.
 target_compile_options(_core PRIVATE -mcpu=native)
 
+# Accelerate (BLAS, LAPACK) with 64-bit integers in its interfaces.
+target_compile_definitions(_core PRIVATE ACCELERATE_NEW_LAPACK ACCELERATE_LAPACK_ILP64)
+target_link_libraries(_core PRIVATE "-framework Accelerate")
+
 set(PYSTAT_WARNING_FLAGS
   -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Wdouble-promotion
   -Wimplicit-fallthrough -Wdocumentation -Wdocumentation-unknown-command)

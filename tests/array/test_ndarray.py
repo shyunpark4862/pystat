@@ -50,8 +50,8 @@ def test_indexing_errors():
         x[0, 0]
     with pytest.raises(TypeError):
         x[True]
-    with pytest.raises(TypeError, match="not available yet"):
-        x[pyst.array([0, 1])]
+    with pytest.raises(TypeError, match="convert lists with pyst.array"):
+        x[[0, 1]]
 
 
 def test_assignment_broadcasts_and_casts():

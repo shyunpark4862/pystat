@@ -16,6 +16,7 @@
 
 #include "array/cast.hpp"
 #include "array/elementwise.hpp"
+#include "array/matmul.hpp"
 #include "base/error.hpp"
 #include "bind/bindings.hpp"
 #include "bind/convert.hpp"
@@ -321,6 +322,37 @@ void bind_elementwise(nb::module_& m) {
             },
             nb::is_method());
     }
+    cls.attr("__matmul__") = nb::cpp_function(
+        [](nb::handle self, nb::handle other) -> nb::object {
+            if (!nb::isinstance<NDArray>(other)) {
+                return nb::borrow(Py_NotImplemented);
+            }
+            return to_result(matmul(nb::cast<NDArray>(self), nb::cast<NDArray>(other)));
+        },
+        nb::is_method());
+    cls.attr("__rmatmul__") = nb::cpp_function(
+        [](nb::handle self, nb::handle other) -> nb::object {
+            if (!nb::isinstance<NDArray>(other)) {
+                return nb::borrow(Py_NotImplemented);
+            }
+            return to_result(matmul(nb::cast<NDArray>(other), nb::cast<NDArray>(self)));
+        },
+        nb::is_method());
+    m.def(
+        "einsum",
+        [](const std::string& subscripts, nb::args operands, nb::handle) {
+            std::vector<NDArray> ops;
+            for (nb::handle h : operands) {
+                if (!nb::isinstance<NDArray>(h)) {
+                    throw TypeError(
+                        "einsum: operands must be pystat.ndarray; convert with pyst.array");
+                }
+                ops.push_back(nb::cast<NDArray>(h));
+            }
+            return to_result(einsum(subscripts, ops));
+        },
+        nb::arg("subscripts"), nb::arg("operands"), nb::arg("optimize") = true,
+        "Sum of products over contracted indices, written as subscripts such as \"ij,jk->ik\".");
     cls.attr("__neg__") = nb::cpp_function(
         [](const NDArray& a) { return unary(Unary::Negative, a, nullptr, "__neg__"); },
         nb::is_method());

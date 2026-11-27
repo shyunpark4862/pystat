@@ -23,6 +23,7 @@ pi = _math.pi
 e = _math.e
 inf = _math.inf
 nan = _math.nan
+einsum = _core.einsum
 sort = _core.sort
 argsort = _core.argsort
 partition = _core.partition
@@ -184,6 +185,7 @@ __all__ = [
     "diagonal",
     "diff",
     "e",
+    "einsum",
     "exp",
     "expm1",
     "eye",

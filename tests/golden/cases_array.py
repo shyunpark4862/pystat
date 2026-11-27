@@ -28,6 +28,7 @@ def cases():
     yield from reduction_cases()
     yield from shape_cases()
     yield from sort_cases()
+    yield from indexing_cases()
 
 
 def elementwise_cases():
@@ -98,3 +99,18 @@ def sort_cases():
     yield "quantiles", lambda: pyst.quantile(pyst.arange(10.0), pyst.linspace(0.0, 1.0, 5))
     yield "median axis", lambda: pyst.median(pyst.arange(12.0).reshape((3, 4)), axis=1)
     yield "isclose", lambda: pyst.isclose(x, x + 1e-12, equal_nan=True)
+
+
+def indexing_cases():
+    x = pyst.arange(24).reshape((2, 3, 4))
+    yield "gather pairs", lambda: x[pyst.array([1, 0]), :, pyst.array([3, 0])]
+    yield "gather mask", lambda: x[x % 5 == 0]
+    yield (
+        "matmul floats",
+        lambda: pyst.linspace(-1.0, 1.0, 12).reshape((3, 4)) @ pyst.arange(8.0).reshape((4, 2)),
+    )
+    yield "matmul complex", lambda: pyst.array([[1 + 1j, 2]]) @ pyst.array([[1j], [3]])
+    yield (
+        "einsum batch",
+        lambda: pyst.einsum("bij,bjk->bik", x[:, :2, :2] * 1.0, x[:, :2, :2] * 0.5),
+    )

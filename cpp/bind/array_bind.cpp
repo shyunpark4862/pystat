@@ -22,6 +22,7 @@
 #include "base/error.hpp"
 #include "bind/bindings.hpp"
 #include "bind/convert.hpp"
+#include "bind/indexing.hpp"
 
 namespace pyst::bind {
 
@@ -115,9 +116,9 @@ NDArray basic_index(const NDArray& a, nb::handle key) {
             offset += (i < 0 ? i + n : i) * a.strides()[axis];
             ++axis;
         } else {
-            // TODO: integer-array and boolean-mask indexing follow with the indexing kernels.
-            throw TypeError("index: expected int, slice, None or ... in an index, got " +
-                            python_type_name(h) + "; array indexing is not available yet");
+            throw TypeError("index: expected int, slice, None, ..., an integer array or a bool "
+                            "mask, got " +
+                            python_type_name(h) + "; convert lists with pyst.array");
         }
     }
     for (; axis < static_cast<std::size_t>(a.ndim()); ++axis) {
@@ -696,11 +697,20 @@ void bind_array(nb::module_& m) {
         .def("__len__", [](const NDArray& a) { return a.shape()[0]; })
         .def(
             "__getitem__",
-            [](const NDArray& a, nb::handle key) { return result(basic_index(a, key)); },
+            [](const NDArray& a, nb::handle key) {
+                if (has_array_index(key)) {
+                    return nb::cast(gather(a, key));
+                }
+                return result(basic_index(a, key));
+            },
             nb::arg("key").none())
         .def(
             "__setitem__",
             [](const NDArray& a, nb::handle key, nb::handle value) {
+                if (has_array_index(key)) {
+                    scatter(a, key, value);
+                    return;
+                }
                 assign(basic_index(a, key), value);
             },
             nb::arg("key").none(), nb::arg("value"))
