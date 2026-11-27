@@ -23,6 +23,31 @@ pi = _math.pi
 e = _math.e
 inf = _math.inf
 nan = _math.nan
+stack = _core.stack
+split = _core.split
+flip = _core.flip
+roll = _core.roll
+tile = _core.tile
+repeat = _core.repeat
+pad = _core.pad
+where = _core.where
+clip = _core.clip
+nonzero = _core.nonzero
+take_along_axis = _core.take_along_axis
+transpose = _core.transpose
+move_axis = _core.move_axis
+broadcast_to = _core.broadcast_to
+broadcast_shapes = _core.broadcast_shapes
+diag = _core.diag
+diagonal = _core.diagonal
+tril = _core.tril
+triu = _core.triu
+triu_indices = _core.triu_indices
+meshgrid = _core.meshgrid
+unravel_index = _core.unravel_index
+ravel_index = _core.ravel_index
+shares_memory = _core.shares_memory
+result_dtype = _core.result_dtype
 sum = _core.sum  # noqa: A001
 prod = _core.prod
 min = _core.min  # noqa: A001
@@ -118,8 +143,11 @@ __all__ = [
     "atanh",
     "bit_count",
     "bool",
+    "broadcast_shapes",
+    "broadcast_to",
     "cbrt",
     "ceil",
+    "clip",
     "complex128",
     "complex64",
     "concat",
@@ -131,11 +159,14 @@ __all__ = [
     "cummin",
     "cumprod",
     "cumsum",
+    "diag",
+    "diagonal",
     "diff",
     "e",
     "exp",
     "expm1",
     "eye",
+    "flip",
     "float32",
     "float64",
     "floor",
@@ -159,31 +190,50 @@ __all__ = [
     "max",
     "maximum",
     "mean",
+    "meshgrid",
     "min",
     "minimum",
+    "move_axis",
     "nan",
     "ndarray",
     "nextafter",
+    "nonzero",
+    "pad",
     "pi",
     "prod",
+    "ravel_index",
     "real",
+    "repeat",
+    "result_dtype",
     "rint",
+    "roll",
     "set_num_threads",
     "set_print_options",
+    "shares_memory",
     "sign",
     "sin",
     "sinh",
     "softmax",
+    "split",
     "sqrt",
+    "stack",
     "std",
     "string",
     "sum",
+    "take_along_axis",
     "tan",
     "tanh",
+    "tile",
     "tqdm",
+    "transpose",
+    "tril",
+    "triu",
+    "triu_indices",
     "trunc",
     "uint8",
+    "unravel_index",
     "var",
     "warnings",
+    "where",
     "zeros",
 ]

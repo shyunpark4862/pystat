@@ -26,6 +26,7 @@ def cases():
     yield "repr", lambda: repr(pyst.array([[1.5, -2.0], [1e-7, 3.0]]))
     yield from elementwise_cases()
     yield from reduction_cases()
+    yield from shape_cases()
 
 
 def elementwise_cases():
@@ -67,3 +68,17 @@ def reduction_cases():
     yield "diff twice", lambda: pyst.diff(pyst.arange(10) ** 2, n=2)
     yield "concat", lambda: pyst.concat([pyst.arange(3), pyst.zeros(2)])
     yield "large sum", lambda: pyst.sum(pyst.linspace(-1.0, 3.0, 1_000_003))
+
+
+def shape_cases():
+    x = pyst.arange(12).reshape((3, 4))
+    yield "stack", lambda: pyst.stack([pyst.arange(3), pyst.arange(3.0)], axis=1)
+    yield "roll flat", lambda: pyst.roll(x, 5)
+    yield "pad reflect 2d", lambda: pyst.pad(x, ((1, 1), (2, 0)), mode="reflect")
+    yield "where", lambda: pyst.where(x % 3 == 0, x, -x)
+    yield "clip", lambda: pyst.clip(pyst.linspace(-2.0, 2.0, 9), low=-1.0, high=1.5)
+    yield "take along axis", lambda: pyst.take_along_axis(x, (x * 7) % 4, axis=1)
+    yield "diagonal offset", lambda: pyst.diagonal(x, k=-1)
+    yield "tril", lambda: pyst.tril(x, k=1)
+    yield "meshgrid xy", lambda: pyst.meshgrid(pyst.arange(3), pyst.arange(2.0), indexing="xy")
+    yield "repeat counts", lambda: pyst.repeat(pyst.arange(4), pyst.array([3, 0, 1, 2]))

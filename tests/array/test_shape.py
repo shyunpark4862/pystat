@@ -1,0 +1,107 @@
+# SPDX-License-Identifier: MIT
+"""Shape and selection functions."""
+
+import math
+
+import pytest
+
+import pystat as pyst
+
+
+def values(x):
+    return x.to_numpy().tolist()
+
+
+def test_stack_and_split():
+    x = pyst.arange(6).reshape((2, 3))
+    assert pyst.stack([x, x]).shape == (2, 2, 3)
+    assert pyst.stack([x, x], axis=-1).shape == (2, 3, 2)
+    parts = pyst.split(pyst.arange(7), indices=[2, 5])
+    assert [values(p) for p in parts] == [[0, 1], [2, 3, 4], [5, 6]]
+    with pytest.raises(ValueError, match="equal sections"):
+        pyst.split(pyst.arange(7), sections=3)
+    with pytest.raises(ValueError, match="exactly one"):
+        pyst.split(pyst.arange(4))
+
+
+def test_flip_is_a_view_and_roll_copies():
+    x = pyst.arange(4)
+    f = pyst.flip(x)
+    assert values(f) == [3, 2, 1, 0] and pyst.shares_memory(f, x)
+    assert values(pyst.roll(x, -1)) == [1, 2, 3, 0]
+    m = pyst.arange(6).reshape((2, 3))
+    assert values(pyst.roll(m, 1, axis=1)) == [[2, 0, 1], [5, 3, 4]]
+    assert values(pyst.roll(m, 1)) == [[5, 0, 1], [2, 3, 4]]
+
+
+def test_tile_and_repeat():
+    assert values(pyst.tile(pyst.arange(2), (3,))) == [0, 1, 0, 1, 0, 1]
+    assert values(pyst.repeat(pyst.arange(3), 2)) == [0, 0, 1, 1, 2, 2]
+    assert values(pyst.repeat(pyst.arange(3), pyst.array([1, 0, 2]))) == [0, 2, 2]
+
+
+@pytest.mark.parametrize(
+    "mode, expected",
+    [
+        ("constant", [0, 0, 1, 2, 3, 0, 0]),
+        ("edge", [1, 1, 1, 2, 3, 3, 3]),
+        ("reflect", [3, 2, 1, 2, 3, 2, 1]),
+        ("symmetric", [2, 1, 1, 2, 3, 3, 2]),
+        ("wrap", [2, 3, 1, 2, 3, 1, 2]),
+    ],
+)
+def test_pad_modes(mode, expected):
+    assert values(pyst.pad(pyst.arange(1, 4), 2, mode=mode)) == expected
+
+
+def test_where_and_clip():
+    x = pyst.arange(4)
+    assert values(pyst.where(x > 1, x, 0.5)) == [0.5, 0.5, 2.0, 3.0]
+    with pytest.raises(TypeError, match="bool array"):
+        pyst.where(x, x, 0)
+    assert values(pyst.clip(pyst.array([-2.0, 0.5, math.nan, 9.0]), low=0.0, high=1.0))[:2] == [
+        0.0,
+        0.5,
+    ]
+
+
+def test_nonzero_and_take_along_axis():
+    rows, cols = pyst.nonzero(pyst.array([[0, 2], [3, 0]]))
+    assert values(rows) == [0, 1] and values(cols) == [1, 0]
+    x = pyst.array([[10, 30, 20]])
+    assert values(pyst.take_along_axis(x, pyst.array([[1, 2, 0]]), axis=1)) == [[30, 20, 10]]
+
+
+def test_axes_and_broadcasting():
+    x = pyst.zeros((2, 3, 4))
+    assert pyst.transpose(x, (2, 0, 1)).shape == (4, 2, 3)
+    assert pyst.move_axis(x, -1, 0).shape == (4, 2, 3)
+    b = pyst.broadcast_to(pyst.arange(3), (2, 3))
+    with pytest.raises(ValueError, match="read-only"):
+        b[0, 0] = 1
+    assert pyst.broadcast_shapes((2, 1), (3,), (1, 1)) == (2, 3)
+    with pytest.raises(ValueError, match="do not broadcast"):
+        pyst.broadcast_shapes((2,), (3,))
+
+
+def test_diagonals_and_triangles():
+    assert values(pyst.diag(pyst.array([1, 2]))) == [[1, 0], [0, 2]]
+    assert values(pyst.diagonal(pyst.arange(9).reshape((3, 3)), k=1)) == [1, 5]
+    assert values(pyst.triu(pyst.full((2, 2), 1))) == [[1, 1], [0, 1]]
+    r, c = pyst.triu_indices(3)
+    assert values(r) == [0, 0, 0, 1, 1, 2] and values(c) == [0, 1, 2, 1, 2, 2]
+
+
+def test_grids_and_index_conversion():
+    gx, gy = pyst.meshgrid(pyst.arange(2), pyst.arange(3))
+    assert gx.shape == (2, 3) and values(gy)[0] == [0, 1, 2]
+    i, j = pyst.unravel_index(pyst.array([0, 5]), (2, 3))
+    assert values(i) == [0, 1] and values(j) == [0, 2]
+    assert values(pyst.ravel_index((i, j), (2, 3))) == [0, 5]
+
+
+def test_result_dtype():
+    assert pyst.result_dtype(pyst.int32, pyst.float32) is pyst.float64
+    assert pyst.result_dtype(pyst.zeros(1, dtype=pyst.float32), 1.0) is pyst.float32
+    assert pyst.result_dtype(pyst.zeros(1, dtype=pyst.int32), 1.5) is pyst.float64
+    assert pyst.result_dtype("uint8", "int32") is pyst.int32

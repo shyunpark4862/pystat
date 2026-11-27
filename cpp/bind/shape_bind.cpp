@@ -1,0 +1,937 @@
+// SPDX-License-Identifier: MIT
+/**
+ * @file
+ * Shape and selection functions of the top level: stacking, splitting, flipping, rolling,
+ * tiling, repeating, padding, selecting with a condition, clipping, nonzero, taking along an
+ * axis, axis moves, broadcasting, diagonals, triangles, grids, index conversion, memory sharing
+ * and the result dtype.
+ */
+
+#include <algorithm>
+#include <cstring>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <nanobind/nanobind.h>
+#include <nanobind/stl/string.h>
+
+#include "array/cast.hpp"
+#include "array/elementwise.hpp"
+#include "array/ndarray.hpp"
+#include "base/error.hpp"
+#include "bind/bindings.hpp"
+#include "bind/convert.hpp"
+
+namespace pyst::bind {
+
+namespace {
+
+NDArray array_arg(nb::handle x, const char* name, const char* parameter = "x") {
+    if (!nb::isinstance<NDArray>(x)) {
+        throw TypeError(std::string(name) + ": expected a pystat.ndarray for '" + parameter +
+                        "', got " + nb::type_name(x.type()).c_str() + "; convert with pyst.array");
+    }
+    return nb::cast<NDArray>(x);
+}
+
+std::vector<NDArray> array_list(nb::handle arrays, const char* name) {
+    if (!PyTuple_Check(arrays.ptr()) && !PyList_Check(arrays.ptr())) {
+        throw TypeError(std::string(name) + ": expected a list or tuple of arrays");
+    }
+    std::vector<NDArray> out;
+    for (nb::handle h : nb::borrow<nb::sequence>(arrays)) {
+        out.push_back(array_arg(h, name, "arrays"));
+    }
+    return out;
+}
+
+int axis_of(nb::handle axis, int ndim, const char* name) {
+    std::int64_t a = index_arg(axis, name, "axis");
+    std::int64_t b = a < 0 ? a + ndim : a;
+    if (b < 0 || b >= ndim) {
+        throw ValueError(std::string(name) + ": axis " + std::to_string(a) +
+                         " is out of range for " + std::to_string(ndim) + " dimensions");
+    }
+    return static_cast<int>(b);
+}
+
+std::vector<int> axis_list(nb::handle axis, int ndim, const char* name) {
+    std::vector<int> axes;
+    if (axis.is_none()) {
+        for (int d = 0; d < ndim; ++d) {
+            axes.push_back(d);
+        }
+        return axes;
+    }
+    if (PyTuple_Check(axis.ptr()) || PyList_Check(axis.ptr())) {
+        for (nb::handle h : nb::borrow<nb::sequence>(axis)) {
+            int a = axis_of(h, ndim, name);
+            if (std::find(axes.begin(), axes.end(), a) != axes.end()) {
+                throw ValueError(std::string(name) + ": an axis appears more than once");
+            }
+            axes.push_back(a);
+        }
+        return axes;
+    }
+    return {axis_of(axis, ndim, name)};
+}
+
+/** A view of `x` restricted to [begin, end) along `axis`. */
+NDArray slice_axis(const NDArray& x, int axis, std::int64_t begin, std::int64_t end) {
+    Shape shape = x.shape();
+    shape[static_cast<std::size_t>(axis)] = end - begin;
+    return x.with_geometry(x.offset() + begin * x.strides()[static_cast<std::size_t>(axis)], shape,
+                           x.strides());
+}
+
+/** A view of `x` reversed along `axis`. */
+NDArray reverse_axis(const NDArray& x, int axis) {
+    std::int64_t n = x.shape()[static_cast<std::size_t>(axis)];
+    Shape strides = x.strides();
+    std::int64_t offset = x.offset();
+    if (n > 0) {
+        offset += (n - 1) * strides[static_cast<std::size_t>(axis)];
+    }
+    strides[static_cast<std::size_t>(axis)] = -strides[static_cast<std::size_t>(axis)];
+    return x.with_geometry(offset, x.shape(), strides);
+}
+
+NDArray with_new_axis(const NDArray& x, int axis) {
+    Shape shape = x.shape(), strides = x.strides();
+    shape.insert(shape.begin() + axis, 1);
+    strides.insert(strides.begin() + axis, 0);
+    return x.with_geometry(x.offset(), shape, strides);
+}
+
+/** Bring two operands to their promoted dtype (Python scalars promote weakly). */
+NDArray as_operand(nb::handle value, DType partner, const char* name) {
+    if (nb::isinstance<NDArray>(value)) {
+        return nb::cast<NDArray>(value);
+    }
+    if (scalar_kind(value) == PyScalar::None) {
+        throw TypeError(std::string(name) + ": expected a pystat.ndarray or a Python number, got " +
+                        nb::type_name(value.type()).c_str());
+    }
+    WarningFlags flags;
+    PyScalar kind = scalar_kind(value);
+    auto rank = [](char k) {
+        return k == 'b' ? 0 : (k == 'u' || k == 'i') ? 1 : k == 'f' ? 2 : 3;
+    };
+    int scalar_rank = kind == PyScalar::Bool    ? 0
+                      : kind == PyScalar::Int   ? 1
+                      : kind == PyScalar::Float ? 2
+                                                : 3;
+    DType d = scalar_rank <= rank(info(partner).kind) ? partner : natural_dtype(kind);
+    NDArray one = scalar_array(value, d, flags, name);
+    emit_cast_warning(name, flags);
+    return one.with_geometry(one.offset(), {}, {});
+}
+
+NDArray converted(const NDArray& a, DType d) {
+    if (a.dtype() == d) {
+        return a;
+    }
+    WarningFlags ignored;
+    return cast(a, d, ignored);
+}
+
+NDArray where(const NDArray& condition, const NDArray& a, const NDArray& b) {
+    if (condition.dtype() != DType::Bool) {
+        throw TypeError("where: condition must be a bool array; compare explicitly, e.g. x != 0");
+    }
+    auto joint = promote(a.dtype(), b.dtype());
+    if (!joint) {
+        throw TypeError("where: strings and numbers cannot be combined");
+    }
+    Shape shape = broadcast_shapes(broadcast_shapes(condition.shape(), a.shape(), "where"),
+                                   b.shape(), "where");
+    NDArray x = converted(a, *joint), y = converted(b, *joint);
+    NDArray out = NDArray::allocate(*joint, shape);
+    std::int64_t item = out.itemsize();
+    Shape sc = broadcast_strides(condition, shape), sa = broadcast_strides(x, shape),
+          sb = broadcast_strides(y, shape);
+    std::int64_t n = out.size();
+    Shape index(shape.size(), 0);
+    for (std::int64_t k = 0; k < n; ++k) {
+        std::int64_t oc = 0, oa = 0, ob = 0;
+        for (std::size_t d = 0; d < shape.size(); ++d) {
+            oc += index[d] * sc[d];
+            oa += index[d] * sa[d];
+            ob += index[d] * sb[d];
+        }
+        bool pick = *reinterpret_cast<const bool*>(condition.data() + oc);
+        std::memcpy(out.data() + k * item, pick ? x.data() + oa : y.data() + ob,
+                    static_cast<std::size_t>(item));
+        for (std::size_t d = shape.size(); d-- > 0;) {
+            if (++index[d] < shape[d]) {
+                break;
+            }
+            index[d] = 0;
+        }
+    }
+    return out;
+}
+
+nb::tuple to_tuple(const std::vector<NDArray>& arrays) {
+    nb::list items;
+    for (const NDArray& a : arrays) {
+        items.append(nb::cast(a));
+    }
+    return nb::tuple(items);
+}
+
+std::vector<std::int64_t> int_values(const NDArray& a, const char* name) {
+    if (info(a.dtype()).kind != 'i' && info(a.dtype()).kind != 'u') {
+        throw TypeError(std::string(name) + ": expected an integer array");
+    }
+    WarningFlags ignored;
+    NDArray c = cast(a, DType::Int64, ignored);
+    const auto* p = reinterpret_cast<const std::int64_t*>(c.data());
+    return std::vector<std::int64_t>(p, p + c.size());
+}
+
+} // namespace
+
+void bind_shape(nb::module_& m) {
+    m.def(
+        "stack",
+        [](nb::handle arrays, nb::handle axis) {
+            std::vector<NDArray> parts = array_list(arrays, "stack");
+            if (parts.empty()) {
+                throw ValueError("stack: needs at least one array");
+            }
+            int ax = axis_of(axis, parts.front().ndim() + 1, "stack");
+            for (const NDArray& p : parts) {
+                if (p.shape() != parts.front().shape()) {
+                    throw ValueError("stack: every array needs the same shape");
+                }
+            }
+            std::vector<NDArray> expanded;
+            for (const NDArray& p : parts) {
+                expanded.push_back(with_new_axis(p, ax));
+            }
+            return concat(expanded, ax, "stack");
+        },
+        nb::arg("arrays"), nb::kw_only(), nb::arg("axis") = 0,
+        "Join arrays of equal shape along a new axis.");
+
+    m.def(
+        "split",
+        [](nb::handle x, nb::handle sections, nb::handle indices, nb::handle axis) {
+            NDArray a = array_arg(x, "split");
+            int ax = axis_of(axis, a.ndim(), "split");
+            std::int64_t n = a.shape()[static_cast<std::size_t>(ax)];
+            std::vector<std::int64_t> cuts;
+            if (sections.is_none() == indices.is_none()) {
+                throw ValueError("split: give exactly one of sections and indices");
+            }
+            if (!sections.is_none()) {
+                std::int64_t s = index_arg(sections, "split", "sections");
+                if (s <= 0 || n % s != 0) {
+                    throw ValueError("split: " + std::to_string(n) +
+                                     " elements do not divide into " + std::to_string(s) +
+                                     " equal sections");
+                }
+                for (std::int64_t k = 1; k < s; ++k) {
+                    cuts.push_back(k * (n / s));
+                }
+            } else {
+                for (nb::handle h : nb::borrow<nb::sequence>(indices)) {
+                    std::int64_t c = index_arg(h, "split", "indices");
+                    if (c < 0 || c > n || (!cuts.empty() && c < cuts.back())) {
+                        throw ValueError("split: indices must be increasing and within the axis");
+                    }
+                    cuts.push_back(c);
+                }
+            }
+            std::vector<NDArray> parts;
+            std::int64_t begin = 0;
+            for (std::int64_t c : cuts) {
+                parts.push_back(slice_axis(a, ax, begin, c));
+                begin = c;
+            }
+            parts.push_back(slice_axis(a, ax, begin, n));
+            nb::list out;
+            for (const NDArray& p : parts) {
+                out.append(nb::cast(p));
+            }
+            return out;
+        },
+        nb::arg("x"), nb::kw_only(), nb::arg("sections") = nb::none(),
+        nb::arg("indices") = nb::none(), nb::arg("axis") = 0,
+        "Split into equal sections or at the given indices along an axis; the parts are views.");
+
+    m.def(
+        "flip",
+        [](nb::handle x, nb::handle axis) {
+            NDArray a = array_arg(x, "flip");
+            for (int ax : axis_list(axis, a.ndim(), "flip")) {
+                a = reverse_axis(a, ax);
+            }
+            return a;
+        },
+        nb::arg("x"), nb::kw_only(), nb::arg("axis") = nb::none(),
+        "Reverse the order of elements along the given axes (all by default); returns a view.");
+
+    m.def(
+        "roll",
+        [](nb::handle x, nb::handle shift, nb::handle axis) {
+            NDArray a = array_arg(x, "roll");
+            NDArray base = axis.is_none() ? a.reshaped({a.size()}) : a;
+            int ax = axis.is_none() ? 0 : axis_of(axis, a.ndim(), "roll");
+            std::int64_t n = base.shape()[static_cast<std::size_t>(ax)];
+            if (n == 0) {
+                return a.copy();
+            }
+            std::int64_t s = index_arg(shift, "roll", "shift") % n;
+            if (s < 0) {
+                s += n;
+            }
+            NDArray rolled = concat(
+                {slice_axis(base, ax, n - s, n), slice_axis(base, ax, 0, n - s)}, ax, "roll");
+            return axis.is_none() ? rolled.reshaped(a.shape()) : rolled;
+        },
+        nb::arg("x"), nb::arg("shift"), nb::kw_only(), nb::arg("axis") = nb::none(),
+        "Shift elements cyclically along an axis (the flattened array by default).");
+
+    m.def(
+        "tile",
+        [](nb::handle x, nb::handle reps_value) {
+            NDArray a = array_arg(x, "tile");
+            Shape reps = shape_arg(reps_value, "tile");
+            if (reps.size() != static_cast<std::size_t>(a.ndim())) {
+                throw ValueError("tile: reps needs one count per axis of x (" +
+                                 std::to_string(a.ndim()) + ")");
+            }
+            NDArray cur = a;
+            for (int d = 0; d < a.ndim(); ++d) {
+                if (reps[static_cast<std::size_t>(d)] < 0) {
+                    throw ValueError("tile: repetition counts must be non-negative");
+                }
+                std::vector<NDArray> copies(
+                    static_cast<std::size_t>(reps[static_cast<std::size_t>(d)]), cur);
+                if (copies.empty()) {
+                    Shape s = cur.shape();
+                    s[static_cast<std::size_t>(d)] = 0;
+                    cur = NDArray::allocate(cur.dtype(), s);
+                } else {
+                    cur = concat(copies, d, "tile");
+                }
+            }
+            return cur;
+        },
+        nb::arg("x"), nb::arg("reps"),
+        "Repeat the whole array the given number of times per axis.");
+
+    m.def(
+        "repeat",
+        [](nb::handle x, nb::handle repeats, nb::handle axis) {
+            NDArray a = array_arg(x, "repeat");
+            NDArray base = axis.is_none() ? a.reshaped({a.size()}) : a;
+            int ax = axis.is_none() ? 0 : axis_of(axis, a.ndim(), "repeat");
+            std::int64_t n = base.shape()[static_cast<std::size_t>(ax)];
+            std::vector<std::int64_t> counts;
+            if (nb::isinstance<NDArray>(repeats)) {
+                counts = int_values(nb::cast<NDArray>(repeats), "repeat");
+                if (static_cast<std::int64_t>(counts.size()) != n) {
+                    throw ValueError("repeat: repeats needs one count per element along the axis");
+                }
+            } else {
+                counts.assign(static_cast<std::size_t>(n), index_arg(repeats, "repeat", "repeats"));
+            }
+            std::vector<NDArray> parts;
+            for (std::int64_t i = 0; i < n; ++i) {
+                if (counts[static_cast<std::size_t>(i)] < 0) {
+                    throw ValueError("repeat: counts must be non-negative");
+                }
+                for (std::int64_t k = 0; k < counts[static_cast<std::size_t>(i)]; ++k) {
+                    parts.push_back(slice_axis(base, ax, i, i + 1));
+                }
+            }
+            if (parts.empty()) {
+                Shape s = base.shape();
+                s[static_cast<std::size_t>(ax)] = 0;
+                return NDArray::allocate(a.dtype(), s);
+            }
+            return concat(parts, ax, "repeat");
+        },
+        nb::arg("x"), nb::arg("repeats"), nb::kw_only(), nb::arg("axis") = nb::none(),
+        "Repeat each element along an axis (the flattened array by default).");
+
+    m.def(
+        "pad",
+        [](nb::handle x, nb::handle width, const std::string& mode, nb::handle value) {
+            NDArray a = array_arg(x, "pad");
+            std::vector<std::pair<std::int64_t, std::int64_t>> w;
+            if (PyIndex_Check(width.ptr()) && !PyBool_Check(width.ptr())) {
+                std::int64_t v = index_arg(width, "pad", "width");
+                w.assign(static_cast<std::size_t>(a.ndim()), {v, v});
+            } else {
+                for (nb::handle h : nb::borrow<nb::sequence>(width)) {
+                    nb::sequence pair = nb::borrow<nb::sequence>(h);
+                    w.push_back(
+                        {index_arg(pair[0], "pad", "width"), index_arg(pair[1], "pad", "width")});
+                }
+                if (w.size() != static_cast<std::size_t>(a.ndim())) {
+                    throw ValueError("pad: width needs one (before, after) pair per axis");
+                }
+            }
+            if (mode != "constant" && mode != "edge" && mode != "reflect" && mode != "symmetric" &&
+                mode != "wrap") {
+                throw ValueError("pad: mode must be \"constant\", \"edge\", \"reflect\", "
+                                 "\"symmetric\" or \"wrap\", got \"" +
+                                 mode + "\"");
+            }
+            NDArray cur = a;
+            for (int d = 0; d < a.ndim(); ++d) {
+                auto [before, after] = w[static_cast<std::size_t>(d)];
+                if (before < 0 || after < 0) {
+                    throw ValueError("pad: widths must be non-negative");
+                }
+                std::int64_t n = cur.shape()[static_cast<std::size_t>(d)];
+                if (mode != "constant" && n == 0 && before + after > 0) {
+                    throw ValueError("pad: mode \"" + mode + "\" needs a non-empty axis");
+                }
+                // The index of the source element for each padded position along this axis.
+                auto source = [&](std::int64_t i) -> std::int64_t {
+                    if (mode == "edge") {
+                        return std::clamp<std::int64_t>(i, 0, n - 1);
+                    }
+                    if (mode == "wrap") {
+                        return ((i % n) + n) % n;
+                    }
+                    std::int64_t period = mode == "reflect" ? 2 * (n - 1) : 2 * n;
+                    if (period == 0) {
+                        return 0;
+                    }
+                    std::int64_t j = ((i % period) + period) % period;
+                    if (mode == "reflect") {
+                        return j < n ? j : period - j;
+                    }
+                    return j < n ? j : period - 1 - j;
+                };
+                std::vector<NDArray> parts;
+                Shape edge_shape = cur.shape();
+                auto constant_block = [&](std::int64_t count) {
+                    Shape s = cur.shape();
+                    s[static_cast<std::size_t>(d)] = count;
+                    NDArray block = NDArray::allocate(cur.dtype(), s);
+                    WarningFlags flags;
+                    NDArray one = scalar_array(value, cur.dtype(), flags, "pad");
+                    emit_cast_warning("pad", flags);
+                    copy_into(one.with_geometry(one.offset(), {}, {}), block);
+                    return block;
+                };
+                if (before > 0) {
+                    if (mode == "constant") {
+                        parts.push_back(constant_block(before));
+                    } else {
+                        for (std::int64_t i = -before; i < 0; ++i) {
+                            std::int64_t s = source(i);
+                            parts.push_back(slice_axis(cur, d, s, s + 1));
+                        }
+                    }
+                }
+                parts.push_back(cur);
+                if (after > 0) {
+                    if (mode == "constant") {
+                        parts.push_back(constant_block(after));
+                    } else {
+                        for (std::int64_t i = n; i < n + after; ++i) {
+                            std::int64_t s = source(i);
+                            parts.push_back(slice_axis(cur, d, s, s + 1));
+                        }
+                    }
+                }
+                cur = parts.size() == 1 ? cur : concat(parts, d, "pad");
+            }
+            return cur.buffer() == a.buffer() ? cur.copy() : cur;
+        },
+        nb::arg("x"), nb::arg("width"), nb::kw_only(), nb::arg("mode") = "constant",
+        nb::arg("value") = 0,
+        "Pad with `width` elements before and after each axis: a constant value, the edge "
+        "values, a reflection without (\"reflect\") or with (\"symmetric\") the edge, or a "
+        "cyclic continuation (\"wrap\").");
+
+    m.def(
+        "where",
+        [](nb::handle condition, nb::handle a, nb::handle b) {
+            NDArray c = array_arg(condition, "where", "condition");
+            DType partner = nb::isinstance<NDArray>(a)   ? nb::cast<NDArray>(a).dtype()
+                            : nb::isinstance<NDArray>(b) ? nb::cast<NDArray>(b).dtype()
+                                                         : DType::Bool;
+            return where(c, as_operand(a, partner, "where"), as_operand(b, partner, "where"));
+        },
+        nb::arg("condition"), nb::arg("a"), nb::arg("b"),
+        "Elements of a where the condition is True, of b elsewhere, with broadcasting.");
+
+    m.def(
+        "clip",
+        [](nb::handle x, nb::handle low, nb::handle high) {
+            NDArray a = array_arg(x, "clip");
+            NDArray r = a;
+            if (!low.is_none()) {
+                r = binary(Binary::Maximum, r, as_operand(low, a.dtype(), "clip"), nullptr, "clip");
+            }
+            if (!high.is_none()) {
+                r = binary(Binary::Minimum, r, as_operand(high, a.dtype(), "clip"), nullptr,
+                           "clip");
+            }
+            return r.buffer() == a.buffer() ? r.copy() : r;
+        },
+        nb::arg("x"), nb::kw_only(), nb::arg("low") = nb::none(), nb::arg("high") = nb::none(),
+        "Limit values to [low, high]; nan stays nan.");
+
+    m.def(
+        "nonzero",
+        [](nb::handle x) {
+            NDArray a = array_arg(x, "nonzero");
+            NDArray c = a.c_contiguous() ? a : a.copy();
+            WarningFlags ignored;
+            NDArray flags = cast(c, DType::Bool, ignored);
+            const bool* p = reinterpret_cast<const bool*>(flags.data());
+            std::vector<std::vector<std::int64_t>> coords(static_cast<std::size_t>(a.ndim()));
+            Shape index(static_cast<std::size_t>(a.ndim()), 0);
+            for (std::int64_t k = 0; k < a.size(); ++k) {
+                if (p[k]) {
+                    for (int d = 0; d < a.ndim(); ++d) {
+                        coords[static_cast<std::size_t>(d)].push_back(
+                            index[static_cast<std::size_t>(d)]);
+                    }
+                }
+                for (std::size_t d = index.size(); d-- > 0;) {
+                    if (++index[d] < a.shape()[d]) {
+                        break;
+                    }
+                    index[d] = 0;
+                }
+            }
+            std::vector<NDArray> out;
+            for (const auto& c_d : coords) {
+                NDArray r =
+                    NDArray::allocate(DType::Int64, {static_cast<std::int64_t>(c_d.size())});
+                std::memcpy(r.data(), c_d.data(), c_d.size() * sizeof(std::int64_t));
+                out.push_back(r);
+            }
+            return to_tuple(out);
+        },
+        nb::arg("x"), "Indices of the nonzero elements, one int64 array per axis.");
+
+    m.def(
+        "take_along_axis",
+        [](nb::handle x, nb::handle indices, nb::handle axis) {
+            NDArray a = array_arg(x, "take_along_axis");
+            NDArray idx = array_arg(indices, "take_along_axis", "indices");
+            int ax = axis_of(axis, a.ndim(), "take_along_axis");
+            if (idx.ndim() != a.ndim()) {
+                throw ValueError(
+                    "take_along_axis: indices need the same number of dimensions as x");
+            }
+            Shape shape = idx.shape();
+            for (int d = 0; d < a.ndim(); ++d) {
+                if (d != ax) {
+                    shape[static_cast<std::size_t>(d)] = broadcast_shapes(
+                        {a.shape()[static_cast<std::size_t>(d)]},
+                        {idx.shape()[static_cast<std::size_t>(d)]}, "take_along_axis")[0];
+                }
+            }
+            WarningFlags ignored;
+            NDArray full_idx = NDArray::allocate(DType::Int64, shape);
+            cast_into(idx, full_idx, ignored);
+            const auto* ip = reinterpret_cast<const std::int64_t*>(full_idx.data());
+            NDArray out = NDArray::allocate(a.dtype(), shape);
+            Shape sa = a.strides();
+            std::int64_t item = a.itemsize();
+            std::int64_t extent = a.shape()[static_cast<std::size_t>(ax)];
+            Shape index(shape.size(), 0);
+            for (std::int64_t k = 0; k < out.size(); ++k) {
+                std::int64_t j = ip[k];
+                if (j < -extent || j >= extent) {
+                    throw nb::index_error(("take_along_axis: index " + std::to_string(j) +
+                                           " is out of bounds for extent " + std::to_string(extent))
+                                              .c_str());
+                }
+                if (j < 0) {
+                    j += extent;
+                }
+                std::int64_t offset = 0;
+                for (std::size_t d = 0; d < shape.size(); ++d) {
+                    std::int64_t i = static_cast<int>(d) == ax ? j
+                                     : a.shape()[d] == 1       ? 0
+                                                               : index[d];
+                    offset += i * sa[d];
+                }
+                std::memcpy(out.data() + k * item, a.data() + offset,
+                            static_cast<std::size_t>(item));
+                for (std::size_t d = shape.size(); d-- > 0;) {
+                    if (++index[d] < shape[d]) {
+                        break;
+                    }
+                    index[d] = 0;
+                }
+            }
+            return out;
+        },
+        nb::arg("x"), nb::arg("indices"), nb::kw_only(), nb::arg("axis"),
+        "Pick elements along an axis with an index array of the same dimensions (for example "
+        "the result of argsort).");
+
+    m.def(
+        "transpose",
+        [](nb::handle x, nb::handle axes) {
+            NDArray a = array_arg(x, "transpose");
+            std::vector<int> order;
+            for (nb::handle h : nb::borrow<nb::sequence>(axes)) {
+                order.push_back(static_cast<int>(index_arg(h, "transpose", "axes")));
+            }
+            return a.transposed(order);
+        },
+        nb::arg("x"), nb::arg("axes"), "A view with the axes in the given order.");
+
+    m.def(
+        "move_axis",
+        [](nb::handle x, nb::handle source, nb::handle destination) {
+            NDArray a = array_arg(x, "move_axis");
+            int s = axis_of(source, a.ndim(), "move_axis");
+            int d = axis_of(destination, a.ndim(), "move_axis");
+            std::vector<int> order;
+            for (int k = 0; k < a.ndim(); ++k) {
+                if (k != s) {
+                    order.push_back(k);
+                }
+            }
+            order.insert(order.begin() + d, s);
+            return a.transposed(order);
+        },
+        nb::arg("x"), nb::arg("source"), nb::arg("destination"),
+        "A view with one axis moved to a new position.");
+
+    m.def(
+        "broadcast_to",
+        [](nb::handle x, nb::handle shape_value) {
+            NDArray a = array_arg(x, "broadcast_to");
+            Shape shape = shape_arg(shape_value, "broadcast_to");
+            if (broadcast_shapes(a.shape(), shape, "broadcast_to") != shape) {
+                throw ValueError("broadcast_to: x does not broadcast to the requested shape");
+            }
+            return a.with_geometry(a.offset(), shape, broadcast_strides(a, shape)).read_only();
+        },
+        nb::arg("x"), nb::arg("shape"),
+        "A read-only view of x with the given shape (axes of extent 1 repeat).");
+
+    m.def(
+        "broadcast_shapes",
+        [](nb::args shapes) {
+            Shape out;
+            for (nb::handle h : shapes) {
+                out = broadcast_shapes(out, shape_arg(h, "broadcast_shapes"), "broadcast_shapes");
+            }
+            nb::list items;
+            for (std::int64_t e : out) {
+                items.append(nb::int_(e));
+            }
+            return nb::tuple(items);
+        },
+        "The shape that the given shapes broadcast to.");
+
+    m.def(
+        "diag",
+        [](nb::handle v, nb::handle k_value) {
+            NDArray a = array_arg(v, "diag", "v");
+            if (a.ndim() != 1) {
+                throw ValueError("diag: v must be one-dimensional; use pyst.diagonal to read a "
+                                 "diagonal");
+            }
+            std::int64_t k = index_arg(k_value, "diag", "k");
+            std::int64_t n = a.shape()[0] + (k < 0 ? -k : k);
+            NDArray out = NDArray::allocate(a.dtype(), {n, n}, true);
+            std::int64_t item = a.itemsize();
+            for (std::int64_t i = 0; i < a.shape()[0]; ++i) {
+                std::int64_t r = k >= 0 ? i : i - k, c = k >= 0 ? i + k : i;
+                std::memcpy(out.data() + (r * n + c) * item, a.data() + i * a.strides()[0],
+                            static_cast<std::size_t>(item));
+            }
+            return out;
+        },
+        nb::arg("v"), nb::kw_only(), nb::arg("k") = 0,
+        "A square matrix with v on diagonal k and zeros elsewhere.");
+
+    m.def(
+        "diagonal",
+        [](nb::handle x, nb::handle k_value, nb::handle axes) {
+            NDArray a = array_arg(x, "diagonal");
+            if (a.ndim() < 2) {
+                throw ValueError("diagonal: x needs at least two dimensions");
+            }
+            nb::sequence pair = nb::borrow<nb::sequence>(axes);
+            int a1 = axis_of(pair[0], a.ndim(), "diagonal"),
+                a2 = axis_of(pair[1], a.ndim(), "diagonal");
+            if (a1 == a2) {
+                throw ValueError("diagonal: the two axes must differ");
+            }
+            std::int64_t k = index_arg(k_value, "diagonal", "k");
+            std::int64_t n1 = a.shape()[static_cast<std::size_t>(a1)],
+                         n2 = a.shape()[static_cast<std::size_t>(a2)];
+            std::int64_t offset = a.offset();
+            std::int64_t len;
+            if (k >= 0) {
+                len = std::max<std::int64_t>(0, std::min(n1, n2 - k));
+                offset += len > 0 ? k * a.strides()[static_cast<std::size_t>(a2)] : 0;
+            } else {
+                len = std::max<std::int64_t>(0, std::min(n1 + k, n2));
+                offset += len > 0 ? -k * a.strides()[static_cast<std::size_t>(a1)] : 0;
+            }
+            Shape shape, strides;
+            for (int d = 0; d < a.ndim(); ++d) {
+                if (d != a1 && d != a2) {
+                    shape.push_back(a.shape()[static_cast<std::size_t>(d)]);
+                    strides.push_back(a.strides()[static_cast<std::size_t>(d)]);
+                }
+            }
+            shape.push_back(len);
+            strides.push_back(a.strides()[static_cast<std::size_t>(a1)] +
+                              a.strides()[static_cast<std::size_t>(a2)]);
+            return a.with_geometry(offset, shape, strides).read_only();
+        },
+        nb::arg("x"), nb::kw_only(), nb::arg("k") = 0, nb::arg("axes") = nb::make_tuple(-2, -1),
+        "A read-only view of diagonal k over the given pair of axes.");
+
+    for (bool lower : {true, false}) {
+        const char* name = lower ? "tril" : "triu";
+        m.def(
+            name,
+            [lower, name](nb::handle x, nb::handle k_value) {
+                NDArray a = array_arg(x, name);
+                if (a.ndim() < 2) {
+                    throw ValueError(std::string(name) + ": x needs at least two dimensions");
+                }
+                std::int64_t k = index_arg(k_value, name, "k");
+                NDArray out = a.copy();
+                std::int64_t rows = a.shape()[static_cast<std::size_t>(a.ndim() - 2)];
+                std::int64_t cols = a.shape()[static_cast<std::size_t>(a.ndim() - 1)];
+                std::int64_t item = out.itemsize();
+                std::int64_t matrices = rows * cols == 0 ? 0 : out.size() / (rows * cols);
+                for (std::int64_t b = 0; b < matrices; ++b) {
+                    for (std::int64_t i = 0; i < rows; ++i) {
+                        for (std::int64_t j = 0; j < cols; ++j) {
+                            bool zero = lower ? j - i > k : j - i < k;
+                            if (zero) {
+                                std::memset(out.data() + ((b * rows + i) * cols + j) * item, 0,
+                                            static_cast<std::size_t>(item));
+                            }
+                        }
+                    }
+                }
+                return out;
+            },
+            nb::arg("x"), nb::kw_only(), nb::arg("k") = 0,
+            lower ? "A copy with the elements above diagonal k set to zero."
+                  : "A copy with the elements below diagonal k set to zero.");
+    }
+
+    m.def(
+        "triu_indices",
+        [](nb::handle n_value, nb::handle k_value, nb::handle m_value) {
+            std::int64_t n = index_arg(n_value, "triu_indices", "n");
+            std::int64_t k = index_arg(k_value, "triu_indices", "k");
+            std::int64_t mm = m_value.is_none() ? n : index_arg(m_value, "triu_indices", "m");
+            std::vector<std::int64_t> r, c;
+            for (std::int64_t i = 0; i < n; ++i) {
+                for (std::int64_t j = std::max<std::int64_t>(0, i + k); j < mm; ++j) {
+                    r.push_back(i);
+                    c.push_back(j);
+                }
+            }
+            auto make = [](const std::vector<std::int64_t>& v) {
+                NDArray a = NDArray::allocate(DType::Int64, {static_cast<std::int64_t>(v.size())});
+                std::memcpy(a.data(), v.data(), v.size() * sizeof(std::int64_t));
+                return a;
+            };
+            return to_tuple({make(r), make(c)});
+        },
+        nb::arg("n"), nb::kw_only(), nb::arg("k") = 0, nb::arg("m") = nb::none(),
+        "Row and column indices of the upper triangle from diagonal k of an n x m matrix; use the "
+        "pair with k and the transpose for the lower triangle.");
+
+    m.def(
+        "meshgrid",
+        [](nb::args xs, const std::string& indexing) {
+            if (indexing != "ij" && indexing != "xy") {
+                throw ValueError("meshgrid: indexing must be \"ij\" or \"xy\"");
+            }
+            std::vector<NDArray> axes;
+            for (nb::handle h : xs) {
+                NDArray a = array_arg(h, "meshgrid", "xs");
+                if (a.ndim() != 1) {
+                    throw ValueError("meshgrid: every input must be one-dimensional");
+                }
+                axes.push_back(a);
+            }
+            std::size_t nd = axes.size();
+            Shape shape;
+            for (const NDArray& a : axes) {
+                shape.push_back(a.shape()[0]);
+            }
+            if (indexing == "xy" && nd >= 2) {
+                std::swap(shape[0], shape[1]);
+            }
+            std::vector<NDArray> out;
+            for (std::size_t i = 0; i < nd; ++i) {
+                std::size_t position = i;
+                if (indexing == "xy" && nd >= 2 && i < 2) {
+                    position = 1 - i;
+                }
+                Shape strides(nd, 0);
+                strides[position] = axes[i].strides()[0];
+                NDArray view = axes[i].with_geometry(axes[i].offset(), shape, strides);
+                out.push_back(view.copy());
+            }
+            return to_tuple(out);
+        },
+        nb::arg("xs"), nb::arg("indexing") = "ij",
+        "Coordinate arrays of a grid; \"ij\" indexes by input order, \"xy\" swaps the first two "
+        "axes.");
+
+    m.def(
+        "unravel_index",
+        [](nb::handle indices, nb::handle shape_value) {
+            NDArray idx = array_arg(indices, "unravel_index", "indices");
+            Shape shape = shape_arg(shape_value, "unravel_index");
+            std::int64_t total = shape_size(shape, "unravel_index");
+            std::vector<std::int64_t> flat = int_values(idx, "unravel_index");
+            std::vector<NDArray> out;
+            for (std::size_t d = 0; d < shape.size(); ++d) {
+                out.push_back(NDArray::allocate(DType::Int64, idx.shape()));
+            }
+            for (std::size_t k = 0; k < flat.size(); ++k) {
+                std::int64_t v = flat[k];
+                if (v < 0 || v >= total) {
+                    throw ValueError("unravel_index: index " + std::to_string(v) +
+                                     " is out of range for the shape");
+                }
+                for (std::size_t d = shape.size(); d-- > 0;) {
+                    reinterpret_cast<std::int64_t*>(out[d].data())[k] = v % shape[d];
+                    v /= shape[d];
+                }
+            }
+            return to_tuple(out);
+        },
+        nb::arg("indices"), nb::arg("shape"),
+        "Convert flat indices into one coordinate array per axis of `shape`.");
+
+    m.def(
+        "ravel_index",
+        [](nb::handle indices, nb::handle shape_value) {
+            Shape shape = shape_arg(shape_value, "ravel_index");
+            std::vector<NDArray> coords;
+            for (nb::handle h : nb::borrow<nb::sequence>(indices)) {
+                coords.push_back(array_arg(h, "ravel_index", "indices"));
+            }
+            if (coords.size() != shape.size()) {
+                throw ValueError("ravel_index: needs one coordinate array per axis of the shape");
+            }
+            Shape joint;
+            for (const NDArray& c : coords) {
+                joint = broadcast_shapes(joint, c.shape(), "ravel_index");
+            }
+            NDArray out = NDArray::allocate(DType::Int64, joint, true);
+            auto* o = reinterpret_cast<std::int64_t*>(out.data());
+            for (std::size_t d = 0; d < shape.size(); ++d) {
+                WarningFlags ignored;
+                NDArray c = NDArray::allocate(DType::Int64, joint);
+                cast_into(coords[d], c, ignored);
+                const auto* p = reinterpret_cast<const std::int64_t*>(c.data());
+                for (std::int64_t k = 0; k < out.size(); ++k) {
+                    if (p[k] < 0 || p[k] >= shape[d]) {
+                        throw ValueError("ravel_index: a coordinate is out of range for its axis");
+                    }
+                    o[k] = o[k] * shape[d] + p[k];
+                }
+            }
+            return out;
+        },
+        nb::arg("indices"), nb::arg("shape"),
+        "Convert one coordinate array per axis into flat indices of `shape`.");
+
+    m.def(
+        "shares_memory",
+        [](nb::handle a, nb::handle b) {
+            NDArray x = array_arg(a, "shares_memory", "a"), y = array_arg(b, "shares_memory", "b");
+            if (x.buffer() != y.buffer() || x.size() == 0 || y.size() == 0) {
+                return false;
+            }
+            auto extent = [](const NDArray& v) {
+                std::int64_t lo = v.offset(), hi = v.offset();
+                for (int d = 0; d < v.ndim(); ++d) {
+                    std::int64_t span = (v.shape()[static_cast<std::size_t>(d)] - 1) *
+                                        v.strides()[static_cast<std::size_t>(d)];
+                    (span < 0 ? lo : hi) += span;
+                }
+                return std::pair{lo, hi + v.itemsize()};
+            };
+            auto [xl, xh] = extent(x);
+            auto [yl, yh] = extent(y);
+            return xl < yh && yl < xh;
+        },
+        nb::arg("a"), nb::arg("b"),
+        "True when the byte ranges of two arrays in the same buffer overlap.");
+
+    m.def(
+        "result_dtype",
+        [](nb::args items) {
+            std::optional<DType> array_type;
+            int scalar_rank = -1;
+            PyScalar scalar = PyScalar::None;
+            for (nb::handle h : items) {
+                std::optional<DType> d;
+                if (nb::isinstance<NDArray>(h)) {
+                    d = nb::cast<NDArray>(h).dtype();
+                } else if (scalar_kind(h) != PyScalar::None) {
+                    PyScalar k = scalar_kind(h);
+                    int r = k == PyScalar::Bool    ? 0
+                            : k == PyScalar::Int   ? 1
+                            : k == PyScalar::Float ? 2
+                                                   : 3;
+                    if (r > scalar_rank) {
+                        scalar_rank = r;
+                        scalar = k;
+                    }
+                    continue;
+                } else {
+                    d = dtype_arg(h, "result_dtype", "arrays_or_dtypes");
+                }
+                if (!array_type) {
+                    array_type = d;
+                } else {
+                    auto joint = promote(*array_type, *d);
+                    if (!joint) {
+                        throw TypeError("result_dtype: strings and numbers do not promote");
+                    }
+                    array_type = joint;
+                }
+            }
+            if (!array_type) {
+                if (scalar == PyScalar::None) {
+                    throw ValueError("result_dtype: needs at least one argument");
+                }
+                return dtype_object(natural_dtype(scalar));
+            }
+            if (scalar != PyScalar::None) {
+                auto rank = [](char k) {
+                    return k == 'b' ? 0 : (k == 'u' || k == 'i') ? 1 : k == 'f' ? 2 : 3;
+                };
+                if (scalar_rank > rank(info(*array_type).kind)) {
+                    DType s = scalar == PyScalar::Complex && *array_type == DType::Float32
+                                  ? DType::Complex64
+                                  : natural_dtype(scalar);
+                    array_type = promote(*array_type, s);
+                }
+            }
+            return dtype_object(*array_type);
+        },
+        "The dtype an operation on these arrays, dtypes and Python scalars produces.");
+}
+
+} // namespace pyst::bind
