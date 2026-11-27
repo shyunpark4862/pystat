@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.27)
-project(pystat LANGUAGES CXX)
+project(pystat LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -19,6 +19,13 @@ find_package(nanobind CONFIG REQUIRED)
 
 file(GLOB_RECURSE PYSTAT_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/cpp/*.cpp")
 
+# Third-party code builds separately with its own flags (docs/style.md); see third_party/README.md.
+add_library(pystat_utf8proc STATIC "${CMAKE_SOURCE_DIR}/third_party/utf8proc/utf8proc.c")
+target_compile_definitions(pystat_utf8proc PUBLIC UTF8PROC_STATIC)
+target_include_directories(pystat_utf8proc SYSTEM PUBLIC "${CMAKE_SOURCE_DIR}/third_party/utf8proc")
+target_compile_options(pystat_utf8proc PRIVATE -O3 -mcpu=native -w)
+set_target_properties(pystat_utf8proc PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 # One extension module for the whole library. NOMINSIZE keeps nanobind from adding -Os, which
 # would override -O3 and disable most loop unrolling and vectorization.
 nanobind_add_module(_core NB_STATIC NOMINSIZE ${PYSTAT_SOURCES})
@@ -29,7 +36,7 @@ target_compile_options(_core PRIVATE -mcpu=native)
 
 # Accelerate (BLAS, LAPACK) with 64-bit integers in its interfaces.
 target_compile_definitions(_core PRIVATE ACCELERATE_NEW_LAPACK ACCELERATE_LAPACK_ILP64)
-target_link_libraries(_core PRIVATE "-framework Accelerate")
+target_link_libraries(_core PRIVATE "-framework Accelerate" pystat_utf8proc)
 
 set(PYSTAT_WARNING_FLAGS
   -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion -Wdouble-promotion
