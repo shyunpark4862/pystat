@@ -105,27 +105,45 @@ for the interpreter's own built-in functions. Small calls decide comparisons for
 
 ## 9. Printing
 
-`repr` and `str` are the same text (one feature, one name). The owner chooses the form; candidates:
+`repr` and `str` are the same text (one feature, one name). The layout is the owner's choice: the
+console layout of R, with values written the way Python reads them.
 
-Form 1: header line, then the values.
+One-dimensional arrays wrap at the console width; each line starts with the position of its first
+element in brackets (counting from 0, because Python indexes from 0).
 ```
-ndarray float64 (2, 3)
-[[ 1.0    2.5    nan  ]
- [-3.0    1e+20  0.125]]
-```
-
-Form 2: a call that reads back.
-```
-pyst.array([[1.0, 2.5, nan],
-            [-3.0, 1e+20, 0.125]], dtype=float64)
+[0]   0.5377   1.8339  -2.2588   0.8622   0.3188  -1.3077  -0.4336   0.3426
+[8]   3.5784   2.7694      nan     -inf
+float64 (12,)
 ```
 
-Common rules for both:
-- Floats use the shortest text that reads back to the same value; one column width per array.
-- Large arrays show the first and last three entries per axis with `…` between.
-- Strings are quoted; complex numbers read `1+2j`.
+Matrices label rows and columns by position.
+```
+      [,0]    [,1]   [,2]
+[0,]   1.0     2.5    nan
+[1,]  -3.0   1e+20  0.125
+float64 (2, 3)
+```
+
+Higher dimensions print one matrix per index of the leading axes, each under a `[i, j, , ]`
+heading. Frames print their column names above the columns and row positions on the left:
+```
+      x      y  g
+0   1.0   2.50  "a"
+1  -3.0   0.13  "b"
+DataFrame 2 rows: x float64, y float64, g string
+```
+
+Rules:
+- Each column (each array, for one-dimensional output) shares one format: the fewest significant
+  digits, up to `digits` (default 7), that show every value in it to that precision, with the
+  decimal points aligned; scientific notation when fixed notation would be wider.
+- Values use Python's spelling: `nan`, `inf`, `True`, `False`, `1+2j`; strings are quoted.
+- The last line names the dtype and shape (proposed, see below), because several dtypes print the
+  same digits (`1.0` in `float32` and `float64`).
+- Arrays with more than `threshold` elements (default 1000) print the first `threshold` and end
+  with a line `… 999000 more elements`.
 - Widths of East Asian characters count as two columns.
-- `pyst.set_print_options(threshold=, edge_items=)` adjusts the summary only.
+- `pyst.set_print_options(digits=, threshold=, width=)` changes the defaults.
 
 ## 10. Measurements that confirm this design (L0 step 6)
 
