@@ -105,45 +105,35 @@ for the interpreter's own built-in functions. Small calls decide comparisons for
 
 ## 9. Printing
 
-`repr` and `str` are the same text (one feature, one name). The layout is the owner's choice: the
-console layout of R, with values written the way Python reads them.
+Printing follows Python's convention for `repr`: the text is an expression that rebuilds the
+object. `str` gives the same text.
 
-One-dimensional arrays wrap at the console width; each line starts with the position of its first
-element in brackets (counting from 0, because Python indexes from 0).
 ```
-[0]   0.5377   1.8339  -2.2588   0.8622   0.3188  -1.3077  -0.4336   0.3426
-[8]   3.5784   2.7694      nan     -inf
-float64 (12,)
-```
+pyst.array([[1.0, 2.5, nan],
+            [-3.0, 1e+20, 0.125]], dtype=float64)
 
-Matrices label rows and columns by position.
-```
-      [,0]    [,1]   [,2]
-[0,]   1.0     2.5    nan
-[1,]  -3.0   1e+20  0.125
-float64 (2, 3)
+pyst.array(["a", "bc"], dtype=string)
 ```
 
-Higher dimensions print one matrix per index of the leading axes, each under a `[i, j, , ]`
-heading. Frames print their column names above the columns and row positions on the left:
-```
-      x      y  g
-0   1.0   2.50  "a"
-1  -3.0   0.13  "b"
-DataFrame 2 rows: x float64, y float64, g string
-```
-
-Rules:
-- Each column (each array, for one-dimensional output) shares one format: the fewest significant
-  digits, up to `digits` (default 7), that show every value in it to that precision, with the
-  decimal points aligned; scientific notation when fixed notation would be wider.
-- Values use Python's spelling: `nan`, `inf`, `True`, `False`, `1+2j`; strings are quoted.
-- The last line names the dtype and shape (proposed, see below), because several dtypes print the
-  same digits (`1.0` in `float32` and `float64`).
-- Arrays with more than `threshold` elements (default 1000) print the first `threshold` and end
-  with a line `… 999000 more elements`.
+- The dtype is always written, so that equal digits of different dtypes stay distinguishable.
+- Floats use the shortest text that reads back to the same value, as Python's own `float` repr.
+  Values use Python's spelling: `nan`, `inf`, `True`, `False`, `(1+2j)`; strings are quoted.
+- Columns are aligned within an array; rows wrap at the console width with continuation lines
+  indented under the first bracket.
+- Arrays with more than `threshold` elements (default 1000) show the first and last three entries
+  per axis with `...` between; the result then no longer reads back, as for Python's own
+  abbreviated output.
 - Widths of East Asian characters count as two columns.
-- `pyst.set_print_options(digits=, threshold=, width=)` changes the defaults.
+- Frames print as a table, because a table is what a frame is read as: a first line
+  `DataFrame(rows=2, columns=3)`, then the column names with their dtypes, then the rows.
+```
+DataFrame(rows=2, columns=3)
+      x        y        g
+float64  float64   string
+    1.0     2.50      "a"
+   -3.0     0.13      "b"
+```
+- `pyst.set_print_options(threshold=, edge_items=, width=)` changes the defaults.
 
 ## 10. Measurements that confirm this design (L0 step 6)
 
