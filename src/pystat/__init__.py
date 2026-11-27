@@ -5,9 +5,24 @@ from pystat._loader import load_core as _load_core
 
 _core = _load_core()
 
+import math as _math  # noqa: E402
+
 from pystat import tqdm, warnings  # noqa: E402  (submodules after the core is loaded)
 
 DType = _core.DType
+ndarray = _core.ndarray
+array = _core.array
+asarray = _core.asarray
+zeros = _core.zeros
+full = _core.full
+arange = _core.arange
+linspace = _core.linspace
+eye = _core.eye
+set_print_options = _core.set_print_options
+pi = _math.pi
+e = _math.e
+inf = _math.inf
+nan = _math.nan
 LinAlgError = _core.LinAlgError
 set_num_threads = _core.set_num_threads
 get_num_threads = _core.get_num_threads
@@ -26,6 +41,19 @@ __version__ = "0.0.1"
 
 __all__ = [
     "DType",
+    "arange",
+    "array",
+    "asarray",
+    "e",
+    "eye",
+    "full",
+    "inf",
+    "linspace",
+    "nan",
+    "ndarray",
+    "pi",
+    "set_print_options",
+    "zeros",
     "LinAlgError",
     "bool",
     "complex128",

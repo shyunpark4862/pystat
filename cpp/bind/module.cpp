@@ -4,6 +4,8 @@
  * Entry point of the `pystat._core` extension module.
  */
 
+#include <cstdlib>
+
 #include <nanobind/nanobind.h>
 
 #include "bind/bindings.hpp"
@@ -38,6 +40,12 @@ void bind_probe(nb::module_& m) {
 NB_MODULE(_core, m) {
     m.doc() = "Compiled core of pystat.";
 
+    // Reference-leak reports at shutdown are only meaningful in a clean process: test runners and
+    // tracebacks keep objects alive until after the check. tests/test_leaks.py enables them.
+    if (std::getenv("PYSTAT_LEAK_WARNINGS") == nullptr) {
+        nb::set_leak_warnings(false);
+    }
+
     m.def(
         "_build_info",
         [] {
@@ -51,5 +59,6 @@ NB_MODULE(_core, m) {
         "Return a dictionary that describes how the extension module was compiled.");
 
     pyst::bind::bind_base(m);
+    pyst::bind::bind_array(m);
     pyst::bind::bind_probe(m);
 }

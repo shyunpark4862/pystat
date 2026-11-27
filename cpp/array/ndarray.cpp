@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: MIT
+/**
+ * @file
+ * Construction, views and copies of arrays.
+ */
+
+#include "array/ndarray.hpp"
+
+#include <cstring>
+#include <limits>
+#include <string>
+#include <utility>
+
+#include "array/iterate.hpp"
+#include "base/error.hpp"
+
+namespace pyst {
+
+std::int64_t shape_size(const Shape& shape, const char* function) {
+    if (shape.size() > static_cast<std::size_t>(kMaxDims)) {
+        throw ValueError(std::string(function) + ": at most " + std::to_string(kMaxDims) +
+                         " dimensions are supported, got " + std::to_string(shape.size()));
+    }
+    std::int64_t n = 1;
+    for (std::int64_t e : shape) {
+        if (e < 0) {
+            throw ValueError(std::string(function) + ": shape extents must be non-negative, got " +
+                             std::to_string(e));
+        }
+        if (e != 0 && n > std::numeric_limits<std::int64_t>::max() / e) {
+            throw ValueError(std::string(function) + ": the shape has too many elements");
+        }
+        n *= e;
+    }
+    return n;
+}
+
+Shape contiguous_strides(const Shape& shape, std::int64_t itemsize) {
+    Shape strides(shape.size());
+    std::int64_t step = itemsize;
+    for (std::size_t d = shape.size(); d-- > 0;) {
+        strides[d] = step;
+        step *= std::max<std::int64_t>(shape[d], 1);
+    }
+    return strides;
+}
+
+NDArray NDArray::allocate(DType dtype, const Shape& shape, bool zeroed) {
+    std::int64_t n = shape_size(shape, "array");
+    std::int64_t itemsize = info(dtype).itemsize;
+    if (n > std::numeric_limits<std::int64_t>::max() / itemsize) {
+        throw ValueError("array: the shape has too many elements");
+    }
+    NDArray a;
+    a.buffer_ = Buffer::allocate(static_cast<std::size_t>(n * itemsize), zeroed);
+    a.dtype_ = dtype;
+    a.shape_ = shape;
+    a.strides_ = contiguous_strides(shape, itemsize);
+    return a;
+}
+
+NDArray NDArray::view_of(std::shared_ptr<Buffer> buffer, std::int64_t offset, DType dtype,
+                         Shape shape, Shape strides, bool writeable) {
+    NDArray a;
+    a.writeable_ = writeable && buffer->writeable();
+    a.buffer_ = std::move(buffer);
+    a.offset_ = offset;
+    a.dtype_ = dtype;
+    a.shape_ = std::move(shape);
+    a.strides_ = std::move(strides);
+    return a;
+}
+
+std::int64_t NDArray::size() const {
+    std::int64_t n = 1;
+    for (std::int64_t e : shape_) {
+        n *= e;
+    }
+    return n;
+}
+
+bool NDArray::c_contiguous() const {
+    std::int64_t step = itemsize();
+    for (std::size_t d = shape_.size(); d-- > 0;) {
+        if (shape_[d] != 1 && strides_[d] != step) {
+            return false;
+        }
+        step *= shape_[d];
+    }
+    return true;
+}
+
+NDArray NDArray::with_geometry(std::int64_t offset, Shape shape, Shape strides) const {
+    NDArray a = *this;
+    a.offset_ = offset;
+    a.shape_ = std::move(shape);
+    a.strides_ = std::move(strides);
+    return a;
+}
+
+NDArray NDArray::transposed(const std::vector<int>& axes) const {
+    if (axes.size() != shape_.size()) {
+        throw ValueError("transpose: axes must list each of the " + std::to_string(ndim()) +
+                         " axes once");
+    }
+    std::vector<bool> seen(shape_.size(), false);
+    Shape shape, strides;
+    for (int axis : axes) {
+        int a = axis < 0 ? axis + ndim() : axis;
+        if (a < 0 || a >= ndim() || seen[static_cast<std::size_t>(a)]) {
+            throw ValueError("transpose: axes must list each of the " + std::to_string(ndim()) +
+                             " axes once");
+        }
+        seen[static_cast<std::size_t>(a)] = true;
+        shape.push_back(shape_[static_cast<std::size_t>(a)]);
+        strides.push_back(strides_[static_cast<std::size_t>(a)]);
+    }
+    return with_geometry(offset_, std::move(shape), std::move(strides));
+}
+
+NDArray NDArray::reversed_axes() const {
+    Shape shape(shape_.rbegin(), shape_.rend());
+    Shape strides(strides_.rbegin(), strides_.rend());
+    return with_geometry(offset_, std::move(shape), std::move(strides));
+}
+
+NDArray NDArray::reshaped(const Shape& requested) const {
+    Shape shape = requested;
+    std::int64_t known = 1;
+    int unknown = -1;
+    for (std::size_t d = 0; d < shape.size(); ++d) {
+        if (shape[d] == -1) {
+            if (unknown >= 0) {
+                throw ValueError("reshape: at most one extent may be -1");
+            }
+            unknown = static_cast<int>(d);
+        } else if (shape[d] < 0) {
+            throw ValueError("reshape: extents must be non-negative or -1, got " +
+                             std::to_string(shape[d]));
+        } else {
+            known *= shape[d];
+        }
+    }
+    std::int64_t n = size();
+    if (unknown >= 0) {
+        if (known == 0 || n % known != 0) {
+            throw ValueError("reshape: cannot infer the extent -1 for " + std::to_string(n) +
+                             " elements");
+        }
+        shape[static_cast<std::size_t>(unknown)] = n / known;
+    }
+    if (shape_size(shape, "reshape") != n) {
+        throw ValueError("reshape: cannot reshape " + std::to_string(n) + " elements into " +
+                         std::to_string(shape_size(shape, "reshape")));
+    }
+    if (c_contiguous()) {
+        return with_geometry(offset_, shape, contiguous_strides(shape, itemsize()));
+    }
+    NDArray c = copy();
+    return c.with_geometry(c.offset_, shape, contiguous_strides(shape, itemsize()));
+}
+
+NDArray NDArray::copy() const {
+    NDArray out = allocate(dtype_, shape_);
+    copy_into(*this, out);
+    out.writeable_ = true;
+    return out;
+}
+
+NDArray NDArray::read_only() const {
+    NDArray a = *this;
+    a.writeable_ = false;
+    return a;
+}
+
+Shape broadcast_shapes(const Shape& a, const Shape& b, const char* function) {
+    std::size_t nd = std::max(a.size(), b.size());
+    Shape out(nd);
+    for (std::size_t i = 0; i < nd; ++i) {
+        std::int64_t x = i < nd - a.size() ? 1 : a[i - (nd - a.size())];
+        std::int64_t y = i < nd - b.size() ? 1 : b[i - (nd - b.size())];
+        if (x != y && x != 1 && y != 1) {
+            auto text = [](const Shape& s) {
+                std::string t = "(";
+                for (std::size_t k = 0; k < s.size(); ++k) {
+                    t += (k ? ", " : "") + std::to_string(s[k]);
+                }
+                return t + (s.size() == 1 ? ",)" : ")");
+            };
+            throw ValueError(std::string(function) + ": shapes " + text(a) + " and " + text(b) +
+                             " do not broadcast");
+        }
+        out[i] = x == 1 ? y : x;
+    }
+    return out;
+}
+
+Shape broadcast_strides(const NDArray& array, const Shape& target) {
+    Shape strides(target.size(), 0);
+    std::size_t lead = target.size() - array.shape().size();
+    for (std::size_t d = 0; d < array.shape().size(); ++d) {
+        strides[lead + d] = array.shape()[d] == 1 ? 0 : array.strides()[d];
+    }
+    return strides;
+}
+
+void copy_into(const NDArray& source, const NDArray& target) {
+    std::int64_t item = target.itemsize();
+    std::array<char*, 2> base{target.data(), source.data()};
+    std::array<Shape, 2> strides{target.strides(), broadcast_strides(source, target.shape())};
+    strided_loop<2>(target.shape(), base, strides,
+                    [item](std::int64_t, std::array<char*, 2> p, std::array<std::int64_t, 2> s,
+                           std::int64_t n) {
+                        if (s[0] == item && s[1] == item) {
+                            std::memmove(p[0], p[1], static_cast<std::size_t>(n * item));
+                            return;
+                        }
+                        for (std::int64_t i = 0; i < n; ++i) {
+                            std::memcpy(p[0] + i * s[0], p[1] + i * s[1],
+                                        static_cast<std::size_t>(item));
+                        }
+                    });
+}
+
+} // namespace pyst

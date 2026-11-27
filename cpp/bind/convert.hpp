@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: MIT
+/**
+ * @file
+ * Conversion between Python values and array elements, shared by the array bindings.
+ */
+
+#pragma once
+
+#include <nanobind/nanobind.h>
+
+#include "array/ndarray.hpp"
+#include "base/warnings.hpp"
+
+namespace pyst::bind {
+
+namespace nb = nanobind;
+
+/** The kinds of Python scalar accepted as array elements. */
+enum class PyScalar { Bool, Int, Float, Complex, None };
+
+/** The kind of `value`, or PyScalar::None when it is not a Python bool, int, float or complex. */
+PyScalar scalar_kind(nb::handle value);
+
+/** The dtype a Python scalar takes when no dtype is given: bool, int64, float64 or complex128. */
+DType natural_dtype(PyScalar kind);
+
+/**
+ * Write the Python scalar `value` as one element of dtype `d` at `p`, following the casting rules;
+ * lossy conversions are counted in `flags`.
+ *
+ * @throws TypeError naming `function` when `value` is not a Python number.
+ */
+void store_scalar(nb::handle value, DType d, char* p, WarningFlags& flags, const char* function);
+
+/** A one-element array holding `value` in dtype `d` (shape {1}). */
+NDArray scalar_array(nb::handle value, DType d, WarningFlags& flags, const char* function);
+
+/** The Python scalar of the element at `p`. */
+nb::object element_to_python(const char* p, DType d);
+
+/**
+ * Read a shape argument: an int or a tuple or list of ints (booleans are rejected).
+ *
+ * @throws TypeError naming `function` for any other object.
+ */
+Shape shape_arg(nb::handle value, const char* function);
+
+/** Read an integer argument with Python's index rules; booleans are rejected. */
+std::int64_t index_arg(nb::handle value, const char* function, const char* parameter);
+
+/** Emit CastWarning for `flags` under the name `function`. */
+void emit_cast_warning(const char* function, const WarningFlags& flags);
+
+} // namespace pyst::bind
