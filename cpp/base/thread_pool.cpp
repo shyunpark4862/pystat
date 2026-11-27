@@ -146,7 +146,9 @@ private:
                     return;
                 }
                 seen = generation_;
-                if (index >= job_->workers) {
+                // A worker that does not take part in a loop may wake after the loop finished and
+                // its job was cleared; it only records the generation.
+                if (job_ == nullptr || index >= job_->workers) {
                     continue;
                 }
                 job = job_;
