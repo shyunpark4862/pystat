@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: MIT
+/**
+ * @file
+ * Bindings of the foundation: dtype objects, thread control, exception translation and warning
+ * emission.
+ */
+
+#include <cmath>
+#include <limits>
+#include <string>
+
+#include <nanobind/nanobind.h>
+#include <nanobind/stl/string.h>
+
+#include "base/dtype.hpp"
+#include "base/error.hpp"
+#include "base/thread_pool.hpp"
+#include "bind/bindings.hpp"
+
+namespace pyst::bind {
+
+namespace {
+
+/** The Python-visible dtype object. Exactly one instance exists per dtype. */
+struct DTypeObject {
+    DType value;
+};
+
+// Borrowed references: the module's attributes own the dtype objects. Holding owning references in
+// a static would outlive the interpreter at shutdown.
+std::array<PyObject*, kNumDTypes> g_dtypes{};
+
+const char* const kWarningNames[kNumWarnings] = {
+    "CastWarning", "ConvergenceWarning", "ConditioningWarning", "AccuracyWarning", "DataWarning"};
+
+nb::object limit(DType d, const char* which) {
+    const DTypeInfo& i = info(d);
+    std::string w = which;
+    auto unavailable = [&]() -> nb::object {
+        throw nb::attribute_error(
+            (std::string(w) + " is not defined for dtype " + std::string(i.name)).c_str());
+    };
+    switch (d) {
+    case DType::UInt8:
+        return w == "min" ? nb::int_(0) : w == "max" ? nb::int_(255) : unavailable();
+    case DType::Int32:
+        return w == "min"   ? nb::int_(std::numeric_limits<std::int32_t>::min())
+               : w == "max" ? nb::int_(std::numeric_limits<std::int32_t>::max())
+                            : unavailable();
+    case DType::Int64:
+        return w == "min"   ? nb::int_(std::numeric_limits<std::int64_t>::min())
+               : w == "max" ? nb::int_(std::numeric_limits<std::int64_t>::max())
+                            : unavailable();
+    case DType::Float32:
+    case DType::Complex64: {
+        using L = std::numeric_limits<float>;
+        double v = w == "eps"    ? static_cast<double>(L::epsilon())
+                   : w == "tiny" ? static_cast<double>(L::min())
+                   : w == "max"  ? static_cast<double>(L::max())
+                   : w == "min"  ? static_cast<double>(L::lowest())
+                                 : std::nan("");
+        return std::isnan(v) ? unavailable() : nb::float_(v);
+    }
+    case DType::Float64:
+    case DType::Complex128: {
+        using L = std::numeric_limits<double>;
+        double v = w == "eps"    ? L::epsilon()
+                   : w == "tiny" ? L::min()
+                   : w == "max"  ? L::max()
+                   : w == "min"  ? L::lowest()
+                                 : std::nan("");
+        return std::isnan(v) ? unavailable() : nb::float_(v);
+    }
+    default:
+        return unavailable();
+    }
+}
+
+} // namespace
+
+nb::object dtype_object(DType d) {
+    return nb::borrow(g_dtypes[static_cast<std::size_t>(d)]);
+}
+
+DType dtype_arg(nb::handle value, const char* function, const char* parameter) {
+    if (nb::isinstance<DTypeObject>(value)) {
+        return nb::cast<DTypeObject&>(value).value;
+    }
+    if (nb::isinstance<nb::str>(value)) {
+        std::string name = nb::cast<std::string>(value);
+        if (auto d = dtype_from_name(name)) {
+            return *d;
+        }
+        throw ValueError(std::string(function) + ": unknown dtype name '" + name + "' for '" +
+                         parameter + "'");
+    }
+    throw TypeError(std::string(function) + ": expected a dtype or its name for '" + parameter +
+                    "', got " + nb::type_name(value.type()).c_str());
+}
+
+void emit_warnings(const char* function, const WarningFlags& flags,
+                   const std::array<WarningText, kNumWarnings>& text) {
+    if (!flags.any()) {
+        return;
+    }
+    nb::module_ warnings = nb::module_::import_("pystat.warnings");
+    for (int i = 0; i < kNumWarnings; ++i) {
+        std::int64_t count = flags.counts[static_cast<std::size_t>(i)];
+        if (count == 0) {
+            continue;
+        }
+        const WarningText& t = text[static_cast<std::size_t>(i)];
+        std::string message = std::string(function) + ": " + std::to_string(count) + " of " +
+                              std::to_string(flags.total) + " " + (t.what ? t.what : "values") +
+                              " " + (t.handled ? t.handled : "");
+        nb::object category = warnings.attr(kWarningNames[i]);
+        if (PyErr_WarnEx(category.ptr(), message.c_str(), 1) != 0) {
+            throw nb::python_error();
+        }
+    }
+}
+
+void bind_base(nb::module_& m) {
+    nb::register_exception_translator([](const std::exception_ptr& p, void*) {
+        try {
+            std::rethrow_exception(p);
+        } catch (const LinAlgError& e) {
+            PyObject* type = nb::module_::import_("pystat._core").attr("LinAlgError").ptr();
+            PyErr_SetString(type, e.what());
+        } catch (const TypeError& e) {
+            PyErr_SetString(PyExc_TypeError, e.what());
+        } catch (const ValueError& e) {
+            PyErr_SetString(PyExc_ValueError, e.what());
+        } catch (const ZeroDivisionError& e) {
+            PyErr_SetString(PyExc_ZeroDivisionError, e.what());
+        } catch (const MemoryError& e) {
+            PyErr_SetString(PyExc_MemoryError, e.what());
+        }
+    });
+    PyObject* linalg_error = PyErr_NewExceptionWithDoc(
+        "pystat.LinAlgError",
+        "A linear-algebra operation failed, for example on a singular matrix.", PyExc_ValueError,
+        nullptr);
+    m.attr("LinAlgError") = nb::steal(linalg_error);
+
+    nb::class_<DTypeObject>(m, "DType", "The element type of an array.")
+        .def_prop_ro(
+            "name", [](const DTypeObject& d) { return std::string(info(d.value).name); },
+            "Name of the dtype, for example 'float64'.")
+        .def_prop_ro(
+            "kind", [](const DTypeObject& d) { return std::string(1, info(d.value).kind); },
+            "'b' bool, 'u' unsigned, 'i' signed, 'f' real, 'c' complex, 'T' text.")
+        .def_prop_ro(
+            "bits", [](const DTypeObject& d) { return info(d.value).bits; },
+            "Bits of one element (of each part, for complex dtypes).")
+        .def_prop_ro(
+            "itemsize", [](const DTypeObject& d) { return info(d.value).itemsize; },
+            "Bytes of one element.")
+        .def_prop_ro(
+            "eps", [](const DTypeObject& d) { return limit(d.value, "eps"); },
+            "Distance from 1.0 to the next larger value (real and complex dtypes).")
+        .def_prop_ro(
+            "tiny", [](const DTypeObject& d) { return limit(d.value, "tiny"); },
+            "Smallest positive normal value (real and complex dtypes).")
+        .def_prop_ro(
+            "min", [](const DTypeObject& d) { return limit(d.value, "min"); },
+            "Smallest finite value (integer, real and complex dtypes).")
+        .def_prop_ro(
+            "max", [](const DTypeObject& d) { return limit(d.value, "max"); },
+            "Largest finite value (integer, real and complex dtypes).")
+        .def("__repr__",
+             [](const DTypeObject& d) { return "pyst." + std::string(info(d.value).name); });
+
+    for (int i = 0; i < kNumDTypes; ++i) {
+        auto d = static_cast<DType>(i);
+        nb::object object = nb::cast(DTypeObject{d});
+        m.attr(std::string(info(d).name).c_str()) = object;
+        g_dtypes[static_cast<std::size_t>(i)] = object.ptr();
+    }
+
+    m.def("set_num_threads", &set_num_threads, nb::arg("n"),
+          "Set how many threads parallel kernels use, between 1 and the number of performance "
+          "cores.");
+    m.def("get_num_threads", &num_threads, "Return how many threads parallel kernels use.");
+}
+
+} // namespace pyst::bind

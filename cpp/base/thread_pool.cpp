@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: MIT
+/**
+ * @file
+ * The thread pool behind parallel_for.
+ */
+
+#include "base/thread_pool.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <cstdlib>
+#include <exception>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <pthread.h>
+#include <pthread/qos.h>
+#include <sys/sysctl.h>
+
+#include "base/error.hpp"
+
+namespace pyst {
+
+namespace {
+
+int detect_performance_cores() {
+    int cores = 0;
+    std::size_t size = sizeof(cores);
+    if (sysctlbyname("hw.perflevel0.physicalcpu", &cores, &size, nullptr, 0) != 0 || cores < 1) {
+        unsigned hardware = std::thread::hardware_concurrency();
+        cores = hardware == 0 ? 1 : static_cast<int>(hardware);
+    }
+    return cores;
+}
+
+int initial_threads(int limit) {
+    const char* text = std::getenv("PYSTAT_NUM_THREADS");
+    if (text == nullptr) {
+        return limit;
+    }
+    char* end = nullptr;
+    long value = std::strtol(text, &end, 10);
+    if (end == text || *end != '\0' || value < 1) {
+        return limit;
+    }
+    return static_cast<int>(std::min<long>(value, limit));
+}
+
+const int kMaxThreads = detect_performance_cores();
+std::atomic<int> g_num_threads{initial_threads(kMaxThreads)};
+
+thread_local bool t_in_parallel = false;
+
+/** Resets the nesting flag of the current thread when a scope ends. */
+struct ParallelScope {
+    ParallelScope() { t_in_parallel = true; }
+    ~ParallelScope() { t_in_parallel = false; }
+    ParallelScope(const ParallelScope&) = delete;
+    ParallelScope& operator=(const ParallelScope&) = delete;
+};
+
+/** State of one parallel loop, shared by its participants. */
+struct Job {
+    const std::function<void(std::int64_t)>* body = nullptr;
+    std::int64_t n_blocks = 0;
+    int workers = 0; ///< Workers taking part, not counting the calling thread.
+    std::atomic<std::int64_t> next{0};
+    std::atomic<bool> failed{false};
+    std::mutex error_mutex;
+    std::exception_ptr error;
+
+    void run() {
+        while (!failed.load(std::memory_order_relaxed)) {
+            std::int64_t block = next.fetch_add(1, std::memory_order_relaxed);
+            if (block >= n_blocks) {
+                return;
+            }
+            try {
+                (*body)(block);
+            } catch (...) {
+                std::lock_guard<std::mutex> lock(error_mutex);
+                if (!error) {
+                    error = std::current_exception();
+                }
+                failed.store(true, std::memory_order_relaxed);
+            }
+        }
+    }
+};
+
+class Pool {
+public:
+    explicit Pool(int workers) {
+        threads_.reserve(static_cast<std::size_t>(workers));
+        for (int i = 0; i < workers; ++i) {
+            threads_.emplace_back([this, i] { work(i); });
+        }
+    }
+
+    ~Pool() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            stopping_ = true;
+        }
+        wake_.notify_all();
+        for (std::thread& t : threads_) {
+            t.join();
+        }
+    }
+
+    Pool(const Pool&) = delete;
+    Pool& operator=(const Pool&) = delete;
+
+    void run(Job& job) {
+        // Jobs from different Python threads queue here; one loop uses the pool at a time.
+        std::lock_guard<std::mutex> submit(submit_mutex_);
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            job_ = &job;
+            remaining_ = job.workers;
+            ++generation_;
+        }
+        wake_.notify_all();
+        {
+            ParallelScope scope;
+            job.run();
+        }
+        std::unique_lock<std::mutex> lock(mutex_);
+        done_.wait(lock, [this] { return remaining_ == 0; });
+        job_ = nullptr;
+    }
+
+private:
+    void work(int index) {
+        pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+        std::uint64_t seen = 0;
+        while (true) {
+            Job* job = nullptr;
+            {
+                std::unique_lock<std::mutex> lock(mutex_);
+                wake_.wait(lock, [&] { return stopping_ || generation_ != seen; });
+                if (stopping_) {
+                    return;
+                }
+                seen = generation_;
+                if (index >= job_->workers) {
+                    continue;
+                }
+                job = job_;
+            }
+            {
+                ParallelScope scope;
+                job->run();
+            }
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                --remaining_;
+            }
+            done_.notify_one();
+        }
+    }
+
+    std::vector<std::thread> threads_;
+    std::mutex submit_mutex_;
+    std::mutex mutex_;
+    std::condition_variable wake_;
+    std::condition_variable done_;
+    Job* job_ = nullptr;
+    int remaining_ = 0;
+    std::uint64_t generation_ = 0;
+    bool stopping_ = false;
+};
+
+Pool& pool() {
+    static Pool instance(kMaxThreads - 1);
+    return instance;
+}
+
+} // namespace
+
+int num_threads() {
+    return g_num_threads.load(std::memory_order_relaxed);
+}
+
+int max_threads() {
+    return kMaxThreads;
+}
+
+void set_num_threads(int n) {
+    if (n < 1 || n > kMaxThreads) {
+        throw ValueError("set_num_threads: n must be between 1 and " + std::to_string(kMaxThreads) +
+                         ", got " + std::to_string(n));
+    }
+    g_num_threads.store(n, std::memory_order_relaxed);
+}
+
+void parallel_for(std::int64_t n_blocks, const std::function<void(std::int64_t)>& body) {
+    if (n_blocks <= 0) {
+        return;
+    }
+    int threads = num_threads();
+    if (n_blocks == 1 || threads == 1 || t_in_parallel) {
+        for (std::int64_t block = 0; block < n_blocks; ++block) {
+            body(block);
+        }
+        return;
+    }
+    Job job;
+    job.body = &body;
+    job.n_blocks = n_blocks;
+    job.workers = static_cast<int>(std::min<std::int64_t>(threads, n_blocks)) - 1;
+    pool().run(job);
+    if (job.error) {
+        std::rethrow_exception(job.error);
+    }
+}
+
+} // namespace pyst

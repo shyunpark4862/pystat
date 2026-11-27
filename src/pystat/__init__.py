@@ -7,6 +7,37 @@ _core = _load_core()
 
 from pystat import tqdm, warnings  # noqa: E402  (submodules after the core is loaded)
 
+DType = _core.DType
+LinAlgError = _core.LinAlgError
+set_num_threads = _core.set_num_threads
+get_num_threads = _core.get_num_threads
+# The dtype objects. `bool` shadows the built-in inside this module only.
+bool = _core.bool  # noqa: A001
+uint8 = _core.uint8
+int32 = _core.int32
+int64 = _core.int64
+float32 = _core.float32
+float64 = _core.float64
+complex64 = _core.complex64
+complex128 = _core.complex128
+string = _core.string
+
 __version__ = "0.0.1"
 
-__all__ = ["tqdm", "warnings"]
+__all__ = [
+    "DType",
+    "LinAlgError",
+    "bool",
+    "complex128",
+    "complex64",
+    "float32",
+    "float64",
+    "get_num_threads",
+    "int32",
+    "int64",
+    "set_num_threads",
+    "string",
+    "tqdm",
+    "uint8",
+    "warnings",
+]
