@@ -23,6 +23,8 @@ not a one-off choice for a single function.
   `polygamma(0, x)`, not `digamma`. A separate function exists only when its implementation
   differs in substance (`zeros` uses memory the operating system already cleared).
 - Compound names separate words with underscores (`log_sum_exp`, `set_union`).
+- Data arguments are positional; options are keyword-only: `pyst.sum(x, axis=0)`, never
+  `pyst.sum(x, 0)`. A reader can then tell data from settings at every call site.
 - One function serves every container on which its operation is defined. A function that exists
   for dense arrays accepts a sparse matrix under the same name when the operation is defined for
   sparse input; there is no sparse-only copy of it. Functions that need only matrix products also

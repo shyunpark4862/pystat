@@ -11,6 +11,7 @@
 #include <string>
 #include <utility>
 
+#include "array/cast.hpp"
 #include "array/iterate.hpp"
 #include "base/error.hpp"
 
@@ -220,6 +221,58 @@ void copy_into(const NDArray& source, const NDArray& target) {
                                         static_cast<std::size_t>(item));
                         }
                     });
+}
+
+NDArray concat(const std::vector<NDArray>& arrays, std::int64_t axis, const char* name) {
+    if (arrays.empty()) {
+        throw ValueError(std::string(name) + ": needs at least one array");
+    }
+    const NDArray& first = arrays.front();
+    int ndim = first.ndim();
+    std::int64_t ax = axis < 0 ? axis + ndim : axis;
+    if (ax < 0 || ax >= ndim) {
+        throw ValueError(std::string(name) + ": axis " + std::to_string(axis) +
+                         " is out of range for " + std::to_string(ndim) + " dimensions");
+    }
+    DType dtype = first.dtype();
+    Shape shape = first.shape();
+    shape[static_cast<std::size_t>(ax)] = 0;
+    for (const NDArray& a : arrays) {
+        if (a.ndim() != ndim) {
+            throw ValueError(std::string(name) + ": every array needs " + std::to_string(ndim) +
+                             " dimensions");
+        }
+        for (int d = 0; d < ndim; ++d) {
+            if (d != ax && a.shape()[static_cast<std::size_t>(d)] !=
+                               first.shape()[static_cast<std::size_t>(d)]) {
+                throw ValueError(std::string(name) + ": extents differ on axis " +
+                                 std::to_string(d));
+            }
+        }
+        auto joint = promote(dtype, a.dtype());
+        if (!joint) {
+            throw TypeError(std::string(name) + ": strings and numbers cannot be joined");
+        }
+        dtype = *joint;
+        shape[static_cast<std::size_t>(ax)] += a.shape()[static_cast<std::size_t>(ax)];
+    }
+    NDArray out = NDArray::allocate(dtype, shape);
+    std::int64_t position = 0;
+    for (const NDArray& a : arrays) {
+        Shape part = shape;
+        part[static_cast<std::size_t>(ax)] = a.shape()[static_cast<std::size_t>(ax)];
+        NDArray target =
+            out.with_geometry(out.offset() + position * out.strides()[static_cast<std::size_t>(ax)],
+                              part, out.strides());
+        if (a.dtype() == dtype) {
+            copy_into(a, target);
+        } else {
+            WarningFlags ignored;
+            cast_into(a, target, ignored);
+        }
+        position += part[static_cast<std::size_t>(ax)];
+    }
+    return out;
 }
 
 } // namespace pyst

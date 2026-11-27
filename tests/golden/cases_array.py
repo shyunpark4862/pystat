@@ -25,6 +25,7 @@ def cases():
     yield "slice view", lambda: pyst.arange(10)[8:1:-3]
     yield "repr", lambda: repr(pyst.array([[1.5, -2.0], [1e-7, 3.0]]))
     yield from elementwise_cases()
+    yield from reduction_cases()
 
 
 def elementwise_cases():
@@ -46,3 +47,23 @@ def elementwise_cases():
     yield "maximum omit", lambda: pyst.maximum(x, 0.0, nan="omit")
     yield "bit_count", lambda: pyst.bit_count(i)
     yield "zero division", lambda: i // 0
+
+
+def reduction_cases():
+    x = pyst.array([[1.5, -2.0, math.nan], [4.0, 0.25, 8.0]])
+    i = pyst.arange(-5, 7).reshape((3, 4))
+    yield "sum axis 0", lambda: pyst.sum(x, axis=0)
+    yield "sum omit", lambda: pyst.sum(x, nan="omit")
+    yield "mean ints", lambda: pyst.mean(i, axis=1)
+    yield "var ddof", lambda: pyst.var(i, ddof=1)
+    yield "std weights", lambda: pyst.std(pyst.arange(5.0), weights=pyst.arange(1.0, 6.0))
+    yield "prod wrap", lambda: pyst.prod(pyst.full((70,), 3))
+    yield "argmax nan", lambda: pyst.argmax(x)
+    yield "max omit axis", lambda: pyst.max(x, axis=1, nan="omit")
+    yield "log_sum_exp", lambda: pyst.log_sum_exp(pyst.array([-1e3, 0.0, 1e3]))
+    yield "softmax rows", lambda: pyst.softmax(i, axis=1)
+    yield "cumsum floats", lambda: pyst.cumsum(pyst.linspace(0.0, 1.0, 11))
+    yield "cummax nan", lambda: pyst.cummax(pyst.array([1.0, math.nan, 0.5]))
+    yield "diff twice", lambda: pyst.diff(pyst.arange(10) ** 2, n=2)
+    yield "concat", lambda: pyst.concat([pyst.arange(3), pyst.zeros(2)])
+    yield "large sum", lambda: pyst.sum(pyst.linspace(-1.0, 3.0, 1_000_003))

@@ -27,6 +27,9 @@ void bind_array(nb::module_& m);
 /** Register the ndarray operators and the element-wise functions. */
 void bind_elementwise(nb::module_& m);
 
+/** Register reductions, scans, diff, the softmax family and concat. */
+void bind_reduce(nb::module_& m);
+
 /** Register the internal probe kernel. */
 void bind_probe(nb::module_& m);
 

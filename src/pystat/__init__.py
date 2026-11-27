@@ -23,6 +23,26 @@ pi = _math.pi
 e = _math.e
 inf = _math.inf
 nan = _math.nan
+sum = _core.sum  # noqa: A001
+prod = _core.prod
+min = _core.min  # noqa: A001
+max = _core.max  # noqa: A001
+argmin = _core.argmin
+argmax = _core.argmax
+any = _core.any  # noqa: A001
+all = _core.all  # noqa: A001
+mean = _core.mean
+var = _core.var
+std = _core.std
+log_sum_exp = _core.log_sum_exp
+cumsum = _core.cumsum
+cumprod = _core.cumprod
+cummax = _core.cummax
+cummin = _core.cummin
+softmax = _core.softmax
+log_softmax = _core.log_softmax
+concat = _core.concat
+diff = _core.diff
 exp = _core.exp
 expm1 = _core.expm1
 log = _core.log
@@ -83,8 +103,12 @@ __all__ = [
     "LinAlgError",
     "acos",
     "acosh",
+    "all",
     "angle",
+    "any",
     "arange",
+    "argmax",
+    "argmin",
     "array",
     "asarray",
     "asin",
@@ -98,10 +122,16 @@ __all__ = [
     "ceil",
     "complex128",
     "complex64",
+    "concat",
     "conj",
     "copysign",
     "cos",
     "cosh",
+    "cummax",
+    "cummin",
+    "cumprod",
+    "cumsum",
+    "diff",
     "e",
     "exp",
     "expm1",
@@ -124,12 +154,18 @@ __all__ = [
     "log10",
     "log1p",
     "log2",
+    "log_softmax",
+    "log_sum_exp",
+    "max",
     "maximum",
+    "mean",
+    "min",
     "minimum",
     "nan",
     "ndarray",
     "nextafter",
     "pi",
+    "prod",
     "real",
     "rint",
     "set_num_threads",
@@ -137,13 +173,17 @@ __all__ = [
     "sign",
     "sin",
     "sinh",
+    "softmax",
     "sqrt",
+    "std",
     "string",
+    "sum",
     "tan",
     "tanh",
     "tqdm",
     "trunc",
     "uint8",
+    "var",
     "warnings",
     "zeros",
 ]

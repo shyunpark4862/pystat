@@ -108,4 +108,13 @@ Shape broadcast_strides(const NDArray& array, const Shape& target);
  */
 void copy_into(const NDArray& source, const NDArray& target);
 
+/**
+ * Join arrays along an existing axis. The dtype is the promotion of all inputs; every other
+ * extent must agree.
+ *
+ * @throws ValueError naming `name` for an empty list, differing dimensions or extents, or an
+ *         axis out of range.
+ */
+NDArray concat(const std::vector<NDArray>& arrays, std::int64_t axis, const char* name);
+
 } // namespace pyst

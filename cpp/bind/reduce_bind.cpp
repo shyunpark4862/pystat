@@ -1,0 +1,296 @@
+// SPDX-License-Identifier: MIT
+/**
+ * @file
+ * Bindings of the reductions, cumulative operations, `diff`, the softmax family and `concat`.
+ */
+
+#include <optional>
+#include <string>
+#include <vector>
+
+#include <nanobind/nanobind.h>
+#include <nanobind/stl/string.h>
+
+#include "array/elementwise.hpp"
+#include "array/reduce.hpp"
+#include "base/error.hpp"
+#include "bind/bindings.hpp"
+#include "bind/convert.hpp"
+
+namespace pyst::bind {
+
+namespace {
+
+NDArray array_arg(nb::handle x, const char* name) {
+    if (!nb::isinstance<NDArray>(x)) {
+        throw TypeError(std::string(name) + ": expected a pystat.ndarray for 'x', got " +
+                        nb::type_name(x.type()).c_str() + "; convert with pyst.array(x)");
+    }
+    return nb::cast<NDArray>(x);
+}
+
+std::vector<int> axes_arg(nb::handle axis, int ndim, const char* name) {
+    if (axis.is_none()) {
+        return {};
+    }
+    std::vector<std::int64_t> raw;
+    if (PyTuple_Check(axis.ptr()) || PyList_Check(axis.ptr())) {
+        for (nb::handle h : nb::borrow<nb::sequence>(axis)) {
+            raw.push_back(index_arg(h, name, "axis"));
+        }
+        if (raw.empty()) {
+            throw ValueError(std::string(name) + ": axis must name at least one axis");
+        }
+    } else {
+        raw.push_back(index_arg(axis, name, "axis"));
+    }
+    return normalize_axes(raw, ndim, name);
+}
+
+bool bool_arg(nb::handle value, const char* name, const char* parameter) {
+    if (!PyBool_Check(value.ptr())) {
+        throw TypeError(std::string(name) + ": '" + parameter + "' must be True or False, got " +
+                        nb::type_name(value.type()).c_str());
+    }
+    return value.ptr() == Py_True;
+}
+
+NanPolicy nan_arg(const std::string& value, const char* name) {
+    if (value == "propagate") {
+        return NanPolicy::Propagate;
+    }
+    if (value == "omit") {
+        return NanPolicy::Omit;
+    }
+    if (value == "raise") {
+        return NanPolicy::Raise;
+    }
+    throw ValueError(std::string(name) +
+                     ": nan must be \"propagate\", \"omit\" or \"raise\", got \"" + value + "\"");
+}
+
+const NDArray* optional_array(nb::handle value, const char* name, const char* parameter) {
+    if (value.is_none()) {
+        return nullptr;
+    }
+    if (!nb::isinstance<NDArray>(value)) {
+        throw TypeError(std::string(name) + ": '" + parameter + "' must be a pystat.ndarray, got " +
+                        nb::type_name(value.type()).c_str());
+    }
+    return nb::inst_ptr<NDArray>(value);
+}
+
+nb::object result(const NDArray& r) {
+    if (r.ndim() == 0) {
+        return element_to_python(r.data(), r.dtype());
+    }
+    return nb::cast(r);
+}
+
+nb::object run(Reduce op, nb::handle x, nb::handle axis, nb::handle keepdims,
+               const std::string& nan, nb::handle ddof, nb::handle weights, nb::handle out,
+               const char* name) {
+    NDArray a = array_arg(x, name);
+    ReduceOptions o;
+    o.axes = axes_arg(axis, a.ndim(), name);
+    o.keepdims = bool_arg(keepdims, name, "keepdims");
+    o.nan = nan_arg(nan, name);
+    o.ddof = ddof.is_none() ? 0 : index_arg(ddof, name, "ddof");
+    o.weights = optional_array(weights, name, "weights");
+    o.out = optional_array(out, name, "out");
+    return result(reduce(op, a, o, name));
+}
+
+} // namespace
+
+void bind_reduce(nb::module_& m) {
+    struct Entry {
+        const char* name;
+        Reduce op;
+        bool nan;
+        bool weights;
+        bool ddof;
+        const char* doc;
+    };
+    static const Entry entries[] = {
+        {"sum", Reduce::Sum, true, false, false,
+         "Sum over the given axes (all by default); integers accumulate in int64."},
+        {"prod", Reduce::Prod, true, false, false,
+         "Product over the given axes; integers accumulate in int64 and wrap."},
+        {"min", Reduce::Min, true, false, false, "Smallest element over the given axes."},
+        {"max", Reduce::Max, true, false, false, "Largest element over the given axes."},
+        {"argmin", Reduce::ArgMin, true, false, false,
+         "Index of the first smallest element (a flat index when axis is None)."},
+        {"argmax", Reduce::ArgMax, true, false, false,
+         "Index of the first largest element (a flat index when axis is None)."},
+        {"any", Reduce::Any, false, false, false, "True when some element is nonzero."},
+        {"all", Reduce::All, false, false, false, "True when every element is nonzero."},
+        {"mean", Reduce::Mean, true, true, false,
+         "Arithmetic mean, optionally weighted; integers give float64."},
+        {"var", Reduce::Var, true, true, true,
+         "Variance with divisor (n - ddof), or (sum of weights - ddof) with weights."},
+        {"std", Reduce::Std, true, true, true, "Standard deviation: the square root of var."},
+        {"log_sum_exp", Reduce::LogSumExp, true, true, false,
+         "log(sum(weights * exp(x))) without overflow, over the given axes."},
+    };
+    for (const Entry& e : entries) {
+        Reduce op = e.op;
+        const char* name = e.name;
+        if (e.ddof) {
+            m.def(
+                name,
+                [op, name](nb::handle x, nb::handle axis, nb::handle ddof, nb::handle weights,
+                           nb::handle keepdims, const std::string& nan, nb::handle out) {
+                    return run(op, x, axis, keepdims, nan, ddof, weights, out, name);
+                },
+                nb::arg("x"), nb::kw_only(), nb::arg("axis") = nb::none(), nb::arg("ddof") = 0,
+                nb::arg("weights") = nb::none(), nb::arg("keepdims") = false,
+                nb::arg("nan") = "propagate", nb::arg("out") = nb::none(), e.doc);
+        } else if (e.weights) {
+            m.def(
+                name,
+                [op, name](nb::handle x, nb::handle axis, nb::handle weights, nb::handle keepdims,
+                           const std::string& nan, nb::handle out) {
+                    return run(op, x, axis, keepdims, nan, nb::none(), weights, out, name);
+                },
+                nb::arg("x"), nb::kw_only(), nb::arg("axis") = nb::none(),
+                nb::arg("weights") = nb::none(), nb::arg("keepdims") = false,
+                nb::arg("nan") = "propagate", nb::arg("out") = nb::none(), e.doc);
+        } else if (e.nan) {
+            m.def(
+                name,
+                [op, name](nb::handle x, nb::handle axis, nb::handle keepdims,
+                           const std::string& nan, nb::handle out) {
+                    return run(op, x, axis, keepdims, nan, nb::none(), nb::none(), out, name);
+                },
+                nb::arg("x"), nb::kw_only(), nb::arg("axis") = nb::none(),
+                nb::arg("keepdims") = false, nb::arg("nan") = "propagate",
+                nb::arg("out") = nb::none(), e.doc);
+        } else {
+            m.def(
+                name,
+                [op, name](nb::handle x, nb::handle axis, nb::handle keepdims, nb::handle out) {
+                    return run(op, x, axis, keepdims, "propagate", nb::none(), nb::none(), out,
+                               name);
+                },
+                nb::arg("x"), nb::kw_only(), nb::arg("axis") = nb::none(),
+                nb::arg("keepdims") = false, nb::arg("out") = nb::none(), e.doc);
+        }
+    }
+
+    struct ScanEntry {
+        const char* name;
+        Scan op;
+        const char* doc;
+    };
+    static const ScanEntry scans[] = {
+        {"cumsum", Scan::CumSum, "Running sum along an axis (the flattened array by default)."},
+        {"cumprod", Scan::CumProd, "Running product along an axis."},
+        {"cummax", Scan::CumMax, "Running maximum along an axis."},
+        {"cummin", Scan::CumMin, "Running minimum along an axis."},
+    };
+    for (const ScanEntry& e : scans) {
+        Scan op = e.op;
+        const char* name = e.name;
+        m.def(
+            name,
+            [op, name](nb::handle x, nb::handle axis, const std::string& nan, nb::handle out) {
+                NDArray a = array_arg(x, name);
+                std::optional<int> ax;
+                if (!axis.is_none()) {
+                    ax = normalize_axes({index_arg(axis, name, "axis")}, a.ndim(), name)[0];
+                }
+                return scan(op, a, ax, nan_arg(nan, name), optional_array(out, name, "out"), name);
+            },
+            nb::arg("x"), nb::kw_only(), nb::arg("axis") = nb::none(), nb::arg("nan") = "propagate",
+            nb::arg("out") = nb::none(), e.doc);
+    }
+
+    for (bool log : {false, true}) {
+        const char* name = log ? "log_softmax" : "softmax";
+        m.def(
+            name,
+            [log, name](nb::handle x, nb::handle axis) {
+                NDArray a = array_arg(x, name);
+                return softmax(a, axes_arg(axis, a.ndim(), name), log);
+            },
+            nb::arg("x"), nb::kw_only(), nb::arg("axis") = nb::none(),
+            log ? "log of softmax computed in one pass, accurate for tiny probabilities."
+                : "exp(x) normalized to sum to one over the given axes, without overflow.");
+    }
+
+    m.def(
+        "concat",
+        [](nb::handle arrays, nb::handle axis) {
+            if (!PyTuple_Check(arrays.ptr()) && !PyList_Check(arrays.ptr())) {
+                throw TypeError("concat: expected a list or tuple of arrays");
+            }
+            std::vector<NDArray> parts;
+            for (nb::handle h : nb::borrow<nb::sequence>(arrays)) {
+                parts.push_back(array_arg(h, "concat"));
+            }
+            return concat(parts, index_arg(axis, "concat", "axis"), "concat");
+        },
+        nb::arg("arrays"), nb::kw_only(), nb::arg("axis") = 0,
+        "Join arrays along an existing axis; the dtype is the promotion of the inputs.");
+
+    m.def(
+        "diff",
+        [](nb::handle x, nb::handle n_value, nb::handle axis, nb::handle prepend,
+           nb::handle append) {
+            NDArray a = array_arg(x, "diff");
+            std::int64_t n = index_arg(n_value, "diff", "n");
+            if (n < 0) {
+                throw ValueError("diff: n must be non-negative, got " + std::to_string(n));
+            }
+            int ax = normalize_axes({index_arg(axis, "diff", "axis")}, a.ndim(), "diff")[0];
+            auto edge = [&](nb::handle value) {
+                NDArray e;
+                if (nb::isinstance<NDArray>(value)) {
+                    e = nb::cast<NDArray>(value);
+                } else {
+                    WarningFlags flags;
+                    e = scalar_array(value, a.dtype(), flags, "diff");
+                    emit_cast_warning("diff", flags);
+                }
+                Shape shape = a.shape();
+                shape[static_cast<std::size_t>(ax)] = 1;
+                if (e.ndim() == a.ndim()) {
+                    return e;
+                }
+                NDArray full = NDArray::allocate(e.dtype(), shape);
+                copy_into(e.ndim() == 1 && e.size() == 1 ? e.with_geometry(e.offset(), {}, {}) : e,
+                          full);
+                return full;
+            };
+            std::vector<NDArray> parts;
+            if (!prepend.is_none()) {
+                parts.push_back(edge(prepend));
+            }
+            parts.push_back(a);
+            if (!append.is_none()) {
+                parts.push_back(edge(append));
+            }
+            NDArray cur = parts.size() == 1 ? a : concat(parts, ax, "diff");
+            for (std::int64_t k = 0; k < n; ++k) {
+                std::int64_t len = cur.shape()[static_cast<std::size_t>(ax)];
+                if (len == 0) {
+                    break;
+                }
+                Shape s = cur.shape();
+                s[static_cast<std::size_t>(ax)] = len - 1;
+                std::int64_t step = cur.strides()[static_cast<std::size_t>(ax)];
+                NDArray hi = cur.with_geometry(cur.offset() + step, s, cur.strides());
+                NDArray lo = cur.with_geometry(cur.offset(), s, cur.strides());
+                cur = cur.dtype() == DType::Bool
+                          ? binary(Binary::NotEqual, hi, lo, nullptr, "diff")
+                          : binary(Binary::Subtract, hi, lo, nullptr, "diff");
+            }
+            return cur;
+        },
+        nb::arg("x"), nb::kw_only(), nb::arg("n") = 1, nb::arg("axis") = -1,
+        nb::arg("prepend") = nb::none(), nb::arg("append") = nb::none(),
+        "n-th differences along an axis; prepend and append extend x first.");
+}
+
+} // namespace pyst::bind
