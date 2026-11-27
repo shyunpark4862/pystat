@@ -1,0 +1,40 @@
+{
+ "erf('a')": {
+  "error": "TypeError",
+  "message": "_probe_erf(): incompatible function arguments. The following argument types are supported:\n    1. _probe_erf(x: float) -> float\n\nInvoked with types: str"
+ },
+ "erf(-0.0)": {
+  "float": "-0x0.0p+0"
+ },
+ "erf(-1.0)": {
+  "float": "-0x1.af767a741088ap-1"
+ },
+ "erf(-6.0)": {
+  "float": "-0x1.0000000000000p+0"
+ },
+ "erf(-inf)": {
+  "float": "-0x1.0000000000000p+0"
+ },
+ "erf(0.0)": {
+  "float": "0x0.0p+0"
+ },
+ "erf(0.5)": {
+  "float": "0x1.0a7ef5c18edd2p-1"
+ },
+ "erf(1.0)": {
+  "float": "0x1.af767a741088ap-1"
+ },
+ "erf(1e-300)": {
+  "float": "0x1.82e6d98711d39p-997"
+ },
+ "erf(6.0)": {
+  "float": "0x1.0000000000000p+0"
+ },
+ "erf(inf)": {
+  "float": "0x1.0000000000000p+0"
+ },
+ "erf(nan)": {
+  "float": "nan",
+  "nan_bits": "000000000000f87f"
+ }
+}

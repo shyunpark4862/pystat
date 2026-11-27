@@ -6,6 +6,8 @@
 
 #include <nanobind/nanobind.h>
 
+#include "probe/probe.hpp"
+
 namespace nb = nanobind;
 
 NB_MODULE(_core, m) {
@@ -22,4 +24,7 @@ NB_MODULE(_core, m) {
             return info;
         },
         "Return a dictionary that describes how the extension module was compiled.");
+
+    m.def("_probe_erf", &pyst::probe::erf, nb::arg("x"),
+          "Internal probe kernel used to exercise the test and measurement tools.");
 }

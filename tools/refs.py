@@ -1,0 +1,233 @@
+# SPDX-License-Identifier: MIT
+"""Reference values: generation from the contract files, storage and loading.
+
+Usage: .venv/bin/python tools/refs.py [MODULE ...] [--match PATTERN] [--jobs N] [--sweep] [--force]
+
+Each contract entry with ``reference = "arb"`` is evaluated with ball arithmetic at increasing
+precision until the result is known to better than 2^-60 relative (or below an absolute floor),
+then rounded to float64. The small set (``points``) is stored in ``refs/data`` and committed; the
+sweep set (``sweep_points``, ``--sweep``) goes to ``refs/cache`` and is not committed. Entries whose
+value-determining contract fields and GENERATOR_VERSION have not changed are skipped.
+
+Storage: one raw little-endian float64 file per entry holding the input columns followed by the
+reference column, plus ``manifest.json`` per module.
+"""
+
+import array
+import hashlib
+import json
+import math
+import multiprocessing
+import pathlib
+import random
+import sys
+import tomllib
+from collections.abc import Iterator
+from dataclasses import dataclass
+
+import _cli
+
+CONTRACTS = _cli.ROOT / "contracts"
+DATA = _cli.ROOT / "refs" / "data"
+CACHE = _cli.ROOT / "refs" / "cache"
+
+START_BITS = 96
+MAX_BITS = 8192
+RELATIVE_RADIUS = 2.0**-60
+ABSOLUTE_FLOOR = 2.0**-1074
+SMALLEST_MAGNITUDE = 1e-300
+
+
+@dataclass
+class Entry:
+    module: str
+    name: str
+    table: dict
+
+    @property
+    def ident(self) -> str:
+        return f"{self.module}/{self.name}"
+
+
+def load_contracts(modules: list[str]) -> list[Entry]:
+    files = sorted(CONTRACTS.glob("*.toml"))
+    entries = []
+    for path in files:
+        if modules and path.stem not in modules:
+            continue
+        with path.open("rb") as stream:
+            for name, table in tomllib.load(stream).items():
+                entries.append(Entry(path.stem, name, table))
+    return entries
+
+
+# Bump when sampling or evaluation changes in a way that changes stored values. Formatting or
+# refactoring this file must not invalidate the stored sets, so the file contents are not hashed.
+GENERATOR_VERSION = 1
+# Only these contract fields influence the stored values; tolerances and paths do not.
+VALUE_FIELDS = ("reference", "expression", "inputs", "domain")
+
+
+def entry_key(entry: Entry, sweep: bool) -> str:
+    fields = {name: entry.table.get(name) for name in VALUE_FIELDS}
+    text = json.dumps([GENERATOR_VERSION, fields, sweep], sort_keys=True)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def _seed(entry: Entry, index: int, sweep: bool) -> int:
+    digest = hashlib.sha256(f"{entry.ident}/{index}/{sweep}".encode()).digest()
+    return int.from_bytes(digest[:8], "little")
+
+
+def _sample_interval(rng: random.Random, low: float, high: float, rule: str) -> float:
+    if rule == "uniform":
+        return rng.uniform(low, high)
+    if rule in ("log", "log-symmetric"):
+        sign = 1.0
+        if rule == "log-symmetric" and low < 0.0 < high:
+            sign = -1.0 if rng.random() < -low / (high - low) else 1.0
+        top = abs(low) if sign < 0 else high
+        bottom = max(SMALLEST_MAGNITUDE, min(abs(low), abs(high)) if low * high > 0 else 0.0)
+        bottom = max(bottom, SMALLEST_MAGNITUDE)
+        value = math.exp(rng.uniform(math.log(bottom), math.log(top)))
+        return sign * value
+    raise ValueError(f"unknown sampling rule {rule!r}")
+
+
+def sample_points(entry: Entry, sweep: bool) -> list[tuple[float, ...]]:
+    inputs = entry.table["inputs"]
+    points: list[tuple[float, ...]] = []
+    for index, domain in enumerate(entry.table["domain"]):
+        rng = random.Random(_seed(entry, index, sweep))
+        count = domain["sweep_points" if sweep else "points"]
+        rule = domain.get("sampling", "uniform")
+        # Boundaries, zero and +-1 inside the domain are always included.
+        specials: list[tuple[float, ...]] = []
+        if len(inputs) == 1:
+            low, high = domain[inputs[0]]
+            for value in (low, high, 0.0, 1.0, -1.0):
+                if low <= value <= high:
+                    specials.append((value,))
+        points += specials
+        for _ in range(max(0, count - len(specials))):
+            points.append(tuple(_sample_interval(rng, *domain[name], rule) for name in inputs))
+    return points
+
+
+def _arb_namespace(flint_module: object) -> dict:
+    arb = flint_module.arb  # type: ignore[attr-defined]
+
+    class Methods(dict):
+        def __missing__(self, key: str) -> object:
+            if hasattr(arb, key):
+                return lambda value, *rest: getattr(value, key)(*rest)
+            raise NameError(key)
+
+    namespace = Methods()
+    namespace["pi"] = arb.pi
+    return namespace
+
+
+def evaluate(expression: str, inputs: list[str], point: tuple[float, ...]) -> float:
+    """Evaluate `expression` at `point` to float64 with a certified error below the threshold."""
+    import flint
+
+    namespace = _arb_namespace(flint)
+    bits = START_BITS
+    while bits <= MAX_BITS:
+        flint.ctx.prec = bits
+        for name, value in zip(inputs, point, strict=True):
+            namespace[name] = flint.arb(value)
+        result = eval(expression, {"__builtins__": {}}, namespace)
+        if not result.is_finite():
+            return math.nan
+        mid, rad = float(result.mid()), float(result.rad())
+        if rad <= ABSOLUTE_FLOOR or (mid != 0.0 and rad <= RELATIVE_RADIUS * abs(mid)):
+            return mid
+        bits *= 2
+    raise ArithmeticError(f"{expression} at {point} did not reach the target precision")
+
+
+def _evaluate_chunk(job: tuple[str, list[str], list[tuple[float, ...]]]) -> list[float]:
+    expression, inputs, points = job
+    return [evaluate(expression, inputs, point) for point in points]
+
+
+def _chunks(items: list, size: int) -> Iterator[list]:
+    for start in range(0, len(items), size):
+        yield items[start : start + size]
+
+
+def generate(entry: Entry, sweep: bool, jobs: int) -> pathlib.Path:
+    points = sample_points(entry, sweep)
+    expression, inputs = entry.table["expression"], entry.table["inputs"]
+    chunk = max(1, len(points) // (jobs * 8))
+    with multiprocessing.Pool(jobs) as pool:
+        results = pool.map(
+            _evaluate_chunk, [(expression, inputs, c) for c in _chunks(points, chunk)]
+        )
+    values = [v for part in results for v in part]
+    columns = [array.array("d", (p[i] for p in points)) for i in range(len(inputs))]
+    columns.append(array.array("d", values))
+    directory = (CACHE if sweep else DATA) / entry.module
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{entry.name}.f64"
+    with path.open("wb") as stream:
+        for column in columns:
+            if sys.byteorder != "little":
+                column.byteswap()
+            stream.write(column.tobytes())
+    manifest_path = directory / "manifest.json"
+    manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+    manifest[entry.name] = {
+        "key": entry_key(entry, sweep),
+        "count": len(points),
+        "columns": [*inputs, "reference"],
+    }
+    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    return path
+
+
+def is_current(entry: Entry, sweep: bool) -> bool:
+    manifest_path = (CACHE if sweep else DATA) / entry.module / "manifest.json"
+    if not manifest_path.exists():
+        return False
+    record = json.loads(manifest_path.read_text()).get(entry.name)
+    return record is not None and record["key"] == entry_key(entry, sweep)
+
+
+def load(module: str, name: str, *, sweep: bool = False) -> tuple[list[array.array], array.array]:
+    """Return the input columns and the reference column of one contract entry."""
+    directory = (CACHE if sweep else DATA) / module
+    record = json.loads((directory / "manifest.json").read_text())[name]
+    data = array.array("d")
+    data.frombytes((directory / f"{name}.f64").read_bytes())
+    if sys.byteorder != "little":
+        data.byteswap()
+    count, ncols = record["count"], len(record["columns"])
+    columns = [data[i * count : (i + 1) * count] for i in range(ncols)]
+    return columns[:-1], columns[-1]
+
+
+def main() -> int:
+    parser = _cli.parser(__doc__.splitlines()[0])
+    parser.add_argument("--sweep", action="store_true", help="generate the large sweep sets")
+    parser.add_argument("--force", action="store_true", help="regenerate current entries too")
+    args = parser.parse_args()
+    jobs = _cli.check_jobs(args.jobs)
+    entries = [e for e in load_contracts(args.modules) if _cli.matches(e.ident, args.match)]
+    entries = [e for e in entries if e.table.get("reference") == "arb"]
+    if not entries:
+        print("no contract entries selected", file=sys.stderr)
+        return 1
+    for entry in entries:
+        if not args.force and is_current(entry, args.sweep):
+            print(f"{entry.ident}: current")
+            continue
+        path = generate(entry, args.sweep, jobs)
+        print(f"{entry.ident}: wrote {path.relative_to(_cli.ROOT)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

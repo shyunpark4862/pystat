@@ -34,7 +34,7 @@ layers go to a wish list and are applied between layers.
 | Step | Work | Owner involvement |
 |---|---|---|
 | 1. Scope | Candidate table per module (include or exclude) in `docs/scope/<module>.md` | the owner reviews the rows where a different judgement is plausible |
-| 2. Design | Short design note per module: API, algorithms with sources, accuracy targets, performance plan, benchmark comparators. L0 adds the foundation (array memory model, dtype dispatch, thread pool, call path, string buffers, array repr). L1 adds the frame column model and frame repr | decisions not covered by the conventions; the L0 foundation design |
+| 2. Design | Short design note per module: API (each choice justified by a rule of the conventions; a missing rule is proposed as a new general rule), algorithms with sources, accuracy targets, performance plan, benchmark comparators. L0 adds the foundation (array memory model, dtype dispatch, thread pool, call path, string buffers, array repr). L1 adds the frame column model and frame repr | decisions not covered by the conventions; the L0 foundation design |
 | 3. Implement and test | In dependency order, one group of functions at a time: C++, bindings, tests, golden cases, accuracy contracts | — |
 | 4. Review 1 (structure) | Fresh reviewers per concern: correctness, conventions, structure and data layout, missing tests. Structural problems are cheapest to fix before optimization | findings that change the design |
 | 5. Accuracy | Wide sweeps fix the guaranteed domain; shortfalls are fixed | lowering a target |
@@ -75,8 +75,8 @@ Commits are small, go to `main`, and have English messages.
    and serves every function that has a closed-form expression; procedures without one (models,
    tests, ODE solvers, learning) use items 1, 2 and 4 plus high-precision recomputation of small
    problems. Points are sampled log-uniformly with extra density at boundaries, singularities and
-   regime changes. Generation runs on the 10 performance cores and is cached by generator hash and
-   contract entry. A small set per function lives in the repository; large sweep sets live in a
+   regime changes. Generation runs on the 10 performance cores and is cached by a generator version and
+   the value-determining fields of the contract entry. A small set per function lives in the repository; large sweep sets live in a
    cache outside it. Values are stored as raw `float64` with a small JSON manifest and are reused
    for every dtype.
 4. Exact rational statistics with ball-arithmetic p-values, certified datasets (NIST StRD),

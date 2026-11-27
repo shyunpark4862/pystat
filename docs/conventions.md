@@ -1,8 +1,13 @@
 # API conventions
 
-These rules apply to every public function and class. A rule here wins over habit or over what
-another library does. Changing a rule needs the owner's approval and an entry in
-[decisions.md](decisions.md). Most rules are enforced by the consistency checks in `tests/`.
+These rules apply to every public function and class. Changing a rule needs the owner's approval
+and an entry in [decisions.md](decisions.md). Most rules are enforced by the consistency checks in
+`tests/`.
+
+**API decisions follow from these rules, never from precedent.** "Another library does it this
+way" is not a reason for a name, a signature, a default or a behaviour. When a question is not
+answered here, the answer is a new general rule that fits the existing ones, added to this file,
+not a one-off choice for a single function.
 
 `import pystat as pyst` is the import used in all examples.
 
@@ -102,7 +107,7 @@ external arrays are taken in, and in promotion.
 
 - pystat uses the standard `warnings` module, so the usual filters, `warnings.catch_warnings()` and
   pytest work unchanged.
-- All warnings derive from `pyst.PystWarning`:
+- All warnings derive from `pyst.warnings.PystWarning` and live in `pyst.warnings`:
 
 | Class | Emitted when |
 |---|---|
@@ -113,13 +118,13 @@ external arrays are taken in, and in promotion.
 | `DataWarning` | the data has a problem: `nan` present under `nan="propagate"`, ties in a rank test, a sample too small for an approximate p-value, and similar |
 
 - A call emits each warning class at most once.
-- Message format: `<function>: <what happened> <count> of <total> <how it was handled>`, for example
+- Message format: `<function>: <count> of <total> <what> <how it was handled>`, for example
   `astype: 3 of 1000 values had a fractional part and were truncated toward zero`.
 - `AccuracyWarning` is on by default. A function whose domain check costs more than 1% of its
   run time leaves it off by default and says so in its documentation.
 - Kernels only set flags; warnings are emitted after control returns to Python.
 - Warnings are independent of `verbose`.
-- `pyst.warnings` holds the classes and thin helpers such as `pyst.warnings.ignore(pyst.CastWarning)`.
+- `pyst.warnings.ignore(*classes)` suppresses the given classes inside a `with` block.
 
 ## 6. No implicit conversion of objects or shapes
 

@@ -1,0 +1,107 @@
+# SPDX-License-Identifier: MIT
+"""Measure accuracy against the reference values and check the contracts.
+
+Usage: .venv/bin/python tools/accuracy.py [MODULE ...] [--match PATTERN] [--jobs N] [--out FILE]
+
+For each contract entry the sweep set is generated if needed (tools/refs.py), the function is
+evaluated at every point, and the error is measured in units in the last place (ULP) of the
+reference. The table goes to the console and to ``build/accuracy/<module>.json`` (or ``--out``).
+Exit status 1 means that some entry exceeds its tolerance inside its guaranteed domain.
+"""
+
+import importlib
+import json
+import math
+import sys
+from dataclasses import asdict, dataclass
+
+import _cli
+
+import refs
+
+
+@dataclass
+class Result:
+    ident: str
+    count: int
+    max_ulp: float
+    p99_ulp: float
+    mean_ulp: float
+    tolerance_ulp: float
+    worst_input: list[float]
+    passed: bool
+
+
+def ulp_error(value: float, reference: float) -> float:
+    """Error of `value` in ULP of `reference`; nan and inf count as exact only when both agree."""
+    if math.isnan(reference) or math.isnan(value):
+        return 0.0 if math.isnan(reference) and math.isnan(value) else math.inf
+    if math.isinf(reference) or math.isinf(value):
+        return 0.0 if value == reference else math.inf
+    return abs(value - reference) / math.ulp(reference)
+
+
+def resolve(path: str) -> object:
+    module, _, name = path.rpartition(".")
+    return getattr(importlib.import_module(module), name)
+
+
+def measure(entry: refs.Entry, jobs: int) -> Result:
+    if not refs.is_current(entry, sweep=True):
+        refs.generate(entry, sweep=True, jobs=jobs)
+    inputs, reference = refs.load(entry.module, entry.name, sweep=True)
+    function = resolve(entry.table["function"])
+    errors = []
+    worst, worst_index = -1.0, 0
+    for i in range(len(reference)):
+        value = function(*(column[i] for column in inputs))
+        error = ulp_error(value, reference[i])
+        errors.append(error)
+        if error > worst:
+            worst, worst_index = error, i
+    ordered = sorted(errors)
+    tolerance = float(entry.table["tolerance_ulp"])
+    return Result(
+        ident=entry.ident,
+        count=len(errors),
+        max_ulp=worst,
+        p99_ulp=ordered[min(len(ordered) - 1, int(0.99 * len(ordered)))],
+        mean_ulp=sum(errors) / len(errors),
+        tolerance_ulp=tolerance,
+        worst_input=[column[worst_index] for column in inputs],
+        passed=worst <= tolerance,
+    )
+
+
+def main() -> int:
+    parser = _cli.parser(__doc__.splitlines()[0])
+    args = parser.parse_args()
+    jobs = _cli.check_jobs(args.jobs)
+    entries = [
+        e
+        for e in refs.load_contracts(args.modules)
+        if _cli.matches(e.ident, args.match) and e.table.get("reference") == "arb"
+    ]
+    if not entries:
+        print("no contract entries selected", file=sys.stderr)
+        return 1
+    results = [measure(entry, jobs) for entry in entries]
+    print(f"{'entry':<32} {'points':>8} {'max':>8} {'p99':>8} {'mean':>8} {'limit':>6}  status")
+    for r in results:
+        status = "ok" if r.passed else f"EXCEEDS at {r.worst_input}"
+        print(
+            f"{r.ident:<32} {r.count:>8} {r.max_ulp:>8.3g} {r.p99_ulp:>8.3g} "
+            f"{r.mean_ulp:>8.3g} {r.tolerance_ulp:>6g}  {status}"
+        )
+    by_module: dict[str, list[dict]] = {}
+    for r in results:
+        by_module.setdefault(r.ident.split("/")[0], []).append(asdict(r))
+    for module, rows in by_module.items():
+        out = args.out or _cli.ROOT / "build" / "accuracy" / f"{module}.json"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(rows, indent=2) + "\n")
+    return 0 if all(r.passed for r in results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

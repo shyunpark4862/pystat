@@ -11,8 +11,9 @@ implemented in C++ with nanobind and tuned for one machine (Apple M4 Pro, macOS 
 5. [STATUS.md](STATUS.md): where each module stands.
 
 ## Non-negotiable
-- Speed first, then guaranteed accuracy, then consistency. Never cite another library's behaviour
-  as the reason for a choice, in code or docs.
+- Speed first, then guaranteed accuracy, then consistency.
+- API choices follow the rules in docs/conventions.md, never "another library does it this way".
+  If no rule answers a question, propose a new general rule; do not make a one-off exception.
 - One feature, one name: no aliases, no re-exports, no computation methods.
 - No implicit conversion of objects or shapes; casting never raises.
 - No external code beyond nanobind, Kiwi and utf8proc; no assembly; no runtime dependencies.
@@ -24,10 +25,16 @@ implemented in C++ with nanobind and tuned for one machine (Apple M4 Pro, macOS 
 ```bash
 .venv/bin/python tools/setup_dev.py      # once per checkout: src/ on the path, git hooks
 .venv/bin/python tools/build.py          # release build into src/pystat (also: debug, asan)
-.venv/bin/python -m pytest -q            # quick tests
+.venv/bin/python tools/test.py           # quick tests (--tier deep|all, --build asan)
 .venv/bin/python tools/format.py         # apply formatters
 .venv/bin/python tools/check.py          # formatting, lint, comment rules
+.venv/bin/python tools/refs.py MODULE    # reference values from contracts/ (--sweep for large sets)
+.venv/bin/python tools/accuracy.py MODULE  # error against the contracts
+.venv/bin/python tools/bench.py MODULE   # speed against the chosen comparators (--compare, --promote)
+.venv/bin/python tools/golden.py check MODULE  # bit-exact results at 1, 3 and 10 threads
 ```
+All tools share the options of tools/_cli.py: `MODULE ...`, `--match`, `--jobs`, `--out`; exit
+status 0 success, 1 failure, 2 usage or tool error; logs in `build/logs/<tool>/`.
 
 ## Before each commit
 The done criteria in docs/process.md section 4. Commit small, to `main`, with an English message.
