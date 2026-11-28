@@ -178,7 +178,11 @@ Sections are written when their group lands.
   bit-identical for any thread count; the dense kernels run outside pystat's parallel regions.
 - **LDLᵀ** (symmetric indefinite) uses the same structure with Bunch–Kaufman 1 × 1 and 2 × 2
   pivots inside each supernode; a pivot that fails the threshold test is delayed to the parent
-  supernode (MA57's approach), so the factorization is accurate for saddle-point systems.
+  supernode (MA57's approach), so the factorization is accurate for saddle-point systems. The
+  threshold u = 0.01 can still leave a backward error above n ε on random indefinite matrices,
+  so `factor_solve` refines: while the normwise backward error of some column exceeds n ε and
+  decreases, it solves for the residual (from a's lower triangle, kept in the factor) and
+  corrects x, at most twice.
 - **LU** is the left-looking Gilbert–Peierls factorization: column k solves L x = a[:, q[k]]
   by a sparse triangular solve on the reach of its pattern, and takes the entry of largest
   magnitude among unpivoted rows as pivot (the smallest row index among ties). The default

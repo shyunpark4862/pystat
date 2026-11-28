@@ -436,13 +436,12 @@ void ldlt_numeric(Factor& out, const SparseMatrix& a, const char* function) {
         Output<T> o;
         factor_fronts<T>(*out.symbolic, data_of<T>(vals), o, function);
         out.values = to_ndarray(o.L, out.dtype);
-        out.parts = {to_ndarray(o.front_ptr, DType::Int64),
-                     to_ndarray(o.idx, DType::Int32),
-                     to_ndarray(o.npiv, DType::Int64),
-                     to_ndarray(o.lptr, DType::Int64),
-                     to_ndarray(o.psize, DType::UInt8),
-                     to_ndarray(o.d, out.dtype),
-                     to_ndarray(o.e, out.dtype)};
+        out.parts = {to_ndarray(o.front_ptr, DType::Int64), to_ndarray(o.idx, DType::Int32),
+                     to_ndarray(o.npiv, DType::Int64), to_ndarray(o.lptr, DType::Int64),
+                     to_ndarray(o.psize, DType::UInt8), to_ndarray(o.d, out.dtype),
+                     to_ndarray(o.e, out.dtype),
+                     // a's values (pattern in the symbolic analysis), for iterative refinement
+                     vals.copy()};
     });
 }
 

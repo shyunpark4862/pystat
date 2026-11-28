@@ -777,6 +777,121 @@ DType solve_dtype(DType factor, DType b) {
 
 } // namespace
 
+namespace {
+
+NDArray solve_once(const Factor& f, const NDArray& b, bool transpose);
+
+/**
+ * Iterative refinement of an LDL^T solution: the threshold pivoting (u = 0.01) can leave a
+ * backward error well above n eps on indefinite matrices. While the normwise backward error
+ * ||b - a x||_inf / (||a||_inf ||x||_inf + ||b||_inf) of some column exceeds n eps and still
+ * decreases, solve for the residual and correct x, at most twice. a is Hermitian and given by
+ * its lower triangle; the transposed solve uses conj(a).
+ */
+NDArray refine_ldlt(const Factor& f, const NDArray& b, NDArray x, bool transpose) {
+    const Symbolic& s = *f.symbolic;
+    std::int64_t n = f.rows;
+    std::int64_t k = b.ndim() == 2 ? b.shape()[1] : 1;
+    DType d = x.dtype();
+    WarningFlags ignored;
+    NDArray bc = cast(b.c_contiguous() ? b : b.copy(), d, ignored);
+    const auto* ptr = reinterpret_cast<const std::int64_t*>(s.a_indptr.data());
+    const auto* idx = reinterpret_cast<const std::int32_t*>(s.a_indices.data());
+    visit_float(f.dtype, [&]<class T>() {
+        const T* av = reinterpret_cast<const T*>(f.parts.back().data());
+        visit_float(d, [&]<class B>() {
+            if constexpr ((kIsComplex<B> || !kIsComplex<T>) &&
+                          sizeof(lp::Real<B>) >= sizeof(lp::Real<T>)) {
+                using R = lp::Real<B>;
+                // y = a z (conj(a) z for the transposed solve) from the lower triangle.
+                auto apply = [&](const B* z, B* y) {
+                    std::fill(y, y + n * k, B{});
+                    for (std::int64_t major = 0; major < n; ++major) {
+                        for (std::int64_t t = ptr[major]; t < ptr[major + 1]; ++t) {
+                            std::int64_t i = s.a_csr ? major : idx[t];
+                            std::int64_t j = s.a_csr ? idx[t] : major;
+                            if (i < j) {
+                                continue;
+                            }
+                            B v = widen<B>(av[t]);
+                            if (transpose) {
+                                v = conj_of(v);
+                            }
+                            for (std::int64_t c = 0; c < k; ++c) {
+                                y[i * k + c] += v * z[j * k + c];
+                                if (i != j) {
+                                    y[j * k + c] += conj_of(v) * z[i * k + c];
+                                }
+                            }
+                        }
+                    }
+                };
+                // ||a||_inf: row sums of |a| over both triangles.
+                std::vector<R> rows(u(n), R{});
+                for (std::int64_t major = 0; major < n; ++major) {
+                    for (std::int64_t t = ptr[major]; t < ptr[major + 1]; ++t) {
+                        std::int64_t i = s.a_csr ? major : idx[t];
+                        std::int64_t j = s.a_csr ? idx[t] : major;
+                        if (i < j) {
+                            continue;
+                        }
+                        R m = static_cast<R>(std::abs(widen<B>(av[t])));
+                        rows[u(i)] += m;
+                        if (i != j) {
+                            rows[u(j)] += m;
+                        }
+                    }
+                }
+                R anorm = 0;
+                for (R r : rows) {
+                    anorm = std::max(anorm, r);
+                }
+                const B* bv = reinterpret_cast<const B*>(bc.data());
+                NDArray r = NDArray::allocate(d, b.shape());
+                auto backward_error = [&](const B* xv, B* rv) {
+                    apply(xv, rv);
+                    R worst = 0;
+                    for (std::int64_t c = 0; c < k; ++c) {
+                        R rn = 0, xn = 0, bn = 0;
+                        for (std::int64_t i = 0; i < n; ++i) {
+                            rv[i * k + c] = bv[i * k + c] - rv[i * k + c];
+                            rn = std::max(rn, static_cast<R>(std::abs(rv[i * k + c])));
+                            xn = std::max(xn, static_cast<R>(std::abs(xv[i * k + c])));
+                            bn = std::max(bn, static_cast<R>(std::abs(bv[i * k + c])));
+                        }
+                        R denom = anorm * xn + bn;
+                        worst = std::max(worst, denom > 0 ? rn / denom : R{});
+                    }
+                    return worst;
+                };
+                R target = static_cast<R>(n) * std::numeric_limits<R>::epsilon();
+                R err = backward_error(reinterpret_cast<const B*>(x.data()),
+                                       reinterpret_cast<B*>(r.data()));
+                for (int step = 0; step < 2 && err > target; ++step) {
+                    NDArray dx = solve_once(f, r, transpose);
+                    NDArray next = x.copy();
+                    B* nv = reinterpret_cast<B*>(next.data());
+                    const B* dv = reinterpret_cast<const B*>(dx.data());
+                    for (std::int64_t i = 0; i < n * k; ++i) {
+                        nv[i] += dv[i];
+                    }
+                    NDArray rn = NDArray::allocate(d, b.shape());
+                    R e2 = backward_error(nv, reinterpret_cast<B*>(rn.data()));
+                    if (!(e2 < err)) {
+                        break;
+                    }
+                    x = next;
+                    r = rn;
+                    err = e2;
+                }
+            }
+        });
+    });
+    return x;
+}
+
+} // namespace
+
 NDArray factor_solve(const Factor& f, const NDArray& b, bool transpose) {
     if (b.ndim() != 1 && b.ndim() != 2) {
         throw ValueError("factor_solve: b must have one or two dimensions, got " +
@@ -791,6 +906,13 @@ NDArray factor_solve(const Factor& f, const NDArray& b, bool transpose) {
     if (b.dtype() == DType::String) {
         throw TypeError("factor_solve: b must be numeric");
     }
+    NDArray x = solve_once(f, b, transpose);
+    return f.kind == "ldlt" ? refine_ldlt(f, b, x, transpose) : x;
+}
+
+namespace {
+
+NDArray solve_once(const Factor& f, const NDArray& b, bool transpose) {
     if (f.kind == "qr") {
         return qr_solve(f, b, solve_dtype(f.dtype, b.dtype()), transpose);
     }
@@ -874,6 +996,8 @@ NDArray factor_solve(const Factor& f, const NDArray& b, bool transpose) {
     }
     return x;
 }
+
+} // namespace
 
 void factor_logdet(const Factor& f, NDArray& sign, NDArray& logabsdet) {
     if (f.kind == "incomplete_lu" || f.kind == "incomplete_cholesky") {

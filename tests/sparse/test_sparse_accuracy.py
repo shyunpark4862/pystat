@@ -116,6 +116,12 @@ def indefinite_matrices(dtype):
     z = (r + r.conj().T).tocsc()
     z.setdiag(0)
     yield (z + ss.eye(300, k=1) + ss.eye(300, k=-1)).tocsc()
+    # Random symmetric indefinite matrices, where threshold pivoting alone leaves a backward error
+    # well above n eps (factor_solve refines).
+    for n in (200, 500, 2000):
+        r = rand(n, n, 10.0 / n)
+        d = ss.diags(rng.standard_normal(n))
+        yield (r + r.conj().T + d).tocsc()
 
 
 def ldlt_solve_errors():

@@ -18,7 +18,7 @@ tolerance = 1.0
 [factor_solve_ldlt]
 function = "pystat.sparse.factor_solve"
 kind = "ldlt"
-measure = "||a x - b|| / ((||a|| ||x|| + ||b||) n eps), indefinite matrices (saddle points, shifted Laplacians, zero diagonals)"
+measure = "||a x - b|| / ((||a|| ||x|| + ||b||) n eps), indefinite matrices (saddle points, shifted Laplacians, zero diagonals, random symmetric indefinite)"
 tolerance = 1.0
 
 [factor_logdet_ldlt]
