@@ -9,6 +9,7 @@
 #include <limits>
 
 #include "special/approx.hpp"
+#include "special/batch.hpp"
 #include "special/complex_dd.hpp"
 #include "special/double_double.hpp"
 #include "special/special.hpp"
@@ -18,7 +19,6 @@ namespace pyst::special {
 namespace {
 
 constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
-constexpr double kInf = std::numeric_limits<double>::infinity();
 constexpr double kTiny = 1e-300;
 
 /**
@@ -303,6 +303,30 @@ void bessel_jy(double nu, double x, double& j, double& y) {
     double s = sinpi(a);
     j = integer ? c * ja : to_double(two_prod(c, ja) - two_prod(s, ya));
     y = integer ? c * ya : to_double(two_prod(s, ja) + two_prod(c, ya));
+}
+
+void bessel_j(const double* nu, const double* x, double* y, std::int64_t n, DomainCount& count) {
+    detail::batch<2>(
+        kDomainBesselJ,
+        [](double a, double b) {
+            double j = 0;
+            double v = 0;
+            bessel_jy(a, b, j, v);
+            return j;
+        },
+        {nu, x}, y, n, count);
+}
+
+void bessel_y(const double* nu, const double* x, double* y, std::int64_t n, DomainCount& count) {
+    detail::batch<2>(
+        kDomainBesselY,
+        [](double a, double b) {
+            double j = 0;
+            double v = 0;
+            bessel_jy(a, b, j, v);
+            return v;
+        },
+        {nu, x}, y, n, count);
 }
 
 } // namespace pyst::special

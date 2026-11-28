@@ -18,8 +18,8 @@ REAL = [
     S.erf,
     S.erfc,
     S.dawson,
-    S.erfinv,
-    S.erfcinv,
+    S.erf_inv,
+    S.erfc_inv,
     S.gamma,
     S.log_gamma,
     S.reciprocal_gamma,
@@ -28,8 +28,8 @@ REAL = [
 REAL2 = [
     S.log_add_exp,
     S.log_sub_exp,
-    S.xlogy,
-    S.xlog1py,
+    S.x_log_y,
+    S.x_log1p_y,
     S.beta,
     S.log_beta,
     S.binomial,
@@ -92,14 +92,17 @@ def test_accuracy_warning_outside_the_guaranteed_domain():
         S.logit(0.0)
         S.erfc(-30.0, scaled=True)
     messages = [str(w.message) for w in caught if issubclass(w.category, AccuracyWarning)]
+    # Infinite arguments, nan results and exact limits (logit(0)) are silent; an overflow outside
+    # the guaranteed domain (erfc(-30, scaled=True) is inf) warns.
     assert messages == [
-        "erfc: 2 of 3 values lay outside the guaranteed accuracy domain and may be less accurate"
+        "erfc: 2 of 3 values lay outside the guaranteed accuracy domain and may be less accurate",
+        "erfc: 1 of 1 values lay outside the guaranteed accuracy domain and may be less accurate",
     ]
 
 
 def test_values_outside_the_mathematical_domain_are_nan():
     assert math.isnan(S.logit(-0.1)) and math.isnan(S.logit(1.1))
-    assert math.isnan(S.erfinv(1.5)) and math.isnan(S.erfcinv(-1.0))
+    assert math.isnan(S.erf_inv(1.5)) and math.isnan(S.erfc_inv(-1.0))
     assert math.isnan(S.log_sub_exp(0.0, 1.0))
 
 
@@ -109,8 +112,8 @@ def test_edge_values():
     assert S.erfc(-math.inf) == 2.0 and S.erfc(math.inf) == 0.0
     assert S.erfc(math.inf, scaled=True) == 0.0 and S.erfc(-30.0, scaled=True) == math.inf
     assert S.dawson(math.inf) == 0.0 and S.dawson(-0.0) == 0.0
-    assert S.erfinv(1.0) == math.inf and S.erfinv(-1.0) == -math.inf
-    assert S.erfcinv(0.0) == math.inf and S.erfcinv(2.0) == -math.inf and S.erfcinv(1.0) == 0.0
+    assert S.erf_inv(1.0) == math.inf and S.erf_inv(-1.0) == -math.inf
+    assert S.erfc_inv(0.0) == math.inf and S.erfc_inv(2.0) == -math.inf and S.erfc_inv(1.0) == 0.0
     assert S.logit(0.0) == -math.inf and S.logit(1.0) == math.inf and S.logit(0.5) == 0.0
     assert S.logistic(-math.inf) == 0.0 and S.logistic(math.inf) == 1.0
     assert S.softplus(-math.inf) == 0.0 and S.softplus(1000.0) == 1000.0
@@ -118,17 +121,17 @@ def test_edge_values():
     assert S.log_add_exp(math.inf, math.inf) == math.inf
     assert S.log_add_exp(0.0, -math.inf) == 0.0
     assert S.log_sub_exp(0.0, 0.0) == -math.inf and S.log_sub_exp(1.0, -math.inf) == 1.0
-    assert S.xlogy(0.0, 0.0) == 0.0 and S.xlog1py(0.0, -1.0) == 0.0
-    assert math.isnan(S.xlogy(0.0, math.nan))
+    assert S.x_log_y(0.0, 0.0) == 0.0 and S.x_log1p_y(0.0, -1.0) == 0.0
+    assert math.isnan(S.x_log_y(0.0, math.nan))
 
 
 def test_inverse_functions_round_trip():
     y = np.linspace(-0.999, 0.999, 2001)
-    x = np.asarray(S.erfinv(pyst.array(y.tolist())))
+    x = np.asarray(S.erf_inv(pyst.array(y.tolist())))
     assert np.allclose(np.asarray(S.erf(pyst.array(x.tolist()))), y, rtol=0, atol=4e-16)
     q = np.logspace(-300, 0, 301)
-    z = np.asarray(S.erfcinv(pyst.array(q.tolist())))
-    # erfcinv(1e-300) lies just beyond the guaranteed domain of erfc.
+    z = np.asarray(S.erfc_inv(pyst.array(q.tolist())))
+    # erfc_inv(1e-300) lies just beyond the guaranteed domain of erfc.
     with pyst.warnings.ignore(AccuracyWarning):
         back = np.asarray(S.erfc(pyst.array(z.tolist())))
     # erfc has condition number about 2 z^2 at z, which amplifies the rounding of z.

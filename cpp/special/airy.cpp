@@ -8,6 +8,7 @@
 #include <limits>
 
 #include "special/approx.hpp"
+#include "special/batch.hpp"
 #include "special/double_double.hpp"
 #include "special/special.hpp"
 
@@ -16,7 +17,6 @@ namespace pyst::special {
 namespace {
 
 constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
-constexpr double kInf = std::numeric_limits<double>::infinity();
 
 /** Ai, Ai', Bi and Bi' at one point. */
 struct Airy {
@@ -141,6 +141,28 @@ double airy(double x, bool second, bool derivative) {
     }
     Airy v = airy_negative(-x);
     return to_double(second ? (derivative ? v.bip : v.bi) : (derivative ? v.aip : v.ai));
+}
+
+void airy_ai(const double* x, double* y, std::int64_t n, bool derivative, DomainCount& count) {
+    if (derivative) {
+        detail::batch<1>(
+            kDomainAiryAiDerivative, [](double a) { return airy(a, false, true); }, {x}, y, n,
+            count);
+    } else {
+        detail::batch<1>(
+            kDomainAiryAi, [](double a) { return airy(a, false, false); }, {x}, y, n, count);
+    }
+}
+
+void airy_bi(const double* x, double* y, std::int64_t n, bool derivative, DomainCount& count) {
+    if (derivative) {
+        detail::batch<1>(
+            kDomainAiryBiDerivative, [](double a) { return airy(a, true, true); }, {x}, y, n,
+            count);
+    } else {
+        detail::batch<1>(
+            kDomainAiryBi, [](double a) { return airy(a, true, false); }, {x}, y, n, count);
+    }
 }
 
 } // namespace pyst::special

@@ -1,0 +1,305 @@
+// SPDX-License-Identifier: MIT
+/**
+ * @file
+ * Element-wise drivers of the batched special-function kernels.
+ */
+
+#include "special/driver.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstring>
+#include <utility>
+#include <vector>
+
+#include "array/iterate.hpp"
+
+namespace pyst::special {
+
+namespace {
+
+/** Elements per call of a batched kernel: the conversion buffers stay in the L1 cache. */
+constexpr std::int64_t kChunk = 256;
+
+template <class T>
+T load(const char* p) {
+    T v;
+    std::memcpy(&v, p, sizeof(T));
+    return v;
+}
+
+template <class T>
+void store(char* p, T v) {
+    std::memcpy(p, &v, sizeof(T));
+}
+
+/** Convert n elements of dtype d, `step` bytes apart, to float64. */
+void load_real(const char* p, std::int64_t step, DType d, double* out, std::int64_t n) {
+    auto convert = [&]<class T>(T) {
+        for (std::int64_t i = 0; i < n; ++i) {
+            out[i] = static_cast<double>(load<T>(p + i * step));
+        }
+    };
+    switch (d) {
+    case DType::Bool:
+        convert(bool{});
+        break;
+    case DType::UInt8:
+        convert(std::uint8_t{});
+        break;
+    case DType::Int32:
+        convert(std::int32_t{});
+        break;
+    case DType::Int64:
+        convert(std::int64_t{});
+        break;
+    case DType::Float32:
+        convert(float{});
+        break;
+    default:
+        convert(double{});
+        break;
+    }
+}
+
+/** Store n float64 values into elements of dtype d (float64 or float32), `step` bytes apart. */
+void store_real(char* p, std::int64_t step, DType d, const double* v, std::int64_t n) {
+    if (d == DType::Float32) {
+        for (std::int64_t i = 0; i < n; ++i) {
+            store(p + i * step, static_cast<float>(v[i]));
+        }
+    } else {
+        for (std::int64_t i = 0; i < n; ++i) {
+            store(p + i * step, v[i]);
+        }
+    }
+}
+
+/** The byte range of an array inside its buffer. */
+std::pair<std::int64_t, std::int64_t> extent(const NDArray& a) {
+    std::int64_t lo = a.offset();
+    std::int64_t hi = a.offset();
+    for (std::size_t d = 0; d < a.shape().size(); ++d) {
+        std::int64_t span = (a.shape()[d] - 1) * a.strides()[d];
+        (span < 0 ? lo : hi) += span;
+    }
+    return {lo, hi + a.itemsize()};
+}
+
+/**
+ * `arg`, or a copy of it when it overlaps a result other than element for element: an element
+ * read after another element's result was written would otherwise see the new value.
+ */
+NDArray without_overlap(const NDArray& arg, std::span<const NDArray> results) {
+    if (arg.size() == 0) {
+        return arg;
+    }
+    auto [lo, hi] = extent(arg);
+    for (const NDArray& r : results) {
+        if (r.buffer() != arg.buffer() || r.size() == 0) {
+            continue;
+        }
+        bool same = arg.offset() == r.offset() && arg.dtype() == r.dtype() &&
+                    broadcast_strides(arg, r.shape()) == r.strides();
+        auto [rlo, rhi] = extent(r);
+        if (!same && lo < rhi && rlo < hi) {
+            return arg.copy();
+        }
+    }
+    return arg;
+}
+
+/** True when the run at p can be handed to a kernel as a double array. */
+bool direct(const char* p, std::int64_t step, DType d) {
+    return d == DType::Float64 && step == static_cast<std::int64_t>(sizeof(double)) &&
+           reinterpret_cast<std::uintptr_t>(p) % alignof(double) == 0;
+}
+
+std::int64_t sum(const std::vector<std::int64_t>& counts) {
+    std::int64_t total = 0;
+    for (std::int64_t c : counts) {
+        total += c;
+    }
+    return total;
+}
+
+template <std::size_t N, std::size_t K>
+WarningFlags evaluate_real(const RealBatch& kernel, std::span<const NDArray> args_in,
+                           std::span<const NDArray> results) {
+    constexpr int kOperands = static_cast<int>(N + K);
+    const Shape& shape = results[0].shape();
+    std::array<NDArray, N> args;
+    std::array<char*, N + K> base{};
+    std::array<Shape, N + K> strides;
+    std::array<DType, N + K> dtypes{};
+    for (std::size_t i = 0; i < N; ++i) {
+        args[i] = without_overlap(args_in[i], results);
+        base[i] = args[i].data();
+        strides[i] = broadcast_strides(args[i], shape);
+        dtypes[i] = args[i].dtype();
+    }
+    for (std::size_t k = 0; k < K; ++k) {
+        base[N + k] = results[k].data();
+        strides[N + k] = results[k].strides();
+        dtypes[N + k] = results[k].dtype();
+    }
+    std::vector<std::int64_t> outside(static_cast<std::size_t>(loop_blocks_upper_bound(shape)), 0);
+    strided_loop<kOperands>(shape, base, strides,
+                            [&](std::int64_t block, const std::array<char*, N + K>& p,
+                                const std::array<std::int64_t, N + K>& step, std::int64_t n) {
+                                std::array<std::array<double, kChunk>, N> xs;
+                                std::array<std::array<double, kChunk>, K> ys;
+                                DomainCount count;
+                                for (std::int64_t start = 0; start < n; start += kChunk) {
+                                    std::int64_t m = std::min(kChunk, n - start);
+                                    std::array<const double*, N> x{};
+                                    std::array<double*, K> y{};
+                                    for (std::size_t i = 0; i < N; ++i) {
+                                        const char* q = p[i] + start * step[i];
+                                        if (direct(q, step[i], dtypes[i])) {
+                                            x[i] = reinterpret_cast<const double*>(q);
+                                        } else {
+                                            load_real(q, step[i], dtypes[i], xs[i].data(), m);
+                                            x[i] = xs[i].data();
+                                        }
+                                    }
+                                    for (std::size_t k = 0; k < K; ++k) {
+                                        char* q = p[N + k] + start * step[N + k];
+                                        y[k] = direct(q, step[N + k], dtypes[N + k])
+                                                   ? reinterpret_cast<double*>(q)
+                                                   : ys[k].data();
+                                    }
+                                    kernel(x.data(), y.data(), m, count);
+                                    for (std::size_t k = 0; k < K; ++k) {
+                                        if (y[k] == ys[k].data()) {
+                                            store_real(p[N + k] + start * step[N + k], step[N + k],
+                                                       dtypes[N + k], ys[k].data(), m);
+                                        }
+                                    }
+                                }
+                                outside[static_cast<std::size_t>(block)] += count.outside;
+                            });
+    WarningFlags flags;
+    flags.add(Warning::Accuracy, sum(outside));
+    flags.total = results[0].size();
+    return flags;
+}
+
+template <std::size_t N>
+WarningFlags evaluate_arguments(const RealBatch& kernel, std::span<const NDArray> args,
+                                std::span<const NDArray> results) {
+    switch (results.size()) {
+    case 1:
+        return evaluate_real<N, 1>(kernel, args, results);
+    case 2:
+        return evaluate_real<N, 2>(kernel, args, results);
+    default:
+        return evaluate_real<N, 3>(kernel, args, results);
+    }
+}
+
+} // namespace
+
+WarningFlags evaluate(const RealBatch& kernel, std::span<const NDArray> args,
+                      std::span<const NDArray> results) {
+    switch (args.size()) {
+    case 1:
+        return evaluate_arguments<1>(kernel, args, results);
+    case 2:
+        return evaluate_arguments<2>(kernel, args, results);
+    case 3:
+        return evaluate_arguments<3>(kernel, args, results);
+    default:
+        return evaluate_arguments<4>(kernel, args, results);
+    }
+}
+
+WarningFlags evaluate(const ComplexBatch& kernel, const NDArray& z, const NDArray& result) {
+    const Shape& shape = result.shape();
+    NDArray a = without_overlap(z, std::span<const NDArray>(&result, 1));
+    std::array<char*, 2> base{a.data(), result.data()};
+    std::array<Shape, 2> strides{broadcast_strides(a, shape), result.strides()};
+    const bool wide_in = a.dtype() == DType::Complex128;
+    const bool wide_out = result.dtype() == DType::Complex128;
+    std::vector<std::int64_t> outside(static_cast<std::size_t>(loop_blocks_upper_bound(shape)), 0);
+    strided_loop<2>(shape, base, strides,
+                    [&](std::int64_t block, const std::array<char*, 2>& p,
+                        const std::array<std::int64_t, 2>& step, std::int64_t n) {
+                        std::array<Complex, kChunk> xs;
+                        std::array<Complex, kChunk> ys;
+                        DomainCount count;
+                        for (std::int64_t start = 0; start < n; start += kChunk) {
+                            std::int64_t m = std::min(kChunk, n - start);
+                            const char* q = p[0] + start * step[0];
+                            for (std::int64_t i = 0; i < m; ++i) {
+                                xs[static_cast<std::size_t>(i)] =
+                                    wide_in ? load<Complex>(q + i * step[0])
+                                            : Complex(load<std::complex<float>>(q + i * step[0]));
+                            }
+                            kernel(xs.data(), ys.data(), m, count);
+                            char* o = p[1] + start * step[1];
+                            for (std::int64_t i = 0; i < m; ++i) {
+                                Complex v = ys[static_cast<std::size_t>(i)];
+                                if (wide_out) {
+                                    store(o + i * step[1], v);
+                                } else {
+                                    store(o + i * step[1],
+                                          std::complex<float>(static_cast<float>(v.real()),
+                                                              static_cast<float>(v.imag())));
+                                }
+                            }
+                        }
+                        outside[static_cast<std::size_t>(block)] += count.outside;
+                    });
+    WarningFlags flags;
+    flags.add(Warning::Accuracy, sum(outside));
+    flags.total = result.size();
+    return flags;
+}
+
+void evaluate(const IntegerBatch& kernel, const NDArray& a, const NDArray& b,
+              const NDArray& result) {
+    const Shape& shape = result.shape();
+    std::array<NDArray, 2> args{without_overlap(a, std::span<const NDArray>(&result, 1)),
+                                without_overlap(b, std::span<const NDArray>(&result, 1))};
+    std::array<char*, 3> base{args[0].data(), args[1].data(), result.data()};
+    std::array<Shape, 3> strides{broadcast_strides(args[0], shape),
+                                 broadcast_strides(args[1], shape), result.strides()};
+    std::array<DType, 3> dtypes{args[0].dtype(), args[1].dtype(), result.dtype()};
+    auto load_integer = [](const char* q, std::int64_t step, DType d, std::int64_t* out,
+                           std::int64_t n) {
+        for (std::int64_t i = 0; i < n; ++i) {
+            const char* e = q + i * step;
+            out[i] = d == DType::Int64   ? load<std::int64_t>(e)
+                     : d == DType::Int32 ? load<std::int32_t>(e)
+                                         : load<std::uint8_t>(e);
+        }
+    };
+    strided_loop<3>(shape, base, strides,
+                    [&](std::int64_t, const std::array<char*, 3>& p,
+                        const std::array<std::int64_t, 3>& step, std::int64_t n) {
+                        std::array<std::array<std::int64_t, kChunk>, 3> v;
+                        for (std::int64_t start = 0; start < n; start += kChunk) {
+                            std::int64_t m = std::min(kChunk, n - start);
+                            for (std::size_t i = 0; i < 2; ++i) {
+                                load_integer(p[i] + start * step[i], step[i], dtypes[i],
+                                             v[i].data(), m);
+                            }
+                            kernel(v[0].data(), v[1].data(), v[2].data(), m);
+                            char* o = p[2] + start * step[2];
+                            for (std::int64_t i = 0; i < m; ++i) {
+                                std::int64_t r = v[2][static_cast<std::size_t>(i)];
+                                char* e = o + i * step[2];
+                                if (dtypes[2] == DType::Int64) {
+                                    store(e, r);
+                                } else if (dtypes[2] == DType::Int32) {
+                                    store(e, static_cast<std::int32_t>(r));
+                                } else {
+                                    store(e, static_cast<std::uint8_t>(r));
+                                }
+                            }
+                        }
+                    });
+}
+
+} // namespace pyst::special

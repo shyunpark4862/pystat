@@ -9,6 +9,7 @@
 #include <limits>
 
 #include "special/approx.hpp"
+#include "special/batch.hpp"
 #include "special/double_double.hpp"
 #include "special/special.hpp"
 
@@ -17,7 +18,6 @@ namespace pyst::special {
 namespace {
 
 constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
-constexpr double kInf = std::numeric_limits<double>::infinity();
 constexpr double kTiny = 1e-300;
 /** Iteration limit of the series and the continued fraction (about 9 sqrt(a) steps are needed). */
 constexpr int kMaxTerms = 2'000'000;
@@ -158,7 +158,7 @@ double gamma_inc_inv(double a, double p, bool upper) {
     bool solve_lower = upper ? p > 0.5 : p <= 0.5;
     double t = (upper == solve_lower) ? 1.0 - p : p;
     // Starting value: Wilson-Hilferty, or the leading term of a tail.
-    double z = std::sqrt(2.0) * erfcinv(2.0 * t) * (solve_lower ? -1.0 : 1.0);
+    double z = std::sqrt(2.0) * erfc_inv(2.0 * t) * (solve_lower ? -1.0 : 1.0);
     double c = 1.0 / (9.0 * a);
     double w = 1.0 - c + z * std::sqrt(c);
     double x = a * w * w * w;
@@ -220,6 +220,32 @@ double gamma_inc_inv(double a, double p, bool upper) {
         x = next;
     }
     return x;
+}
+
+void gamma_inc(const double* a, const double* x, double* y, std::int64_t n, bool upper,
+               DomainCount& count) {
+    if (upper) {
+        detail::batch<2>(
+            kDomainGammaIncUpper, [](double s, double t) { return gamma_inc(s, t, true); }, {a, x},
+            y, n, count);
+    } else {
+        detail::batch<2>(
+            kDomainGammaInc, [](double s, double t) { return gamma_inc(s, t, false); }, {a, x}, y,
+            n, count);
+    }
+}
+
+void gamma_inc_inv(const double* a, const double* p, double* y, std::int64_t n, bool upper,
+                   DomainCount& count) {
+    if (upper) {
+        detail::batch<2>(
+            kDomainGammaIncInvUpper, [](double s, double t) { return gamma_inc_inv(s, t, true); },
+            {a, p}, y, n, count);
+    } else {
+        detail::batch<2>(
+            kDomainGammaIncInv, [](double s, double t) { return gamma_inc_inv(s, t, false); },
+            {a, p}, y, n, count);
+    }
 }
 
 } // namespace pyst::special

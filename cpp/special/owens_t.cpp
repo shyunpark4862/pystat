@@ -9,6 +9,7 @@
 #include <limits>
 
 #include "special/approx.hpp"
+#include "special/batch.hpp"
 #include "special/double_double.hpp"
 #include "special/special.hpp"
 
@@ -17,7 +18,6 @@ namespace pyst::special {
 namespace {
 
 constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
-constexpr double kInf = std::numeric_limits<double>::infinity();
 constexpr double kTwoOverSqrtPi = 0x1.20dd750429b6dp0;
 constexpr double kInvTwoPi = 0x1.45f306dc9c883p-3;
 
@@ -90,6 +90,11 @@ double owens_t(double h, double a) {
     double qh = normal_q({h, 0.0});
     double qah = normal_q(ah);
     return sign * (0.5 * (qh + qah) - qh * qah - owens_t_small_a(ah, 1.0 / a));
+}
+
+void owens_t(const double* h, const double* a, double* y, std::int64_t n, DomainCount& count) {
+    detail::batch<2>(
+        kDomainOwensT, [](double p, double q) { return owens_t(p, q); }, {h, a}, y, n, count);
 }
 
 } // namespace pyst::special

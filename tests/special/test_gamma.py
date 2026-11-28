@@ -30,12 +30,22 @@ def test_log_gamma_and_its_sign():
     assert S.log_gamma(1.0) == 0.0 and S.log_gamma(2.0) == 0.0
     assert S.log_gamma(0.0) == math.inf and S.log_gamma(-3.0) == math.inf
     with pyst.warnings.ignore(AccuracyWarning):
-        value, sign = S.log_gamma(-2.5, return_sign=True)
+        sign, value = S.log_gamma(-2.5, return_sign=True)
     assert sign == -1.0 and value == pytest.approx(math.lgamma(-2.5), rel=1e-15)
-    values, signs = S.log_gamma(pyst.array([0.5, 3.0]), return_sign=True)
-    assert np.asarray(signs).tolist() == [1.0, 1.0]
-    assert S.log_gamma(-0.0, return_sign=True)[1] == -1.0
-    assert math.isnan(S.log_gamma(-4.0, return_sign=True)[1])
+    r = S.log_gamma(pyst.array([0.5, 3.0]), return_sign=True)
+    assert isinstance(r, pyst.special.results.LogGamma)
+    assert np.asarray(r.sign).tolist() == [1.0, 1.0]
+    assert np.array_equal(
+        np.asarray(r.log_abs_gamma), np.asarray(S.log_gamma(pyst.array([0.5, 3.0])))
+    )
+    # The order matches pyst.linalg.logdet: sign first, then the logarithm of the magnitude.
+    assert S.log_gamma(-0.0, return_sign=True).sign == -1.0
+    assert math.isnan(S.log_gamma(-4.0, return_sign=True).sign)
+    sign_out, value_out = pyst.zeros(2), pyst.zeros(2)
+    r = S.log_gamma(pyst.array([0.5, 3.0]), return_sign=True, out=(sign_out, value_out))
+    assert r.sign is sign_out and r.log_abs_gamma is value_out
+    with pytest.raises(TypeError, match="return_sign=True needs real x"):
+        S.log_gamma(1j, return_sign=True)
 
 
 def test_reciprocal_gamma_is_zero_at_the_poles():
@@ -59,9 +69,9 @@ def test_zeta_special_values():
     assert S.zeta(0.0) == -0.5 and S.zeta(-1.0) == pytest.approx(-1 / 12, rel=1e-15)
     assert S.zeta(-2.0) == 0.0 and S.zeta(-10.0) == 0.0
     assert math.isnan(S.zeta(1.0)) and S.zeta(math.inf) == 1.0
-    assert S.zeta(2.0, 1.0) == S.zeta(2.0)
-    assert S.zeta(2.0, 2.0) == pytest.approx(math.pi**2 / 6 - 1, rel=1e-15)
-    assert math.isnan(S.zeta(0.5, 2.0)) and math.isnan(S.zeta(2.0, -1.0))
+    assert S.zeta(2.0, q=1.0) == S.zeta(2.0)
+    assert S.zeta(2.0, q=2.0) == pytest.approx(math.pi**2 / 6 - 1, rel=1e-15)
+    assert math.isnan(S.zeta(0.5, q=2.0)) and math.isnan(S.zeta(2.0, q=-1.0))
 
 
 def test_pochhammer():

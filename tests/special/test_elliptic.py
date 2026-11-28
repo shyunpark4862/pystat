@@ -39,14 +39,16 @@ def test_complete_integrals():
 
 def test_incomplete_integrals():
     m = 0.6
-    assert S.elliptic_k(m, math.pi / 2) == pytest.approx(S.elliptic_k(m), rel=1e-15)
-    assert S.elliptic_e(m, math.pi / 2) == pytest.approx(S.elliptic_e(m), rel=1e-15)
-    assert S.elliptic_k(m, 0.0) == 0.0 and S.elliptic_e(m, -1.0) == -S.elliptic_e(m, 1.0)
-    # Quasi-periodicity: F(phi + pi | m) = F(phi | m) + 2 K(m).
-    assert S.elliptic_k(m, 1.0 + math.pi) == pytest.approx(
-        S.elliptic_k(m, 1.0) + 2 * S.elliptic_k(m), rel=1e-14
+    assert S.elliptic_k(m, phi=math.pi / 2) == pytest.approx(S.elliptic_k(m), rel=1e-15)
+    assert S.elliptic_e(m, phi=math.pi / 2) == pytest.approx(S.elliptic_e(m), rel=1e-15)
+    assert S.elliptic_k(m, phi=0.0) == 0.0 and S.elliptic_e(m, phi=-1.0) == -S.elliptic_e(
+        m, phi=1.0
     )
-    assert S.elliptic_pi(0.0, m, 1.2) == pytest.approx(S.elliptic_k(m, 1.2), rel=1e-15)
+    # Quasi-periodicity: F(phi + pi | m) = F(phi | m) + 2 K(m).
+    assert S.elliptic_k(m, phi=1.0 + math.pi) == pytest.approx(
+        S.elliptic_k(m, phi=1.0) + 2 * S.elliptic_k(m), rel=1e-14
+    )
+    assert S.elliptic_pi(0.0, m, phi=1.2) == pytest.approx(S.elliptic_k(m, phi=1.2), rel=1e-15)
 
 
 def test_jacobi_identities():
@@ -63,4 +65,6 @@ def test_jacobi_identities():
     assert sn == pytest.approx(math.tanh(0.7)) and cn == pytest.approx(1 / math.cosh(0.7))
     # Inverse relation: sn(F(phi | m) | m) = sin(phi).
     m, phi = 0.4, 0.9
-    assert S.jacobi_elliptic(S.elliptic_k(m, phi), m)[0] == pytest.approx(math.sin(phi), rel=1e-15)
+    assert S.jacobi_elliptic(S.elliptic_k(m, phi=phi), m)[0] == pytest.approx(
+        math.sin(phi), rel=1e-15
+    )

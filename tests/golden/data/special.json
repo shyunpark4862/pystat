@@ -1045,6 +1045,39 @@
    200000
   ]
  },
+ "erf_inv": {
+  "head": [
+   {
+    "float": "-inf"
+   },
+   {
+    "float": "-0x1.8fcbfb2ae1087p+1"
+   },
+   {
+    "float": "-0x1.820385098159fp+1"
+   },
+   {
+    "float": "-0x1.79bd2bd03a744p+1"
+   },
+   {
+    "float": "-0x1.73c43a5819c10p+1"
+   },
+   {
+    "float": "-0x1.6f12c6ca2f888p+1"
+   },
+   {
+    "float": "-0x1.6b32b48c3a61cp+1"
+   },
+   {
+    "float": "-0x1.67e4670d2f55fp+1"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "28c0cc32707b84da1a9920c101a2b2a19519756cb9746b72427026bb5c0ba0c7",
+  "shape": [
+   200000
+  ]
+ },
  "erfc": {
   "head": [
    {
@@ -1200,7 +1233,7 @@
    200000
   ]
  },
- "erfcinv": {
+ "erfc_inv": {
   "head": [
    {
     "float": "inf"
@@ -1229,39 +1262,6 @@
   ],
   "ndarray": "float64",
   "sha256": "05eda1bcc68dfea8387d7752d64ce90e8c1d2930f3f1e365ced563809f3ba167",
-  "shape": [
-   200000
-  ]
- },
- "erfinv": {
-  "head": [
-   {
-    "float": "-inf"
-   },
-   {
-    "float": "-0x1.8fcbfb2ae1087p+1"
-   },
-   {
-    "float": "-0x1.820385098159fp+1"
-   },
-   {
-    "float": "-0x1.79bd2bd03a744p+1"
-   },
-   {
-    "float": "-0x1.73c43a5819c10p+1"
-   },
-   {
-    "float": "-0x1.6f12c6ca2f888p+1"
-   },
-   {
-    "float": "-0x1.6b32b48c3a61cp+1"
-   },
-   {
-    "float": "-0x1.67e4670d2f55fp+1"
-   }
-  ],
-  "ndarray": "float64",
-  "sha256": "28c0cc32707b84da1a9920c101a2b2a19519756cb9746b72427026bb5c0ba0c7",
   "shape": [
    200000
   ]
@@ -2476,7 +2476,7 @@
    200000
   ]
  },
- "xlog1py": {
+ "x_log1p_y": {
   "head": [
    {
     "float": "-0x0.0p+0"
@@ -2509,7 +2509,7 @@
    200000
   ]
  },
- "xlogy": {
+ "x_log_y": {
   "head": [
    {
     "float": "inf"

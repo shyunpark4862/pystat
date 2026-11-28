@@ -4,10 +4,12 @@
 Every function is element-wise and broadcasts its arguments. Python numbers give a Python float;
 integer input widens to float64 and float32 stays float32. Outside a function's mathematical domain
 the result is nan without a warning; inside it but outside the guaranteed accuracy domain of
-contracts/special.toml the function emits AccuracyWarning.
+contracts/special.toml the function emits AccuracyWarning. Named-tuple results are in
+pystat.special.results.
 """
 
 from pystat import _core
+from pystat.special import results  # noqa: F401  (loaded for the named-tuple results)
 
 _impl = _core.special
 
@@ -33,9 +35,9 @@ elliptic_k = _impl.elliptic_k
 elliptic_pi = _impl.elliptic_pi
 en = _impl.en
 erf = _impl.erf
+erf_inv = _impl.erf_inv
 erfc = _impl.erfc
-erfcinv = _impl.erfcinv
-erfinv = _impl.erfinv
+erfc_inv = _impl.erfc_inv
 fresnel = _impl.fresnel
 gamma = _impl.gamma
 gamma_inc = _impl.gamma_inc
@@ -58,8 +60,8 @@ polygamma = _impl.polygamma
 reciprocal_gamma = _impl.reciprocal_gamma
 si = _impl.si
 softplus = _impl.softplus
-xlog1py = _impl.xlog1py
-xlogy = _impl.xlogy
+x_log1p_y = _impl.x_log1p_y
+x_log_y = _impl.x_log_y
 zeta = _impl.zeta
 
 __all__ = [
@@ -85,9 +87,9 @@ __all__ = [
     "elliptic_pi",
     "en",
     "erf",
+    "erf_inv",
     "erfc",
-    "erfcinv",
-    "erfinv",
+    "erfc_inv",
     "fresnel",
     "gamma",
     "gamma_inc",
@@ -110,7 +112,7 @@ __all__ = [
     "reciprocal_gamma",
     "si",
     "softplus",
-    "xlog1py",
-    "xlogy",
+    "x_log1p_y",
+    "x_log_y",
     "zeta",
 ]

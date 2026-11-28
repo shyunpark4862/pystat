@@ -9,6 +9,7 @@
 #include <limits>
 
 #include "special/approx.hpp"
+#include "special/batch.hpp"
 #include "special/double_double.hpp"
 #include "special/special.hpp"
 
@@ -17,7 +18,6 @@ namespace pyst::special {
 namespace {
 
 constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
-constexpr double kInf = std::numeric_limits<double>::infinity();
 constexpr double kTiny = 1e-300;
 /** Orders from which the Debye expansion is used. */
 constexpr double kDebyeOrder = 50.0;
@@ -373,6 +373,42 @@ double bessel_k(double nu, double x, bool scaled, bool log) {
     Wide ks;
     scaled_ik(std::fabs(nu), x, is, ks);
     return finish(ks, x, -1.0, scaled, log);
+}
+
+void bessel_i(const double* nu, const double* x, double* y, std::int64_t n, bool scaled, bool log,
+              DomainCount& count) {
+    if (log) {
+        detail::batch<2>(
+            kDomainBesselILog,
+            [scaled](double a, double b) { return bessel_i(a, b, scaled, true); }, {nu, x}, y, n,
+            count);
+    } else if (scaled) {
+        detail::batch<2>(
+            kDomainBesselIScaled, [](double a, double b) { return bessel_i(a, b, true, false); },
+            {nu, x}, y, n, count);
+    } else {
+        detail::batch<2>(
+            kDomainBesselI, [](double a, double b) { return bessel_i(a, b, false, false); },
+            {nu, x}, y, n, count);
+    }
+}
+
+void bessel_k(const double* nu, const double* x, double* y, std::int64_t n, bool scaled, bool log,
+              DomainCount& count) {
+    if (log) {
+        detail::batch<2>(
+            kDomainBesselKLog,
+            [scaled](double a, double b) { return bessel_k(a, b, scaled, true); }, {nu, x}, y, n,
+            count);
+    } else if (scaled) {
+        detail::batch<2>(
+            kDomainBesselKScaled, [](double a, double b) { return bessel_k(a, b, true, false); },
+            {nu, x}, y, n, count);
+    } else {
+        detail::batch<2>(
+            kDomainBesselK, [](double a, double b) { return bessel_k(a, b, false, false); },
+            {nu, x}, y, n, count);
+    }
 }
 
 } // namespace pyst::special

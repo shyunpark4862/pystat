@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
  * @file
- * The `pystat.special` submodule: the shared element-wise call path of docs/design/special.md
- * section 1 and the registration of every function.
+ * The `pystat.special` submodule: argument checks, scalar calls, `out=`, warnings and the
+ * registration of every function. Element-wise evaluation is done by the drivers of
+ * special/driver.hpp (docs/design/special.md section 1).
  */
 
 #include <array>
@@ -15,17 +16,20 @@
 #include <nanobind/nanobind.h>
 
 #include "array/cast.hpp"
-#include "array/iterate.hpp"
 #include "array/ndarray.hpp"
 #include "base/error.hpp"
 #include "bind/bindings.hpp"
 #include "bind/convert.hpp"
-#include "special/domains.hpp"
+#include "special/driver.hpp"
 #include "special/special.hpp"
 
 namespace pyst::bind {
 
 namespace {
+
+namespace sp = pyst::special;
+using sp::Complex;
+using sp::DomainCount;
 
 /** Above this many elements a kernel runs without the GIL. */
 constexpr std::int64_t kReleaseElements = 1 << 14;
@@ -41,747 +45,659 @@ const std::array<WarningText, kNumWarnings>& special_warning_text() {
     return text;
 }
 
-[[noreturn]] void bad_argument(const char* name, nb::handle value, const char* what) {
-    throw TypeError(
-        std::string(name) + ": expected " + what + ", got " +
-        (nb::isinstance<NDArray>(value)
-             ? "an array of dtype " + std::string(info(nb::cast<NDArray>(value).dtype()).name)
-             : std::string(nb::type_name(value.type()).c_str())));
-}
+/** What kind of argument a function accepts, for the checks and their messages. */
+enum class Accepts { Real, Integer };
 
-/** True for a real dtype (bool, integer or float). */
-bool real_dtype(DType d) {
-    return d != DType::Complex64 && d != DType::Complex128 && d != DType::String;
+bool is_complex_dtype(DType d) {
+    return d == DType::Complex64 || d == DType::Complex128;
 }
 
 bool integer_dtype(DType d) {
     return d == DType::UInt8 || d == DType::Int32 || d == DType::Int64;
 }
 
-const NDArray* out_arg(nb::handle out, const char* name) {
-    if (out.is_none()) {
-        return nullptr;
+/**
+ * Raise the TypeError for an argument of the wrong kind, in the format
+ * `<function>: <what is wrong>; <how to fix it>`.
+ */
+[[noreturn]] void bad_argument(const char* function, const char* parameter, nb::handle value,
+                               Accepts accepts) {
+    std::string head = std::string(function) + ": ";
+    std::string p = parameter;
+    bool array = nb::isinstance<NDArray>(value);
+    PyScalar kind = array ? PyScalar::None : scalar_kind(value);
+    if (!array && (kind == PyScalar::None || kind == PyScalar::Str)) {
+        throw TypeError(head + "expected a pystat.ndarray or a Python number for '" + p +
+                        "', got " + nb::type_name(value.type()).c_str() + array_hint(value, p));
     }
-    if (!nb::isinstance<NDArray>(out)) {
-        throw TypeError(std::string(name) + ": out must be a pystat.ndarray, got " +
-                        nb::type_name(out.type()).c_str());
+    DType d = array ? nb::cast<NDArray>(value).dtype() : DType::Float64;
+    std::string got = array ? "an array of dtype " + std::string(info(d).name)
+                            : nb::type_name(value.type()).c_str();
+    if (accepts == Accepts::Integer) {
+        std::string fix = array ? "convert with " + p + ".astype(pyst.int64)"
+                                : "pass an int, for example int(" + p + ")";
+        throw TypeError(head + "'" + p + "' must be an integer or an integer array, got " + got +
+                        "; " + fix);
     }
-    return nb::inst_ptr<NDArray>(out);
+    if (array && d == DType::String) {
+        throw TypeError(head + "'" + p + "' must hold numbers, got " + got +
+                        "; convert numbers stored as text with " + p + ".astype(pyst.float64)");
+    }
+    // Complex input to a function defined for real arguments only.
+    throw TypeError(head + "'" + p + "' must be real, got " + got +
+                    "; the function takes real arguments only, so pass pyst.real(" + p +
+                    ") to drop the imaginary part");
 }
 
-/** The output array: `out` checked against shape and dtype, or a new one. */
-NDArray result_array(const NDArray* out, DType d, const Shape& shape, const char* name) {
-    if (out == nullptr) {
-        return NDArray::allocate(d, shape);
-    }
-    if (!out->writeable()) {
-        throw ValueError(std::string(name) + ": out is read-only");
-    }
-    if (out->shape() != shape || out->dtype() != d) {
-        throw ValueError(std::string(name) + ": out must have the result's shape and dtype " +
-                         std::string(info(d).name));
-    }
-    return *out;
-}
-
-/** One argument of an array call, as float64 values with broadcast strides. */
-NDArray real_operand(nb::handle v, WarningFlags& flags, const char* name) {
+/** True when `v` is complex: a Python complex or an array of a complex dtype. */
+bool is_complex_argument(nb::handle v) {
     if (nb::isinstance<NDArray>(v)) {
-        NDArray a = nb::cast<NDArray>(v);
-        return a.dtype() == DType::Float64 ? a : cast(a, DType::Float64, flags);
+        return is_complex_dtype(nb::cast<NDArray>(v).dtype());
     }
-    NDArray one = scalar_array(v, DType::Float64, flags, name);
-    return one.with_geometry(one.offset(), {}, {});
+    return scalar_kind(v) == PyScalar::Complex;
+}
+
+std::string shape_text(const Shape& shape) {
+    std::string s = "(";
+    for (std::size_t i = 0; i < shape.size(); ++i) {
+        s += (i > 0 ? ", " : "") + std::to_string(shape[i]);
+    }
+    return s + (shape.size() == 1 ? ",)" : ")");
+}
+
+/** One output array: `out` checked against the result's shape and dtype. */
+NDArray out_array(nb::handle out, DType d, const Shape& shape, const char* function) {
+    std::string head = std::string(function) + ": ";
+    if (!nb::isinstance<NDArray>(out)) {
+        throw TypeError(head + "out must be a pystat.ndarray, got " +
+                        nb::type_name(out.type()).c_str() +
+                        "; pass an array of the result's shape and dtype, or None");
+    }
+    NDArray a = nb::cast<NDArray>(out);
+    if (!a.writeable()) {
+        throw ValueError(head + "out is read-only; pass a writeable array");
+    }
+    if (a.shape() != shape || a.dtype() != d) {
+        throw ValueError(head + "out has shape " + shape_text(a.shape()) + " and dtype " +
+                         std::string(info(a.dtype()).name) + ", but the result has shape " +
+                         shape_text(shape) + " and dtype " + std::string(info(d).name) +
+                         "; pass an array of exactly the result's shape and dtype");
+    }
+    return a;
 }
 
 /**
- * Call the real kernel `f` of N arguments element-wise (docs/design/special.md section 1):
- * Python numbers give a Python float, arrays an array of the promoted float dtype.
+ * The K result arrays: new ones, or the arrays of `out` (one array for K = 1, a tuple of K arrays
+ * otherwise), checked.
  */
-template <std::size_t N, std::size_t M, class F>
-nb::object real_call(const char* name, const std::array<nb::handle, N>& args, nb::handle out,
-                     const std::array<special::Box<N>, M>& domain, F f) {
+template <std::size_t K>
+std::array<NDArray, K> result_arrays(nb::handle out, DType d, const Shape& shape,
+                                     const char* function) {
+    std::array<NDArray, K> r;
+    if (out.is_none()) {
+        for (NDArray& a : r) {
+            a = NDArray::allocate(d, shape);
+        }
+        return r;
+    }
+    if constexpr (K == 1) {
+        r[0] = out_array(out, d, shape, function);
+    } else {
+        if (!nb::isinstance<nb::tuple>(out) || nb::len(out) != K) {
+            throw TypeError(std::string(function) + ": out must be a tuple of " +
+                            std::to_string(K) + " arrays, one per result, got " +
+                            nb::type_name(out.type()).c_str() +
+                            "; pass a tuple of arrays of the result's shape and dtype, or None");
+        }
+        for (std::size_t k = 0; k < K; ++k) {
+            r[k] = out_array(nb::handle(PyTuple_GET_ITEM(out.ptr(), static_cast<Py_ssize_t>(k))), d,
+                             shape, function);
+            for (std::size_t j = 0; j < k; ++j) {
+                if (r[j].buffer() == r[k].buffer()) {
+                    throw ValueError(std::string(function) +
+                                     ": the arrays of out share memory; pass separate arrays");
+                }
+            }
+        }
+    }
+    return r;
+}
+
+/** The arrays as the function's result: one array, or a tuple. */
+template <std::size_t K>
+nb::object as_result(const std::array<NDArray, K>& r, nb::handle out) {
+    if (!out.is_none()) {
+        return nb::borrow(out);
+    }
+    return std::apply(
+        [](const auto&... a) -> nb::object {
+            if constexpr (K == 1) {
+                return nb::cast(a...);
+            } else {
+                return nb::make_tuple(nb::cast(a)...);
+            }
+        },
+        r);
+}
+
+/** Run a driver, without the GIL for large inputs (foundation section 5). */
+template <class F>
+WarningFlags run(std::int64_t size, F&& body) {
+    if (size >= kReleaseElements) {
+        return without_gil(body);
+    }
+    return body();
+}
+
+/**
+ * Call the batched real kernel `f` of N arguments and K results element-wise
+ * (docs/design/special.md section 1): Python numbers give Python floats, arrays give arrays of the
+ * promoted float dtype. `f(x, y, n, count)` evaluates n elements of contiguous float64 runs.
+ */
+template <std::size_t N, std::size_t K, class F>
+nb::object real_call(const char* name, const std::array<nb::handle, N>& args,
+                     const std::array<const char*, N>& params, nb::handle out, F f) {
     bool any_array = false;
     DType promoted = DType::Bool;
-    for (nb::handle v : args) {
+    for (std::size_t i = 0; i < N; ++i) {
+        nb::handle v = args[i];
         if (nb::isinstance<NDArray>(v)) {
             DType d = nb::cast<NDArray>(v).dtype();
-            if (!real_dtype(d)) {
-                bad_argument(name, v, "a real number or a real array");
+            if (is_complex_dtype(d) || d == DType::String) {
+                bad_argument(name, params[i], v, Accepts::Real);
             }
             promoted = any_array ? promote(promoted, d).value() : d;
             any_array = true;
         } else {
             PyScalar k = scalar_kind(v);
             if (k != PyScalar::Bool && k != PyScalar::Int && k != PyScalar::Float) {
-                bad_argument(name, v, "a real number or a real array");
+                bad_argument(name, params[i], v, Accepts::Real);
             }
         }
     }
     WarningFlags flags;
-    const NDArray* target = out_arg(out, name);
-    if (!any_array && target == nullptr) {
+    if (!any_array && out.is_none()) {
         std::array<double, N> x{};
+        std::array<const double*, N> xp{};
         for (std::size_t i = 0; i < N; ++i) {
             store_scalar(args[i], DType::Float64, reinterpret_cast<char*>(&x[i]), flags, name);
+            xp[i] = &x[i];
         }
-        double r = std::apply(f, x);
-        bool finite = true;
-        for (double v : x) {
-            finite = finite && std::isfinite(v);
+        std::array<double, K> y{};
+        std::array<double*, K> yp{};
+        for (std::size_t k = 0; k < K; ++k) {
+            yp[k] = &y[k];
         }
-        if (finite && std::isfinite(r) && !special::inside(domain, x)) {
-            flags.add(Warning::Accuracy);
-        }
+        DomainCount count;
+        f(xp.data(), yp.data(), 1, count);
+        flags.add(Warning::Accuracy, count.outside);
         flags.total = 1;
         emit_warnings(name, flags, special_warning_text());
-        return nb::float_(r);
+        return std::apply(
+            [](auto... v) -> nb::object {
+                if constexpr (K == 1) {
+                    return nb::float_(v...);
+                } else {
+                    return nb::make_tuple(nb::float_(v)...);
+                }
+            },
+            y);
     }
     DType result = promoted == DType::Float32 ? DType::Float32 : DType::Float64;
     std::array<NDArray, N> ops;
     Shape shape;
     for (std::size_t i = 0; i < N; ++i) {
-        ops[i] = real_operand(args[i], flags, name);
+        if (nb::isinstance<NDArray>(args[i])) {
+            ops[i] = nb::cast<NDArray>(args[i]);
+        } else {
+            NDArray one = scalar_array(args[i], DType::Float64, flags, name);
+            ops[i] = one.with_geometry(one.offset(), {}, {});
+        }
         shape = i == 0 ? ops[i].shape() : broadcast_shapes(shape, ops[i].shape(), name);
     }
-    NDArray r = result_array(target, result, shape, name);
-    std::array<char*, N + 1> base{};
-    std::array<Shape, N + 1> strides;
-    for (std::size_t i = 0; i < N; ++i) {
-        base[i] = ops[i].data();
-        strides[i] = broadcast_strides(ops[i], shape);
-    }
-    base[N] = r.data();
-    strides[N] = r.strides();
-    std::vector<WarningFlags> blocks(static_cast<std::size_t>(loop_blocks_upper_bound(shape)));
-    auto loop = [&] {
-        strided_loop<static_cast<int>(N + 1)>(
-            shape, base, strides,
-            [&](std::int64_t block, const std::array<char*, N + 1>& p,
-                const std::array<std::int64_t, N + 1>& step, std::int64_t n) {
-                std::int64_t outside = 0;
-                for (std::int64_t k = 0; k < n; ++k) {
-                    std::array<double, N> x{};
-                    bool finite = true;
-                    for (std::size_t i = 0; i < N; ++i) {
-                        x[i] = *reinterpret_cast<const double*>(p[i] + k * step[i]);
-                        finite = finite && std::isfinite(x[i]);
-                    }
-                    double v = std::apply(f, x);
-                    if (finite && std::isfinite(v) && !special::inside(domain, x)) {
-                        ++outside;
-                    }
-                    char* o = p[N] + k * step[N];
-                    if (result == DType::Float64) {
-                        *reinterpret_cast<double*>(o) = v;
-                    } else {
-                        *reinterpret_cast<float*>(o) = static_cast<float>(v);
-                    }
-                }
-                blocks[static_cast<std::size_t>(block)].add(Warning::Accuracy, outside);
-            });
-    };
-    if (r.size() >= kReleaseElements) {
-        nb::gil_scoped_release release;
-        loop();
-    } else {
-        loop();
-    }
-    WarningFlags counts;
-    for (const WarningFlags& b : blocks) {
-        counts.merge(b);
-    }
-    flags.add(Warning::Accuracy, counts.count(Warning::Accuracy));
-    flags.total = r.size();
+    std::array<NDArray, K> r = result_arrays<K>(out, result, shape, name);
+    sp::RealBatch kernel = f;
+    flags.merge(run(r[0].size(), [&] { return sp::evaluate(kernel, ops, r); }));
     emit_warnings(name, flags, special_warning_text());
-    return target != nullptr ? nb::borrow(out) : nb::cast(r);
-}
-
-/** True when `v` is complex: a Python complex or an array of a complex dtype. */
-bool is_complex_argument(nb::handle v) {
-    if (nb::isinstance<NDArray>(v)) {
-        DType d = nb::cast<NDArray>(v).dtype();
-        return d == DType::Complex64 || d == DType::Complex128;
-    }
-    return scalar_kind(v) == PyScalar::Complex;
+    return as_result<K>(r, out);
 }
 
 /**
- * Call the complex kernel `f` of one argument element-wise: a Python complex gives a Python
- * complex, an array of dtype complex64 or complex128 an array of the same dtype (evaluated in
- * complex128 and rounded once). The accuracy domain holds boxes over (real part, imaginary part).
+ * Call the batched complex kernel `f` of one argument element-wise: a Python complex gives a
+ * Python complex, an array of dtype complex64 or complex128 an array of the same dtype (evaluated
+ * in complex128 and rounded once).
  */
-template <std::size_t M, class F>
-nb::object complex_call(const char* name, nb::handle z, nb::handle out,
-                        const std::array<special::Box<2>, M>& domain, F f) {
-    using Complex = std::complex<double>;
+template <class F>
+nb::object complex_call(const char* name, nb::handle z, nb::handle out, F f) {
     WarningFlags flags;
-    const NDArray* target = out_arg(out, name);
-    auto outside = [&](Complex a, Complex v) {
-        return std::isfinite(a.real()) && std::isfinite(a.imag()) && std::isfinite(v.real()) &&
-               std::isfinite(v.imag()) && !special::inside(domain, {a.real(), a.imag()});
-    };
-    if (!nb::isinstance<NDArray>(z) && target == nullptr) {
+    if (!nb::isinstance<NDArray>(z) && out.is_none()) {
         Complex a(PyComplex_RealAsDouble(z.ptr()), PyComplex_ImagAsDouble(z.ptr()));
-        Complex v = f(a);
-        if (outside(a, v)) {
-            flags.add(Warning::Accuracy);
-        }
+        Complex v;
+        DomainCount count;
+        f(&a, &v, 1, count);
+        flags.add(Warning::Accuracy, count.outside);
         flags.total = 1;
         emit_warnings(name, flags, special_warning_text());
         return nb::steal(PyComplex_FromDoubles(v.real(), v.imag()));
     }
     NDArray a;
-    DType result = DType::Complex128;
     if (nb::isinstance<NDArray>(z)) {
         a = nb::cast<NDArray>(z);
-        result = a.dtype();
-        if (a.dtype() != DType::Complex128) {
-            a = cast(a, DType::Complex128, flags);
-        }
     } else {
         NDArray one = scalar_array(z, DType::Complex128, flags, name);
         a = one.with_geometry(one.offset(), {}, {});
     }
-    Shape shape = a.shape();
-    NDArray r = result_array(target, result, shape, name);
-    std::array<char*, 2> base{a.data(), r.data()};
-    std::array<Shape, 2> strides{broadcast_strides(a, shape), r.strides()};
-    std::vector<WarningFlags> blocks(static_cast<std::size_t>(loop_blocks_upper_bound(shape)));
-    auto loop = [&] {
-        strided_loop<2>(shape, base, strides,
-                        [&](std::int64_t block, const std::array<char*, 2>& p,
-                            const std::array<std::int64_t, 2>& step, std::int64_t n) {
-                            std::int64_t count = 0;
-                            for (std::int64_t k = 0; k < n; ++k) {
-                                Complex x = *reinterpret_cast<const Complex*>(p[0] + k * step[0]);
-                                Complex v = f(x);
-                                count += outside(x, v) ? 1 : 0;
-                                char* o = p[1] + k * step[1];
-                                if (result == DType::Complex128) {
-                                    *reinterpret_cast<Complex*>(o) = v;
-                                } else {
-                                    *reinterpret_cast<std::complex<float>*>(o) =
-                                        std::complex<float>(static_cast<float>(v.real()),
-                                                            static_cast<float>(v.imag()));
-                                }
-                            }
-                            blocks[static_cast<std::size_t>(block)].add(Warning::Accuracy, count);
-                        });
-    };
-    if (r.size() >= kReleaseElements) {
-        nb::gil_scoped_release release;
-        loop();
-    } else {
-        loop();
-    }
-    WarningFlags counts;
-    for (const WarningFlags& b : blocks) {
-        counts.merge(b);
-    }
-    flags.add(Warning::Accuracy, counts.count(Warning::Accuracy));
-    flags.total = r.size();
+    std::array<NDArray, 1> r = result_arrays<1>(out, a.dtype(), a.shape(), name);
+    sp::ComplexBatch kernel = f;
+    flags.merge(run(r[0].size(), [&] { return sp::evaluate(kernel, a, r[0]); }));
     emit_warnings(name, flags, special_warning_text());
-    return target != nullptr ? nb::borrow(out) : nb::cast(r);
+    return as_result<1>(r, out);
 }
 
 /** gcd or lcm element-wise over integer arguments; results wrap to the promoted dtype. */
-template <class F>
-nb::object integer_call(const char* name, nb::handle a, nb::handle b, nb::handle out, F f) {
+nb::object integer_call(const char* name, nb::handle a, nb::handle b, nb::handle out,
+                        const sp::IntegerBatch& f) {
     std::array<nb::handle, 2> args{a, b};
+    std::array<const char*, 2> params{"a", "b"};
     bool any_array = false;
     DType promoted = DType::Int64;
-    for (nb::handle v : args) {
+    for (std::size_t i = 0; i < 2; ++i) {
+        nb::handle v = args[i];
         if (nb::isinstance<NDArray>(v)) {
             DType d = nb::cast<NDArray>(v).dtype();
             if (!integer_dtype(d)) {
-                bad_argument(name, v, "an int or an integer array");
+                bad_argument(name, params[i], v, Accepts::Integer);
             }
             promoted = any_array ? promote(promoted, d).value() : d;
             any_array = true;
         } else if (scalar_kind(v) != PyScalar::Int) {
-            bad_argument(name, v, "an int or an integer array");
+            bad_argument(name, params[i], v, Accepts::Integer);
         }
     }
-    const NDArray* target = out_arg(out, name);
-    if (!any_array && target == nullptr) {
-        return nb::int_(f(index_arg(a, name, "a"), index_arg(b, name, "b")));
+    if (!any_array && out.is_none()) {
+        std::int64_t x = index_arg(a, name, "a");
+        std::int64_t y = index_arg(b, name, "b");
+        std::int64_t v = 0;
+        f(&x, &y, &v, 1);
+        return nb::int_(v);
     }
-    WarningFlags flags;
     std::array<NDArray, 2> ops;
     for (std::size_t i = 0; i < 2; ++i) {
         if (nb::isinstance<NDArray>(args[i])) {
-            NDArray x = nb::cast<NDArray>(args[i]);
-            ops[i] = x.dtype() == DType::Int64 ? x : cast(x, DType::Int64, flags);
+            ops[i] = nb::cast<NDArray>(args[i]);
         } else {
             NDArray one = NDArray::allocate(DType::Int64, {1});
-            *reinterpret_cast<std::int64_t*>(one.data()) = index_arg(args[i], name, "a");
+            *reinterpret_cast<std::int64_t*>(one.data()) = index_arg(args[i], name, params[i]);
             ops[i] = one.with_geometry(one.offset(), {}, {});
         }
     }
     Shape shape = broadcast_shapes(ops[0].shape(), ops[1].shape(), name);
-    NDArray r = result_array(target, promoted, shape, name);
-    std::array<char*, 3> base{ops[0].data(), ops[1].data(), r.data()};
-    std::array<Shape, 3> strides{broadcast_strides(ops[0], shape), broadcast_strides(ops[1], shape),
-                                 r.strides()};
-    strided_loop<3>(shape, base, strides,
-                    [&](std::int64_t, const std::array<char*, 3>& p,
-                        const std::array<std::int64_t, 3>& step, std::int64_t n) {
-                        for (std::int64_t k = 0; k < n; ++k) {
-                            std::int64_t v =
-                                f(*reinterpret_cast<const std::int64_t*>(p[0] + k * step[0]),
-                                  *reinterpret_cast<const std::int64_t*>(p[1] + k * step[1]));
-                            char* o = p[2] + k * step[2];
-                            if (promoted == DType::Int64) {
-                                *reinterpret_cast<std::int64_t*>(o) = v;
-                            } else if (promoted == DType::Int32) {
-                                *reinterpret_cast<std::int32_t*>(o) = static_cast<std::int32_t>(v);
-                            } else {
-                                *reinterpret_cast<std::uint8_t*>(o) = static_cast<std::uint8_t>(v);
-                            }
-                        }
-                    });
-    return target != nullptr ? nb::borrow(out) : nb::cast(r);
+    std::array<NDArray, 1> r = result_arrays<1>(out, promoted, shape, name);
+    run(r[0].size(), [&] {
+        sp::evaluate(f, ops[0], ops[1], r[0]);
+        return WarningFlags{};
+    });
+    return as_result<1>(r, out);
 }
-
-/** A domain that holds every point (for results that carry no accuracy claim of their own). */
-constexpr std::array<special::Box<1>, 1> kEverywhere{
-    {special::Box<1>{{{{-special::kInf, special::kInf}}}}}};
 
 bool flag_arg(nb::handle value, const char* name, const char* parameter) {
     if (!PyBool_Check(value.ptr())) {
-        throw TypeError(std::string(name) + ": '" + parameter + "' must be True or False");
+        throw TypeError(std::string(name) + ": '" + parameter + "' must be True or False, got " +
+                        nb::type_name(value.type()).c_str() + "; pass a bool");
     }
     return value.ptr() == Py_True;
+}
+
+/** A named tuple of pystat.special.results. */
+template <class... Args>
+nb::object named(const char* cls, Args&&... args) {
+    return nb::module_::import_("pystat.special.results").attr(cls)(std::forward<Args>(args)...);
 }
 
 } // namespace
 
 void bind_special(nb::module_& parent) {
-    namespace sp = pyst::special;
     nb::module_ m = parent.def_submodule("special", "Special functions.");
     auto out = nb::arg("out").none() = nb::none();
 
-    // Real functions of one argument.
-#define PYST_UNARY(fn, domain, doc)                                                                \
+    // Real functions of one and two arguments without options.
+#define PYST_UNARY(fn, p, doc)                                                                     \
     m.def(                                                                                         \
         #fn,                                                                                       \
         [](nb::handle x, nb::handle o) {                                                           \
-            return real_call<1>(#fn, {x}, o, sp::domain, [](double a) { return sp::fn(a); });      \
+            return real_call<1, 1>(#fn, {x}, {p}, o,                                               \
+                                   [](const double* const* a, double* const* y, std::int64_t n,    \
+                                      DomainCount& c) { sp::fn(a[0], y[0], n, c); });              \
         },                                                                                         \
-        nb::arg("x"), nb::kw_only(), out, doc)
-#define PYST_BINARY(fn, p, q, domain, doc)                                                         \
+        nb::arg(p), nb::kw_only(), out, doc)
+#define PYST_BINARY(fn, p, q, doc)                                                                 \
     m.def(                                                                                         \
         #fn,                                                                                       \
         [](nb::handle x, nb::handle y, nb::handle o) {                                             \
-            return real_call<2>(#fn, {x, y}, o, sp::domain,                                        \
-                                [](double a, double b) { return sp::fn(a, b); });                  \
+            return real_call<2, 1>(#fn, {x, y}, {p, q}, o,                                         \
+                                   [](const double* const* a, double* const* r, std::int64_t n,    \
+                                      DomainCount& c) { sp::fn(a[0], a[1], r[0], n, c); });        \
         },                                                                                         \
         nb::arg(p), nb::arg(q), nb::kw_only(), out, doc)
+#define PYST_TERNARY(fn, p, q, s, doc)                                                             \
+    m.def(                                                                                         \
+        #fn,                                                                                       \
+        [](nb::handle x, nb::handle y, nb::handle z, nb::handle o) {                               \
+            return real_call<3, 1>(#fn, {x, y, z}, {p, q, s}, o,                                   \
+                                   [](const double* const* a, double* const* r, std::int64_t n,    \
+                                      DomainCount& c) { sp::fn(a[0], a[1], a[2], r[0], n, c); });  \
+        },                                                                                         \
+        nb::arg(p), nb::arg(q), nb::arg(s), nb::kw_only(), out, doc)
 
-    PYST_UNARY(logistic, kDomainLogistic, "Return the logistic function 1 / (1 + exp(-x)).");
-    PYST_UNARY(logit, kDomainLogit, "Return the log-odds log(p / (1 - p)); nan outside [0, 1].");
-    PYST_UNARY(softplus, kDomainSoftplus, "Return log(1 + exp(x)) without overflow.");
-    PYST_BINARY(log_add_exp, "x", "y", kDomainLogAddExp, "Return log(exp(x) + exp(y)).");
-    PYST_BINARY(log_sub_exp, "x", "y", kDomainLogSubExp,
-                "Return log(exp(x) - exp(y)); nan where x < y.");
-    PYST_BINARY(xlogy, "x", "y", kDomainXlogy, "Return x * log(y), with 0 where x is 0.");
-    PYST_BINARY(xlog1py, "x", "y", kDomainXlog1py, "Return x * log(1 + y), with 0 where x is 0.");
+    PYST_UNARY(logistic, "x", "Return the logistic function 1 / (1 + exp(-x)).");
+    PYST_UNARY(logit, "p", "Return the log-odds log(p / (1 - p)); nan outside [0, 1].");
+    PYST_UNARY(softplus, "x", "Return log(1 + exp(x)) without overflow.");
+    PYST_BINARY(log_add_exp, "x", "y", "Return log(exp(x) + exp(y)).");
+    PYST_BINARY(log_sub_exp, "x", "y", "Return log(exp(x) - exp(y)); nan where x < y.");
+    PYST_BINARY(x_log_y, "x", "y", "Return x * log(y), with 0 where x is 0.");
+    PYST_BINARY(x_log1p_y, "x", "y", "Return x * log(1 + y), with 0 where x is 0.");
     m.def(
         "erf",
         [](nb::handle x, nb::handle o) {
             if (is_complex_argument(x)) {
-                return complex_call("erf", x, o, sp::kDomainErfComplex,
-                                    [](std::complex<double> z) { return sp::erf(z); });
+                return complex_call("erf", x, o,
+                                    [](const Complex* z, Complex* w, std::int64_t n,
+                                       DomainCount& c) { sp::erf(z, w, n, c); });
             }
-            return real_call<1>("erf", {x}, o, sp::kDomainErf, [](double a) { return sp::erf(a); });
+            return real_call<1, 1>("erf", {x}, {"x"}, o,
+                                   [](const double* const* a, double* const* y, std::int64_t n,
+                                      DomainCount& c) { sp::erf(a[0], y[0], n, c); });
         },
         nb::arg("x"), nb::kw_only(), out, "Return the error function, of real or complex x.");
-    PYST_UNARY(dawson, kDomainDawson,
-               "Return Dawson's integral exp(-x**2) * integral of exp(t**2) "
-               "from 0 to x.");
-    PYST_UNARY(erfinv, kDomainErfinv, "Return the inverse of erf; nan outside [-1, 1].");
-    PYST_UNARY(erfcinv, kDomainErfcinv, "Return the inverse of erfc; nan outside [0, 2].");
+    PYST_UNARY(dawson, "x",
+               "Return Dawson's integral exp(-x**2) * integral of exp(t**2) from 0 to x.");
+    PYST_UNARY(erf_inv, "y", "Return the inverse of erf; nan outside [-1, 1].");
+    PYST_UNARY(erfc_inv, "q", "Return the inverse of erfc; nan outside [0, 2].");
 
     m.def(
         "gamma",
         [](nb::handle x, nb::handle o) {
             if (is_complex_argument(x)) {
-                return complex_call("gamma", x, o, sp::kDomainGammaComplex,
-                                    [](std::complex<double> z) { return sp::gamma(z); });
+                return complex_call("gamma", x, o,
+                                    [](const Complex* z, Complex* w, std::int64_t n,
+                                       DomainCount& c) { sp::gamma(z, w, n, c); });
             }
-            return real_call<1>("gamma", {x}, o, sp::kDomainGamma,
-                                [](double a) { return sp::gamma(a); });
+            return real_call<1, 1>("gamma", {x}, {"x"}, o,
+                                   [](const double* const* a, double* const* y, std::int64_t n,
+                                      DomainCount& c) { sp::gamma(a[0], y[0], n, c); });
         },
         nb::arg("x"), nb::kw_only(), out,
         "Return the gamma function of real or complex x; nan at the poles 0, -1, -2, ...");
-    PYST_UNARY(reciprocal_gamma, kDomainReciprocalGamma,
+    PYST_UNARY(reciprocal_gamma, "x",
                "Return 1 / gamma(x), an entire function that is 0 at the poles of gamma.");
-    PYST_BINARY(polygamma, "n", "x", kDomainPolygamma,
+    PYST_BINARY(polygamma, "n", "x",
                 "Return the n-th derivative of the digamma function (n = 0 is digamma itself); "
                 "n must be a non-negative integer.");
-    PYST_BINARY(pochhammer, "x", "m", kDomainPochhammer,
-                "Return the rising factorial gamma(x + m) / gamma(x).");
-    PYST_BINARY(beta, "a", "b", kDomainBeta,
-                "Return the beta function gamma(a) gamma(b) / "
-                "gamma(a + b).");
-    PYST_BINARY(log_beta, "a", "b", kDomainLogBeta, "Return log |beta(a, b)|.");
-    PYST_BINARY(binomial, "n", "k", kDomainBinomial,
+    PYST_BINARY(pochhammer, "x", "m", "Return the rising factorial gamma(x + m) / gamma(x).");
+    PYST_BINARY(beta, "a", "b", "Return the beta function gamma(a) gamma(b) / gamma(a + b).");
+    PYST_BINARY(log_beta, "a", "b", "Return log |beta(a, b)|.");
+    PYST_BINARY(binomial, "n", "k",
                 "Return the binomial coefficient for real n and k; exact for integer results "
                 "below 2**53.");
     m.def(
         "log_gamma",
         [](nb::handle x, nb::handle return_sign, nb::handle o) -> nb::object {
+            bool with_sign = flag_arg(return_sign, "log_gamma", "return_sign");
             if (is_complex_argument(x)) {
-                if (flag_arg(return_sign, "log_gamma", "return_sign")) {
-                    throw TypeError("log_gamma: return_sign=True takes real x only");
+                if (with_sign) {
+                    throw TypeError("log_gamma: return_sign=True needs real x, because "
+                                    "log_gamma of complex x is the continuous complex logarithm; "
+                                    "drop return_sign and read the phase from the imaginary part");
                 }
-                return complex_call("log_gamma", x, o, sp::kDomainLogGammaComplex,
-                                    [](std::complex<double> z) { return sp::log_gamma(z); });
+                return complex_call("log_gamma", x, o,
+                                    [](const Complex* z, Complex* w, std::int64_t n,
+                                       DomainCount& c) { sp::log_gamma(z, w, n, c); });
             }
-            nb::object value = real_call<1>("log_gamma", {x}, o, sp::kDomainLogGamma,
-                                            [](double a) { return sp::log_gamma(a); });
-            if (!flag_arg(return_sign, "log_gamma", "return_sign")) {
-                return value;
+            if (!with_sign) {
+                return real_call<1, 1>("log_gamma", {x}, {"x"}, o,
+                                       [](const double* const* a, double* const* y, std::int64_t n,
+                                          DomainCount& c) { sp::log_gamma(a[0], y[0], n, c); });
             }
-            nb::object sign = real_call<1>("log_gamma", {x}, nb::none(), kEverywhere,
-                                           [](double a) { return sp::gamma_sign(a); });
-            return nb::make_tuple(value, sign);
+            nb::object pair =
+                real_call<1, 2>("log_gamma", {x}, {"x"}, o,
+                                [](const double* const* a, double* const* y, std::int64_t n,
+                                   DomainCount& c) { sp::log_gamma(a[0], y[0], y[1], n, c); });
+            nb::tuple parts = nb::borrow<nb::tuple>(pair);
+            return named("LogGamma", parts[0], parts[1]);
         },
         nb::arg("x"), nb::kw_only(), nb::arg("return_sign") = false, out,
         "Return log |gamma(x)| for real x, the continuous principal branch of log gamma for "
-        "complex x; `return_sign=True` gives (log |gamma(x)|, sign of gamma(x)).");
+        "complex x; `return_sign=True` gives LogGamma(sign, log_abs_gamma) with "
+        "gamma(x) = sign * exp(log_abs_gamma).");
     m.def(
         "zeta",
         [](nb::handle s, nb::handle q, nb::handle o) {
-            return real_call<2>("zeta", {s, q}, o, sp::kDomainZeta,
-                                [](double a, double b) { return sp::zeta(a, b); });
+            return real_call<2, 1>("zeta", {s, q}, {"s", "q"}, o,
+                                   [](const double* const* a, double* const* y, std::int64_t n,
+                                      DomainCount& c) { sp::zeta(a[0], a[1], y[0], n, c); });
         },
-        nb::arg("s"), nb::arg("q") = 1.0, nb::kw_only(), out,
+        nb::arg("s"), nb::kw_only(), nb::arg("q") = 1.0, out,
         "Return the Riemann zeta function (q = 1, s != 1) or the Hurwitz zeta function "
         "(s > 1, q > 0).");
-    m.def(
-        "gamma_inc",
-        [](nb::handle a, nb::handle x, nb::handle upper, nb::handle o) {
-            if (flag_arg(upper, "gamma_inc", "upper")) {
-                return real_call<2>("gamma_inc", {a, x}, o, sp::kDomainGammaIncUpper,
-                                    [](double s, double t) { return sp::gamma_inc(s, t, true); });
-            }
-            return real_call<2>("gamma_inc", {a, x}, o, sp::kDomainGammaInc,
-                                [](double s, double t) { return sp::gamma_inc(s, t, false); });
-        },
-        nb::arg("a"), nb::arg("x"), nb::kw_only(), nb::arg("upper") = false, out,
-        "Return the regularized lower incomplete gamma function P(a, x); `upper=True` gives "
-        "Q(a, x) = 1 - P(a, x) without cancellation.");
-    m.def(
-        "gamma_inc_inv",
-        [](nb::handle a, nb::handle p, nb::handle upper, nb::handle o) {
-            if (flag_arg(upper, "gamma_inc_inv", "upper")) {
-                return real_call<2>(
-                    "gamma_inc_inv", {a, p}, o, sp::kDomainGammaIncInvUpper,
-                    [](double s, double t) { return sp::gamma_inc_inv(s, t, true); });
-            }
-            return real_call<2>("gamma_inc_inv", {a, p}, o, sp::kDomainGammaIncInv,
-                                [](double s, double t) { return sp::gamma_inc_inv(s, t, false); });
-        },
-        nb::arg("a"), nb::arg("p"), nb::kw_only(), nb::arg("upper") = false, out,
-        "Return the x with gamma_inc(a, x) = p (with `upper=True`, the x with Q(a, x) = p).");
-    m.def(
-        "beta_inc",
-        [](nb::handle a, nb::handle b, nb::handle x, nb::handle upper, nb::handle o) {
-            if (flag_arg(upper, "beta_inc", "upper")) {
-                return real_call<3>(
-                    "beta_inc", {a, b, x}, o, sp::kDomainBetaIncUpper,
-                    [](double s, double t, double u) { return sp::beta_inc(s, t, u, true); });
-            }
-            return real_call<3>(
-                "beta_inc", {a, b, x}, o, sp::kDomainBetaInc,
-                [](double s, double t, double u) { return sp::beta_inc(s, t, u, false); });
-        },
-        nb::arg("a"), nb::arg("b"), nb::arg("x"), nb::kw_only(), nb::arg("upper") = false, out,
-        "Return the regularized incomplete beta function I_x(a, b); `upper=True` gives "
-        "1 - I_x(a, b) without cancellation.");
-    m.def(
-        "beta_inc_inv",
-        [](nb::handle a, nb::handle b, nb::handle p, nb::handle upper, nb::handle o) {
-            if (flag_arg(upper, "beta_inc_inv", "upper")) {
-                return real_call<3>(
-                    "beta_inc_inv", {a, b, p}, o, sp::kDomainBetaIncInvUpper,
-                    [](double s, double t, double u) { return sp::beta_inc_inv(s, t, u, true); });
-            }
-            return real_call<3>(
-                "beta_inc_inv", {a, b, p}, o, sp::kDomainBetaIncInv,
-                [](double s, double t, double u) { return sp::beta_inc_inv(s, t, u, false); });
-        },
-        nb::arg("a"), nb::arg("b"), nb::arg("p"), nb::kw_only(), nb::arg("upper") = false, out,
-        "Return the x with beta_inc(a, b, x) = p (with `upper=True`, the x with "
-        "1 - I_x(a, b) = p).");
-    PYST_BINARY(owens_t, "h", "a", kDomainOwensT,
-                "Return Owen's T function T(h, a) = 1/(2 pi) * integral_0^a exp(-h**2 (1 + x**2) / "
-                "2) / (1 + x**2) dx.");
-    m.def(
-        "bessel_i",
-        [](nb::handle nu, nb::handle x, nb::handle scaled, nb::handle log, nb::handle o) {
-            bool s = flag_arg(scaled, "bessel_i", "scaled");
-            bool l = flag_arg(log, "bessel_i", "log");
-            if (l) {
-                return real_call<2>(
-                    "bessel_i", {nu, x}, o, sp::kDomainBesselILog,
-                    [s](double a, double b) { return sp::bessel_i(a, b, s, true); });
-            }
-            if (s) {
-                return real_call<2>(
-                    "bessel_i", {nu, x}, o, sp::kDomainBesselIScaled,
-                    [](double a, double b) { return sp::bessel_i(a, b, true, false); });
-            }
-            return real_call<2>("bessel_i", {nu, x}, o, sp::kDomainBesselI, [](double a, double b) {
-                return sp::bessel_i(a, b, false, false);
-            });
-        },
-        nb::arg("nu"), nb::arg("x"), nb::kw_only(), nb::arg("scaled") = false,
-        nb::arg("log") = false, out,
-        "Return the modified Bessel function of the first kind I_nu(x) of real order; "
-        "`scaled=True` gives exp(-|x|) I_nu(x), `log=True` its logarithm.");
-    m.def(
-        "bessel_k",
-        [](nb::handle nu, nb::handle x, nb::handle scaled, nb::handle log, nb::handle o) {
-            bool s = flag_arg(scaled, "bessel_k", "scaled");
-            bool l = flag_arg(log, "bessel_k", "log");
-            if (l) {
-                return real_call<2>(
-                    "bessel_k", {nu, x}, o, sp::kDomainBesselKLog,
-                    [s](double a, double b) { return sp::bessel_k(a, b, s, true); });
-            }
-            if (s) {
-                return real_call<2>(
-                    "bessel_k", {nu, x}, o, sp::kDomainBesselKScaled,
-                    [](double a, double b) { return sp::bessel_k(a, b, true, false); });
-            }
-            return real_call<2>("bessel_k", {nu, x}, o, sp::kDomainBesselK, [](double a, double b) {
-                return sp::bessel_k(a, b, false, false);
-            });
-        },
-        nb::arg("nu"), nb::arg("x"), nb::kw_only(), nb::arg("scaled") = false,
-        nb::arg("log") = false, out,
-        "Return the modified Bessel function of the second kind K_nu(x) of real order, x > 0; "
-        "`scaled=True` gives exp(x) K_nu(x), `log=True` its logarithm.");
-    m.def(
-        "bessel_j",
-        [](nb::handle nu, nb::handle x, nb::handle o) {
-            return real_call<2>("bessel_j", {nu, x}, o, sp::kDomainBesselJ, [](double a, double b) {
-                double j = 0;
-                double y = 0;
-                sp::bessel_jy(a, b, j, y);
-                return j;
-            });
-        },
-        nb::arg("nu"), nb::arg("x"), nb::kw_only(), out,
-        "Return the Bessel function of the first kind J_nu(x) of real order.");
-    m.def(
-        "bessel_y",
-        [](nb::handle nu, nb::handle x, nb::handle o) {
-            return real_call<2>("bessel_y", {nu, x}, o, sp::kDomainBesselY, [](double a, double b) {
-                double j = 0;
-                double y = 0;
-                sp::bessel_jy(a, b, j, y);
-                return y;
-            });
-        },
-        nb::arg("nu"), nb::arg("x"), nb::kw_only(), out,
-        "Return the Bessel function of the second kind Y_nu(x) of real order, x > 0.");
-    m.def(
-        "airy_ai",
-        [](nb::handle x, nb::handle derivative, nb::handle o) {
-            if (flag_arg(derivative, "airy_ai", "derivative")) {
-                return real_call<1>("airy_ai", {x}, o, sp::kDomainAiryAiDerivative,
-                                    [](double a) { return sp::airy(a, false, true); });
-            }
-            return real_call<1>("airy_ai", {x}, o, sp::kDomainAiryAi,
-                                [](double a) { return sp::airy(a, false, false); });
-        },
-        nb::arg("x"), nb::kw_only(), nb::arg("derivative") = false, out,
-        "Return the Airy function Ai(x); `derivative=True` gives Ai'(x).");
-    m.def(
-        "airy_bi",
-        [](nb::handle x, nb::handle derivative, nb::handle o) {
-            if (flag_arg(derivative, "airy_bi", "derivative")) {
-                return real_call<1>("airy_bi", {x}, o, sp::kDomainAiryBiDerivative,
-                                    [](double a) { return sp::airy(a, true, true); });
-            }
-            return real_call<1>("airy_bi", {x}, o, sp::kDomainAiryBi,
-                                [](double a) { return sp::airy(a, true, false); });
-        },
-        nb::arg("x"), nb::kw_only(), nb::arg("derivative") = false, out,
-        "Return the Airy function Bi(x); `derivative=True` gives Bi'(x).");
-    m.def(
-        "hyp1f1",
-        [](nb::handle a, nb::handle b, nb::handle x, nb::handle o) {
-            return real_call<3>("hyp1f1", {a, b, x}, o, sp::kDomainHyp1f1,
-                                [](double p, double q, double z) { return sp::hyp1f1(p, q, z); });
-        },
-        nb::arg("a"), nb::arg("b"), nb::arg("x"), nb::kw_only(), out,
-        "Return Kummer's confluent hypergeometric function 1F1(a; b; x).");
+
+    // Functions with an `upper` flag.
+#define PYST_UPPER(fn, arity, p, doc, ...)                                                         \
+    m.def(                                                                                         \
+        #fn,                                                                                       \
+        [](PYST_HANDLES_##arity, nb::handle upper, nb::handle o) {                                 \
+            bool u = flag_arg(upper, #fn, "upper");                                                \
+            return real_call<arity, 1>(                                                            \
+                #fn, {PYST_NAMES_##arity}, p, o,                                                   \
+                [u](const double* const* a, double* const* y, std::int64_t n, DomainCount& c) {    \
+                    sp::fn(PYST_ARGS_##arity, y[0], n, u, c);                                      \
+                });                                                                                \
+        },                                                                                         \
+        __VA_ARGS__, nb::kw_only(), nb::arg("upper") = false, out, doc)
+#define PYST_HANDLES_2 nb::handle h0, nb::handle h1
+#define PYST_HANDLES_3 nb::handle h0, nb::handle h1, nb::handle h2
+#define PYST_NAMES_2 h0, h1
+#define PYST_NAMES_3 h0, h1, h2
+#define PYST_ARGS_2 a[0], a[1]
+#define PYST_ARGS_3 a[0], a[1], a[2]
+    PYST_UPPER(gamma_inc, 2, (std::array<const char*, 2>{"a", "x"}),
+               "Return the regularized lower incomplete gamma function P(a, x); `upper=True` "
+               "gives Q(a, x) = 1 - P(a, x) without cancellation.",
+               nb::arg("a"), nb::arg("x"));
+    PYST_UPPER(gamma_inc_inv, 2, (std::array<const char*, 2>{"a", "p"}),
+               "Return the x with gamma_inc(a, x) = p (with `upper=True`, the x with "
+               "Q(a, x) = p).",
+               nb::arg("a"), nb::arg("p"));
+    PYST_UPPER(beta_inc, 3, (std::array<const char*, 3>{"a", "b", "x"}),
+               "Return the regularized incomplete beta function I_x(a, b); `upper=True` gives "
+               "1 - I_x(a, b) without cancellation.",
+               nb::arg("a"), nb::arg("b"), nb::arg("x"));
+    PYST_UPPER(beta_inc_inv, 3, (std::array<const char*, 3>{"a", "b", "p"}),
+               "Return the x with beta_inc(a, b, x) = p (with `upper=True`, the x with "
+               "1 - I_x(a, b) = p).",
+               nb::arg("a"), nb::arg("b"), nb::arg("p"));
+#undef PYST_UPPER
+#undef PYST_HANDLES_2
+#undef PYST_HANDLES_3
+#undef PYST_NAMES_2
+#undef PYST_NAMES_3
+#undef PYST_ARGS_2
+#undef PYST_ARGS_3
+
+    PYST_BINARY(owens_t, "h", "a",
+                "Return Owen's T function T(h, a) = 1/(2 pi) * integral_0^a exp(-h**2 (1 + x**2) "
+                "/ 2) / (1 + x**2) dx.");
+
+    // Modified Bessel functions with `scaled` and `log`.
+#define PYST_BESSEL_IK(fn, doc)                                                                    \
+    m.def(                                                                                         \
+        #fn,                                                                                       \
+        [](nb::handle nu, nb::handle x, nb::handle scaled, nb::handle log, nb::handle o) {         \
+            bool s = flag_arg(scaled, #fn, "scaled");                                              \
+            bool l = flag_arg(log, #fn, "log");                                                    \
+            return real_call<2, 1>(                                                                \
+                #fn, {nu, x}, {"nu", "x"}, o,                                                      \
+                [s, l](const double* const* a, double* const* y, std::int64_t n, DomainCount& c) { \
+                    sp::fn(a[0], a[1], y[0], n, s, l, c);                                          \
+                });                                                                                \
+        },                                                                                         \
+        nb::arg("nu"), nb::arg("x"), nb::kw_only(), nb::arg("scaled") = false,                     \
+        nb::arg("log") = false, out, doc)
+    PYST_BESSEL_IK(bessel_i,
+                   "Return the modified Bessel function of the first kind I_nu(x) of real order; "
+                   "`scaled=True` gives exp(-|x|) I_nu(x), `log=True` its logarithm.");
+    PYST_BESSEL_IK(bessel_k,
+                   "Return the modified Bessel function of the second kind K_nu(x) of real order, "
+                   "x > 0; `scaled=True` gives exp(x) K_nu(x), `log=True` its logarithm.");
+#undef PYST_BESSEL_IK
+    PYST_BINARY(bessel_j, "nu", "x",
+                "Return the Bessel function of the first kind J_nu(x) of real order.");
+    PYST_BINARY(bessel_y, "nu", "x",
+                "Return the Bessel function of the second kind Y_nu(x) of real order, x > 0.");
+
+    // Airy functions with `derivative`.
+#define PYST_AIRY(fn, doc)                                                                         \
+    m.def(                                                                                         \
+        #fn,                                                                                       \
+        [](nb::handle x, nb::handle derivative, nb::handle o) {                                    \
+            bool d = flag_arg(derivative, #fn, "derivative");                                      \
+            return real_call<1, 1>(#fn, {x}, {"x"}, o,                                             \
+                                   [d](const double* const* a, double* const* y, std::int64_t n,   \
+                                       DomainCount& c) { sp::fn(a[0], y[0], n, d, c); });          \
+        },                                                                                         \
+        nb::arg("x"), nb::kw_only(), nb::arg("derivative") = false, out, doc)
+    PYST_AIRY(airy_ai, "Return the Airy function Ai(x); `derivative=True` gives Ai'(x).");
+    PYST_AIRY(airy_bi, "Return the Airy function Bi(x); `derivative=True` gives Bi'(x).");
+#undef PYST_AIRY
+
+    PYST_TERNARY(hyp1f1, "a", "b", "x",
+                 "Return Kummer's confluent hypergeometric function 1F1(a; b; x).");
     m.def(
         "hyp2f1",
         [](nb::handle a, nb::handle b, nb::handle c, nb::handle x, nb::handle o) {
-            return real_call<4>(
-                "hyp2f1", {a, b, c, x}, o, sp::kDomainHyp2f1,
-                [](double p, double q, double r, double z) { return sp::hyp2f1(p, q, r, z); });
+            return real_call<4, 1>(
+                "hyp2f1", {a, b, c, x}, {"a", "b", "c", "x"}, o,
+                [](const double* const* v, double* const* y, std::int64_t n, DomainCount& k) {
+                    sp::hyp2f1(v[0], v[1], v[2], v[3], y[0], n, k);
+                });
         },
         nb::arg("a"), nb::arg("b"), nb::arg("c"), nb::arg("x"), nb::kw_only(), out,
         "Return the Gauss hypergeometric function 2F1(a, b; c; x) for x < 1.");
-    PYST_UNARY(ei, kDomainEi, "Return the exponential integral Ei(x).");
-    PYST_BINARY(en, "n", "x", kDomainEn,
+    PYST_UNARY(ei, "x", "Return the exponential integral Ei(x).");
+    PYST_BINARY(en, "n", "x",
                 "Return the generalized exponential integral E_n(x) for integer n >= 0 and "
                 "x >= 0.");
-    PYST_UNARY(si, kDomainSi, "Return the sine integral Si(x).");
-    PYST_UNARY(ci, kDomainCi, "Return the cosine integral Ci(x); nan for x < 0.");
+    PYST_UNARY(si, "x", "Return the sine integral Si(x).");
+    PYST_UNARY(ci, "x", "Return the cosine integral Ci(x); nan for x < 0.");
     m.def(
         "fresnel",
-        [](nb::handle x, nb::handle o) -> nb::object {
-            if (!o.is_none()) {
-                throw ValueError("fresnel: 'out' is not supported for a pair of results");
-            }
-            nb::object s = real_call<1>("fresnel", {x}, nb::none(), sp::kDomainFresnelS,
-                                        [](double a) { return sp::fresnel_s(a); });
-            nb::object c = real_call<1>("fresnel", {x}, nb::none(), sp::kDomainFresnelC,
-                                        [](double a) { return sp::fresnel_c(a); });
-            return nb::make_tuple(s, c);
+        [](nb::handle x, nb::handle o) {
+            return real_call<1, 2>("fresnel", {x}, {"x"}, o,
+                                   [](const double* const* a, double* const* y, std::int64_t n,
+                                      DomainCount& c) { sp::fresnel(a[0], y[0], y[1], n, c); });
         },
         nb::arg("x"), nb::kw_only(), out,
-        "Return the Fresnel integrals (S(x), C(x)) of sin(pi t**2 / 2) and cos(pi t**2 / 2).");
+        "Return the Fresnel integrals (S(x), C(x)) of sin(pi t**2 / 2) and cos(pi t**2 / 2); "
+        "`out` is a pair of arrays.");
     m.def(
         "lambert_w",
         [](nb::handle x, nb::handle branch, nb::handle o) {
             std::int64_t k = index_arg(branch, "lambert_w", "branch");
             if (k != 0 && k != -1) {
-                throw ValueError("lambert_w: 'branch' must be 0 or -1, got " + std::to_string(k));
+                throw ValueError("lambert_w: 'branch' must be 0 or -1, got " + std::to_string(k) +
+                                 "; W has the real branches 0 and -1 only");
             }
-            if (k == 0) {
-                return real_call<1>("lambert_w", {x}, o, sp::kDomainLambertW,
-                                    [](double a) { return sp::lambert_w(a, 0.0); });
-            }
-            return real_call<1>("lambert_w", {x}, o, sp::kDomainLambertWMinusOne,
-                                [](double a) { return sp::lambert_w(a, -1.0); });
+            int b = static_cast<int>(k);
+            return real_call<1, 1>("lambert_w", {x}, {"x"}, o,
+                                   [b](const double* const* a, double* const* y, std::int64_t n,
+                                       DomainCount& c) { sp::lambert_w(a[0], y[0], n, b, c); });
         },
         nb::arg("x"), nb::kw_only(), nb::arg("branch") = 0, out,
         "Return Lambert W on branch 0 (x >= -1/e) or -1 (-1/e <= x < 0).");
-    m.def(
-        "carlson_rf",
-        [](nb::handle x, nb::handle y, nb::handle z, nb::handle o) {
-            return real_call<3>(
-                "carlson_rf", {x, y, z}, o, sp::kDomainCarlsonRf,
-                [](double a, double b, double c) { return sp::carlson_rf(a, b, c); });
-        },
-        nb::arg("x"), nb::arg("y"), nb::arg("z"), nb::kw_only(), out,
-        "Return Carlson's symmetric elliptic integral of the first kind R_F(x, y, z).");
-    m.def(
-        "carlson_rd",
-        [](nb::handle x, nb::handle y, nb::handle z, nb::handle o) {
-            return real_call<3>(
-                "carlson_rd", {x, y, z}, o, sp::kDomainCarlsonRd,
-                [](double a, double b, double c) { return sp::carlson_rd(a, b, c); });
-        },
-        nb::arg("x"), nb::arg("y"), nb::arg("z"), nb::kw_only(), out,
-        "Return Carlson's symmetric elliptic integral of the second kind R_D(x, y, z).");
-    m.def(
-        "carlson_rg",
-        [](nb::handle x, nb::handle y, nb::handle z, nb::handle o) {
-            return real_call<3>(
-                "carlson_rg", {x, y, z}, o, sp::kDomainCarlsonRg,
-                [](double a, double b, double c) { return sp::carlson_rg(a, b, c); });
-        },
-        nb::arg("x"), nb::arg("y"), nb::arg("z"), nb::kw_only(), out,
-        "Return Carlson's completely symmetric elliptic integral R_G(x, y, z).");
+    PYST_TERNARY(carlson_rf, "x", "y", "z",
+                 "Return Carlson's symmetric elliptic integral of the first kind R_F(x, y, z).");
+    PYST_TERNARY(carlson_rd, "x", "y", "z",
+                 "Return Carlson's symmetric elliptic integral of the second kind R_D(x, y, z).");
+    PYST_TERNARY(carlson_rg, "x", "y", "z",
+                 "Return Carlson's completely symmetric elliptic integral R_G(x, y, z).");
     m.def(
         "carlson_rj",
         [](nb::handle x, nb::handle y, nb::handle z, nb::handle p, nb::handle o) {
-            return real_call<4>(
-                "carlson_rj", {x, y, z, p}, o, sp::kDomainCarlsonRj,
-                [](double a, double b, double c, double d) { return sp::carlson_rj(a, b, c, d); });
+            return real_call<4, 1>(
+                "carlson_rj", {x, y, z, p}, {"x", "y", "z", "p"}, o,
+                [](const double* const* a, double* const* r, std::int64_t n, DomainCount& c) {
+                    sp::carlson_rj(a[0], a[1], a[2], a[3], r[0], n, c);
+                });
         },
         nb::arg("x"), nb::arg("y"), nb::arg("z"), nb::arg("p"), nb::kw_only(), out,
         "Return Carlson's symmetric elliptic integral of the third kind R_J(x, y, z, p); the "
         "Cauchy principal value for p < 0.");
-    m.def(
-        "elliptic_k",
-        [](nb::handle mm, nb::handle phi, nb::handle o) {
-            if (phi.is_none()) {
-                return real_call<1>("elliptic_k", {mm}, o, sp::kDomainEllipticK,
-                                    [](double a) { return sp::elliptic_k(a); });
-            }
-            return real_call<2>("elliptic_k", {mm, phi}, o, sp::kDomainEllipticF,
-                                [](double a, double b) { return sp::elliptic_f(b, a); });
-        },
-        nb::arg("m"), nb::arg("phi").none() = nb::none(), nb::kw_only(), out,
-        "Return the complete elliptic integral of the first kind K(m), or the incomplete "
-        "F(phi | m) when `phi` is given; m = k**2.");
-    m.def(
-        "elliptic_e",
-        [](nb::handle mm, nb::handle phi, nb::handle o) {
-            if (phi.is_none()) {
-                return real_call<1>("elliptic_e", {mm}, o, sp::kDomainEllipticE,
-                                    [](double a) { return sp::elliptic_e(a); });
-            }
-            return real_call<2>("elliptic_e", {mm, phi}, o, sp::kDomainEllipticEIncomplete,
-                                [](double a, double b) { return sp::elliptic_e_incomplete(b, a); });
-        },
-        nb::arg("m"), nb::arg("phi").none() = nb::none(), nb::kw_only(), out,
-        "Return the complete elliptic integral of the second kind E(m), or the incomplete "
-        "E(phi | m) when `phi` is given.");
+
+    // Complete elliptic integrals, incomplete when the option `phi` is given.
+#define PYST_ELLIPTIC(fn, doc)                                                                     \
+    m.def(                                                                                         \
+        #fn,                                                                                       \
+        [](nb::handle mm, nb::handle phi, nb::handle o) {                                          \
+            if (phi.is_none()) {                                                                   \
+                return real_call<1, 1>(#fn, {mm}, {"m"}, o,                                        \
+                                       [](const double* const* a, double* const* y,                \
+                                          std::int64_t n,                                          \
+                                          DomainCount& c) { sp::fn(a[0], y[0], n, c); });          \
+            }                                                                                      \
+            return real_call<2, 1>(#fn, {mm, phi}, {"m", "phi"}, o,                                \
+                                   [](const double* const* a, double* const* y, std::int64_t n,    \
+                                      DomainCount& c) { sp::fn(a[0], a[1], y[0], n, c); });        \
+        },                                                                                         \
+        nb::arg("m"), nb::kw_only(), nb::arg("phi").none() = nb::none(), out, doc)
+    PYST_ELLIPTIC(elliptic_k,
+                  "Return the complete elliptic integral of the first kind K(m), or the "
+                  "incomplete F(phi | m) when `phi` is given; m = k**2.");
+    PYST_ELLIPTIC(elliptic_e,
+                  "Return the complete elliptic integral of the second kind E(m), or the "
+                  "incomplete E(phi | m) when `phi` is given.");
+#undef PYST_ELLIPTIC
     m.def(
         "elliptic_pi",
         [](nb::handle n, nb::handle mm, nb::handle phi, nb::handle o) {
             if (phi.is_none()) {
-                return real_call<2>("elliptic_pi", {n, mm}, o, sp::kDomainEllipticPi,
-                                    [](double a, double b) { return sp::elliptic_pi(a, b); });
+                return real_call<2, 1>(
+                    "elliptic_pi", {n, mm}, {"n", "m"}, o,
+                    [](const double* const* a, double* const* y, std::int64_t k, DomainCount& c) {
+                        sp::elliptic_pi(a[0], a[1], y[0], k, c);
+                    });
             }
-            return real_call<3>(
-                "elliptic_pi", {n, mm, phi}, o, sp::kDomainEllipticPiIncomplete,
-                [](double a, double b, double c) { return sp::elliptic_pi_incomplete(a, c, b); });
+            return real_call<3, 1>(
+                "elliptic_pi", {n, mm, phi}, {"n", "m", "phi"}, o,
+                [](const double* const* a, double* const* y, std::int64_t k, DomainCount& c) {
+                    sp::elliptic_pi(a[0], a[1], a[2], y[0], k, c);
+                });
         },
-        nb::arg("n"), nb::arg("m"), nb::arg("phi").none() = nb::none(), nb::kw_only(), out,
+        nb::arg("n"), nb::arg("m"), nb::kw_only(), nb::arg("phi").none() = nb::none(), out,
         "Return the complete elliptic integral of the third kind Pi(n | m), or the incomplete "
         "Pi(n; phi | m) when `phi` is given; the Cauchy principal value for n > 1.");
     m.def(
         "jacobi_elliptic",
-        [](nb::handle u, nb::handle mm, nb::handle o) -> nb::object {
-            if (!o.is_none()) {
-                throw ValueError("jacobi_elliptic: 'out' is not supported for a triple of results");
-            }
-            auto part = [&](int which, const auto& domain) {
-                return real_call<2>("jacobi_elliptic", {u, mm}, nb::none(), domain,
-                                    [which](double a, double b) {
-                                        double s = 0;
-                                        double c = 0;
-                                        double d = 0;
-                                        sp::jacobi_elliptic(a, b, s, c, d);
-                                        return which == 0 ? s : which == 1 ? c : d;
-                                    });
-            };
-            return nb::make_tuple(part(0, sp::kDomainJacobiSn), part(1, sp::kDomainJacobiCn),
-                                  part(2, sp::kDomainJacobiDn));
+        [](nb::handle u, nb::handle mm, nb::handle o) {
+            return real_call<2, 3>(
+                "jacobi_elliptic", {u, mm}, {"u", "m"}, o,
+                [](const double* const* a, double* const* y, std::int64_t n, DomainCount& c) {
+                    sp::jacobi_elliptic(a[0], a[1], y[0], y[1], y[2], n, c);
+                });
         },
         nb::arg("u"), nb::arg("m"), nb::kw_only(), out,
-        "Return Jacobi's elliptic functions (sn, cn, dn) of u with parameter m.");
+        "Return Jacobi's elliptic functions (sn, cn, dn) of u with parameter m; `out` is a "
+        "triple of arrays.");
     m.def(
         "erfc",
         [](nb::handle x, nb::handle scaled, nb::handle o) {
             bool s = flag_arg(scaled, "erfc", "scaled");
             if (is_complex_argument(x)) {
-                if (s) {
-                    return complex_call("erfc", x, o, sp::kDomainErfcScaledComplex,
-                                        [](std::complex<double> z) { return sp::erfcx(z); });
-                }
-                return complex_call("erfc", x, o, sp::kDomainErfcComplex,
-                                    [](std::complex<double> z) { return sp::erfc(z); });
+                return complex_call("erfc", x, o,
+                                    [s](const Complex* z, Complex* w, std::int64_t n,
+                                        DomainCount& c) { sp::erfc(z, w, n, s, c); });
             }
-            if (s) {
-                return real_call<1>("erfc", {x}, o, sp::kDomainErfcScaled,
-                                    [](double a) { return sp::erfcx(a); });
-            }
-            return real_call<1>("erfc", {x}, o, sp::kDomainErfc,
-                                [](double a) { return sp::erfc(a); });
+            return real_call<1, 1>("erfc", {x}, {"x"}, o,
+                                   [s](const double* const* a, double* const* y, std::int64_t n,
+                                       DomainCount& c) { sp::erfc(a[0], y[0], n, s, c); });
         },
         nb::arg("x"), nb::kw_only(), nb::arg("scaled") = false, out,
         "Return the complementary error function 1 - erf(x); `scaled=True` gives "
@@ -790,7 +706,8 @@ void bind_special(nb::module_& parent) {
         "gcd",
         [](nb::handle a, nb::handle b, nb::handle o) {
             return integer_call("gcd", a, b, o,
-                                [](std::int64_t x, std::int64_t y) { return sp::gcd(x, y); });
+                                [](const std::int64_t* x, const std::int64_t* y, std::int64_t* r,
+                                   std::int64_t n) { sp::gcd(x, y, r, n); });
         },
         nb::arg("a"), nb::arg("b"), nb::kw_only(), out,
         "Return the greatest common divisor of integers (non-negative).");
@@ -798,12 +715,14 @@ void bind_special(nb::module_& parent) {
         "lcm",
         [](nb::handle a, nb::handle b, nb::handle o) {
             return integer_call("lcm", a, b, o,
-                                [](std::int64_t x, std::int64_t y) { return sp::lcm(x, y); });
+                                [](const std::int64_t* x, const std::int64_t* y, std::int64_t* r,
+                                   std::int64_t n) { sp::lcm(x, y, r, n); });
         },
         nb::arg("a"), nb::arg("b"), nb::kw_only(), out,
         "Return the least common multiple of integers (non-negative, 0 when either is 0).");
 #undef PYST_UNARY
 #undef PYST_BINARY
+#undef PYST_TERNARY
 }
 
 } // namespace pyst::bind

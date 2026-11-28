@@ -10,6 +10,7 @@
 #include <numbers>
 
 #include "special/approx.hpp"
+#include "special/batch.hpp"
 #include "special/double_double.hpp"
 #include "special/special.hpp"
 
@@ -18,7 +19,6 @@ namespace pyst::special {
 namespace {
 
 constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
-constexpr double kInf = std::numeric_limits<double>::infinity();
 constexpr double kEuler = 0x1.2788cfc6fb619p-1;
 constexpr double kHalfPi = 0x1.921fb54442d18p0;
 constexpr double kPi = 0x1.921fb54442d18p1;
@@ -257,30 +257,20 @@ double ci(double x) {
     return f * std::sin(x) - g * std::cos(x);
 }
 
-double fresnel_s(double x) {
+void fresnel(double x, double& s, double& c) {
     if (std::isnan(x)) {
-        return x;
+        s = x;
+        c = x;
+        return;
     }
     if (std::isinf(x)) {
-        return std::copysign(0.5, x);
+        s = std::copysign(0.5, x);
+        c = s;
+        return;
     }
-    double s = 0;
-    double c = 0;
     fresnel_pair(std::fabs(x), s, c);
-    return std::copysign(s, x);
-}
-
-double fresnel_c(double x) {
-    if (std::isnan(x)) {
-        return x;
-    }
-    if (std::isinf(x)) {
-        return std::copysign(0.5, x);
-    }
-    double s = 0;
-    double c = 0;
-    fresnel_pair(std::fabs(x), s, c);
-    return std::copysign(c, x);
+    s = std::copysign(s, x);
+    c = std::copysign(c, x);
 }
 
 double lambert_w(double x, double branch) {
@@ -358,6 +348,49 @@ double lambert_w(double x, double branch) {
         }
     }
     return w;
+}
+
+void ei(const double* x, double* y, std::int64_t n, DomainCount& count) {
+    detail::batch<1>(kDomainEi, [](double a) { return ei(a); }, {x}, y, n, count);
+}
+
+void en(const double* order, const double* x, double* y, std::int64_t n, DomainCount& count) {
+    detail::batch<2>(
+        kDomainEn, [](double a, double b) { return en(a, b); }, {order, x}, y, n, count);
+}
+
+void si(const double* x, double* y, std::int64_t n, DomainCount& count) {
+    detail::batch<1>(kDomainSi, [](double a) { return si(a); }, {x}, y, n, count);
+}
+
+void ci(const double* x, double* y, std::int64_t n, DomainCount& count) {
+    detail::batch<1>(kDomainCi, [](double a) { return ci(a); }, {x}, y, n, count);
+}
+
+void fresnel(const double* x, double* s, double* c, std::int64_t n, DomainCount& count) {
+    std::int64_t outside = 0;
+    for (std::int64_t i = 0; i < n; ++i) {
+        double a = x[i];
+        double u = 0;
+        double v = 0;
+        fresnel(a, u, v);
+        s[i] = u;
+        c[i] = v;
+        outside +=
+            counts_outside(kDomainFresnelS, {a}, u) || counts_outside(kDomainFresnelC, {a}, v) ? 1
+                                                                                               : 0;
+    }
+    count.outside += outside;
+}
+
+void lambert_w(const double* x, double* y, std::int64_t n, int branch, DomainCount& count) {
+    if (branch == 0) {
+        detail::batch<1>(
+            kDomainLambertW, [](double a) { return lambert_w(a, 0.0); }, {x}, y, n, count);
+    } else {
+        detail::batch<1>(
+            kDomainLambertWMinusOne, [](double a) { return lambert_w(a, -1.0); }, {x}, y, n, count);
+    }
 }
 
 } // namespace pyst::special

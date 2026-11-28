@@ -1,8 +1,20 @@
 // SPDX-License-Identifier: MIT
 /**
  * @file
- * Scalar kernels of pyst.special (docs/design/special.md). Every kernel takes and returns
- * float64 and returns nan outside its mathematical domain. Distribution code calls these directly.
+ * Kernels of pyst.special (docs/design/special.md section 1). This header is the API for upper
+ * layers.
+ *
+ * Batched kernels are the entry point for arrays. Each Python function has one or more batched
+ * overloads of the same name, with the arguments in the same order: contiguous float64 inputs,
+ * then the contiguous outputs, the element count, the options of the Python function, and a
+ * DomainCount that receives the number of elements outside the guaranteed accuracy domain of
+ * contracts/special.toml (docs/design/special.md section 1). Each element's inputs are read before
+ * its outputs are written, so an output may be one of the inputs. For strided input of any dtype,
+ * broadcasting and parallel blocks use the drivers of special/driver.hpp.
+ *
+ * Scalar kernels take and return float64 and do not count; they are the building blocks for code
+ * that evaluates a special function inside its own loop. Every kernel returns nan outside its
+ * mathematical domain.
  */
 
 #pragma once
@@ -14,13 +26,22 @@
 
 namespace pyst::special {
 
+/** The number of elements of a batched call that lay outside the guaranteed accuracy domain. */
+struct DomainCount {
+    std::int64_t outside = 0;
+};
+
+using Complex = std::complex<double>;
+
+// --- Scalar kernels ------------------------------------------------------------------------------
+
 double logistic(double x);
 double logit(double p);
 double softplus(double x);
 double log_add_exp(double x, double y);
 double log_sub_exp(double x, double y);
-double xlogy(double x, double y);
-double xlog1py(double x, double y);
+double x_log_y(double x, double y);
+double x_log1p_y(double x, double y);
 
 /** The greatest common divisor of |a| and |b| (wrapping for INT64_MIN). */
 std::int64_t gcd(std::int64_t a, std::int64_t b);
@@ -35,8 +56,8 @@ double erfc(double x);
 double erfcx(double x);
 
 double dawson(double x);
-double erfinv(double y);
-double erfcinv(double q);
+double erf_inv(double y);
+double erfc_inv(double q);
 
 /** sin(pi x) and cos(pi x) with exact argument reduction; nan for infinite x. */
 double sinpi(double x);
@@ -102,8 +123,7 @@ double si(double x);
 double ci(double x);
 
 /** The Fresnel integrals S(x) and C(x) with kernel sin(pi t^2 / 2) and cos(pi t^2 / 2). */
-double fresnel_s(double x);
-double fresnel_c(double x);
+void fresnel(double x, double& s, double& c);
 
 /** Carlson's symmetric elliptic integrals; R_J gives the Cauchy principal value for p < 0. */
 double carlson_rf(double x, double y, double z);
@@ -143,16 +163,112 @@ double hyp2f1(double a, double b, double c, double x);
 
 /** Complex Gamma, its continuous principal logarithm, and the error functions of complex
  * argument (erfcx(z) = exp(z^2) erfc(z)). */
-std::complex<double> gamma(std::complex<double> z);
-std::complex<double> log_gamma(std::complex<double> z);
-std::complex<double> erf(std::complex<double> z);
-std::complex<double> erfc(std::complex<double> z);
-std::complex<double> erfcx(std::complex<double> z);
+Complex gamma(Complex z);
+Complex log_gamma(Complex z);
+Complex erf(Complex z);
+Complex erfc(Complex z);
+Complex erfcx(Complex z);
 
 /** Owen's T function T(h, a). */
 double owens_t(double h, double a);
 
 /** Lambert W on branch 0 or -1 (`branch` is 0 or -1). */
 double lambert_w(double x, double branch);
+
+// --- Batched kernels: the Python functions of pyst.special ---------------------------------------
+
+void logistic(const double* x, double* y, std::int64_t n, DomainCount& count);
+void logit(const double* p, double* y, std::int64_t n, DomainCount& count);
+void softplus(const double* x, double* y, std::int64_t n, DomainCount& count);
+void log_add_exp(const double* x, const double* y, double* r, std::int64_t n, DomainCount& count);
+void log_sub_exp(const double* x, const double* y, double* r, std::int64_t n, DomainCount& count);
+void x_log_y(const double* x, const double* y, double* r, std::int64_t n, DomainCount& count);
+void x_log1p_y(const double* x, const double* y, double* r, std::int64_t n, DomainCount& count);
+void gcd(const std::int64_t* a, const std::int64_t* b, std::int64_t* r, std::int64_t n);
+void lcm(const std::int64_t* a, const std::int64_t* b, std::int64_t* r, std::int64_t n);
+
+void erf(const double* x, double* y, std::int64_t n, DomainCount& count);
+
+/** erfc(x), or exp(x^2) erfc(x) when `scaled`. */
+void erfc(const double* x, double* y, std::int64_t n, bool scaled, DomainCount& count);
+void dawson(const double* x, double* y, std::int64_t n, DomainCount& count);
+void erf_inv(const double* y, double* x, std::int64_t n, DomainCount& count);
+void erfc_inv(const double* q, double* x, std::int64_t n, DomainCount& count);
+void erf(const Complex* z, Complex* w, std::int64_t n, DomainCount& count);
+void erfc(const Complex* z, Complex* w, std::int64_t n, bool scaled, DomainCount& count);
+
+void gamma(const double* x, double* y, std::int64_t n, DomainCount& count);
+void gamma(const Complex* z, Complex* w, std::int64_t n, DomainCount& count);
+
+/** log |Gamma(x)|. */
+void log_gamma(const double* x, double* y, std::int64_t n, DomainCount& count);
+
+/** The sign of Gamma(x) and log |Gamma(x)|. */
+void log_gamma(const double* x, double* sign, double* y, std::int64_t n, DomainCount& count);
+void log_gamma(const Complex* z, Complex* w, std::int64_t n, DomainCount& count);
+void reciprocal_gamma(const double* x, double* y, std::int64_t n, DomainCount& count);
+void polygamma(const double* order, const double* x, double* y, std::int64_t n, DomainCount& count);
+void zeta(const double* s, const double* q, double* y, std::int64_t n, DomainCount& count);
+void pochhammer(const double* x, const double* m, double* y, std::int64_t n, DomainCount& count);
+void beta(const double* a, const double* b, double* y, std::int64_t n, DomainCount& count);
+void log_beta(const double* a, const double* b, double* y, std::int64_t n, DomainCount& count);
+void binomial(const double* m, const double* k, double* y, std::int64_t n, DomainCount& count);
+
+void gamma_inc(const double* a, const double* x, double* y, std::int64_t n, bool upper,
+               DomainCount& count);
+void gamma_inc_inv(const double* a, const double* p, double* y, std::int64_t n, bool upper,
+                   DomainCount& count);
+void beta_inc(const double* a, const double* b, const double* x, double* y, std::int64_t n,
+              bool upper, DomainCount& count);
+void beta_inc_inv(const double* a, const double* b, const double* p, double* y, std::int64_t n,
+                  bool upper, DomainCount& count);
+
+void ei(const double* x, double* y, std::int64_t n, DomainCount& count);
+void en(const double* order, const double* x, double* y, std::int64_t n, DomainCount& count);
+void si(const double* x, double* y, std::int64_t n, DomainCount& count);
+void ci(const double* x, double* y, std::int64_t n, DomainCount& count);
+void fresnel(const double* x, double* s, double* c, std::int64_t n, DomainCount& count);
+
+/** Lambert W on branch 0 or -1. */
+void lambert_w(const double* x, double* y, std::int64_t n, int branch, DomainCount& count);
+
+void carlson_rf(const double* x, const double* y, const double* z, double* r, std::int64_t n,
+                DomainCount& count);
+void carlson_rd(const double* x, const double* y, const double* z, double* r, std::int64_t n,
+                DomainCount& count);
+void carlson_rg(const double* x, const double* y, const double* z, double* r, std::int64_t n,
+                DomainCount& count);
+void carlson_rj(const double* x, const double* y, const double* z, const double* p, double* r,
+                std::int64_t n, DomainCount& count);
+
+/** K(m), or F(phi | m) when `phi` is given. */
+void elliptic_k(const double* m, double* y, std::int64_t n, DomainCount& count);
+void elliptic_k(const double* m, const double* phi, double* y, std::int64_t n, DomainCount& count);
+
+/** E(m), or E(phi | m) when `phi` is given. */
+void elliptic_e(const double* m, double* y, std::int64_t n, DomainCount& count);
+void elliptic_e(const double* m, const double* phi, double* y, std::int64_t n, DomainCount& count);
+
+/** Pi(n | m), or Pi(n; phi | m) when `phi` is given. */
+void elliptic_pi(const double* characteristic, const double* m, double* y, std::int64_t n,
+                 DomainCount& count);
+void elliptic_pi(const double* characteristic, const double* m, const double* phi, double* y,
+                 std::int64_t n, DomainCount& count);
+void jacobi_elliptic(const double* u, const double* m, double* sn, double* cn, double* dn,
+                     std::int64_t n, DomainCount& count);
+void owens_t(const double* h, const double* a, double* y, std::int64_t n, DomainCount& count);
+
+void bessel_i(const double* nu, const double* x, double* y, std::int64_t n, bool scaled, bool log,
+              DomainCount& count);
+void bessel_k(const double* nu, const double* x, double* y, std::int64_t n, bool scaled, bool log,
+              DomainCount& count);
+void bessel_j(const double* nu, const double* x, double* y, std::int64_t n, DomainCount& count);
+void bessel_y(const double* nu, const double* x, double* y, std::int64_t n, DomainCount& count);
+void airy_ai(const double* x, double* y, std::int64_t n, bool derivative, DomainCount& count);
+void airy_bi(const double* x, double* y, std::int64_t n, bool derivative, DomainCount& count);
+void hyp1f1(const double* a, const double* b, const double* x, double* y, std::int64_t n,
+            DomainCount& count);
+void hyp2f1(const double* a, const double* b, const double* c, const double* x, double* y,
+            std::int64_t n, DomainCount& count);
 
 } // namespace pyst::special

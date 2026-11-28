@@ -146,7 +146,7 @@ points = 1000
 sweep_points = 50000
 
 [xlogy]
-function = "pystat.special.xlogy"
+function = "pystat.special.x_log_y"
 reference = "arb"
 expression = "x * log(y)"
 inputs = ["x", "y"]
@@ -161,7 +161,7 @@ sweep_points = 50000
 
 # x = 0 gives 0 for every y that is not nan, including y = 0.
 [xlogy_zero]
-function = "pystat.special.xlogy"
+function = "pystat.special.x_log_y"
 extends = "xlogy"
 reference = "arb"
 expression = "0 * x"
@@ -176,7 +176,7 @@ points = 50
 sweep_points = 1000
 
 [xlog1py]
-function = "pystat.special.xlog1py"
+function = "pystat.special.x_log1p_y"
 reference = "arb"
 expression = "x * log1p(y)"
 inputs = ["x", "y"]
@@ -191,7 +191,7 @@ sweep_points = 50000
 
 # x = 0 gives 0 for every y that is not nan, including y = -1.
 [xlog1py_zero]
-function = "pystat.special.xlog1py"
+function = "pystat.special.x_log1p_y"
 extends = "xlog1py"
 reference = "arb"
 expression = "0 * x"
@@ -323,7 +323,7 @@ points = 500
 sweep_points = 20000
 
 [erfinv]
-function = "pystat.special.erfinv"
+function = "pystat.special.erf_inv"
 reference = "arb"
 expression = "erfinv(x)"
 inputs = ["x"]
@@ -342,7 +342,7 @@ points = 1000
 sweep_points = 100000
 
 [erfcinv]
-function = "pystat.special.erfcinv"
+function = "pystat.special.erfc_inv"
 reference = "arb"
 expression = "erfcinv(x)"
 inputs = ["x"]
@@ -525,7 +525,7 @@ points = 500
 sweep_points = 20000
 
 [zeta]
-function = "pystat.special.zeta"
+function = "pystat.special._contract.hurwitz_zeta"
 reference = "arb"
 expression = "zeta(s, q)"
 inputs = ["s", "q"]
@@ -570,7 +570,7 @@ sweep_points = 50000
 # Ball arithmetic cannot evaluate zeta at large non-integer s; there three terms of the series are
 # the reference (the rest is below 4^-64 relative).
 [zeta_large]
-function = "pystat.special.zeta"
+function = "pystat.special._contract.hurwitz_zeta"
 extends = "zeta"
 reference = "arb"
 expression = "1 + 2 ** (-s) + 3 ** (-s) + 0 * q"
@@ -1243,7 +1243,7 @@ points = 1000
 sweep_points = 50000
 
 [elliptic_f]
-function = "pystat.special.elliptic_k"
+function = "pystat.special._contract.elliptic_k_incomplete"
 reference = "arb"
 expression = "elliptic_f(phi, m)"
 inputs = ["m", "phi"]
@@ -1276,7 +1276,7 @@ points = 1000
 sweep_points = 50000
 
 [elliptic_e_incomplete]
-function = "pystat.special.elliptic_e"
+function = "pystat.special._contract.elliptic_e_incomplete"
 reference = "arb"
 expression = "elliptic_e_inc(phi, m)"
 inputs = ["m", "phi"]
@@ -1324,7 +1324,7 @@ points = 500
 sweep_points = 10000
 
 [elliptic_pi_incomplete]
-function = "pystat.special.elliptic_pi"
+function = "pystat.special._contract.elliptic_pi_incomplete"
 reference = "arb"
 expression = "elliptic_pi_inc(n, phi, m)"
 inputs = ["n", "m", "phi"]
@@ -2834,3 +2834,329 @@ y = [-6.0, 6.0]
 sampling = "uniform"
 points = 1000
 sweep_points = 20000
+
+# --- exact limits ------------------------------------------------------------------------------
+
+# Entries with reference = "exact" add the points where a function has an exact infinite limit
+# (a pole, or the end of a domain) to its guaranteed domain, so that these results, which carry
+# no rounding error, do not warn. They have no reference values; tests/special checks that every
+# point of these boxes gives an infinite result.
+
+# logit(0) = -inf and logit(1) = inf.
+[logit_exact]
+function = "pystat.special.logit"
+extends = "logit"
+reference = "exact"
+inputs = ["x"]
+
+[[logit_exact.domain]]
+x = [0.0, 0.0]
+
+[[logit_exact.domain]]
+x = [1.0, 1.0]
+
+# erf_inv(-1) = -inf and erf_inv(1) = inf.
+[erfinv_exact]
+function = "pystat.special.erf_inv"
+extends = "erfinv"
+reference = "exact"
+inputs = ["x"]
+
+[[erfinv_exact.domain]]
+x = [-1.0, -1.0]
+
+[[erfinv_exact.domain]]
+x = [1.0, 1.0]
+
+# erfc_inv(0) = inf and erfc_inv(2) = -inf.
+[erfcinv_exact]
+function = "pystat.special.erfc_inv"
+extends = "erfcinv"
+reference = "exact"
+inputs = ["x"]
+
+[[erfcinv_exact.domain]]
+x = [0.0, 0.0]
+
+[[erfcinv_exact.domain]]
+x = [2.0, 2.0]
+
+# gamma(+-0) = +-inf.
+[gamma_exact]
+function = "pystat.special.gamma"
+extends = "gamma"
+reference = "exact"
+inputs = ["x"]
+
+[[gamma_exact.domain]]
+x = [0.0, 0.0]
+
+# log_gamma(0) = inf.
+[log_gamma_exact]
+function = "pystat.special.log_gamma"
+extends = "log_gamma"
+reference = "exact"
+inputs = ["x"]
+
+[[log_gamma_exact.domain]]
+x = [0.0, 0.0]
+
+# The pole of every polygamma(n, x) at x = 0.
+[polygamma_exact]
+function = "pystat.special.polygamma"
+extends = "polygamma"
+reference = "exact"
+inputs = ["n", "x"]
+
+[[polygamma_exact.domain]]
+n = [0.0, 10.0]
+x = [0.0, 0.0]
+
+# beta(0, b) = beta(a, 0) = inf.
+[beta_exact]
+function = "pystat.special.beta"
+extends = "beta"
+reference = "exact"
+inputs = ["a", "b"]
+
+[[beta_exact.domain]]
+a = [0.0, 0.0]
+b = [1e-300, 1e+300]
+
+[[beta_exact.domain]]
+a = [1e-300, 1e+300]
+b = [0.0, 0.0]
+
+# log_beta(0, b) = log_beta(a, 0) = inf.
+[log_beta_exact]
+function = "pystat.special.log_beta"
+extends = "log_beta"
+reference = "exact"
+inputs = ["a", "b"]
+
+[[log_beta_exact.domain]]
+a = [0.0, 0.0]
+b = [1e-300, 1e+300]
+
+[[log_beta_exact.domain]]
+a = [1e-300, 1e+300]
+b = [0.0, 0.0]
+
+# x_log_y(x, 0) = -inf times the sign of x.
+[x_log_y_exact]
+function = "pystat.special.x_log_y"
+extends = "xlogy"
+reference = "exact"
+inputs = ["x", "y"]
+
+[[x_log_y_exact.domain]]
+x = [-1e+300, 1e+300]
+y = [0.0, 0.0]
+
+# x_log1p_y(x, -1) = -inf times the sign of x.
+[x_log1p_y_exact]
+function = "pystat.special.x_log1p_y"
+extends = "xlog1py"
+reference = "exact"
+inputs = ["x", "y"]
+
+[[x_log1p_y_exact.domain]]
+x = [-1e+300, 1e+300]
+y = [-1.0, -1.0]
+
+# gamma_inc_inv(a, 1) = inf.
+[gamma_inc_inv_exact]
+function = "pystat.special.gamma_inc_inv"
+extends = "gamma_inc_inv"
+reference = "exact"
+inputs = ["a", "p"]
+
+[[gamma_inc_inv_exact.domain]]
+a = [1e-300, 1e+300]
+p = [1.0, 1.0]
+
+# gamma_inc_inv(a, 0, upper=True) = inf.
+[gamma_inc_inv_upper_exact]
+function = "pystat.special.gamma_inc_inv"
+options = { upper = true }
+extends = "gamma_inc_inv_upper"
+reference = "exact"
+inputs = ["a", "p"]
+
+[[gamma_inc_inv_upper_exact.domain]]
+a = [1e-300, 1e+300]
+p = [0.0, 0.0]
+
+# ei(0) = -inf.
+[ei_exact]
+function = "pystat.special.ei"
+extends = "ei"
+reference = "exact"
+inputs = ["x"]
+
+[[ei_exact.domain]]
+x = [0.0, 0.0]
+
+# en(0, 0) = en(1, 0) = inf.
+[en_exact]
+function = "pystat.special.en"
+extends = "en"
+reference = "exact"
+inputs = ["n", "x"]
+
+[[en_exact.domain]]
+n = [0.0, 1.0]
+x = [0.0, 0.0]
+
+# ci(0) = -inf.
+[ci_exact]
+function = "pystat.special.ci"
+extends = "ci"
+reference = "exact"
+inputs = ["x"]
+
+[[ci_exact.domain]]
+x = [0.0, 0.0]
+
+# lambert_w(0, branch=-1) = -inf.
+[lambert_w_minus_one_exact]
+function = "pystat.special.lambert_w"
+options = { branch = -1 }
+extends = "lambert_w_minus_one"
+reference = "exact"
+inputs = ["x"]
+
+[[lambert_w_minus_one_exact.domain]]
+x = [0.0, 0.0]
+
+# R_F is infinite when two arguments are 0.
+[carlson_rf_exact]
+function = "pystat.special.carlson_rf"
+extends = "carlson_rf"
+reference = "exact"
+inputs = ["x", "y", "z"]
+
+[[carlson_rf_exact.domain]]
+x = [0.0, 0.0]
+y = [0.0, 0.0]
+z = [1e-100, 1e+100]
+
+[[carlson_rf_exact.domain]]
+x = [0.0, 0.0]
+y = [1e-100, 1e+100]
+z = [0.0, 0.0]
+
+[[carlson_rf_exact.domain]]
+x = [1e-100, 1e+100]
+y = [0.0, 0.0]
+z = [0.0, 0.0]
+
+# R_D is infinite when x = y = 0.
+[carlson_rd_exact]
+function = "pystat.special.carlson_rd"
+extends = "carlson_rd"
+reference = "exact"
+inputs = ["x", "y", "z"]
+
+[[carlson_rd_exact.domain]]
+x = [0.0, 0.0]
+y = [0.0, 0.0]
+z = [1e-100, 1e+100]
+
+# R_J is infinite when p = 0 or two of x, y, z are 0.
+[carlson_rj_exact]
+function = "pystat.special.carlson_rj"
+extends = "carlson_rj"
+reference = "exact"
+inputs = ["x", "y", "z", "p"]
+
+[[carlson_rj_exact.domain]]
+x = [0.0, 1e+20]
+y = [0.0, 1e+20]
+z = [1e-20, 1e+20]
+p = [0.0, 0.0]
+
+[[carlson_rj_exact.domain]]
+x = [0.0, 0.0]
+y = [0.0, 0.0]
+z = [1e-20, 1e+20]
+p = [1e-20, 1e+20]
+
+# K(1) = inf.
+[elliptic_k_exact]
+function = "pystat.special.elliptic_k"
+extends = "elliptic_k"
+reference = "exact"
+inputs = ["m"]
+
+[[elliptic_k_exact.domain]]
+m = [1.0, 1.0]
+
+# Pi(1 | m) = inf.
+[elliptic_pi_exact]
+function = "pystat.special.elliptic_pi"
+extends = "elliptic_pi"
+reference = "exact"
+inputs = ["n", "m"]
+
+[[elliptic_pi_exact.domain]]
+n = [1.0, 1.0]
+m = [-10.0, 0.999]
+
+# log I_nu(0) = -inf for nu > 0.
+[bessel_i_log_exact]
+function = "pystat.special.bessel_i"
+options = { log = true }
+extends = "bessel_i_log"
+reference = "exact"
+inputs = ["nu", "x"]
+
+[[bessel_i_log_exact.domain]]
+nu = [1e-300, 10000.0]
+x = [0.0, 0.0]
+
+# K_nu(0) = inf.
+[bessel_k_exact]
+function = "pystat.special.bessel_k"
+extends = "bessel_k"
+reference = "exact"
+inputs = ["nu", "x"]
+
+[[bessel_k_exact.domain]]
+nu = [-10000.0, 10000.0]
+x = [0.0, 0.0]
+
+# K_nu(0) = inf.
+[bessel_k_scaled_exact]
+function = "pystat.special.bessel_k"
+options = { scaled = true }
+extends = "bessel_k_scaled"
+reference = "exact"
+inputs = ["nu", "x"]
+
+[[bessel_k_scaled_exact.domain]]
+nu = [-10000.0, 10000.0]
+x = [0.0, 0.0]
+
+# log K_nu(0) = inf.
+[bessel_k_log_exact]
+function = "pystat.special.bessel_k"
+options = { log = true }
+extends = "bessel_k_log"
+reference = "exact"
+inputs = ["nu", "x"]
+
+[[bessel_k_log_exact.domain]]
+nu = [-10000.0, 10000.0]
+x = [0.0, 0.0]
+
+# Y_nu(0) = -inf for nu >= 0.
+[bessel_y_exact]
+function = "pystat.special.bessel_y"
+extends = "bessel_y"
+reference = "exact"
+inputs = ["nu", "x"]
+
+[[bessel_y_exact.domain]]
+nu = [0.0, 50.0]
+x = [0.0, 0.0]

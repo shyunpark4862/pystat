@@ -10,6 +10,7 @@
 #include <numbers>
 #include <utility>
 
+#include "special/batch.hpp"
 #include "special/special.hpp"
 
 namespace pyst::special {
@@ -101,14 +102,14 @@ double log_sub_exp(double x, double y) {
     return x + std::log1p(-std::exp(d));
 }
 
-double xlogy(double x, double y) {
+double x_log_y(double x, double y) {
     if (x == 0 && !std::isnan(y)) {
         return 0.0;
     }
     return x * std::log(y);
 }
 
-double xlog1py(double x, double y) {
+double x_log1p_y(double x, double y) {
     if (x == 0 && !std::isnan(y)) {
         return 0.0;
     }
@@ -126,6 +127,52 @@ std::int64_t lcm(std::int64_t a, std::int64_t b) {
     std::uint64_t u = magnitude(a);
     std::uint64_t v = magnitude(b);
     return static_cast<std::int64_t>(u / binary_gcd(u, v) * v);
+}
+
+void logistic(const double* x, double* y, std::int64_t n, DomainCount& count) {
+    detail::batch<1>(kDomainLogistic, [](double a) { return logistic(a); }, {x}, y, n, count);
+}
+
+void logit(const double* p, double* y, std::int64_t n, DomainCount& count) {
+    detail::batch<1>(kDomainLogit, [](double a) { return logit(a); }, {p}, y, n, count);
+}
+
+void softplus(const double* x, double* y, std::int64_t n, DomainCount& count) {
+    detail::batch<1>(kDomainSoftplus, [](double a) { return softplus(a); }, {x}, y, n, count);
+}
+
+void log_add_exp(const double* x, const double* y, double* r, std::int64_t n, DomainCount& count) {
+    detail::batch<2>(
+        kDomainLogAddExp, [](double a, double b) { return log_add_exp(a, b); }, {x, y}, r, n,
+        count);
+}
+
+void log_sub_exp(const double* x, const double* y, double* r, std::int64_t n, DomainCount& count) {
+    detail::batch<2>(
+        kDomainLogSubExp, [](double a, double b) { return log_sub_exp(a, b); }, {x, y}, r, n,
+        count);
+}
+
+void x_log_y(const double* x, const double* y, double* r, std::int64_t n, DomainCount& count) {
+    detail::batch<2>(
+        kDomainXlogy, [](double a, double b) { return x_log_y(a, b); }, {x, y}, r, n, count);
+}
+
+void x_log1p_y(const double* x, const double* y, double* r, std::int64_t n, DomainCount& count) {
+    detail::batch<2>(
+        kDomainXlog1py, [](double a, double b) { return x_log1p_y(a, b); }, {x, y}, r, n, count);
+}
+
+void gcd(const std::int64_t* a, const std::int64_t* b, std::int64_t* r, std::int64_t n) {
+    for (std::int64_t i = 0; i < n; ++i) {
+        r[i] = gcd(a[i], b[i]);
+    }
+}
+
+void lcm(const std::int64_t* a, const std::int64_t* b, std::int64_t* r, std::int64_t n) {
+    for (std::int64_t i = 0; i < n; ++i) {
+        r[i] = lcm(a[i], b[i]);
+    }
 }
 
 } // namespace pyst::special

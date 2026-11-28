@@ -9,6 +9,7 @@
 #include <limits>
 
 #include "special/approx.hpp"
+#include "special/batch.hpp"
 #include "special/double_double.hpp"
 #include "special/special.hpp"
 
@@ -17,7 +18,6 @@ namespace pyst::special {
 namespace {
 
 constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
-constexpr double kInf = std::numeric_limits<double>::infinity();
 constexpr double kMaxTerms = 1e7;
 // Beyond this |x| the exponentially small half of Kummer's asymptotic expansion is negligible.
 constexpr double kAsymptotic = 750.0;
@@ -397,6 +397,20 @@ double hyp2f1(double a, double b, double c, double x) {
     int ep = 0;
     DD f = pow_split(one_minus_x, -p, ep);
     return scaled_to_double(m * f, e + ep);
+}
+
+void hyp1f1(const double* a, const double* b, const double* x, double* y, std::int64_t n,
+            DomainCount& count) {
+    detail::batch<3>(
+        kDomainHyp1f1, [](double p, double q, double z) { return hyp1f1(p, q, z); }, {a, b, x}, y,
+        n, count);
+}
+
+void hyp2f1(const double* a, const double* b, const double* c, const double* x, double* y,
+            std::int64_t n, DomainCount& count) {
+    detail::batch<4>(
+        kDomainHyp2f1, [](double p, double q, double r, double z) { return hyp2f1(p, q, r, z); },
+        {a, b, c, x}, y, n, count);
 }
 
 } // namespace pyst::special

@@ -10,6 +10,7 @@
 #include <limits>
 
 #include "special/approx.hpp"
+#include "special/batch.hpp"
 #include "special/double_double.hpp"
 #include "special/special.hpp"
 
@@ -18,7 +19,6 @@ namespace pyst::special {
 namespace {
 
 constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
-constexpr double kInf = std::numeric_limits<double>::infinity();
 constexpr double kInvPi = 0x1.45f306dc9c883p-2;
 /** Above this argument Gamma overflows. */
 constexpr double kGammaOverflow = 171.62437695630272;
@@ -321,7 +321,10 @@ double reciprocal_gamma(double x) {
     if (y.hi < 171.0) {
         return to_double(two_prod(s, gamma_positive_dd(y)) * kInvPi);
     }
-    return std::copysign(kInf, s);
+    // Gamma(1 - x) overflows, but the product with sin(pi x) need not (it is finite down to
+    // about -171.09, and next to the poles down to about -177): the same formula in logarithms.
+    double sign = 0;
+    return std::copysign(to_double(exp_dd(-log_abs_gamma_dd({x, 0}, sign))), s);
 }
 
 double digamma(double x) {
@@ -591,6 +594,64 @@ double binomial(double n, double k) {
     double s3 = 0;
     DD l = log_abs_gamma_dd(n1, s1) - log_abs_gamma_dd(k1, s2) - log_abs_gamma_dd(nk1, s3);
     return s1 * s2 * s3 * to_double(exp_dd(l));
+}
+
+void gamma(const double* x, double* y, std::int64_t n, DomainCount& count) {
+    detail::batch<1>(kDomainGamma, [](double a) { return gamma(a); }, {x}, y, n, count);
+}
+
+void log_gamma(const double* x, double* y, std::int64_t n, DomainCount& count) {
+    detail::batch<1>(kDomainLogGamma, [](double a) { return log_gamma(a); }, {x}, y, n, count);
+}
+
+void log_gamma(const double* x, double* sign, double* y, std::int64_t n, DomainCount& count) {
+    std::int64_t outside = 0;
+    for (std::int64_t i = 0; i < n; ++i) {
+        double a = x[i];
+        double v = log_gamma(a);
+        sign[i] = gamma_sign(a);
+        y[i] = v;
+        outside += counts_outside(kDomainLogGamma, {a}, v) ? 1 : 0;
+    }
+    count.outside += outside;
+}
+
+void reciprocal_gamma(const double* x, double* y, std::int64_t n, DomainCount& count) {
+    detail::batch<1>(
+        kDomainReciprocalGamma, [](double a) { return reciprocal_gamma(a); }, {x}, y, n, count);
+}
+
+void polygamma(const double* order, const double* x, double* y, std::int64_t n,
+               DomainCount& count) {
+    detail::batch<2>(
+        kDomainPolygamma, [](double a, double b) { return polygamma(a, b); }, {order, x}, y, n,
+        count);
+}
+
+void zeta(const double* s, const double* q, double* y, std::int64_t n, DomainCount& count) {
+    detail::batch<2>(
+        kDomainZeta, [](double a, double b) { return zeta(a, b); }, {s, q}, y, n, count);
+}
+
+void pochhammer(const double* x, const double* m, double* y, std::int64_t n, DomainCount& count) {
+    detail::batch<2>(
+        kDomainPochhammer, [](double a, double b) { return pochhammer(a, b); }, {x, m}, y, n,
+        count);
+}
+
+void beta(const double* a, const double* b, double* y, std::int64_t n, DomainCount& count) {
+    detail::batch<2>(
+        kDomainBeta, [](double p, double q) { return beta(p, q); }, {a, b}, y, n, count);
+}
+
+void log_beta(const double* a, const double* b, double* y, std::int64_t n, DomainCount& count) {
+    detail::batch<2>(
+        kDomainLogBeta, [](double p, double q) { return log_beta(p, q); }, {a, b}, y, n, count);
+}
+
+void binomial(const double* m, const double* k, double* y, std::int64_t n, DomainCount& count) {
+    detail::batch<2>(
+        kDomainBinomial, [](double a, double b) { return binomial(a, b); }, {m, k}, y, n, count);
 }
 
 } // namespace pyst::special

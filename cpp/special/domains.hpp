@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT
 /**
  * @file
- * Guaranteed accuracy domains of the special functions, generated from contracts/special.toml.
+ * Guaranteed accuracy domains of the special functions, generated from contracts/special.toml, and
+ * the per-element test that counts an element for AccuracyWarning.
  */
 
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <limits>
 
@@ -33,6 +35,23 @@ bool inside(const std::array<Box<N>, M>& boxes, const std::array<double, N>& arg
         }
     }
     return false;
+}
+
+/**
+ * True when an element counts for AccuracyWarning: every argument is finite, the result is not
+ * nan (nan marks the outside of the mathematical domain, which never warns), and the arguments lie
+ * in no box. An infinite result counts like a finite one, so an overflow outside the guaranteed
+ * domain warns; exact poles and limits are boxes of their own in the contract.
+ */
+template <std::size_t N, std::size_t M>
+bool counts_outside(const std::array<Box<N>, M>& boxes, const std::array<double, N>& args,
+                    double result) {
+    for (double a : args) {
+        if (!std::isfinite(a)) {
+            return false;
+        }
+    }
+    return !std::isnan(result) && !inside(boxes, args);
 }
 
 #include "special/domains.inc"

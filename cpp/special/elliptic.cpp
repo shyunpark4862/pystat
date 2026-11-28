@@ -11,6 +11,7 @@
 #include <limits>
 
 #include "special/approx.hpp"
+#include "special/batch.hpp"
 #include "special/double_double.hpp"
 #include "special/special.hpp"
 
@@ -19,7 +20,6 @@ namespace pyst::special {
 namespace {
 
 constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
-constexpr double kInf = std::numeric_limits<double>::infinity();
 /** Duplication stops when the relative deviations are below this; the neglected series terms
  * are of sixth order, about 1e-19. */
 constexpr double kDeviation = 8e-4;
@@ -487,6 +487,92 @@ void jacobi_elliptic(double u, double m, double& sn, double& cn, double& dn) {
         sn = -sn;
         cn = -cn;
     }
+}
+
+void carlson_rf(const double* x, const double* y, const double* z, double* r, std::int64_t n,
+                DomainCount& count) {
+    detail::batch<3>(
+        kDomainCarlsonRf, [](double a, double b, double c) { return carlson_rf(a, b, c); },
+        {x, y, z}, r, n, count);
+}
+
+void carlson_rd(const double* x, const double* y, const double* z, double* r, std::int64_t n,
+                DomainCount& count) {
+    detail::batch<3>(
+        kDomainCarlsonRd, [](double a, double b, double c) { return carlson_rd(a, b, c); },
+        {x, y, z}, r, n, count);
+}
+
+void carlson_rg(const double* x, const double* y, const double* z, double* r, std::int64_t n,
+                DomainCount& count) {
+    detail::batch<3>(
+        kDomainCarlsonRg, [](double a, double b, double c) { return carlson_rg(a, b, c); },
+        {x, y, z}, r, n, count);
+}
+
+void carlson_rj(const double* x, const double* y, const double* z, const double* p, double* r,
+                std::int64_t n, DomainCount& count) {
+    detail::batch<4>(
+        kDomainCarlsonRj,
+        [](double a, double b, double c, double d) { return carlson_rj(a, b, c, d); }, {x, y, z, p},
+        r, n, count);
+}
+
+void elliptic_k(const double* m, double* y, std::int64_t n, DomainCount& count) {
+    detail::batch<1>(kDomainEllipticK, [](double a) { return elliptic_k(a); }, {m}, y, n, count);
+}
+
+void elliptic_k(const double* m, const double* phi, double* y, std::int64_t n, DomainCount& count) {
+    detail::batch<2>(
+        kDomainEllipticF, [](double a, double b) { return elliptic_f(b, a); }, {m, phi}, y, n,
+        count);
+}
+
+void elliptic_e(const double* m, double* y, std::int64_t n, DomainCount& count) {
+    detail::batch<1>(kDomainEllipticE, [](double a) { return elliptic_e(a); }, {m}, y, n, count);
+}
+
+void elliptic_e(const double* m, const double* phi, double* y, std::int64_t n, DomainCount& count) {
+    detail::batch<2>(
+        kDomainEllipticEIncomplete, [](double a, double b) { return elliptic_e_incomplete(b, a); },
+        {m, phi}, y, n, count);
+}
+
+void elliptic_pi(const double* characteristic, const double* m, double* y, std::int64_t n,
+                 DomainCount& count) {
+    detail::batch<2>(
+        kDomainEllipticPi, [](double a, double b) { return elliptic_pi(a, b); },
+        {characteristic, m}, y, n, count);
+}
+
+void elliptic_pi(const double* characteristic, const double* m, const double* phi, double* y,
+                 std::int64_t n, DomainCount& count) {
+    detail::batch<3>(
+        kDomainEllipticPiIncomplete,
+        [](double a, double b, double c) { return elliptic_pi_incomplete(a, c, b); },
+        {characteristic, m, phi}, y, n, count);
+}
+
+void jacobi_elliptic(const double* u, const double* m, double* sn, double* cn, double* dn,
+                     std::int64_t n, DomainCount& count) {
+    std::int64_t outside = 0;
+    for (std::int64_t i = 0; i < n; ++i) {
+        double a = u[i];
+        double b = m[i];
+        double s = 0;
+        double c = 0;
+        double d = 0;
+        jacobi_elliptic(a, b, s, c, d);
+        sn[i] = s;
+        cn[i] = c;
+        dn[i] = d;
+        outside += counts_outside(kDomainJacobiSn, {a, b}, s) ||
+                           counts_outside(kDomainJacobiCn, {a, b}, c) ||
+                           counts_outside(kDomainJacobiDn, {a, b}, d)
+                       ? 1
+                       : 0;
+    }
+    count.outside += outside;
 }
 
 } // namespace pyst::special

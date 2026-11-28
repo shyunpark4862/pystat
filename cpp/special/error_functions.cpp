@@ -9,6 +9,7 @@
 #include <limits>
 
 #include "special/approx.hpp"
+#include "special/batch.hpp"
 #include "special/special.hpp"
 
 namespace pyst::special {
@@ -16,7 +17,6 @@ namespace pyst::special {
 namespace {
 
 constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
-constexpr double kInf = std::numeric_limits<double>::infinity();
 constexpr double kInvSqrtPi = 0x1.20dd750429b6dp-1; // 1 / sqrt(pi)
 
 /** exp(x^2) with x^2 split exactly, so that the result keeps its relative accuracy. */
@@ -28,13 +28,13 @@ double exp_square(double x) {
 
 constexpr double kSqrtPiOverTwo = 0x1.c5bf891b4ef6bp-1; // sqrt(pi) / 2
 
-/** erfinv(y) for |y| < 0.875. */
-double erfinv_central(double y) {
+/** erf_inv(y) for |y| < 0.875. */
+double erf_inv_central(double y) {
     return y * kErfinvCentral(-std::log1p(-y * y));
 }
 
-/** erfcinv(q) for 0 < q <= 0.125. */
-double erfcinv_tail(double q) {
+/** erfc_inv(q) for 0 < q <= 0.125. */
+double erfc_inv_tail(double q) {
     return kErfcinvTail(std::sqrt(-std::log(q * (2.0 - q))));
 }
 
@@ -144,7 +144,7 @@ double dawson(double x) {
     return std::copysign(0.5 / a * double_factorial_series(u, false), x);
 }
 
-double erfinv(double y) {
+double erf_inv(double y) {
     if (std::isnan(y)) {
         return y;
     }
@@ -156,13 +156,13 @@ double erfinv(double y) {
         return std::copysign(kInf, y);
     }
     if (a < 0.875) {
-        return erfinv_central(y);
+        return erf_inv_central(y);
     }
     // 1 - |y| is exact for |y| >= 1/2.
-    return std::copysign(erfcinv_tail(1.0 - a), y);
+    return std::copysign(erfc_inv_tail(1.0 - a), y);
 }
 
-double erfcinv(double q) {
+double erfc_inv(double q) {
     if (std::isnan(q)) {
         return q;
     }
@@ -176,18 +176,42 @@ double erfcinv(double q) {
         return -kInf;
     }
     if (q <= 0.125) {
-        return erfcinv_tail(q);
+        return erfc_inv_tail(q);
     }
     if (q >= 1.875) {
         // 2 - q is exact for q >= 1.
-        return -erfcinv_tail(2.0 - q);
+        return -erfc_inv_tail(2.0 - q);
     }
-    // erfinv(1 - q): 1 - q = y + e exactly, and the rounding error e enters to first order
+    // erf_inv(1 - q): 1 - q = y + e exactly, and the rounding error e enters to first order
     // through the derivative sqrt(pi) / 2 * exp(x^2).
     double y = 1.0 - q;
     double e = (1.0 - y) - q;
-    double x = erfinv_central(y);
+    double x = erf_inv_central(y);
     return std::fma(e * kSqrtPiOverTwo, exp_square(x), x);
+}
+
+void erf(const double* x, double* y, std::int64_t n, DomainCount& count) {
+    detail::batch<1>(kDomainErf, [](double a) { return erf(a); }, {x}, y, n, count);
+}
+
+void erfc(const double* x, double* y, std::int64_t n, bool scaled, DomainCount& count) {
+    if (scaled) {
+        detail::batch<1>(kDomainErfcScaled, [](double a) { return erfcx(a); }, {x}, y, n, count);
+    } else {
+        detail::batch<1>(kDomainErfc, [](double a) { return erfc(a); }, {x}, y, n, count);
+    }
+}
+
+void dawson(const double* x, double* y, std::int64_t n, DomainCount& count) {
+    detail::batch<1>(kDomainDawson, [](double a) { return dawson(a); }, {x}, y, n, count);
+}
+
+void erf_inv(const double* y, double* x, std::int64_t n, DomainCount& count) {
+    detail::batch<1>(kDomainErfinv, [](double a) { return erf_inv(a); }, {y}, x, n, count);
+}
+
+void erfc_inv(const double* q, double* x, std::int64_t n, DomainCount& count) {
+    detail::batch<1>(kDomainErfcinv, [](double a) { return erfc_inv(a); }, {q}, x, n, count);
 }
 
 } // namespace pyst::special

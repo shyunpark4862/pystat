@@ -8,6 +8,7 @@
 #include <cmath>
 #include <limits>
 
+#include "special/batch.hpp"
 #include "special/double_double.hpp"
 #include "special/special.hpp"
 
@@ -129,7 +130,7 @@ double beta_inc_inv(double a, double b, double p, bool upper) {
     if (tail < 1e-3) {
         u = tail;
     } else if (alpha > 1 && beta_ > 1) {
-        double y = std::sqrt(2.0) * erfcinv(2.0 * t);
+        double y = std::sqrt(2.0) * erfc_inv(2.0 * t);
         double r = (y * y - 3.0) / 6.0;
         double s = 1.0 / (2.0 * alpha - 1.0);
         double v = 1.0 / (2.0 * beta_ - 1.0);
@@ -192,6 +193,35 @@ double beta_inc_inv(double a, double b, double p, bool upper) {
     }
     // x = z or 1 - z, with z = u or 1 - u.
     return complement != flip ? to_double(two_sum(1.0, -u)) : u;
+}
+
+void beta_inc(const double* a, const double* b, const double* x, double* y, std::int64_t n,
+              bool upper, DomainCount& count) {
+    if (upper) {
+        detail::batch<3>(
+            kDomainBetaIncUpper,
+            [](double s, double t, double u) { return beta_inc(s, t, u, true); }, {a, b, x}, y, n,
+            count);
+    } else {
+        detail::batch<3>(
+            kDomainBetaInc, [](double s, double t, double u) { return beta_inc(s, t, u, false); },
+            {a, b, x}, y, n, count);
+    }
+}
+
+void beta_inc_inv(const double* a, const double* b, const double* p, double* y, std::int64_t n,
+                  bool upper, DomainCount& count) {
+    if (upper) {
+        detail::batch<3>(
+            kDomainBetaIncInvUpper,
+            [](double s, double t, double u) { return beta_inc_inv(s, t, u, true); }, {a, b, p}, y,
+            n, count);
+    } else {
+        detail::batch<3>(
+            kDomainBetaIncInv,
+            [](double s, double t, double u) { return beta_inc_inv(s, t, u, false); }, {a, b, p}, y,
+            n, count);
+    }
 }
 
 } // namespace pyst::special

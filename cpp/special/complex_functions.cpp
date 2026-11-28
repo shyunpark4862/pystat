@@ -10,6 +10,7 @@
 #include <limits>
 
 #include "special/approx.hpp"
+#include "special/batch.hpp"
 #include "special/complex_dd.hpp"
 #include "special/double_double.hpp"
 #include "special/special.hpp"
@@ -18,10 +19,7 @@ namespace pyst::special {
 
 namespace {
 
-using Complex = std::complex<double>;
-
 constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
-constexpr double kInf = std::numeric_limits<double>::infinity();
 const Complex kComplexNan{kNan, kNan};
 
 ComplexDd lift(Complex z) {
@@ -354,6 +352,29 @@ Complex erfcx(Complex z) {
     ComplexDd two_exp{{std::ldexp(inv.re.hi, -e), std::ldexp(inv.re.lo, -e)},
                       {std::ldexp(inv.im.hi, -e), std::ldexp(inv.im.lo, -e)}};
     return lower(two_exp - rest);
+}
+
+void gamma(const Complex* z, Complex* w, std::int64_t n, DomainCount& count) {
+    detail::batch_complex(kDomainGammaComplex, [](Complex a) { return gamma(a); }, z, w, n, count);
+}
+
+void log_gamma(const Complex* z, Complex* w, std::int64_t n, DomainCount& count) {
+    detail::batch_complex(
+        kDomainLogGammaComplex, [](Complex a) { return log_gamma(a); }, z, w, n, count);
+}
+
+void erf(const Complex* z, Complex* w, std::int64_t n, DomainCount& count) {
+    detail::batch_complex(kDomainErfComplex, [](Complex a) { return erf(a); }, z, w, n, count);
+}
+
+void erfc(const Complex* z, Complex* w, std::int64_t n, bool scaled, DomainCount& count) {
+    if (scaled) {
+        detail::batch_complex(
+            kDomainErfcScaledComplex, [](Complex a) { return erfcx(a); }, z, w, n, count);
+    } else {
+        detail::batch_complex(
+            kDomainErfcComplex, [](Complex a) { return erfc(a); }, z, w, n, count);
+    }
 }
 
 } // namespace pyst::special
