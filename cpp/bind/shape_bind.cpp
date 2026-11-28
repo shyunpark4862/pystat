@@ -353,7 +353,7 @@ void bind_shape(nb::module_& m) {
             NDArray a = array_arg(x, "tile");
             Shape reps = shape_arg(reps_value, "tile");
             if (reps.size() != static_cast<std::size_t>(a.ndim())) {
-                throw ValueError("tile: reps needs one count per axis of x (" +
+                throw ValueError("tile: repetitions needs one count per axis of x (" +
                                  std::to_string(a.ndim()) + ")");
             }
             Shape result = a.shape();
@@ -384,7 +384,7 @@ void bind_shape(nb::module_& m) {
             }
             return cur;
         },
-        nb::arg("x"), nb::arg("reps"),
+        nb::arg("x"), nb::arg("repetitions"),
         "Repeat the whole array the given number of times per axis.");
 
     m.def(
@@ -721,7 +721,8 @@ void bind_shape(nb::module_& m) {
 
     m.def(
         "broadcast_shapes",
-        [](nb::args shapes) {
+        [](nb::handle shapes_value) {
+            nb::tuple shapes = sequence_arg(shapes_value, "broadcast_shapes", "shapes");
             Shape out;
             for (nb::handle h : shapes) {
                 out = broadcast_shapes(out, shape_arg(h, "broadcast_shapes"), "broadcast_shapes");
@@ -732,14 +733,14 @@ void bind_shape(nb::module_& m) {
             }
             return nb::tuple(items);
         },
-        "The shape that the given shapes broadcast to.");
+        nb::arg("shapes"), "The shape that the given shapes (a list or tuple) broadcast to.");
 
     m.def(
         "diag",
         [](nb::handle v, nb::handle k_value) {
-            NDArray a = array_arg(v, "diag", "v");
+            NDArray a = array_arg(v, "diag", "x");
             if (a.ndim() != 1) {
-                throw ValueError("diag: v must be one-dimensional; use pyst.diagonal to read a "
+                throw ValueError("diag: x must be one-dimensional; use pyst.diagonal to read a "
                                  "diagonal");
             }
             std::int64_t k = index_arg(k_value, "diag", "k");
@@ -754,7 +755,7 @@ void bind_shape(nb::module_& m) {
             }
             return out;
         },
-        nb::arg("v"), nb::kw_only(), nb::arg("k") = 0,
+        nb::arg("x"), nb::kw_only(), nb::arg("k") = 0,
         "A square matrix with v on diagonal k and zeros elsewhere.");
 
     m.def(
@@ -871,7 +872,8 @@ void bind_shape(nb::module_& m) {
 
     m.def(
         "meshgrid",
-        [](nb::args xs, const std::string& indexing) {
+        [](nb::handle arrays_value, const std::string& indexing) {
+            nb::tuple xs = sequence_arg(arrays_value, "meshgrid", "arrays");
             if (indexing != "ij" && indexing != "xy") {
                 throw ValueError("meshgrid: indexing must be \"ij\" or \"xy\"");
             }
@@ -904,7 +906,7 @@ void bind_shape(nb::module_& m) {
             }
             return to_tuple(out);
         },
-        nb::arg("xs"), nb::arg("indexing") = "ij",
+        nb::arg("arrays"), nb::kw_only(), nb::arg("indexing") = "ij",
         "Coordinate arrays of a grid; \"ij\" indexes by input order, \"xy\" swaps the first two "
         "axes.");
 
@@ -995,7 +997,8 @@ void bind_shape(nb::module_& m) {
 
     m.def(
         "result_dtype",
-        [](nb::args items) {
+        [](nb::handle values_value) {
+            nb::tuple items = sequence_arg(values_value, "result_dtype", "values");
             std::optional<DType> array_type;
             int scalar_rank = -1;
             PyScalar scalar = PyScalar::None;
@@ -1048,7 +1051,9 @@ void bind_shape(nb::module_& m) {
             }
             return dtype_object(*array_type);
         },
-        "The dtype an operation on these arrays, dtypes and Python scalars produces.");
+        nb::arg("values"),
+        "The dtype an operation on these arrays, dtypes and Python scalars (a list or tuple) "
+        "produces.");
 }
 
 } // namespace pyst::bind

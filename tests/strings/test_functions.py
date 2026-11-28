@@ -39,9 +39,9 @@ def test_case_functions():
 def test_strip_and_pad():
     assert values(S.strip(pyst.array(["　 a \t"]))) == ["a"]
     assert values(S.strip(pyst.array(["xxaxx"]), chars="x", side="right")) == ["xxa"]
-    assert values(S.pad(pyst.array(["ab", "가"]), 4, fill="*")) == ["**ab", "***가"]
+    assert values(S.pad(pyst.array(["ab", "가"]), 4, value="*")) == ["**ab", "***가"]
     with pytest.raises(ValueError, match="one character"):
-        S.pad(pyst.array(["a"]), 3, fill="ab")
+        S.pad(pyst.array(["a"]), 3, value="ab")
 
 
 def test_search_functions():
@@ -56,9 +56,9 @@ def test_search_functions():
 def test_replace_slice_concat():
     x = pyst.array(["a-b-c"])
     assert values(S.replace(x, "-", "+")) == ["a+b+c"]
-    assert values(S.replace(x, "-", "+", count=1)) == ["a+b-c"]
+    assert values(S.replace(x, "-", "+", max_replacements=1)) == ["a+b-c"]
     assert values(S.slice(pyst.array(["한국어텍스트"]), start=1, stop=-1)) == ["국어텍스"]
-    assert values(S.concat(pyst.array(["a", "b"]), "x", sep="/")) == ["a/x", "b/x"]
+    assert values(S.concat((pyst.array(["a", "b"]), "x"), separator="/")) == ["a/x", "b/x"]
     assert S.upper("abc") == "ABC"
 
 
@@ -66,8 +66,8 @@ def test_split_and_join_are_inverse():
     x = pyst.array(["a b  c", "", "d"])
     parts, offsets = S.split(x)
     assert values(parts) == ["a", "b", "c", "d"] and values(offsets) == [0, 3, 3, 4]
-    assert values(S.join(parts, offsets, sep=" ")) == ["a b c", "", "d"]
-    parts, offsets = S.split(pyst.array(["a,,b"]), sep=",")
+    assert values(S.join(parts, offsets, separator=" ")) == ["a b c", "", "d"]
+    parts, offsets = S.split(pyst.array(["a,,b"]), separator=",")
     assert values(parts) == ["a", "", "b"]
-    parts, _ = S.split(pyst.array(["a,b,c"]), sep=",", max_splits=1)
+    parts, _ = S.split(pyst.array(["a,b,c"]), separator=",", max_splits=1)
     assert values(parts) == ["a", "b,c"]

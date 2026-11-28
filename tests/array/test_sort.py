@@ -44,7 +44,7 @@ def test_argsort_is_stable(data):
 
 def test_argsort_with_several_keys():
     primary, secondary = pyst.array([1, 0, 1, 0]), pyst.array([9, 8, 7, 6])
-    assert values(pyst.argsort(primary, secondary)) == [3, 1, 2, 0]
+    assert values(pyst.lexical_argsort((primary, secondary))) == [3, 1, 2, 0]
     assert values(pyst.argsort(primary, descending=True)) == [0, 2, 1, 3]
 
 
@@ -59,7 +59,7 @@ def test_unique_options():
     x = pyst.array([3, 1, 3, 2, 1])
     assert values(pyst.unique(x)) == [1, 2, 3]
     u, first, inverse, counts = pyst.unique(
-        x, order="first", return_index=True, return_inverse=True, return_counts=True
+        x, order="first", return_indices=True, return_inverse=True, return_counts=True
     )
     assert values(u) == [3, 1, 2] and values(first) == [0, 1, 3]
     assert values(inverse) == [0, 1, 0, 2, 1] and values(counts) == [2, 2, 1]
@@ -77,10 +77,10 @@ def test_set_operations():
 
 
 def test_hash_values_treats_signed_zero_and_nans_as_equal():
-    h = values(pyst.hash_values(pyst.array([0.0, -0.0, math.nan, -math.nan])))
+    h = values(pyst.hash_values((pyst.array([0.0, -0.0, math.nan, -math.nan]),)))
     assert h[0] == h[1] and h[2] == h[3] and h[0] != h[2]
-    assert values(pyst.hash_values(pyst.arange(0, 3), seed=1)) != values(
-        pyst.hash_values(pyst.arange(0, 3))
+    assert values(pyst.hash_values((pyst.arange(0, 3),), seed=1)) != values(
+        pyst.hash_values((pyst.arange(0, 3),))
     )
 
 
@@ -98,7 +98,9 @@ def test_histogram():
     assert values(counts) == [2, 3] and values(edges) == [0.0, 1.0, 2.0]
     dens, _ = pyst.histogram(pyst.array([0.0, 1.0]), bins=2, density=True)
     assert sum(values(dens)) * 0.5 == pytest.approx(1.0)
-    joint, (ex, ey) = pyst.histogram(pyst.array([0.0, 1.0]), pyst.array([1.0, 0.0]), bins=2)
+    joint, (ex, ey) = pyst.histogram(
+        pyst.stack((pyst.array([0.0, 1.0]), pyst.array([1.0, 0.0])), axis=1), bins=2
+    )
     assert values(joint) == [[0, 1], [1, 0]]
 
 

@@ -313,13 +313,13 @@ void bind_strings(nb::module_& parent) {
     m.def(
         "pad",
         [](nb::handle x, nb::handle width_value, const std::string& side, const std::string& fill) {
-            std::int64_t width = index_arg(width_value, "pad", "width");
+            std::int64_t width = index_arg(width_value, "pad", "length");
             if (side != "both" && side != "left" && side != "right") {
                 throw ValueError("pad: side must be \"left\", \"right\" or \"both\"");
             }
             std::vector<utf8proc_int32_t> f = code_points(fill);
             if (f.size() != 1) {
-                throw ValueError("pad: fill must be one character");
+                throw ValueError("pad: value must be one character");
             }
             std::string unit = encode(f, 0, 1);
             return strings_out({text_arg(x, "pad", "x")}, "pad", [&](const auto& v) {
@@ -337,8 +337,8 @@ void bind_strings(nb::module_& parent) {
                 return out;
             });
         },
-        nb::arg("x"), nb::arg("width"), nb::kw_only(), nb::arg("side") = "left",
-        nb::arg("fill") = " ",
+        nb::arg("x"), nb::arg("length"), nb::kw_only(), nb::arg("side") = "left",
+        nb::arg("value") = " ",
         "Pad to at least `width` code points; side=\"left\" pads before the text.");
 
     m.def(
@@ -400,7 +400,7 @@ void bind_strings(nb::module_& parent) {
         "replace",
         [](nb::handle x, nb::handle old_value, nb::handle new_value, nb::handle count_value) {
             std::int64_t limit =
-                count_value.is_none() ? -1 : index_arg(count_value, "replace", "count");
+                count_value.is_none() ? -1 : index_arg(count_value, "replace", "max_replacements");
             return strings_out({text_arg(x, "replace", "x"), text_arg(old_value, "replace", "old"),
                                 text_arg(new_value, "replace", "new")},
                                "replace", [limit](const auto& v) {
@@ -425,7 +425,8 @@ void bind_strings(nb::module_& parent) {
                                    return out;
                                });
         },
-        nb::arg("x"), nb::arg("old"), nb::arg("new"), nb::kw_only(), nb::arg("count") = nb::none(),
+        nb::arg("x"), nb::arg("old"), nb::arg("new"), nb::kw_only(),
+        nb::arg("max_replacements") = nb::none(),
         "Replace occurrences of `old` with `new`, at most `count` times when given.");
 
     m.def(
@@ -455,7 +456,8 @@ void bind_strings(nb::module_& parent) {
 
     m.def(
         "concat",
-        [](nb::args xs, const std::string& sep) {
+        [](nb::handle arrays_value, const std::string& sep) {
+            nb::tuple xs = sequence_arg(arrays_value, "strings.concat", "arrays");
             std::vector<NDArray> args;
             for (nb::handle h : xs) {
                 args.push_back(text_arg(h, "concat", "xs"));
@@ -474,8 +476,9 @@ void bind_strings(nb::module_& parent) {
                 return out;
             });
         },
-        nb::arg("xs"), nb::arg("sep") = "",
-        "Element-wise concatenation of strings, with `sep` between the parts.");
+        nb::arg("arrays"), nb::kw_only(), nb::arg("separator") = "",
+        "Element-wise concatenation of the strings of several arrays (a list or tuple), with "
+        "`separator` between the parts.");
 
     m.def(
         "split",
@@ -488,7 +491,8 @@ void bind_strings(nb::module_& parent) {
             if (!sep_value.is_none()) {
                 sep = nb::cast<std::string>(sep_value);
                 if (sep->empty()) {
-                    throw ValueError("split: sep must not be empty");
+                    throw ValueError(
+                        "split: separator must not be empty; leave it out to split at whitespace");
                 }
             }
             std::int64_t limit =
@@ -551,7 +555,7 @@ void bind_strings(nb::module_& parent) {
             std::memcpy(off.data(), offsets.data(), offsets.size() * sizeof(std::int64_t));
             return nb::make_tuple(values, off);
         },
-        nb::arg("x"), nb::kw_only(), nb::arg("sep") = nb::none(),
+        nb::arg("x"), nb::kw_only(), nb::arg("separator") = nb::none(),
         nb::arg("max_splits") = nb::none(),
         "Split each string; returns (values, offsets): the parts of string i are "
         "values[offsets[i]:offsets[i + 1]]. Without sep, runs of white space separate parts.");
@@ -591,7 +595,7 @@ void bind_strings(nb::module_& parent) {
             }
             return out;
         },
-        nb::arg("values"), nb::arg("offsets"), nb::kw_only(), nb::arg("sep") = "",
+        nb::arg("values"), nb::arg("offsets"), nb::kw_only(), nb::arg("separator") = "",
         "Join segments values[offsets[i]:offsets[i + 1]] into one string each, the inverse of "
         "split.");
 }

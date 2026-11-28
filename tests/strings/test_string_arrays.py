@@ -83,7 +83,7 @@ def test_sets_and_search():
     assert values(pyst.set_intersection(s, pyst.array(["fig", "pear", "x"]))) == ["fig", "pear"]
     assert values(pyst.set_difference(s, pyst.array(["apple"]))) == ["fig", "pear"]
     assert values(pyst.searchsorted(pyst.array(["a", "c", "e"]), pyst.array(["b", "e"]))) == [1, 2]
-    h = pyst.hash_values(s)
+    h = pyst.hash_values((s,))
     assert h[1] == h[3] and h[0] != h[1]
 
 

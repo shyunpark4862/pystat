@@ -61,6 +61,9 @@ NDArray elementwise_arg(nb::handle value, const char* function, const char* para
 /** The result of an element-wise function: a Python scalar when every operand was one. */
 nb::object elementwise_result(const NDArray& r, bool all_scalar);
 
+/** A data argument that holds several values: a list or a tuple (conventions section 7). */
+nb::tuple sequence_arg(nb::handle value, const char* function, const char* parameter);
+
 /** Read a real number argument (a Python int or float; booleans are rejected). */
 double float_arg(nb::handle value, const char* function, const char* parameter);
 

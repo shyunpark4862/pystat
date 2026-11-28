@@ -79,9 +79,9 @@ def test_axes_and_broadcasting():
     b = pyst.broadcast_to(pyst.arange(0, 3), (2, 3))
     with pytest.raises(ValueError, match="read-only"):
         b[0, 0] = 1
-    assert pyst.broadcast_shapes((2, 1), (3,), (1, 1)) == (2, 3)
+    assert pyst.broadcast_shapes(((2, 1), (3,), (1, 1))) == (2, 3)
     with pytest.raises(ValueError, match="do not broadcast"):
-        pyst.broadcast_shapes((2,), (3,))
+        pyst.broadcast_shapes(((2,), (3,)))
 
 
 def test_diagonals_and_triangles():
@@ -93,7 +93,7 @@ def test_diagonals_and_triangles():
 
 
 def test_grids_and_index_conversion():
-    gx, gy = pyst.meshgrid(pyst.arange(0, 2), pyst.arange(0, 3))
+    gx, gy = pyst.meshgrid((pyst.arange(0, 2), pyst.arange(0, 3)))
     assert gx.shape == (2, 3) and values(gy)[0] == [0, 1, 2]
     i, j = pyst.unravel_index(pyst.array([0, 5]), (2, 3))
     assert values(i) == [0, 1] and values(j) == [0, 2]
@@ -101,7 +101,7 @@ def test_grids_and_index_conversion():
 
 
 def test_result_dtype():
-    assert pyst.result_dtype(pyst.int32, pyst.float32) is pyst.float64
-    assert pyst.result_dtype(pyst.zeros(1, dtype=pyst.float32), 1.0) is pyst.float32
-    assert pyst.result_dtype(pyst.zeros(1, dtype=pyst.int32), 1.5) is pyst.float64
-    assert pyst.result_dtype("uint8", "int32") is pyst.int32
+    assert pyst.result_dtype((pyst.int32, pyst.float32)) is pyst.float64
+    assert pyst.result_dtype((pyst.zeros(1, dtype=pyst.float32), 1.0)) is pyst.float32
+    assert pyst.result_dtype((pyst.zeros(1, dtype=pyst.int32), 1.5)) is pyst.float64
+    assert pyst.result_dtype(("uint8", "int32")) is pyst.int32

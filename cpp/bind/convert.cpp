@@ -247,6 +247,15 @@ nb::object elementwise_result(const NDArray& r, bool all_scalar) {
     return all_scalar ? first_to_python(r) : nb::cast(r);
 }
 
+nb::tuple sequence_arg(nb::handle value, const char* function, const char* parameter) {
+    if (!PyTuple_Check(value.ptr()) && !PyList_Check(value.ptr())) {
+        throw TypeError(std::string(function) + ": expected a list or tuple for '" + parameter +
+                        "', got " + python_type_name(value) +
+                        "; pass several values as one list or tuple, e.g. (a, b)");
+    }
+    return nb::steal<nb::tuple>(PySequence_Tuple(value.ptr()));
+}
+
 double float_arg(nb::handle value, const char* function, const char* parameter) {
     PyObject* o = value.ptr();
     if (PyBool_Check(o) || !(PyFloat_Check(o) || PyLong_Check(o))) {

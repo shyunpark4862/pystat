@@ -15,7 +15,7 @@ def cases():
     yield "repr", lambda: repr(x)
     yield "sort", lambda: _text(pyst.sort(x))
     yield "unique codes", lambda: pyst.unique(x, return_inverse=True)[1]
-    yield "hash", lambda: pyst.hash_values(x)
+    yield "hash", lambda: pyst.hash_values((x,))
     yield "lower fold", lambda: _text(S.lower(x, fold=True))
     yield "normalize NFKD", lambda: _text(S.normalize(x, form="NFKD"))
     yield "split", lambda: _text(S.split(x)[0])

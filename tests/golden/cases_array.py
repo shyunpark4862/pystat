@@ -84,7 +84,7 @@ def shape_cases():
     yield "tril", lambda: pyst.tril(x, k=1)
     yield (
         "meshgrid xy",
-        lambda: pyst.meshgrid(pyst.arange(0, 3), pyst.arange(0, 2.0), indexing="xy"),
+        lambda: pyst.meshgrid((pyst.arange(0, 3), pyst.arange(0, 2.0)), indexing="xy"),
     )
     yield "repeat counts", lambda: pyst.repeat(pyst.arange(0, 4), pyst.array([3, 0, 1, 2]))
 
@@ -93,10 +93,13 @@ def sort_cases():
     x = pyst.array([2.5, math.nan, -1.0, 2.5, 0.0, -0.0])
     yield "sort", lambda: pyst.sort(x)
     yield "argsort stable", lambda: pyst.argsort(x)
-    yield "argsort keys", lambda: pyst.argsort(pyst.arange(0, 6) % 2, pyst.arange(0, 6) % 3)
+    yield (
+        "argsort keys",
+        lambda: pyst.lexical_argsort((pyst.arange(0, 6) % 2, pyst.arange(0, 6) % 3)),
+    )
     yield "unique factorize", lambda: pyst.unique(x, order="first", return_inverse=True)
     yield "isin", lambda: pyst.isin(pyst.arange(0, 6), pyst.array([4.0, 1.0]))
-    yield "hash", lambda: pyst.hash_values(pyst.arange(0, 4), x[:4])
+    yield "hash", lambda: pyst.hash_values((pyst.arange(0, 4), x[:4]))
     yield "bincount weights", lambda: pyst.bincount(pyst.array([0, 3, 3]), weights=x[:3])
     yield "histogram", lambda: pyst.histogram(pyst.linspace(0.0, 1.0, 11), bins=3)
     yield "quantiles", lambda: pyst.quantile(pyst.arange(0, 10.0), pyst.linspace(0.0, 1.0, 5))
@@ -115,5 +118,5 @@ def indexing_cases():
     yield "matmul complex", lambda: pyst.array([[1 + 1j, 2]]) @ pyst.array([[1j], [3]])
     yield (
         "einsum batch",
-        lambda: pyst.einsum("bij,bjk->bik", x[:, :2, :2] * 1.0, x[:, :2, :2] * 0.5),
+        lambda: pyst.einsum("bij,bjk->bik", (x[:, :2, :2] * 1.0, x[:, :2, :2] * 0.5)),
     )

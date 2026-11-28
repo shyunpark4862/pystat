@@ -70,11 +70,11 @@ def test_matmul_shapes_and_dtypes():
 
 def test_einsum():
     a, b = pyst.arange(0, 6.0).reshape((2, 3)), pyst.arange(0, 12.0).reshape((3, 4))
-    assert values(pyst.einsum("ij,jk->ik", a, b)) == values(a @ b)
-    assert pyst.einsum("ii", pyst.eye(3)) == 3.0
-    assert pyst.einsum("ij->ji", a).shape == (3, 2)
-    assert values(pyst.einsum("i,i", pyst.arange(0, 3), pyst.arange(0, 3)) * 1 + pyst.zeros(1)) == [
-        5.0
-    ]
+    assert values(pyst.einsum("ij,jk->ik", (a, b))) == values(a @ b)
+    assert pyst.einsum("ii", (pyst.eye(3),)) == 3.0
+    assert pyst.einsum("ij->ji", (a,)).shape == (3, 2)
+    assert values(
+        pyst.einsum("i,i", (pyst.arange(0, 3), pyst.arange(0, 3))) * 1 + pyst.zeros(1)
+    ) == [5.0]
     with pytest.raises(ValueError, match="extents"):
-        pyst.einsum("ij,ij", pyst.zeros((2, 2)), pyst.zeros((2, 3)))
+        pyst.einsum("ij,ij", (pyst.zeros((2, 2)), pyst.zeros((2, 3))))

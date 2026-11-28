@@ -762,30 +762,45 @@ void bind_sort(nb::module_& m) {
         nb::arg("x"), nb::kw_only(), nb::arg("axis") = -1, nb::arg("descending") = false,
         "A sorted copy along an axis; nan sorts last, complex values by real then imaginary part.");
 
-    m.def(
-        "argsort",
-        [](nb::args keys, nb::handle axis, nb::handle descending, nb::handle stable) {
-            std::vector<NDArray> arrays;
-            for (nb::handle h : keys) {
-                NDArray k = array_arg(h, "argsort", "keys");
-                arrays.push_back(k.dtype() == DType::String ? string_codes(k) : k);
-            }
-            if (arrays.empty()) {
-                throw ValueError("argsort: needs at least one key");
-            }
-            for (const NDArray& k : arrays) {
-                if (k.shape() != arrays.front().shape()) {
-                    throw ValueError("argsort: every key needs the same shape");
+    // argsort of one array, lexical_argsort of several keys (a list or tuple).
+    for (bool lexical : {false, true}) {
+        const char* name = lexical ? "lexical_argsort" : "argsort";
+        m.def(
+            name,
+            [lexical, name](nb::handle data, nb::handle axis, nb::handle descending,
+                            nb::handle stable) {
+                std::vector<NDArray> arrays;
+                if (lexical) {
+                    for (nb::handle h : sequence_arg(data, name, "keys")) {
+                        arrays.push_back(array_arg(h, name, "keys"));
+                    }
+                } else {
+                    arrays.push_back(array_arg(data, name, "x"));
                 }
-            }
-            return argsort(arrays, axis_of(axis, arrays.front().ndim(), "argsort"),
-                           bool_arg(descending, "argsort", "descending"),
-                           bool_arg(stable, "argsort", "stable"));
-        },
-        nb::arg("keys"), nb::arg("axis") = -1, nb::arg("descending") = false,
-        nb::arg("stable") = true,
-        "Indices that sort along an axis by the first key, then the next key among ties; "
-        "stable sorting keeps equal elements in their input order.");
+                for (NDArray& k : arrays) {
+                    k = k.dtype() == DType::String ? string_codes(k) : k;
+                }
+                if (arrays.empty()) {
+                    throw ValueError(std::string(name) + ": needs at least one key; give one "
+                                                         "array per sort key");
+                }
+                for (const NDArray& k : arrays) {
+                    if (k.shape() != arrays.front().shape()) {
+                        throw ValueError(std::string(name) +
+                                         ": every key needs the same shape; broadcast them first");
+                    }
+                }
+                return argsort(arrays, axis_of(axis, arrays.front().ndim(), name),
+                               bool_arg(descending, name, "descending"),
+                               bool_arg(stable, name, "stable"));
+            },
+            nb::arg(lexical ? "keys" : "x"), nb::kw_only(), nb::arg("axis") = -1,
+            nb::arg("descending") = false, nb::arg("stable") = true,
+            lexical ? "Indices that sort along an axis by the first key, then the next key among "
+                      "ties; stable sorting keeps equal elements in their input order."
+                    : "Indices that sort an array along an axis; stable sorting keeps equal "
+                      "elements in their input order.");
+    }
 
     for (bool indices : {false, true}) {
         const char* name = indices ? "argpartition" : "partition";
@@ -813,7 +828,7 @@ void bind_sort(nb::module_& m) {
             if (side != "left" && side != "right") {
                 throw ValueError("searchsorted: side must be \"left\" or \"right\"");
             }
-            NDArray sa = array_arg(sorted, "searchsorted", "sorted");
+            NDArray sa = array_arg(sorted, "searchsorted", "x");
             NDArray va = array_arg(values, "searchsorted", "values");
             if (sa.dtype() == DType::String && va.dtype() == DType::String) {
                 NDArray joint;
@@ -822,7 +837,7 @@ void bind_sort(nb::module_& m) {
             }
             return searchsorted(sa, va, side == "right");
         },
-        nb::arg("sorted"), nb::arg("values"), nb::kw_only(), nb::arg("side") = "left",
+        nb::arg("x"), nb::arg("values"), nb::kw_only(), nb::arg("side") = "left",
         "Insertion positions of values in a sorted one-dimensional array.");
 
     m.def(
@@ -844,7 +859,7 @@ void bind_sort(nb::module_& m) {
             } else {
                 u = unique_flat(a, order == "first");
             }
-            bool ri = bool_arg(return_index, "unique", "return_index");
+            bool ri = bool_arg(return_index, "unique", "return_indices");
             bool rv = bool_arg(return_inverse, "unique", "return_inverse");
             bool rc = bool_arg(return_counts, "unique", "return_counts");
             if (!ri && !rv && !rc) {
@@ -864,7 +879,7 @@ void bind_sort(nb::module_& m) {
             return nb::tuple(out);
         },
         nb::arg("x"), nb::kw_only(), nb::arg("axis") = nb::none(), nb::arg("order") = "sorted",
-        nb::arg("return_index") = false, nb::arg("return_inverse") = false,
+        nb::arg("return_indices") = false, nb::arg("return_inverse") = false,
         nb::arg("return_counts") = false,
         "Distinct values, sorted or in order of first appearance; optionally the first index of "
         "each, the code of every input element (factorization) and the counts.");
@@ -1007,7 +1022,8 @@ void bind_sort(nb::module_& m) {
 
     m.def(
         "hash_values",
-        [](nb::args arrays, nb::handle seed_value) {
+        [](nb::handle arrays_value, nb::handle seed_value) {
+            nb::tuple arrays = sequence_arg(arrays_value, "hash_values", "arrays");
             std::int64_t seed = index_arg(seed_value, "hash_values", "seed");
             std::vector<NDArray> columns;
             for (nb::handle h : arrays) {
@@ -1051,7 +1067,7 @@ void bind_sort(nb::module_& m) {
             }
             return out;
         },
-        nb::arg("arrays"), nb::arg("seed") = 0,
+        nb::arg("arrays"), nb::kw_only(), nb::arg("seed") = 0,
         "A 64-bit hash per row of the given columns (as int64); equal rows hash equally, with "
         "-0.0 equal to 0.0 and every nan equal. The hash is stable across versions.");
 
@@ -1109,19 +1125,33 @@ void bind_sort(nb::module_& m) {
 
     m.def(
         "histogram",
-        [](nb::args samples, nb::handle bins, nb::handle range, nb::handle weights,
+        [](nb::handle x, nb::handle bins, nb::handle range, nb::handle weights,
            nb::handle density_value) {
+            // One sample (shape (n,)) or the coordinates of n points (shape (n, d), a joint
+            // histogram over the d columns).
+            NDArray a = array_arg(x, "histogram", "x");
+            if (info(a.dtype()).kind == 'c' || a.dtype() == DType::String) {
+                throw TypeError("histogram: x must be real");
+            }
+            if (a.ndim() != 1 && a.ndim() != 2) {
+                throw ValueError("histogram: x must have shape (n,) or (n, d) for d coordinates, "
+                                 "got " +
+                                 std::to_string(a.ndim()) +
+                                 " dimensions; reshape it, e.g. x.reshape(-1) for all values");
+            }
             std::vector<NDArray> data;
-            for (nb::handle h : samples) {
-                NDArray a = array_arg(h, "histogram", "samples");
-                if (info(a.dtype()).kind == 'c' || a.dtype() == DType::String) {
-                    throw TypeError("histogram: samples must be real");
+            WarningFlags unused;
+            if (a.ndim() == 1) {
+                data.push_back(cast(flat(a), DType::Float64, unused));
+            } else {
+                for (std::int64_t d = 0; d < a.shape()[1]; ++d) {
+                    NDArray column = a.with_geometry(a.offset() + d * a.strides()[1],
+                                                     {a.shape()[0]}, {a.strides()[0]});
+                    data.push_back(cast(flat(column), DType::Float64, unused));
                 }
-                WarningFlags ignored;
-                data.push_back(cast(flat(a), DType::Float64, ignored));
             }
             if (data.empty()) {
-                throw ValueError("histogram: needs at least one sample");
+                throw ValueError("histogram: x needs at least one column");
             }
             std::int64_t n = data.front().size();
             for (const NDArray& d : data) {
@@ -1279,10 +1309,11 @@ void bind_sort(nb::module_& m) {
             }
             return nb::make_tuple(hist, nb::tuple(edge_list));
         },
-        nb::arg("samples"), nb::arg("bins") = 10, nb::arg("range") = nb::none(),
+        nb::arg("x"), nb::kw_only(), nb::arg("bins") = 10, nb::arg("range") = nb::none(),
         nb::arg("weights") = nb::none(), nb::arg("density") = false,
-        "Counts of observations per bin, and the bin edges. Several samples give a joint "
-        "histogram. Bins are [a, b) except the last, which includes its right edge.");
+        "Counts of observations per bin, and the bin edges. x of shape (n, d) gives a joint "
+        "histogram of n points in d coordinates. Bins are [a, b) except the last, which includes "
+        "its right edge.");
 
     m.def(
         "quantile",

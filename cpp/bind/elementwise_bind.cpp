@@ -363,7 +363,8 @@ void bind_elementwise(nb::module_& m) {
         nb::is_method());
     m.def(
         "einsum",
-        [](const std::string& subscripts, nb::args operands, nb::handle) {
+        [](const std::string& subscripts, nb::handle operands_value, nb::handle) {
+            nb::tuple operands = sequence_arg(operands_value, "einsum", "operands");
             std::vector<NDArray> ops;
             for (nb::handle h : operands) {
                 if (!nb::isinstance<NDArray>(h)) {
@@ -374,7 +375,7 @@ void bind_elementwise(nb::module_& m) {
             }
             return to_result(einsum(subscripts, ops));
         },
-        nb::arg("subscripts"), nb::arg("operands"), nb::arg("optimize") = true,
+        nb::arg("subscripts"), nb::arg("operands"), nb::kw_only(), nb::arg("optimize") = true,
         "Sum of products over contracted indices, written as subscripts such as \"ij,jk->ik\".");
     cls.attr("__neg__") = nb::cpp_function(
         [](const NDArray& a) { return unary(Unary::Negative, a, nullptr, "__neg__"); },

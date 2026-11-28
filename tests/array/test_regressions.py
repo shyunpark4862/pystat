@@ -29,15 +29,15 @@ def test_integer_products_accumulate_in_int64():
     r = u @ u
     assert r.dtype == pyst.int64 and r.to_numpy().tolist() == [[40000]]
     v = pyst.asarray(np.array([200, 200], dtype=np.uint8))
-    assert pyst.einsum("i,i->", v, v) == 80000
-    assert pyst.einsum("i,i->i", v, v).dtype == pyst.int64
+    assert pyst.einsum("i,i->", (v, v)) == 80000
+    assert pyst.einsum("i,i->i", (v, v)).dtype == pyst.int64
 
 
 def test_einsum_validation():
     with pytest.raises(ValueError, match="appears twice"):
-        pyst.einsum("ij->ii", pyst.zeros((2, 2)))
+        pyst.einsum("ij->ii", (pyst.zeros((2, 2)),))
     with pytest.raises(TypeError, match="numeric"):
-        pyst.einsum("i->", pyst.array(["a"]))
+        pyst.einsum("i->", (pyst.array(["a"]),))
 
 
 def test_out_overlapping_the_input():

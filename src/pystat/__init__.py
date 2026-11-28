@@ -35,6 +35,7 @@ nan = _math.nan
 einsum = _core.einsum
 sort = _core.sort
 argsort = _core.argsort
+lexical_argsort = _core.lexical_argsort
 partition = _core.partition
 argpartition = _core.argpartition
 searchsorted = _core.searchsorted
@@ -223,6 +224,7 @@ __all__ = [
     "log10",
     "log1p",
     "log2",
+    "lexical_argsort",
     "log_softmax",
     "log_sum_exp",
     "max",
