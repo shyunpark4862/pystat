@@ -127,4 +127,24 @@ void binary_assign(Binary op, const NDArray& target, const NDArray& other, const
 /** Apply `op` to every element of `x`; `out` as for binary. */
 NDArray unary(Unary op, const NDArray& x, const NDArray* out, const std::string& name);
 
+/**
+ * Apply `op` to one element: the computation, the result and the errors of unary on a
+ * zero-dimensional array of dtype `x`, without allocating.
+ *
+ * @param in   The element, of dtype `x` (numeric).
+ * @param out  Receives the result element (at most 16 bytes, aligned to 16).
+ * @return The dtype of the result.
+ */
+DType unary_element(Unary op, DType x, const void* in, void* out, const std::string& name);
+
+/**
+ * Apply `op` to one element of dtype `a` and one of dtype `b` (numeric): the computation, the
+ * result and the errors of binary on zero-dimensional arrays, without allocating.
+ *
+ * @param out  Receives the result element (at most 16 bytes, aligned to 16).
+ * @return The dtype of the result.
+ */
+DType binary_element(Binary op, DType a, const void* pa, DType b, const void* pb, void* out,
+                     const std::string& name, NanPolicy nan = NanPolicy::Propagate);
+
 } // namespace pyst

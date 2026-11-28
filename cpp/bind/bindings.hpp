@@ -11,6 +11,7 @@
 #include <array>
 #include <cstdint>
 #include <utility>
+#include <vector>
 
 #include <nanobind/nanobind.h>
 
@@ -27,13 +28,52 @@ namespace pyst::bind {
 
 namespace nb = nanobind;
 
+/** The type object of pystat.ndarray, set when the type is registered. */
+extern PyTypeObject* g_ndarray_type;
+
+/**
+ * The array held by `value`, or null when `value` is not a pystat.ndarray. The pointer borrows
+ * from `value` and stays valid while `value` is alive; no array is copied.
+ *
+ * @throws TypeError for an ndarray object that was never initialized.
+ */
+inline NDArray* array_ptr(nb::handle value) {
+    PyObject* o = value.ptr();
+    if (!PyObject_TypeCheck(o, g_ndarray_type)) {
+        return nullptr;
+    }
+    if (!nb::inst_ready(value)) [[unlikely]] {
+        throw nb::type_error("ndarray: the array was never initialized; create arrays with "
+                             "pyst.array or the creation functions");
+    }
+    return nb::inst_ptr<NDArray>(o);
+}
+
+/** `a` as a new Python ndarray; the array moves into the Python object. */
+inline nb::object to_python(NDArray&& a) {
+    return nb::cast(std::move(a), nb::rv_policy::move);
+}
+
+/** The result of an operation: a Python scalar for shape (), otherwise the array. */
+nb::object result_object(NDArray&& a);
+
+/**
+ * Set the Python error for the C++ exception being handled, translated exactly as nanobind
+ * translates exceptions that leave a bound function. For entry points that CPython calls
+ * directly (type slots); call it only inside a catch block.
+ */
+void set_python_error() noexcept;
+
 /** Register dtypes, thread control and exception translation. */
 void bind_base(nb::module_& m);
 
 /** Register the ndarray type and the creation functions. */
 void bind_array(nb::module_& m);
 
-/** Register the ndarray operators and the element-wise functions. */
+/** The type slots of the ndarray operators (arithmetic, comparison, bitwise, unary, @). */
+std::vector<PyType_Slot> elementwise_slots();
+
+/** Register the element-wise functions and the remaining ndarray operator methods. */
 void bind_elementwise(nb::module_& m);
 
 /** Register reductions, scans, diff, the softmax family and concat. */

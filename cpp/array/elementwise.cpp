@@ -471,6 +471,57 @@ void binary_assign(Binary op, const NDArray& target, const NDArray& other, const
     cast_into(r, target, flags);
 }
 
+namespace {
+
+/** Elements of the compute dtype, for an input converted on load. */
+struct Converted {
+    alignas(16) char bytes[16];
+};
+
+/**
+ * The element at `p` of dtype `from` as the loops read it in dtype `to`: the conversion that
+ * run_binary and run_unary apply to a broadcast (zero-step) input.
+ */
+const char* load_as(DType from, DType to, const void* p, Converted& buffer) {
+    if (from == to) {
+        return static_cast<const char*>(p);
+    }
+    cast_loop(from, to)(buffer.bytes, info(to).itemsize, static_cast<const char*>(p), 0, 1);
+    return buffer.bytes;
+}
+
+} // namespace
+
+DType binary_element(Binary op, DType a, const void* pa, DType b, const void* pb, void* out,
+                     const std::string& name, NanPolicy nan) {
+    DType compute, result;
+    binary_dtypes(op, a, b, name, compute, result);
+    check_operands(op, compute, NDArray::borrowed_scalar(const_cast<void*>(pa), a),
+                   NDArray::borrowed_scalar(const_cast<void*>(pb), b), name, nan);
+    const BinaryLoop* loop = binary_loop(op, compute, nan);
+    if (loop == nullptr) {
+        undefined(name, a, b);
+    }
+    Converted ca, cb;
+    // A zero-dimensional operation runs the strided loop on one element with zero steps.
+    loop->strided(load_as(a, loop->compute, pa, ca), 0, load_as(b, loop->compute, pb, cb), 0,
+                  static_cast<char*>(out), 0, 1);
+    return result;
+}
+
+DType unary_element(Unary op, DType x, const void* in, void* out, const std::string& name) {
+    DType compute, result;
+    unary_dtypes(op, x, name, compute, result);
+    const UnaryLoop* loop = is_complex_dtype(compute) ? detail::complex_unary_loop(op, compute)
+                                                      : detail::real_unary_loop(op, compute);
+    if (loop == nullptr || loop->result != result) {
+        undefined(name, x);
+    }
+    Converted c;
+    loop->strided(load_as(x, loop->compute, in, c), 0, static_cast<char*>(out), 0, 1);
+    return result;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Unary operations
 

@@ -6,6 +6,7 @@
  */
 
 #include <cmath>
+#include <exception>
 #include <limits>
 #include <string>
 
@@ -29,6 +30,10 @@ struct DTypeObject {
 // Borrowed references: the module's attributes own the dtype objects. Holding owning references in
 // a static would outlive the interpreter at shutdown.
 std::array<PyObject*, kNumDTypes> g_dtypes{};
+
+// A bound function that rethrows the exception whose address it is given, so that nanobind's
+// translators (pystat's own included) convert it. Borrowed: a module attribute owns it.
+PyObject* g_rethrow = nullptr;
 
 const char* const kWarningNames[kNumWarnings] = {
     "CastWarning", "ConvergenceWarning", "ConditioningWarning", "AccuracyWarning", "DataWarning"};
@@ -77,6 +82,18 @@ nb::object limit(DType d, const char* which) {
 }
 
 } // namespace
+
+void set_python_error() noexcept {
+    std::exception_ptr e = std::current_exception();
+    PyObject* address = PyLong_FromVoidPtr(&e);
+    if (address == nullptr) {
+        return;
+    }
+    // The call fails with the translated exception set.
+    PyObject* r = PyObject_CallFunctionObjArgs(g_rethrow, address, nullptr);
+    Py_DECREF(address);
+    Py_XDECREF(r);
+}
 
 nb::object dtype_object(DType d) {
     return nb::borrow(g_dtypes[static_cast<std::size_t>(d)]);
@@ -137,6 +154,14 @@ void bind_base(nb::module_& m) {
             PyErr_SetString(PyExc_MemoryError, e.what());
         }
     });
+    nb::object rethrow = nb::cpp_function(
+        [](nb::handle address) {
+            std::rethrow_exception(
+                *static_cast<std::exception_ptr*>(PyLong_AsVoidPtr(address.ptr())));
+        },
+        nb::name("_rethrow"));
+    m.attr("_rethrow") = rethrow;
+    g_rethrow = rethrow.ptr();
     PyObject* linalg_error = PyErr_NewExceptionWithDoc(
         "pystat.LinAlgError",
         "A linear-algebra operation failed, for example on a singular matrix.", PyExc_ValueError,

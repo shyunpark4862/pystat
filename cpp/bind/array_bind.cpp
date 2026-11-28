@@ -31,6 +31,15 @@ namespace pyst::bind {
 
 using namespace nb::literals;
 
+PyTypeObject* g_ndarray_type = nullptr;
+
+nb::object result_object(NDArray&& a) {
+    if (a.ndim() == 0) {
+        return first_to_python(a);
+    }
+    return to_python(std::move(a));
+}
+
 namespace {
 
 std::string python_type_name(nb::handle value) {
@@ -38,28 +47,44 @@ std::string python_type_name(nb::handle value) {
 }
 
 nb::tuple shape_tuple(const Shape& shape) {
-    nb::list items;
-    for (std::int64_t e : shape) {
-        items.append(nb::int_(e));
+    PyObject* t = PyTuple_New(static_cast<Py_ssize_t>(shape.size()));
+    if (t == nullptr) {
+        throw nb::python_error();
     }
-    return nb::tuple(items);
-}
-
-/** The result of an operation as a Python object: a scalar for shape (), otherwise an array. */
-nb::object result(const NDArray& a) {
-    if (a.ndim() == 0) {
-        return first_to_python(a);
+    nb::tuple items = nb::steal<nb::tuple>(t);
+    for (std::size_t d = 0; d < shape.size(); ++d) {
+        PyObject* e = PyLong_FromLongLong(shape[d]);
+        if (e == nullptr) {
+            throw nb::python_error();
+        }
+        PyTuple_SET_ITEM(t, static_cast<Py_ssize_t>(d), e);
     }
-    return nb::cast(a);
+    return items;
 }
 
 // ---------------------------------------------------------------------------------------------
 // Basic indexing
 
+/** The position `h` selects on an axis of extent `n` (an int; negative counts from the end). */
+std::int64_t axis_index(nb::handle h, std::int64_t n, std::size_t axis) {
+    std::int64_t i = index_arg(h, "index", "index");
+    if (i < -n || i >= n) {
+        throw nb::index_error(("index " + std::to_string(i) + " is out of bounds for axis " +
+                               std::to_string(axis) + " with extent " + std::to_string(n))
+                                  .c_str());
+    }
+    return i < 0 ? i + n : i;
+}
+
+/** True for a key that is a single int (not a bool). */
+bool int_key(PyObject* key) {
+    return PyLong_Check(key) && !PyBool_Check(key);
+}
+
 /** A view selected by integers, slices, None and Ellipsis. Shape () means one element. */
 NDArray basic_index(const NDArray& a, nb::handle key) {
-    std::vector<nb::handle> parts;
-    nb::object holder = nb::borrow(key);
+    // The parts are borrowed from `key`, which the caller keeps alive.
+    SmallVector<nb::handle, 8> parts;
     if (PyTuple_Check(key.ptr())) {
         for (nb::handle h : nb::borrow<nb::tuple>(key)) {
             parts.push_back(h);
@@ -110,15 +135,7 @@ NDArray basic_index(const NDArray& a, nb::handle key) {
             strides.push_back(step * a.strides()[axis]);
             ++axis;
         } else if (PyIndex_Check(o) && !PyBool_Check(o)) {
-            std::int64_t i = index_arg(h, "index", "index");
-            std::int64_t n = a.shape()[axis];
-            if (i < -n || i >= n) {
-                throw nb::index_error(("index " + std::to_string(i) +
-                                       " is out of bounds for axis " + std::to_string(axis) +
-                                       " with extent " + std::to_string(n))
-                                          .c_str());
-            }
-            offset += (i < 0 ? i + n : i) * a.strides()[axis];
+            offset += axis_index(h, a.shape()[axis], axis) * a.strides()[axis];
             ++axis;
         } else {
             throw TypeError("index: expected int, slice, None, ..., an integer array or a bool "
@@ -138,8 +155,8 @@ void assign(const NDArray& target, nb::handle value) {
         throw ValueError("assignment: the array is read-only");
     }
     WarningFlags flags;
-    if (nb::isinstance<NDArray>(value)) {
-        NDArray source = nb::cast<NDArray>(value);
+    if (const NDArray* from = array_ptr(value)) {
+        NDArray source = *from;
         Shape joint = broadcast_shapes(source.shape(), target.shape(), "assignment");
         if (joint != target.shape()) {
             throw ValueError("assignment: a value of this shape cannot fill the selection");
@@ -155,9 +172,16 @@ void assign(const NDArray& target, nb::handle value) {
             cast_into(source, target, flags);
         }
     } else if (scalar_kind(value) != PyScalar::None) {
-        NDArray one = scalar_array(value, target.dtype(), flags, "assignment");
-        flags.total = 1;
-        copy_into(one.with_geometry(one.offset(), {}, {}), target);
+        if (target.dtype() == DType::String) {
+            NDArray one = scalar_array(value, target.dtype(), flags, "assignment");
+            flags.total = 1;
+            copy_into(one.with_geometry(one.offset(), {}, {}), target);
+        } else {
+            ScalarElement e;
+            scalar_element(value, target.dtype(), flags, "assignment", e);
+            flags.total = 1;
+            copy_into(NDArray::borrowed_scalar(e.bytes, e.dtype), target);
+        }
     } else {
         throw TypeError("assignment: expected a pystat.ndarray or a Python number, got " +
                         python_type_name(value) + "; convert with pyst.array(value)");
@@ -232,11 +256,103 @@ void release_buffer(PyObject*, Py_buffer* view) {
     delete[] static_cast<Py_ssize_t*>(view->internal);
 }
 
-PyType_Slot g_ndarray_slots[] = {
-    {Py_bf_getbuffer, reinterpret_cast<void*>(&get_buffer)},
-    {Py_bf_releasebuffer, reinterpret_cast<void*>(&release_buffer)},
-    {0, nullptr},
-};
+/** The array of `self`, which CPython passes to the slots of the ndarray type. */
+const NDArray& self_array(PyObject* self) {
+    const NDArray* a = array_ptr(self);
+    if (a == nullptr) {
+        throw nb::type_error("expected a pystat.ndarray");
+    }
+    return *a;
+}
+
+PyObject* subscript_slot(PyObject* self, PyObject* key) noexcept {
+    try {
+        const NDArray& a = self_array(self);
+        if (a.ndim() == 1 && int_key(key)) {
+            // One element of a vector: the element itself, without a view.
+            std::int64_t i = axis_index(key, a.shape()[0], 0);
+            return element_to_python(a.data() + i * a.strides()[0], a.dtype(), a.strings().get())
+                .release()
+                .ptr();
+        }
+        if (has_array_index(key)) {
+            return to_python(gather(a, key)).release().ptr();
+        }
+        return result_object(basic_index(a, key)).release().ptr();
+    } catch (...) {
+        set_python_error();
+        return nullptr;
+    }
+}
+
+int assign_subscript_slot(PyObject* self, PyObject* key, PyObject* value) noexcept {
+    try {
+        const NDArray& a = self_array(self);
+        if (value == nullptr) {
+            throw nb::type_error("array elements cannot be deleted; select the elements to keep");
+        }
+        if (has_array_index(key)) {
+            scatter(a, key, value);
+            return 0;
+        }
+        assign(basic_index(a, key), value);
+        return 0;
+    } catch (...) {
+        set_python_error();
+        return -1;
+    }
+}
+
+// The sequence slots let iteration and sequence consumers (list(x), NumPy's conversion of string
+// arrays) see the array as a sequence along its first axis.
+
+PyObject* item_slot(PyObject* self, Py_ssize_t i) noexcept {
+    PyObject* key = PyLong_FromSsize_t(i);
+    if (key == nullptr) {
+        return nullptr;
+    }
+    PyObject* r = subscript_slot(self, key);
+    Py_DECREF(key);
+    return r;
+}
+
+int assign_item_slot(PyObject* self, Py_ssize_t i, PyObject* value) noexcept {
+    PyObject* key = PyLong_FromSsize_t(i);
+    if (key == nullptr) {
+        return -1;
+    }
+    int r = assign_subscript_slot(self, key, value);
+    Py_DECREF(key);
+    return r;
+}
+
+Py_ssize_t length_slot(PyObject* self) noexcept {
+    try {
+        return static_cast<Py_ssize_t>(self_array(self).shape()[0]);
+    } catch (...) {
+        set_python_error();
+        return -1;
+    }
+}
+
+/** The slots of the ndarray type: buffer protocol, indexing, length and the operators. */
+std::vector<PyType_Slot> ndarray_slots() {
+    std::vector<PyType_Slot> slots = {
+        {Py_bf_getbuffer, reinterpret_cast<void*>(&get_buffer)},
+        {Py_bf_releasebuffer, reinterpret_cast<void*>(&release_buffer)},
+        {Py_mp_subscript, reinterpret_cast<void*>(&subscript_slot)},
+        {Py_mp_ass_subscript, reinterpret_cast<void*>(&assign_subscript_slot)},
+        {Py_mp_length, reinterpret_cast<void*>(&length_slot)},
+        {Py_sq_item, reinterpret_cast<void*>(&item_slot)},
+        {Py_sq_ass_item, reinterpret_cast<void*>(&assign_item_slot)},
+        {Py_sq_length, reinterpret_cast<void*>(&length_slot)},
+    };
+    for (const PyType_Slot& slot : elementwise_slots()) {
+        slots.push_back(slot);
+    }
+    slots.push_back({0, nullptr});
+    return slots;
+}
 
 // ---------------------------------------------------------------------------------------------
 // Buffer protocol import
@@ -684,8 +800,10 @@ NDArray eye(nb::handle n_value, nb::handle m_value, nb::handle k_value, nb::hand
 } // namespace
 
 void bind_array(nb::module_& m) {
-    nb::class_<NDArray> cls(m, "ndarray", nb::type_slots(g_ndarray_slots),
+    static const std::vector<PyType_Slot> slots = ndarray_slots();
+    nb::class_<NDArray> cls(m, "ndarray", nb::type_slots(slots.data()),
                             "An n-dimensional array of one dtype.");
+    g_ndarray_type = reinterpret_cast<PyTypeObject*>(cls.ptr());
     cls.def_prop_ro(
            "shape", [](const NDArray& a) { return shape_tuple(a.shape()); },
            "Extents of the axes, as a tuple of ints.")
@@ -734,26 +852,6 @@ void bind_array(nb::module_& m) {
             "Return a NumPy array that shares this array's memory (NumPy must be installed).")
         .def("__repr__", &format_array)
         .def("__str__", &format_array_values)
-        .def("__len__", [](const NDArray& a) { return a.shape()[0]; })
-        .def(
-            "__getitem__",
-            [](const NDArray& a, nb::handle key) {
-                if (has_array_index(key)) {
-                    return nb::cast(gather(a, key));
-                }
-                return result(basic_index(a, key));
-            },
-            nb::arg("key").none())
-        .def(
-            "__setitem__",
-            [](const NDArray& a, nb::handle key, nb::handle value) {
-                if (has_array_index(key)) {
-                    scatter(a, key, value);
-                    return;
-                }
-                assign(basic_index(a, key), value);
-            },
-            nb::arg("key").none(), nb::arg("value"))
         .def("__bool__",
              [](const NDArray&) -> bool {
                  throw TypeError("an array has no truth value; use pyst.any(x) or pyst.all(x)");

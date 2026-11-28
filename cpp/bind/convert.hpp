@@ -27,6 +27,23 @@ PyScalar scalar_kind(nb::handle value);
  * string. */
 DType natural_dtype(PyScalar kind);
 
+/** One element of a numeric dtype held by value, for a Python scalar that enters a kernel. */
+struct ScalarElement {
+    alignas(16) char bytes[16];
+    DType dtype = DType::Float64;
+};
+
+/**
+ * Read the Python number `value` as one element of the numeric dtype `d`, following the casting
+ * rules, without allocating: the same element and counts as scalar_array.
+ *
+ * @throws TypeError naming `function` when `value` is not a Python number, and when exactly one
+ *         of `value` and `d` is a string.
+ * @pre Not both of `value` and `d` are strings (scalar_array handles that case).
+ */
+void scalar_element(nb::handle value, DType d, WarningFlags& flags, const char* function,
+                    ScalarElement& out);
+
 /**
  * Write the Python scalar `value` as one element of dtype `d` at `p`, following the casting rules;
  * lossy conversions are counted in `flags`.

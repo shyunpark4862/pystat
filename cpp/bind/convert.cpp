@@ -60,16 +60,17 @@ std::string python_type_name(nb::handle value) {
     return nb::type_name(value.type()).c_str();
 }
 
-/** One element of the scalar's natural dtype, as a one-element array. */
-NDArray natural_element(nb::handle value, DType target, WarningFlags& flags, const char* function) {
+/** One element of the scalar's natural dtype (float64 for integers beyond int64 that enter a
+ * real or complex target). */
+void natural_element(nb::handle value, DType target, WarningFlags& flags, const char* function,
+                     ScalarElement& out) {
     PyScalar kind = scalar_kind(value);
     if (kind == PyScalar::None || kind == PyScalar::Str) {
         throw TypeError(std::string(function) + ": expected a Python number, got " +
                         python_type_name(value));
     }
-    DType natural = natural_dtype(kind);
-    NDArray one = NDArray::allocate(natural, {1});
-    char* p = one.data();
+    out.dtype = natural_dtype(kind);
+    char* p = out.bytes;
     PyObject* o = value.ptr();
     switch (kind) {
     case PyScalar::Bool: {
@@ -83,15 +84,15 @@ NDArray natural_element(nb::handle value, DType target, WarningFlags& flags, con
         if (overflow != 0) {
             if (info(target).kind == 'f' || info(target).kind == 'c') {
                 // Integers beyond int64 enter real targets through their nearest double.
-                NDArray d = NDArray::allocate(DType::Float64, {1});
                 double x = PyLong_AsDouble(o);
                 if (x == -1.0 && PyErr_Occurred()) {
                     PyErr_Clear();
                     x = overflow > 0 ? HUGE_VAL : -HUGE_VAL;
                     flags.add(Warning::Cast);
                 }
-                std::memcpy(d.data(), &x, sizeof(x));
-                return d;
+                out.dtype = DType::Float64;
+                std::memcpy(p, &x, sizeof(x));
+                return;
             }
             // Integer targets wrap: keep the low 64 bits.
             unsigned long long bits = PyLong_AsUnsignedLongLongMask(o);
@@ -103,7 +104,7 @@ NDArray natural_element(nb::handle value, DType target, WarningFlags& flags, con
         break;
     }
     case PyScalar::Float: {
-        double v = PyFloat_AsDouble(o);
+        double v = PyFloat_AS_DOUBLE(o);
         std::memcpy(p, &v, sizeof(v));
         break;
     }
@@ -116,18 +117,36 @@ NDArray natural_element(nb::handle value, DType target, WarningFlags& flags, con
     case PyScalar::None:
         break;
     }
-    return one;
+}
+
+[[noreturn]] void strings_do_not_mix(const char* function) {
+    throw TypeError(std::string(function) + ": strings and numbers do not mix; convert "
+                                            "explicitly with astype");
 }
 
 } // namespace
 
+void scalar_element(nb::handle value, DType d, WarningFlags& flags, const char* function,
+                    ScalarElement& out) {
+    if (d == DType::String || PyUnicode_Check(value.ptr())) {
+        strings_do_not_mix(function);
+    }
+    flags.total += 1; // one value, for the "<count> of <total>" of a CastWarning
+    natural_element(value, d, flags, function, out);
+    if (out.dtype == d) {
+        return;
+    }
+    // The conversion of a one-element array (cast), applied to the element in place.
+    alignas(16) char converted[16];
+    std::int64_t changed = cast_loop(out.dtype, d)(converted, 0, out.bytes, 0, 1);
+    flags.add(Warning::Cast, changed);
+    std::memcpy(out.bytes, converted, sizeof(converted));
+    out.dtype = d;
+}
+
 NDArray scalar_array(nb::handle value, DType d, WarningFlags& flags, const char* function) {
     bool is_str = scalar_kind(value) == PyScalar::Str;
-    if (d == DType::String || is_str) {
-        if (!(d == DType::String && is_str)) {
-            throw TypeError(std::string(function) + ": strings and numbers do not mix; convert "
-                                                    "explicitly with astype");
-        }
+    if (d == DType::String && is_str) {
         Py_ssize_t size = 0;
         const char* text = PyUnicode_AsUTF8AndSize(value.ptr(), &size);
         if (text == nullptr) {
@@ -139,20 +158,22 @@ NDArray scalar_array(nb::handle value, DType d, WarningFlags& flags, const char*
         std::memcpy(one.data(), &e, sizeof(e));
         return one;
     }
-    flags.total += 1; // one value, for the "<count> of <total>" of a CastWarning
-    NDArray natural = natural_element(value, d, flags, function);
-    if (natural.dtype() == d) {
-        return natural;
-    }
-    WarningFlags local;
-    NDArray out = cast(natural, d, local);
-    flags.add(Warning::Cast, local.count(Warning::Cast));
-    return out;
+    ScalarElement e;
+    scalar_element(value, d, flags, function, e);
+    NDArray one = NDArray::allocate(d, {1});
+    std::memcpy(one.data(), e.bytes, static_cast<std::size_t>(info(d).itemsize));
+    return one;
 }
 
 void store_scalar(nb::handle value, DType d, char* p, WarningFlags& flags, const char* function) {
-    NDArray one = scalar_array(value, d, flags, function);
-    std::memcpy(p, one.data(), static_cast<std::size_t>(info(d).itemsize));
+    if (d == DType::String) {
+        NDArray one = scalar_array(value, d, flags, function);
+        std::memcpy(p, one.data(), static_cast<std::size_t>(info(d).itemsize));
+        return;
+    }
+    ScalarElement e;
+    scalar_element(value, d, flags, function, e);
+    std::memcpy(p, e.bytes, static_cast<std::size_t>(info(d).itemsize));
 }
 
 nb::object first_to_python(const NDArray& a) {

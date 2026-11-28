@@ -91,10 +91,10 @@ bool integer_dtype(DType d) {
 
 /** True when `v` is complex: a Python complex or an array of a complex dtype. */
 bool is_complex_argument(nb::handle v) {
-    if (nb::isinstance<NDArray>(v)) {
-        return is_complex_dtype(nb::cast<NDArray>(v).dtype());
+    if (const NDArray* a = array_ptr(v)) {
+        return is_complex_dtype(a->dtype());
     }
-    return scalar_kind(v) == PyScalar::Complex;
+    return PyComplex_Check(v.ptr());
 }
 
 std::string shape_text(const Shape& shape) {
@@ -199,10 +199,12 @@ nb::object real_call(const char* name, const std::array<nb::handle, N>& args,
                      const std::array<const char*, N>& params, nb::handle out, F f) {
     bool any_array = false;
     DType promoted = DType::Bool;
+    std::array<const NDArray*, N> arrays{};
     for (std::size_t i = 0; i < N; ++i) {
         nb::handle v = args[i];
-        if (nb::isinstance<NDArray>(v)) {
-            DType d = nb::cast<NDArray>(v).dtype();
+        arrays[i] = array_ptr(v);
+        if (arrays[i] != nullptr) {
+            DType d = arrays[i]->dtype();
             if (is_complex_dtype(d) || d == DType::String) {
                 bad_argument(name, params[i], v, Accepts::Real);
             }
@@ -247,8 +249,8 @@ nb::object real_call(const char* name, const std::array<nb::handle, N>& args,
     std::array<NDArray, N> ops;
     Shape shape;
     for (std::size_t i = 0; i < N; ++i) {
-        if (nb::isinstance<NDArray>(args[i])) {
-            ops[i] = nb::cast<NDArray>(args[i]);
+        if (arrays[i] != nullptr) {
+            ops[i] = *arrays[i];
         } else {
             NDArray one = scalar_array(args[i], DType::Float64, flags, name);
             ops[i] = one.with_geometry(one.offset(), {}, {});
@@ -270,7 +272,8 @@ nb::object real_call(const char* name, const std::array<nb::handle, N>& args,
 template <class F>
 nb::object complex_call(const char* name, nb::handle z, nb::handle out, F f) {
     WarningFlags flags;
-    if (!nb::isinstance<NDArray>(z) && out.is_none()) {
+    const NDArray* za = array_ptr(z);
+    if (za == nullptr && out.is_none()) {
         Complex a(PyComplex_RealAsDouble(z.ptr()), PyComplex_ImagAsDouble(z.ptr()));
         Complex v;
         DomainCount count;
@@ -281,8 +284,8 @@ nb::object complex_call(const char* name, nb::handle z, nb::handle out, F f) {
         return nb::steal(PyComplex_FromDoubles(v.real(), v.imag()));
     }
     NDArray a;
-    if (nb::isinstance<NDArray>(z)) {
-        a = nb::cast<NDArray>(z);
+    if (za != nullptr) {
+        a = *za;
     } else {
         NDArray one = scalar_array(z, DType::Complex128, flags, name);
         a = one.with_geometry(one.offset(), {}, {});

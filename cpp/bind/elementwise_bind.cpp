@@ -10,6 +10,7 @@
 #include <cstring>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/string.h>
@@ -75,146 +76,200 @@ DType weak_dtype(PyScalar kind, DType array_dtype) {
     return natural_dtype(kind);
 }
 
-/** An operand: the array itself, or a Python scalar as a one-element array. */
-bool operand(nb::handle value, DType partner, NDArray& out, WarningFlags& flags, const char* name) {
-    if (nb::isinstance<NDArray>(value)) {
-        out = nb::cast<NDArray>(value);
-        return true;
+/**
+ * Storage for an operand that is a Python scalar: a borrowed zero-dimensional array over a
+ * converted element (numbers), or a one-element array (strings, which need a heap).
+ */
+struct ScalarOperand {
+    ScalarElement element;
+    NDArray array;
+};
+
+/**
+ * An operand: the array itself, or a Python scalar as a zero-dimensional array of its weak dtype
+ * next to `partner`, held in `scalar`; null for anything else.
+ */
+const NDArray* operand(nb::handle value, DType partner, ScalarOperand& scalar, WarningFlags& flags,
+                       const char* name) {
+    if (const NDArray* a = array_ptr(value)) {
+        return a;
     }
     PyScalar kind = scalar_kind(value);
     if (kind == PyScalar::None) {
-        return false;
+        return nullptr;
     }
-    NDArray one = scalar_array(value, weak_dtype(kind, partner), flags, name);
-    out = one.with_geometry(one.offset(), {}, {});
-    return true;
+    DType d = weak_dtype(kind, partner);
+    if (kind == PyScalar::Str || d == DType::String) {
+        NDArray one = scalar_array(value, d, flags, name);
+        scalar.array = one.with_geometry(one.offset(), {}, {});
+    } else {
+        scalar_element(value, d, flags, name, scalar.element);
+        scalar.array = NDArray::borrowed_scalar(scalar.element.bytes, d);
+    }
+    return &scalar.array;
 }
 
-nb::object to_result(const NDArray& r) {
-    if (r.ndim() == 0) {
-        return first_to_python(r);
-    }
-    return nb::cast(r);
+nb::object to_result(NDArray&& r) {
+    return result_object(std::move(r));
 }
 
 const NDArray* out_arg(nb::handle out, const char* name) {
     if (out.is_none()) {
         return nullptr;
     }
-    if (!nb::isinstance<NDArray>(out)) {
+    const NDArray* o = array_ptr(out);
+    if (o == nullptr) {
         throw TypeError(std::string(name) + ": out must be a pystat.ndarray, got " +
                         nb::type_name(out.type()).c_str());
     }
-    return nb::inst_ptr<NDArray>(out);
+    return o;
+}
+
+/** Emit CastWarning for `flags` when some value changed (the common case costs one test). */
+void warn_cast(const char* name, const WarningFlags& flags) {
+    if (flags.any()) {
+        emit_cast_warning(name, flags);
+    }
+}
+
+/** The element `r` of dtype `d` as a Python scalar. */
+nb::object element_object(const ScalarElement& r) {
+    return element_to_python(r.bytes, r.dtype);
 }
 
 /** An operator: NotImplemented for operands it does not take, so Python can raise TypeError. */
-nb::object binary_operator(Binary op, nb::handle self, nb::handle other, bool reflected,
+nb::object binary_operator(Binary op, const NDArray& a, nb::handle other, bool reflected,
                            const char* name) {
-    NDArray a = nb::cast<NDArray>(self);
-    NDArray b;
+    ScalarOperand scalar;
     WarningFlags flags;
-    if (!operand(other, a.dtype(), b, flags, name)) {
+    const NDArray* b = operand(other, a.dtype(), scalar, flags, name);
+    if (b == nullptr) {
         return nb::borrow(Py_NotImplemented);
     }
     flags.total = 1;
-    emit_cast_warning(name, flags);
-    NDArray r = reflected ? binary(op, b, a, nullptr, name) : binary(op, a, b, nullptr, name);
-    return to_result(r);
+    warn_cast(name, flags);
+    return to_result(reflected ? binary(op, *b, a, nullptr, name)
+                               : binary(op, a, *b, nullptr, name));
 }
 
 /** An augmented assignment: compute, then store into self by the casting rules. */
-nb::object inplace_operator(Binary op, nb::handle self, nb::handle other, const char* name) {
-    NDArray a = nb::cast<NDArray>(self);
+nb::object inplace_operator(Binary op, nb::handle self, const NDArray& a, nb::handle other,
+                            const char* name) {
     if (!a.writeable()) {
         throw ValueError(std::string(name) + ": the array is read-only");
     }
-    NDArray b;
+    ScalarOperand scalar;
     WarningFlags flags;
-    if (!operand(other, a.dtype(), b, flags, name)) {
+    const NDArray* b = operand(other, a.dtype(), scalar, flags, name);
+    if (b == nullptr) {
         return nb::borrow(Py_NotImplemented);
     }
     // The operand's own conversion and the write into a are warned about separately, so each
     // message counts the values of its own step; at most one warning per call.
     WarningFlags written;
-    maybe_without_gil(a.size(), [&] { binary_assign(op, a, b, name, written); });
-    emit_cast_warning(name, flags.count(Warning::Cast) > 0 ? flags : written);
+    maybe_without_gil(a.size(), [&] { binary_assign(op, a, *b, name, written); });
+    warn_cast(name, flags.count(Warning::Cast) > 0 ? flags : written);
     return nb::borrow(self);
+}
+
+[[noreturn]] void not_a_number(nb::handle x, const char* name) {
+    throw TypeError(std::string(name) + ": expected a pystat.ndarray or a Python number, got " +
+                    nb::type_name(x.type()).c_str() + array_hint(x, "x"));
 }
 
 /** A unary function: arrays give arrays, Python scalars give Python scalars. */
 nb::object unary_function(Unary op, nb::handle x, nb::handle out, const char* name) {
-    if (is_sparse(x)) {
-        if (!out.is_none()) {
-            throw TypeError(std::string(name) +
-                            ": out is not supported for a sparse matrix; convert with "
-                            "pyst.sparse.to_dense(x) to write into an array");
-        }
-        return sparse_unary(op, x, name);
-    }
-    if (nb::isinstance<NDArray>(x)) {
-        NDArray xa = nb::cast<NDArray>(x);
+    if (const NDArray* xa = array_ptr(x)) {
         const NDArray* o = out_arg(out, name);
-        return nb::cast(maybe_without_gil(xa.size(), [&] { return unary(op, xa, o, name); }));
+        return to_python(maybe_without_gil(xa->size(), [&] { return unary(op, *xa, o, name); }));
     }
     PyScalar kind = scalar_kind(x);
     if (kind == PyScalar::None) {
-        throw TypeError(std::string(name) + ": expected a pystat.ndarray or a Python number, got " +
-                        nb::type_name(x.type()).c_str() + array_hint(x, "x"));
+        if (is_sparse(x)) {
+            if (!out.is_none()) {
+                throw TypeError(std::string(name) +
+                                ": out is not supported for a sparse matrix; convert with "
+                                "pyst.sparse.to_dense(x) to write into an array");
+            }
+            return sparse_unary(op, x, name);
+        }
+        not_a_number(x, name);
     }
     if (!out.is_none()) {
         throw ValueError(std::string(name) + ": out cannot be used with a scalar argument");
     }
     WarningFlags flags;
-    NDArray one = scalar_array(x, natural_dtype(kind), flags, name);
-    return to_result(unary(op, one.with_geometry(one.offset(), {}, {}), nullptr, name));
+    if (kind == PyScalar::Str) {
+        NDArray one = scalar_array(x, natural_dtype(kind), flags, name);
+        return to_result(unary(op, one.with_geometry(one.offset(), {}, {}), nullptr, name));
+    }
+    // A Python number is computed directly, as one element of a zero-dimensional array would be.
+    ScalarElement e, r;
+    scalar_element(x, natural_dtype(kind), flags, name, e);
+    r.dtype = unary_element(op, e.dtype, e.bytes, r.bytes, name);
+    return element_object(r);
 }
 
 nb::object binary_function(Binary op, nb::handle a, nb::handle b, nb::handle out, const char* name,
                            NanPolicy nan = NanPolicy::Propagate) {
-    if (is_sparse(a) || is_sparse(b)) {
-        if (!out.is_none()) {
-            throw TypeError(std::string(name) +
-                            ": out is not supported for a sparse matrix; convert with "
-                            "pyst.sparse.to_dense(x) to write into an array");
+    const NDArray* a_array = array_ptr(a);
+    const NDArray* b_array = array_ptr(b);
+    PyScalar ka = a_array ? PyScalar::None : scalar_kind(a);
+    PyScalar kb = b_array ? PyScalar::None : scalar_kind(b);
+    if ((!a_array && ka == PyScalar::None) || (!b_array && kb == PyScalar::None)) {
+        if (is_sparse(a) || is_sparse(b)) {
+            if (!out.is_none()) {
+                throw TypeError(std::string(name) +
+                                ": out is not supported for a sparse matrix; convert with "
+                                "pyst.sparse.to_dense(x) to write into an array");
+            }
+            return sparse_binary(op, a, b, name, nan);
         }
-        return sparse_binary(op, a, b, name, nan);
     }
-    bool a_array = nb::isinstance<NDArray>(a);
-    bool b_array = nb::isinstance<NDArray>(b);
     WarningFlags flags;
-    NDArray x, y;
-    auto fail = [&](nb::handle bad) {
-        throw TypeError(std::string(name) + ": expected a pystat.ndarray or a Python number, got " +
-                        nb::type_name(bad.type()).c_str() + array_hint(bad, "x"));
-    };
+    if (!a_array && !b_array && out.is_none() && ka != PyScalar::None && ka != PyScalar::Str &&
+        kb != PyScalar::None && kb != PyScalar::Str) {
+        // Two Python numbers are computed directly, as zero-dimensional arrays would be.
+        ScalarElement x, y, r;
+        scalar_element(a, natural_dtype(ka), flags, name, x);
+        scalar_element(b, weak_dtype(kb, x.dtype), flags, name, y);
+        flags.total = 1;
+        warn_cast(name, flags);
+        r.dtype = binary_element(op, x.dtype, x.bytes, y.dtype, y.bytes, r.bytes, name, nan);
+        return element_object(r);
+    }
+    ScalarOperand sa, sb;
+    const NDArray* x = nullptr;
+    const NDArray* y = nullptr;
     if (a_array || !b_array) {
-        DType partner = a_array ? nb::cast<NDArray>(a).dtype() : DType::Bool;
+        DType partner = a_array ? a_array->dtype() : DType::Bool;
         if (!a_array) {
-            PyScalar ka = scalar_kind(a);
             if (ka == PyScalar::None) {
-                fail(a);
+                not_a_number(a, name);
             }
             partner = natural_dtype(ka);
             NDArray one = scalar_array(a, partner, flags, name);
-            x = one.with_geometry(one.offset(), {}, {});
+            sa.array = one.with_geometry(one.offset(), {}, {});
+            x = &sa.array;
         } else {
-            x = nb::cast<NDArray>(a);
+            x = a_array;
         }
-        if (!operand(b, partner, y, flags, name)) {
-            fail(b);
+        y = operand(b, partner, sb, flags, name);
+        if (y == nullptr) {
+            not_a_number(b, name);
         }
     } else {
-        y = nb::cast<NDArray>(b);
-        if (!operand(a, y.dtype(), x, flags, name)) {
-            fail(a);
+        y = b_array;
+        x = operand(a, y->dtype(), sa, flags, name);
+        if (x == nullptr) {
+            not_a_number(a, name);
         }
     }
     flags.total = 1;
-    emit_cast_warning(name, flags);
+    warn_cast(name, flags);
     const NDArray* o = out_arg(out, name);
-    return to_result(maybe_without_gil(std::max(x.size(), y.size()),
-                                       [&] { return binary(op, x, y, o, name, nan); }));
+    return to_result(maybe_without_gil(std::max(x->size(), y->size()),
+                                       [&] { return binary(op, *x, *y, o, name, nan); }));
 }
 
 NanPolicy nan_arg(const std::string& value, const char* name) {
@@ -286,84 +341,202 @@ constexpr BinaryEntry kBinaryFunctions[] = {
     {"nextafter", Binary::NextAfter, "The next representable value after a toward b."},
 };
 
+// ---------------------------------------------------------------------------------------------
+// Operators as type slots: CPython calls them directly, without looking up a special method.
+
+const char* operator_name(Binary op) {
+    switch (op) {
+    case Binary::Add:
+        return "__add__";
+    case Binary::Subtract:
+        return "__sub__";
+    case Binary::Multiply:
+        return "__mul__";
+    case Binary::TrueDivide:
+        return "__truediv__";
+    case Binary::FloorDivide:
+        return "__floordiv__";
+    case Binary::Remainder:
+        return "__mod__";
+    case Binary::Power:
+        return "__pow__";
+    case Binary::BitAnd:
+        return "__and__";
+    case Binary::BitOr:
+        return "__or__";
+    case Binary::BitXor:
+        return "__xor__";
+    case Binary::LeftShift:
+        return "__lshift__";
+    case Binary::RightShift:
+        return "__rshift__";
+    default:
+        return "";
+    }
+}
+
+/** `a op b` for the slot of a binary operator: the array may be either operand. */
+template <Binary Op>
+PyObject* binary_slot(PyObject* a, PyObject* b) noexcept {
+    try {
+        if (const NDArray* x = array_ptr(a)) {
+            return binary_operator(Op, *x, b, false, operator_name(Op)).release().ptr();
+        }
+        if (const NDArray* y = array_ptr(b)) {
+            return binary_operator(Op, *y, a, true, operator_name(Op)).release().ptr();
+        }
+        Py_RETURN_NOTIMPLEMENTED;
+    } catch (...) {
+        set_python_error();
+        return nullptr;
+    }
+}
+
+/** `a ** b`; the three-argument form of pow is not defined for arrays. */
+PyObject* power_slot(PyObject* a, PyObject* b, PyObject* modulus) noexcept {
+    if (modulus != Py_None) {
+        Py_RETURN_NOTIMPLEMENTED;
+    }
+    return binary_slot<Binary::Power>(a, b);
+}
+
+template <Binary Op>
+PyObject* inplace_slot(PyObject* self, PyObject* other) noexcept {
+    try {
+        const NDArray* a = array_ptr(self);
+        if (a == nullptr) {
+            Py_RETURN_NOTIMPLEMENTED;
+        }
+        return inplace_operator(Op, self, *a, other, operator_name(Op)).release().ptr();
+    } catch (...) {
+        set_python_error();
+        return nullptr;
+    }
+}
+
+PyObject* inplace_power_slot(PyObject* self, PyObject* other, PyObject* modulus) noexcept {
+    if (modulus != Py_None) {
+        Py_RETURN_NOTIMPLEMENTED;
+    }
+    return inplace_slot<Binary::Power>(self, other);
+}
+
+PyObject* richcompare_slot(PyObject* self, PyObject* other, int op) noexcept {
+    static constexpr std::pair<Binary, const char*> kComparisons[] = {
+        {Binary::Less, "__lt__"},    {Binary::LessEqual, "__le__"},
+        {Binary::Equal, "__eq__"},   {Binary::NotEqual, "__ne__"},
+        {Binary::Greater, "__gt__"}, {Binary::GreaterEqual, "__ge__"},
+    };
+    try {
+        const NDArray* a = array_ptr(self);
+        if (a == nullptr || op < Py_LT || op > Py_GE) {
+            Py_RETURN_NOTIMPLEMENTED;
+        }
+        const auto& [o, name] = kComparisons[op];
+        return binary_operator(o, *a, other, false, name).release().ptr();
+    } catch (...) {
+        set_python_error();
+        return nullptr;
+    }
+}
+
+/** A slot of one array argument that returns `f(array)`. */
+template <class F>
+PyObject* array_slot(PyObject* self, F f) noexcept {
+    try {
+        const NDArray* a = array_ptr(self);
+        if (a == nullptr) {
+            Py_RETURN_NOTIMPLEMENTED;
+        }
+        return to_python(f(*a)).release().ptr();
+    } catch (...) {
+        set_python_error();
+        return nullptr;
+    }
+}
+
+PyObject* negative_slot(PyObject* self) noexcept {
+    return array_slot(
+        self, [](const NDArray& a) { return unary(Unary::Negative, a, nullptr, "__neg__"); });
+}
+
+PyObject* positive_slot(PyObject* self) noexcept {
+    return array_slot(self, [](const NDArray& a) { return a.copy(); });
+}
+
+PyObject* absolute_slot(PyObject* self) noexcept {
+    return array_slot(self,
+                      [](const NDArray& a) { return unary(Unary::Absolute, a, nullptr, "abs"); });
+}
+
+PyObject* invert_slot(PyObject* self) noexcept {
+    return array_slot(
+        self, [](const NDArray& a) { return unary(Unary::Invert, a, nullptr, "__invert__"); });
+}
+
+PyObject* matmul_slot(PyObject* a, PyObject* b) noexcept {
+    try {
+        const NDArray* x = array_ptr(a);
+        const NDArray* y = array_ptr(b);
+        if (x == nullptr || y == nullptr) {
+            Py_RETURN_NOTIMPLEMENTED;
+        }
+        return to_result(matmul(*x, *y)).release().ptr();
+    } catch (...) {
+        set_python_error();
+        return nullptr;
+    }
+}
+
+template <Binary Op>
+void add_operator(std::vector<PyType_Slot>& slots, int forward, int inplace) {
+    slots.push_back({forward, reinterpret_cast<void*>(&binary_slot<Op>)});
+    slots.push_back({inplace, reinterpret_cast<void*>(&inplace_slot<Op>)});
+}
+
 } // namespace
+
+std::vector<PyType_Slot> elementwise_slots() {
+    std::vector<PyType_Slot> slots;
+    add_operator<Binary::Add>(slots, Py_nb_add, Py_nb_inplace_add);
+    add_operator<Binary::Subtract>(slots, Py_nb_subtract, Py_nb_inplace_subtract);
+    add_operator<Binary::Multiply>(slots, Py_nb_multiply, Py_nb_inplace_multiply);
+    add_operator<Binary::TrueDivide>(slots, Py_nb_true_divide, Py_nb_inplace_true_divide);
+    add_operator<Binary::FloorDivide>(slots, Py_nb_floor_divide, Py_nb_inplace_floor_divide);
+    add_operator<Binary::Remainder>(slots, Py_nb_remainder, Py_nb_inplace_remainder);
+    add_operator<Binary::BitAnd>(slots, Py_nb_and, Py_nb_inplace_and);
+    add_operator<Binary::BitOr>(slots, Py_nb_or, Py_nb_inplace_or);
+    add_operator<Binary::BitXor>(slots, Py_nb_xor, Py_nb_inplace_xor);
+    add_operator<Binary::LeftShift>(slots, Py_nb_lshift, Py_nb_inplace_lshift);
+    add_operator<Binary::RightShift>(slots, Py_nb_rshift, Py_nb_inplace_rshift);
+    slots.push_back({Py_nb_power, reinterpret_cast<void*>(&power_slot)});
+    slots.push_back({Py_nb_inplace_power, reinterpret_cast<void*>(&inplace_power_slot)});
+    slots.push_back({Py_tp_richcompare, reinterpret_cast<void*>(&richcompare_slot)});
+    slots.push_back({Py_nb_negative, reinterpret_cast<void*>(&negative_slot)});
+    slots.push_back({Py_nb_positive, reinterpret_cast<void*>(&positive_slot)});
+    slots.push_back({Py_nb_absolute, reinterpret_cast<void*>(&absolute_slot)});
+    slots.push_back({Py_nb_invert, reinterpret_cast<void*>(&invert_slot)});
+    slots.push_back({Py_nb_matrix_multiply, reinterpret_cast<void*>(&matmul_slot)});
+    return slots;
+}
 
 bool elementwise_operand(nb::handle value, DType partner, NDArray& out, WarningFlags& flags,
                          const char* name) {
-    return operand(value, partner, out, flags, name);
+    if (const NDArray* a = array_ptr(value)) {
+        out = *a;
+        return true;
+    }
+    PyScalar kind = scalar_kind(value);
+    if (kind == PyScalar::None) {
+        return false;
+    }
+    NDArray one = scalar_array(value, weak_dtype(kind, partner), flags, name);
+    out = one.with_geometry(one.offset(), {}, {});
+    return true;
 }
 
 void bind_elementwise(nb::module_& m) {
     nb::object cls = m.attr("ndarray");
-    struct OperatorEntry {
-        const char* forward;
-        const char* reflected;
-        const char* inplace;
-        Binary op;
-    };
-    static const OperatorEntry operators[] = {
-        {"__add__", "__radd__", "__iadd__", Binary::Add},
-        {"__sub__", "__rsub__", "__isub__", Binary::Subtract},
-        {"__mul__", "__rmul__", "__imul__", Binary::Multiply},
-        {"__truediv__", "__rtruediv__", "__itruediv__", Binary::TrueDivide},
-        {"__floordiv__", "__rfloordiv__", "__ifloordiv__", Binary::FloorDivide},
-        {"__mod__", "__rmod__", "__imod__", Binary::Remainder},
-        {"__pow__", "__rpow__", "__ipow__", Binary::Power},
-        {"__and__", "__rand__", "__iand__", Binary::BitAnd},
-        {"__or__", "__ror__", "__ior__", Binary::BitOr},
-        {"__xor__", "__rxor__", "__ixor__", Binary::BitXor},
-        {"__lshift__", "__rlshift__", "__ilshift__", Binary::LeftShift},
-        {"__rshift__", "__rrshift__", "__irshift__", Binary::RightShift},
-    };
-    for (const OperatorEntry& e : operators) {
-        Binary op = e.op;
-        const char* name = e.forward;
-        cls.attr(e.forward) = nb::cpp_function(
-            [op, name](nb::handle self, nb::handle other) {
-                return binary_operator(op, self, other, false, name);
-            },
-            nb::is_method());
-        cls.attr(e.reflected) = nb::cpp_function(
-            [op, name](nb::handle self, nb::handle other) {
-                return binary_operator(op, self, other, true, name);
-            },
-            nb::is_method());
-        cls.attr(e.inplace) = nb::cpp_function(
-            [op, name](nb::handle self, nb::handle other) {
-                return inplace_operator(op, self, other, name);
-            },
-            nb::is_method());
-    }
-    static const std::pair<const char*, Binary> comparisons[] = {
-        {"__eq__", Binary::Equal},   {"__ne__", Binary::NotEqual},
-        {"__lt__", Binary::Less},    {"__le__", Binary::LessEqual},
-        {"__gt__", Binary::Greater}, {"__ge__", Binary::GreaterEqual},
-    };
-    for (const auto& [name, op] : comparisons) {
-        Binary o = op;
-        const char* n = name;
-        cls.attr(name) = nb::cpp_function(
-            [o, n](nb::handle self, nb::handle other) {
-                return binary_operator(o, self, other, false, n);
-            },
-            nb::is_method());
-    }
-    cls.attr("__matmul__") = nb::cpp_function(
-        [](nb::handle self, nb::handle other) -> nb::object {
-            if (!nb::isinstance<NDArray>(other)) {
-                return nb::borrow(Py_NotImplemented);
-            }
-            return to_result(matmul(nb::cast<NDArray>(self), nb::cast<NDArray>(other)));
-        },
-        nb::is_method());
-    cls.attr("__rmatmul__") = nb::cpp_function(
-        [](nb::handle self, nb::handle other) -> nb::object {
-            if (!nb::isinstance<NDArray>(other)) {
-                return nb::borrow(Py_NotImplemented);
-            }
-            return to_result(matmul(nb::cast<NDArray>(other), nb::cast<NDArray>(self)));
-        },
-        nb::is_method());
     m.def(
         "einsum",
         [](const std::string& subscripts, nb::handle operands_value, nb::handle) {
@@ -380,17 +553,6 @@ void bind_elementwise(nb::module_& m) {
         },
         nb::arg("subscripts"), nb::arg("operands"), nb::kw_only(), nb::arg("optimize") = true,
         "Sum of products over contracted indices, written as subscripts such as \"ij,jk->ik\".");
-    cls.attr("__neg__") = nb::cpp_function(
-        [](const NDArray& a) { return unary(Unary::Negative, a, nullptr, "__neg__"); },
-        nb::is_method());
-    cls.attr("__pos__") =
-        nb::cpp_function([](const NDArray& a) { return a.copy(); }, nb::is_method());
-    cls.attr("__abs__") =
-        nb::cpp_function([](const NDArray& a) { return unary(Unary::Absolute, a, nullptr, "abs"); },
-                         nb::is_method());
-    cls.attr("__invert__") = nb::cpp_function(
-        [](const NDArray& a) { return unary(Unary::Invert, a, nullptr, "__invert__"); },
-        nb::is_method());
     // x rounded to a multiple of 10^k (k >= 1), ties to even, on the exact binary value: the
     // exact decimal expansion is rounded as text and read back, as Python's round() does.
     auto round_to_tens = [](double x, std::int64_t k) {
