@@ -8,7 +8,6 @@ depend on the thread count.
 
 from pystat import _core
 from pystat.sparse import results
-from pystat.sparse._expm import expm_multiply, one_norm_estimate
 from pystat.sparse._operator import LinearOperator
 
 _impl = _core.sparse
@@ -29,6 +28,8 @@ factor_solve = _impl.factor_solve
 factor_logdet = _impl.factor_logdet
 iterative_solve = _impl.iterative_solve
 iterative_least_squares = _impl.iterative_least_squares
+one_norm_estimate = _impl.one_norm_estimate
+expm_multiply = _impl.expm_multiply
 
 __all__ = [
     "LinearOperator",

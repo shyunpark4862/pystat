@@ -243,6 +243,10 @@ Sections are written when their group lands.
   `factor_solve` and as a preconditioner.
 - **one_norm_estimate(a, *, blocks=2)** is the block 1-norm estimator of Higham and Tisseur (2000)
   with a deterministic starting block (ones, then Rademacher columns of +-1), so it takes no
-  `rng`; **expm_multiply(a, b, *, t=1.0)** the truncated
-  Taylor method of Al-Mohy and Higham (2011) with its choice of degree and scaling from
-  1-norm estimates; an array `t` is computed by steps between sorted times.
+  `rng`, and without the algorithm's early exit on h[ind_best], which stopped at 80% of the norm
+  on test matrices; **expm_multiply(a, b, *, t=1.0)** the truncated Taylor method of Al-Mohy
+  and Higham (2011) with its choice of degree and scaling from 1-norm estimates; an array `t` is
+  computed by steps between sorted times. For a sparse or dense matrix the diagonal's mean mu
+  shifts the operator (exp(t a) = exp(t mu) exp(t (a - mu I))) and the 1-norm of a - mu I comes
+  from the entries; a LinearOperator is estimated. Both run in C++ on the operator's map
+  (`cpp/sparse/expm.cpp`).

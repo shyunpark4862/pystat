@@ -77,11 +77,11 @@
   input, and a square root per halving; a real Schur variant and the 2012 algorithm's choice of
   degree are the step-6 remedy), much faster for small n.
 - `pyst.linalg` partial decompositions against scipy's ARPACK (best of 5, 2-D Laplacian of
-  40000 rows, random sparse matrices of 20000 rows): `partial_eig` 1.8 times faster;
-  `partial_eig(hermitian=True)` 1.17 times slower (5% more products, and the larger subspace makes each
-  reorthogonalization dearer); shift-invert 1.7 times slower (the factorization and the solves
-  per step); `partial_svd` 2.1 times slower (Lanczos on the dilation of size rows + cols, where
-  svds works on a^H a of size cols). Step 6.
+  40000 rows, random sparse matrices of 20000 rows): `partial_eig` 2.5 times faster;
+  `partial_eig(hermitian=True)` level (1050 against 1069 ms); shift-invert 1.8 times slower
+  (the factorization, and a solve per step that now includes the LDLᵀ refinement's residual);
+  `partial_svd` 1.5 times slower (Lanczos on the dilation of size rows + cols, where svds works
+  on a^H a of size cols). Step 6.
 - `pyst.fft` against numpy and scipy (best of 50, one transform): complex, real and trigonometric
   transforms 1.3 to 3 times faster for lengths from 64 to 2^20 (2^20 complex points: 4.3 ms
   against scipy's 7.1), Bluestein lengths 1.7 to 2.4 times faster, complex64 1.4 to 2.6 times.
@@ -116,7 +116,8 @@
   20 000 x 10 000 stacked Laplacian) since reflections are applied one at a time; the first
   step-6 item for this module is a multifrontal QR with dense fronts (geqrf, larfb).
   Iterative methods against scipy: CG on a 160 000-row Laplacian 1.6 times faster (277 against
-  444 ms); expm_multiply 1.2 times slower (5.4 against 4.6 ms at 40 000 rows) with fewer products
-  (31 against 46): the shifted operator runs through Python callbacks (step 6: an inline path).
+  444 ms), 2.4 against 4.5 ms per iteration at 2 million rows; expm_multiply (in C++ on the CSR
+  kernel) 1.14 times faster (8.5 against 9.7 ms at 90 000 rows), one_norm_estimate 1.3 times
+  faster.
 - `bessel_j`, `bessel_y` and the Airy functions on the negative axis call J and Y twice where
   one continued fraction would give both orders.

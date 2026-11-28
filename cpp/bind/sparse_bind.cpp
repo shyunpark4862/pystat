@@ -26,6 +26,7 @@
 #include "bind/convert.hpp"
 #include "linalg/operator.hpp"
 #include "sparse/arith.hpp"
+#include "sparse/expm.hpp"
 #include "sparse/factor.hpp"
 #include "sparse/factor_detail.hpp"
 #include "sparse/iterative.hpp"
@@ -948,6 +949,133 @@ void bind_sparse(nb::module_& parent) {
         "the "
         "Krylov dimension between restarts; preconditioner is a Factor, a matrix or a "
         "LinearOperator applying an approximation of a^-1.");
+    m.def(
+        "one_norm_estimate",
+        [](nb::handle a, nb::handle blocks) {
+            const char* f = "one_norm_estimate";
+            if (!nb::isinstance<nb::int_>(blocks) || nb::isinstance<nb::bool_>(blocks)) {
+                throw TypeError(std::string(f) + ": expected an int for 'blocks', got " +
+                                nb::type_name(blocks.type()).c_str());
+            }
+            std::int64_t t = nb::cast<std::int64_t>(blocks);
+            la::Operator op = operator_arg(a, f, "a", false);
+            return without_gil([&] { return sp::one_norm_estimate(op, t); });
+        },
+        nb::arg("a"), nb::kw_only(), nb::arg("blocks") = 2,
+        "Estimate ||a||_1 from a few products with a and a^H (the block estimator of Higham and "
+        "Tisseur 2000; `blocks` is the number of columns of the block). The starting block is "
+        "deterministic: ones, then square waves of +-1 with periods 2, 4, 8, ... (Rademacher "
+        "functions), so the estimate draws no random numbers. Exact for blocks >= n; never larger "
+        "than the true norm. A LinearOperator needs its rmatvec.");
+    m.def(
+        "expm_multiply",
+        [](nb::handle a, nb::handle b, nb::handle t) {
+            const char* f = "expm_multiply";
+            la::Operator op = operator_arg(a, f, "a", false);
+            if (!nb::isinstance<NDArray>(b)) {
+                throw TypeError(std::string(f) +
+                                ": b must be a one- or two-dimensional pystat.ndarray, got " +
+                                nb::type_name(b.type()).c_str());
+            }
+            NDArray bb = nb::cast<NDArray>(b);
+            double t0 = 0;
+            std::vector<double> times;
+            bool array_t = false;
+            if (nb::isinstance<nb::bool_>(t)) {
+                throw TypeError(std::string(f) +
+                                ": t must be a number or a pystat.ndarray of times");
+            }
+            if (nb::isinstance<nb::int_>(t) || nb::isinstance<nb::float_>(t)) {
+                t0 = nb::cast<double>(t);
+            } else if (nb::isinstance<NDArray>(t) && nb::cast<NDArray>(t).ndim() == 1) {
+                NDArray ta = nb::cast<NDArray>(t);
+                if (complex_dtype(ta.dtype()) || ta.dtype() == DType::String) {
+                    throw TypeError(std::string(f) + ": the times must be real");
+                }
+                WarningFlags ignored;
+                NDArray tc = cast(ta.c_contiguous() ? ta : ta.copy(), DType::Float64, ignored);
+                const auto* tp = reinterpret_cast<const double*>(tc.data());
+                times.assign(tp, tp + tc.size());
+                array_t = true;
+            } else {
+                throw TypeError(std::string(f) +
+                                ": t must be a real number or a one-dimensional pystat.ndarray");
+            }
+            // The shift by the mean of the diagonal, and the 1-norm of a - mu I, when the
+            // entries are known: exp(t a) = exp(t mu) exp(t (a - mu I)).
+            sp::ExpmShift shift;
+            bool cx = complex_dtype(op.dtype) || complex_dtype(bb.dtype());
+            auto known = [&](std::int64_t n, auto&& entries) {
+                using C = std::complex<double>;
+                std::vector<double> sums(static_cast<std::size_t>(n), 0.0);
+                std::vector<C> diag(static_cast<std::size_t>(n), C{});
+                C trace{};
+                entries([&](std::int64_t i, std::int64_t j, C v) {
+                    sums[static_cast<std::size_t>(j)] += std::abs(v);
+                    if (i == j) {
+                        diag[static_cast<std::size_t>(i)] += v;
+                    }
+                });
+                for (C v : diag) {
+                    trace += v;
+                }
+                C mu = n > 0 ? trace / static_cast<double>(n) : C{};
+                if (!cx) {
+                    mu = C(mu.real(), 0);
+                }
+                double norm1 = 0;
+                for (std::int64_t j = 0; j < n; ++j) {
+                    auto q = static_cast<std::size_t>(j);
+                    norm1 = std::max(norm1, sums[q] - std::abs(diag[q]) + std::abs(diag[q] - mu));
+                }
+                shift.mu = mu;
+                shift.norm1 = norm1;
+            };
+            if (is_sparse(a)) {
+                SparseMatrix m = nb::cast<SparseMatrix>(a);
+                WarningFlags ignored;
+                NDArray vals = cast(m.data, DType::Complex128, ignored);
+                const auto* v = reinterpret_cast<const std::complex<double>*>(vals.data());
+                if (m.rows == m.cols) {
+                    known(m.cols, [&](auto&& add) {
+                        for (std::int64_t major = 0; major < m.major(); ++major) {
+                            for (std::int64_t q = m.ptr()[major]; q < m.ptr()[major + 1]; ++q) {
+                                std::int64_t i = m.csr ? major : m.idx()[q];
+                                std::int64_t j = m.csr ? m.idx()[q] : major;
+                                add(i, j, v[q]);
+                            }
+                        }
+                    });
+                }
+            } else if (nb::isinstance<NDArray>(a)) {
+                NDArray m = nb::cast<NDArray>(a);
+                if (m.ndim() == 2 && m.shape()[0] == m.shape()[1]) {
+                    WarningFlags ignored;
+                    NDArray c = cast(m.c_contiguous() ? m : m.copy(), DType::Complex128, ignored);
+                    const auto* v = reinterpret_cast<const std::complex<double>*>(c.data());
+                    std::int64_t n = m.shape()[0];
+                    known(n, [&](auto&& add) {
+                        for (std::int64_t i = 0; i < n; ++i) {
+                            for (std::int64_t j = 0; j < n; ++j) {
+                                add(i, j, v[i * n + j]);
+                            }
+                        }
+                    });
+                }
+            }
+            bool single = (op.dtype == DType::Float32 || op.dtype == DType::Complex64) &&
+                          (bb.dtype() == DType::Float32 || bb.dtype() == DType::Complex64);
+            DType out = cx ? (single ? DType::Complex64 : DType::Complex128)
+                           : (single ? DType::Float32 : DType::Float64);
+            return without_gil([&] {
+                return sp::expm_multiply(op, bb, t0, array_t ? &times : nullptr, shift, out);
+            });
+        },
+        nb::arg("a"), nb::arg("b"), nb::kw_only(), nb::arg("t") = 1.0,
+        "exp(t a) @ b without forming exp(t a) (Al-Mohy and Higham 2011: a truncated Taylor "
+        "series with the degree and number of steps chosen from 1-norm estimates). `t` is a "
+        "number or a one-dimensional array of times; for an array the result has a leading axis "
+        "of len(t), computed by steps between the sorted times. Computed in double precision.");
     m.def(
         "iterative_least_squares",
         [](nb::handle a, nb::handle b, double damp, nb::handle rtol, nb::handle normal_rtol,
