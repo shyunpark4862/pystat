@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Run every source check without changing files: formatting, lint and comment rules.
+"""Run every source check without changing files: formatting, lint, comment and message rules.
 
 Usage: python tools/check.py
 
@@ -42,6 +42,7 @@ def main() -> int:
         ("ruff lint", [ruff, "check", "--quiet", "."]),
         ("clang-format", [clang_format, "--dry-run", "--Werror", *cpp_files()]),
         ("comments", [sys.executable, str(ROOT / "tools" / "check_comments.py")]),
+        ("messages", [sys.executable, str(ROOT / "tools" / "check_messages.py")]),
     ]
     failed = []
     for name, command in checks:
