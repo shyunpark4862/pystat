@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: MIT
+/**
+ * @file
+ * Factor kinds and their names, and the conversion of each kind's parts to and from the arrays
+ * of the saved state.
+ */
+
+#include "sparse/factor.hpp"
+
+#include <array>
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "base/error.hpp"
+
+namespace pyst::sparse {
+
+namespace {
+
+constexpr std::array<std::pair<FactorKind, const char*>, 6> kKindNames{{
+    {FactorKind::Cholesky, "cholesky"},
+    {FactorKind::Ldlt, "ldlt"},
+    {FactorKind::Lu, "lu"},
+    {FactorKind::Qr, "qr"},
+    {FactorKind::IncompleteLu, "incomplete_lu"},
+    {FactorKind::IncompleteCholesky, "incomplete_cholesky"},
+}};
+
+/** Reads the saved arrays in order, checking each one's dtype and that the count matches. */
+class Reader {
+public:
+    Reader(const std::vector<NDArray>& arrays, std::size_t expected, const char* kind)
+        : arrays_(arrays), kind_(kind) {
+        if (arrays.size() != expected) {
+            throw ValueError(std::string("Factor: the saved state of a ") + kind_ + " factor has " +
+                             std::to_string(arrays.size()) + " arrays, expected " +
+                             std::to_string(expected));
+        }
+    }
+
+    /** The next array, which must be one-dimensional with dtype d (contiguous on return). */
+    NDArray next(DType d) {
+        const NDArray& a = arrays_[pos_];
+        if (a.ndim() != 1 || a.dtype() != d) {
+            throw ValueError(std::string("Factor: array ") + std::to_string(pos_) +
+                             " of the saved state of a " + kind_ + " factor must be a 1-d " +
+                             std::string(info(d).name) + " array, got " + std::to_string(a.ndim()) +
+                             "-d " + std::string(info(a.dtype()).name));
+        }
+        ++pos_;
+        return a.c_contiguous() ? a : a.copy();
+    }
+
+    /** The value of the next array, which must hold one element of dtype d. */
+    template <class V>
+    V scalar(DType d) {
+        std::size_t at = pos_;
+        NDArray a = next(d);
+        if (a.size() != 1) {
+            throw ValueError(std::string("Factor: array ") + std::to_string(at) +
+                             " of the saved state of a " + kind_ +
+                             " factor must have one element, got " + std::to_string(a.size()));
+        }
+        V v;
+        std::memcpy(&v, a.data(), sizeof(V));
+        return v;
+    }
+
+private:
+    const std::vector<NDArray>& arrays_;
+    const char* kind_;
+    std::size_t pos_ = 0;
+};
+
+template <class V>
+NDArray one_element(V v, DType d) {
+    NDArray a = NDArray::allocate(d, {1});
+    std::memcpy(a.data(), &v, sizeof(V));
+    return a;
+}
+
+} // namespace
+
+const char* factor_kind_name(FactorKind kind) {
+    for (const auto& [k, name] : kKindNames) {
+        if (k == kind) {
+            return name;
+        }
+    }
+    throw ValueError("Factor: unrecognized kind");
+}
+
+std::optional<FactorKind> factor_kind_from_name(const std::string& name) {
+    for (const auto& [k, n] : kKindNames) {
+        if (name == n) {
+            return k;
+        }
+    }
+    return std::nullopt;
+}
+
+std::vector<NDArray> CholeskyParts::to_arrays() const {
+    return {};
+}
+
+CholeskyParts CholeskyParts::from_arrays(const std::vector<NDArray>& arrays, DType) {
+    Reader r(arrays, 0, "cholesky");
+    return {};
+}
+
+std::vector<NDArray> LdltParts::to_arrays() const {
+    return {front_ptr, idx, npiv, lptr, psize, d, e, a_values};
+}
+
+LdltParts LdltParts::from_arrays(const std::vector<NDArray>& arrays, DType dtype) {
+    Reader r(arrays, 8, "ldlt");
+    LdltParts p;
+    p.front_ptr = r.next(DType::Int64);
+    p.idx = r.next(DType::Int32);
+    p.npiv = r.next(DType::Int64);
+    p.lptr = r.next(DType::Int64);
+    p.psize = r.next(DType::UInt8);
+    p.d = r.next(dtype);
+    p.e = r.next(dtype);
+    p.a_values = r.next(dtype);
+    return p;
+}
+
+std::vector<NDArray> LuParts::to_arrays() const {
+    return {Lp, Li, Lx, Up, Ui, Ux, pinv};
+}
+
+LuParts LuParts::from_arrays(const std::vector<NDArray>& arrays, DType dtype) {
+    Reader r(arrays, 7, "lu");
+    LuParts p;
+    p.Lp = r.next(DType::Int64);
+    p.Li = r.next(DType::Int32);
+    p.Lx = r.next(dtype);
+    p.Up = r.next(DType::Int64);
+    p.Ui = r.next(DType::Int32);
+    p.Ux = r.next(dtype);
+    p.pinv = r.next(DType::Int32);
+    return p;
+}
+
+std::vector<NDArray> QrParts::to_arrays() const {
+    return {Vp,
+            Vi,
+            Vx,
+            beta,
+            Rp,
+            Ri,
+            Rx,
+            pinv,
+            one_element(m2, DType::Int64),
+            one_element(static_cast<std::uint8_t>(transposed ? 1 : 0), DType::UInt8)};
+}
+
+QrParts QrParts::from_arrays(const std::vector<NDArray>& arrays, DType dtype) {
+    Reader r(arrays, 10, "qr");
+    QrParts p;
+    p.Vp = r.next(DType::Int64);
+    p.Vi = r.next(DType::Int32);
+    p.Vx = r.next(dtype);
+    p.beta = r.next(dtype);
+    p.Rp = r.next(DType::Int64);
+    p.Ri = r.next(DType::Int32);
+    p.Rx = r.next(dtype);
+    p.pinv = r.next(DType::Int32);
+    p.m2 = r.scalar<std::int64_t>(DType::Int64);
+    p.transposed = r.scalar<std::uint8_t>(DType::UInt8) != 0;
+    return p;
+}
+
+std::vector<NDArray> IncompleteLuParts::to_arrays() const {
+    return {indptr, indices, values, diag};
+}
+
+IncompleteLuParts IncompleteLuParts::from_arrays(const std::vector<NDArray>& arrays, DType dtype) {
+    Reader r(arrays, 4, "incomplete_lu");
+    IncompleteLuParts p;
+    p.indptr = r.next(DType::Int64);
+    p.indices = r.next(DType::Int32);
+    p.values = r.next(dtype);
+    p.diag = r.next(DType::Int64);
+    return p;
+}
+
+std::vector<NDArray> IncompleteCholeskyParts::to_arrays() const {
+    return {indptr, indices, values};
+}
+
+IncompleteCholeskyParts IncompleteCholeskyParts::from_arrays(const std::vector<NDArray>& arrays,
+                                                             DType dtype) {
+    Reader r(arrays, 3, "incomplete_cholesky");
+    IncompleteCholeskyParts p;
+    p.indptr = r.next(DType::Int64);
+    p.indices = r.next(DType::Int32);
+    p.values = r.next(dtype);
+    return p;
+}
+
+std::vector<NDArray> parts_to_arrays(const Factor& f) {
+    return std::visit([](const auto& p) { return p.to_arrays(); }, f.parts);
+}
+
+FactorParts parts_from_arrays(FactorKind kind, DType dtype, const std::vector<NDArray>& arrays) {
+    switch (kind) {
+    case FactorKind::Cholesky:
+        return CholeskyParts::from_arrays(arrays, dtype);
+    case FactorKind::Ldlt:
+        return LdltParts::from_arrays(arrays, dtype);
+    case FactorKind::Lu:
+        return LuParts::from_arrays(arrays, dtype);
+    case FactorKind::Qr:
+        return QrParts::from_arrays(arrays, dtype);
+    case FactorKind::IncompleteLu:
+        return IncompleteLuParts::from_arrays(arrays, dtype);
+    case FactorKind::IncompleteCholesky:
+        return IncompleteCholeskyParts::from_arrays(arrays, dtype);
+    }
+    throw ValueError("Factor: unrecognized kind");
+}
+
+} // namespace pyst::sparse

@@ -11,11 +11,12 @@
  * remaining columns with Bunch-Kaufman pivoting. Fronts are processed serially in postorder, so
  * the result does not depend on the thread count.
  *
- * Factor::parts: 0 front_ptr (int64, fronts + 1), 1 idx (int32, the variables of each front in
- * pivot order), 2 npiv (int64, pivots per front), 3 lptr (int64, fronts + 1, offsets of the
- * nf x npiv column-major L blocks in Factor::values), 4 psize (uint8 per pivot: 1 for a 1 x 1
- * pivot, 2 and 0 for the two columns of a 2 x 2 pivot), 5 d (the diagonal of D per pivot), 6 e
- * (the subdiagonal of a 2 x 2 block, on its first column; 0 elsewhere).
+ * LdltParts, in the order of the saved state: front_ptr (int64, fronts + 1), idx (int32, the
+ * variables of each front in pivot order), npiv (int64, pivots per front), lptr (int64,
+ * fronts + 1, offsets of the nf x npiv column-major L blocks in Factor::values), psize (uint8 per
+ * pivot: 1 for a 1 x 1 pivot, 2 and 0 for the two columns of a 2 x 2 pivot), d (the diagonal of D
+ * per pivot), e (the subdiagonal of a 2 x 2 block, on its first column; 0 elsewhere), a_values
+ * (a's values in the factor's dtype, pattern in the symbolic analysis, for iterative refinement).
  */
 
 #include <algorithm>
@@ -436,12 +437,14 @@ void ldlt_numeric(Factor& out, const SparseMatrix& a, const char* function) {
         Output<T> o;
         factor_fronts<T>(*out.symbolic, data_of<T>(vals), o, function);
         out.values = to_ndarray(o.L, out.dtype);
-        out.parts = {to_ndarray(o.front_ptr, DType::Int64), to_ndarray(o.idx, DType::Int32),
-                     to_ndarray(o.npiv, DType::Int64), to_ndarray(o.lptr, DType::Int64),
-                     to_ndarray(o.psize, DType::UInt8), to_ndarray(o.d, out.dtype),
-                     to_ndarray(o.e, out.dtype),
-                     // a's values (pattern in the symbolic analysis), for iterative refinement
-                     vals.copy()};
+        out.parts = LdltParts{.front_ptr = to_ndarray(o.front_ptr, DType::Int64),
+                              .idx = to_ndarray(o.idx, DType::Int32),
+                              .npiv = to_ndarray(o.npiv, DType::Int64),
+                              .lptr = to_ndarray(o.lptr, DType::Int64),
+                              .psize = to_ndarray(o.psize, DType::UInt8),
+                              .d = to_ndarray(o.d, out.dtype),
+                              .e = to_ndarray(o.e, out.dtype),
+                              .a_values = vals.copy()};
     });
 }
 
@@ -449,15 +452,16 @@ namespace {
 
 template <class T, class B>
 void solve_typed(const Factor& f, B* y, std::int64_t k) {
-    const std::int64_t* front_ptr = data_of<std::int64_t>(f.parts[0]);
-    const std::int32_t* idx = data_of<std::int32_t>(f.parts[1]);
-    const std::int64_t* npiv = data_of<std::int64_t>(f.parts[2]);
-    const std::int64_t* lptr = data_of<std::int64_t>(f.parts[3]);
-    const std::uint8_t* psize = data_of<std::uint8_t>(f.parts[4]);
-    const T* d = data_of<T>(f.parts[5]);
-    const T* e = data_of<T>(f.parts[6]);
+    const LdltParts& parts = std::get<LdltParts>(f.parts);
+    const std::int64_t* front_ptr = data_of<std::int64_t>(parts.front_ptr);
+    const std::int32_t* idx = data_of<std::int32_t>(parts.idx);
+    const std::int64_t* npiv = data_of<std::int64_t>(parts.npiv);
+    const std::int64_t* lptr = data_of<std::int64_t>(parts.lptr);
+    const std::uint8_t* psize = data_of<std::uint8_t>(parts.psize);
+    const T* d = data_of<T>(parts.d);
+    const T* e = data_of<T>(parts.e);
     const T* L = data_of<T>(f.values);
-    std::int64_t fronts = f.parts[2].size();
+    std::int64_t fronts = parts.npiv.size();
     std::vector<B> acc(u(2 * k));
     auto row = [&](std::int64_t var) {
         return y + var * k;
@@ -570,11 +574,12 @@ void ldlt_solve(const Factor& f, NDArray& work, std::int64_t k) {
 void ldlt_logdet(const Factor& f, double& logabs, double& sign) {
     logabs = 0;
     sign = 1;
+    const LdltParts& parts = std::get<LdltParts>(f.parts);
     visit_float(f.dtype, [&]<class T>() {
-        const std::uint8_t* psize = data_of<std::uint8_t>(f.parts[4]);
-        const T* d = data_of<T>(f.parts[5]);
-        const T* e = data_of<T>(f.parts[6]);
-        std::int64_t pivots = f.parts[4].size();
+        const std::uint8_t* psize = data_of<std::uint8_t>(parts.psize);
+        const T* d = data_of<T>(parts.d);
+        const T* e = data_of<T>(parts.e);
+        std::int64_t pivots = parts.psize.size();
         for (std::int64_t c = 0; c < pivots; ++c) {
             double det;
             if (psize[c] == 1) {
@@ -593,14 +598,15 @@ void ldlt_logdet(const Factor& f, double& logabs, double& sign) {
 }
 
 std::int64_t ldlt_nnz(const Factor& f) {
-    const std::int64_t* front_ptr = data_of<std::int64_t>(f.parts[0]);
-    const std::int64_t* npiv = data_of<std::int64_t>(f.parts[2]);
-    const std::uint8_t* psize = data_of<std::uint8_t>(f.parts[4]);
-    std::int64_t total = f.parts[4].size(); // the diagonal of D
-    for (std::int64_t c = 0; c < f.parts[4].size(); ++c) {
+    const LdltParts& parts = std::get<LdltParts>(f.parts);
+    const std::int64_t* front_ptr = data_of<std::int64_t>(parts.front_ptr);
+    const std::int64_t* npiv = data_of<std::int64_t>(parts.npiv);
+    const std::uint8_t* psize = data_of<std::uint8_t>(parts.psize);
+    std::int64_t total = parts.psize.size(); // the diagonal of D
+    for (std::int64_t c = 0; c < parts.psize.size(); ++c) {
         total += psize[c] == 2 ? 1 : 0;
     }
-    for (std::int64_t q = 0; q < f.parts[2].size(); ++q) {
+    for (std::int64_t q = 0; q < parts.npiv.size(); ++q) {
         std::int64_t nf = front_ptr[q + 1] - front_ptr[q], p = npiv[q];
         total += p * nf - p * (p + 1) / 2;
     }

@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <type_traits>
+#include <vector>
 
 #include <Accelerate/Accelerate.h>
 
@@ -251,7 +252,7 @@ nb::tuple factor_state(const sp::Factor& f) {
     nb::list items;
     items.append(nb::cast(kFactorState));
     items.append(nb::cast(1));
-    items.append(nb::cast(f.kind));
+    items.append(nb::cast(std::string(sp::factor_kind_name(f.kind))));
     items.append(nb::cast(f.ordering));
     items.append(nb::cast(f.rows));
     items.append(nb::cast(f.cols));
@@ -275,7 +276,7 @@ nb::tuple factor_state(const sp::Factor& f) {
     items.append(nb::cast(to_array(s.lsrc, DType::Int64)));
     items.append(nb::cast(to_array(s.lconj, DType::UInt8)));
     nb::list parts;
-    for (const NDArray& a : f.parts) {
+    for (const NDArray& a : sp::parts_to_arrays(f)) {
         parts.append(nb::cast(a));
     }
     items.append(nb::tuple(parts));
@@ -288,11 +289,16 @@ sp::Factor factor_from_state(const nb::tuple& t) {
     }
     auto s = std::make_shared<sp::Symbolic>();
     sp::Factor f;
-    f.kind = nb::cast<std::string>(t[2]);
+    std::optional<sp::FactorKind> kind = sp::factor_kind_from_name(nb::cast<std::string>(t[2]));
+    std::optional<DType> dtype = dtype_from_name(nb::cast<std::string>(t[6]));
+    if (!kind || !dtype) {
+        throw ValueError("Factor: unrecognized saved state");
+    }
+    f.kind = *kind;
     f.ordering = nb::cast<std::string>(t[3]);
     f.rows = nb::cast<std::int64_t>(t[4]);
     f.cols = nb::cast<std::int64_t>(t[5]);
-    f.dtype = *dtype_from_name(nb::cast<std::string>(t[6]));
+    f.dtype = *dtype;
     s->n = nb::cast<std::int64_t>(t[7]);
     s->perm = from_array<std::int32_t>(t[8]);
     s->super = from_array<std::int64_t>(t[9]);
@@ -306,14 +312,23 @@ sp::Factor factor_from_state(const nb::tuple& t) {
     s->a_indptr = nb::cast<NDArray>(t[17]);
     s->a_indices = nb::cast<NDArray>(t[18]);
     f.values = nb::cast<NDArray>(t[19]);
+    if (f.values.ndim() != 1 || f.values.dtype() != f.dtype) {
+        throw ValueError("Factor: the saved values must be a 1-d " +
+                         std::string(info(f.dtype).name) + " array");
+    }
+    if (!f.values.c_contiguous()) {
+        f.values = f.values.copy();
+    }
     s->sparent = from_array<std::int64_t>(t[20]);
     s->lptr = from_array<std::int64_t>(t[21]);
     s->lrow = from_array<std::int32_t>(t[22]);
     s->lsrc = from_array<std::int64_t>(t[23]);
     s->lconj = from_array<char>(t[24]);
+    std::vector<NDArray> parts;
     for (nb::handle h : nb::borrow<nb::tuple>(t[25])) {
-        f.parts.push_back(nb::cast<NDArray>(h));
+        parts.push_back(nb::cast<NDArray>(h));
     }
+    f.parts = sp::parts_from_arrays(f.kind, f.dtype, parts);
     f.symbolic = s;
     return f;
 }
@@ -835,7 +850,7 @@ void bind_sparse(nb::module_& parent) {
                            "A sparse factorization from factorize: use it with factor_solve, "
                            "factor_logdet and refactorize.")
         .def_prop_ro(
-            "kind", [](const sp::Factor& f) { return f.kind; },
+            "kind", [](const sp::Factor& f) { return std::string(sp::factor_kind_name(f.kind)); },
             "\"cholesky\", \"ldlt\", \"lu\", \"qr\", \"incomplete_lu\" or "
             "\"incomplete_cholesky\".")
         .def_prop_ro(
@@ -857,9 +872,10 @@ void bind_sparse(nb::module_& parent) {
         .def(
             "__deepcopy__", [](const sp::Factor& f, nb::handle) { return f; }, nb::arg("memo"))
         .def("__repr__", [](const sp::Factor& f) {
-            return "<pyst.sparse.results.Factor " + f.kind + ", " + std::to_string(f.rows) + " x " +
-                   std::to_string(f.cols) + ", " + std::string(info(f.dtype).name) + ", " +
-                   f.ordering + " ordering, " + std::to_string(f.nnz()) + " stored>";
+            return "<pyst.sparse.results.Factor " + std::string(sp::factor_kind_name(f.kind)) +
+                   ", " + std::to_string(f.rows) + " x " + std::to_string(f.cols) + ", " +
+                   std::string(info(f.dtype).name) + ", " + f.ordering + " ordering, " +
+                   std::to_string(f.nnz()) + " stored>";
         });
 
     m.def(

@@ -10,9 +10,10 @@
  * the rows not yet pivoted (the smallest row index among ties). Serial, so the result does not
  * depend on the thread count.
  *
- * Factor::parts: 0 Lp (int64, n + 1), 1 Li (int32, pivot positions), 2 Lx (the strictly lower
- * entries of the unit lower factor), 3 Up, 4 Ui, 5 Ux (upper factor by columns, the diagonal
- * last in each column), 6 pinv (int32: row i of a is pivot position pinv[i]).
+ * LuParts, in the order of the saved state: Lp (int64, n + 1), Li (int32, pivot positions), Lx
+ * (the strictly lower entries of the unit lower factor), Up, Ui, Ux (upper factor by columns, the
+ * diagonal last in each column), pinv (int32: row i of a is pivot position pinv[i]). The factor's
+ * values are empty.
  */
 
 #include <algorithm>
@@ -161,21 +162,25 @@ void factor_columns(const SparseMatrix& a, const T* av, const std::vector<std::i
         i = pinv[u(i)];
     }
     out.values = NDArray::allocate(out.dtype, {0});
-    out.parts = {to_ndarray(Lp, DType::Int64),  to_ndarray(Li, DType::Int32),
-                 to_ndarray(Lx, out.dtype),     to_ndarray(Up, DType::Int64),
-                 to_ndarray(Ui, DType::Int32),  to_ndarray(Ux, out.dtype),
-                 to_ndarray(pinv, DType::Int32)};
+    out.parts = LuParts{.Lp = to_ndarray(Lp, DType::Int64),
+                        .Li = to_ndarray(Li, DType::Int32),
+                        .Lx = to_ndarray(Lx, out.dtype),
+                        .Up = to_ndarray(Up, DType::Int64),
+                        .Ui = to_ndarray(Ui, DType::Int32),
+                        .Ux = to_ndarray(Ux, out.dtype),
+                        .pinv = to_ndarray(pinv, DType::Int32)};
 }
 
 template <class T, class B>
 void solve_typed(const Factor& f, B* y, std::int64_t k, bool transpose) {
     std::int64_t n = f.rows;
-    const std::int64_t* Lp = data_of<std::int64_t>(f.parts[0]);
-    const std::int32_t* Li = data_of<std::int32_t>(f.parts[1]);
-    const T* Lx = data_of<T>(f.parts[2]);
-    const std::int64_t* Up = data_of<std::int64_t>(f.parts[3]);
-    const std::int32_t* Ui = data_of<std::int32_t>(f.parts[4]);
-    const T* Ux = data_of<T>(f.parts[5]);
+    const LuParts& parts = std::get<LuParts>(f.parts);
+    const std::int64_t* Lp = data_of<std::int64_t>(parts.Lp);
+    const std::int32_t* Li = data_of<std::int32_t>(parts.Li);
+    const T* Lx = data_of<T>(parts.Lx);
+    const std::int64_t* Up = data_of<std::int64_t>(parts.Up);
+    const std::int32_t* Ui = data_of<std::int32_t>(parts.Ui);
+    const T* Ux = data_of<T>(parts.Ux);
     auto row = [&](std::int64_t i) {
         return y + i * k;
     };
@@ -278,10 +283,11 @@ void lu_solve(const Factor& f, NDArray& work, std::int64_t k, bool transpose) {
 void lu_logdet(const Factor& f, double& logabs, std::complex<double>& phase) {
     std::int64_t n = f.rows;
     logabs = 0;
-    phase = parity(data_of<std::int32_t>(f.parts[6]), n) * parity(f.symbolic->perm.data(), n);
+    const LuParts& parts = std::get<LuParts>(f.parts);
+    phase = parity(data_of<std::int32_t>(parts.pinv), n) * parity(f.symbolic->perm.data(), n);
     visit_float(f.dtype, [&]<class T>() {
-        const std::int64_t* Up = data_of<std::int64_t>(f.parts[3]);
-        const T* Ux = data_of<T>(f.parts[5]);
+        const std::int64_t* Up = data_of<std::int64_t>(parts.Up);
+        const T* Ux = data_of<T>(parts.Ux);
         for (std::int64_t c = 0; c < n; ++c) {
             T d = Ux[Up[c + 1] - 1];
             double m = static_cast<double>(std::abs(d));
@@ -297,7 +303,8 @@ void lu_logdet(const Factor& f, double& logabs, std::complex<double>& phase) {
 }
 
 std::int64_t lu_nnz(const Factor& f) {
-    return f.parts[1].size() + f.parts[4].size();
+    const LuParts& parts = std::get<LuParts>(f.parts);
+    return parts.Li.size() + parts.Ui.size();
 }
 
 } // namespace pyst::sparse::detail

@@ -3,6 +3,9 @@
  * @file
  * Symbolic analysis and supernodal left-looking Cholesky factorization of sparse Hermitian
  * positive definite matrices (docs/design/sparse.md section 7).
+ *
+ * The parts of a Cholesky factor are empty (CholeskyParts): the dense block of each supernode
+ * lies in Factor::values at Symbolic::value_ptr, nrow x ncol column-major.
  */
 
 #include <algorithm>
@@ -564,6 +567,7 @@ void run_numeric(Factor& out, const SparseMatrix& a, const char* function) {
     WarningFlags ignored;
     NDArray vals = a.data.dtype() == out.dtype ? a.data : cast(a.data, out.dtype, ignored);
     out.values = NDArray::allocate(out.dtype, {out.symbolic->value_ptr.back()});
+    out.parts = CholeskyParts{};
     std::int64_t failed = visit_float(out.dtype, [&]<class T>() {
         return numeric<T>(*out.symbolic, reinterpret_cast<const T*>(vals.data()),
                           reinterpret_cast<T*>(out.values.data()));
@@ -577,6 +581,28 @@ void run_numeric(Factor& out, const SparseMatrix& a, const char* function) {
     }
 }
 
+/** The numeric phase of out.kind on out.symbolic, into out's values and parts. */
+void numeric_of_kind(Factor& out, const SparseMatrix& a, const char* function) {
+    switch (out.kind) {
+    case FactorKind::Cholesky:
+        run_numeric(out, a, function);
+        return;
+    case FactorKind::Ldlt:
+        ldlt_numeric(out, a, function);
+        return;
+    case FactorKind::Lu:
+        lu_numeric(out, a, function);
+        return;
+    case FactorKind::Qr:
+        qr_numeric(out, a, function);
+        return;
+    case FactorKind::IncompleteLu:
+    case FactorKind::IncompleteCholesky:
+        incomplete_numeric(out, a, function);
+        return;
+    }
+}
+
 void check_square(const SparseMatrix& a, const char* function) {
     if (a.rows != a.cols) {
         throw ValueError(std::string(function) + ": the matrix must be square, got (" +
@@ -587,17 +613,18 @@ void check_square(const SparseMatrix& a, const char* function) {
 } // namespace
 
 std::int64_t Factor::nnz() const {
-    if (kind == "ldlt") {
+    switch (kind) {
+    case FactorKind::Ldlt:
         return ldlt_nnz(*this);
-    }
-    if (kind == "lu") {
+    case FactorKind::Lu:
         return lu_nnz(*this);
-    }
-    if (kind == "qr") {
+    case FactorKind::Qr:
         return qr_nnz(*this);
-    }
-    if (kind == "incomplete_lu" || kind == "incomplete_cholesky") {
+    case FactorKind::IncompleteLu:
+    case FactorKind::IncompleteCholesky:
         return incomplete_nnz(*this);
+    case FactorKind::Cholesky:
+        break;
     }
     const Symbolic& s = *symbolic;
     std::int64_t total = 0;
@@ -609,21 +636,24 @@ std::int64_t Factor::nnz() const {
     return total;
 }
 
-Factor factorize(const SparseMatrix& a, const std::string& kind, const std::string& ordering,
+Factor factorize(const SparseMatrix& a, const std::string& kind_name, const std::string& ordering,
                  const char* function) {
-    if (kind != "cholesky" && kind != "ldlt" && kind != "lu" && kind != "qr") {
+    std::optional<FactorKind> parsed = factor_kind_from_name(kind_name);
+    if (!parsed || *parsed == FactorKind::IncompleteLu ||
+        *parsed == FactorKind::IncompleteCholesky) {
         throw ValueError("factorize: kind must be \"cholesky\", \"ldlt\", \"lu\" or \"qr\", "
                          "got \"" +
-                         kind + "\"");
+                         kind_name + "\"");
     }
-    bool lu = kind == "lu" || kind == "qr";
+    FactorKind kind = *parsed;
+    bool lu = kind == FactorKind::Lu || kind == FactorKind::Qr;
     if (ordering != "default" && ordering != "amd" && ordering != "natural" &&
         !(lu && ordering == "colamd")) {
         throw ValueError(std::string("factorize: ordering must be \"default\", \"amd\"") +
-                         (lu ? ", \"colamd\"" : "") + " or \"natural\" for kind=\"" + kind +
+                         (lu ? ", \"colamd\"" : "") + " or \"natural\" for kind=\"" + kind_name +
                          "\", got \"" + ordering + "\"");
     }
-    if (kind != "qr") {
+    if (kind != FactorKind::Qr) {
         check_square(a, function);
     }
     Factor out;
@@ -632,7 +662,7 @@ Factor factorize(const SparseMatrix& a, const std::string& kind, const std::stri
     out.rows = a.rows;
     out.cols = a.cols;
     out.dtype = compute_of(a.dtype());
-    if (kind == "qr") {
+    if (kind == FactorKind::Qr) {
         auto sym = std::make_shared<Symbolic>();
         sym->perm = qr_ordering(a, out.ordering);
         sym->n = static_cast<std::int64_t>(sym->perm.size());
@@ -641,17 +671,10 @@ Factor factorize(const SparseMatrix& a, const std::string& kind, const std::stri
         sym->a_indices = a.indices.copy();
         out.symbolic = sym;
     } else {
-        out.symbolic = kind == "lu" ? analyse_lu(a, out.ordering) : analyse(a, out.ordering);
+        out.symbolic =
+            kind == FactorKind::Lu ? analyse_lu(a, out.ordering) : analyse(a, out.ordering);
     }
-    if (kind == "qr") {
-        qr_numeric(out, a, function);
-    } else if (kind == "lu") {
-        lu_numeric(out, a, function);
-    } else if (kind == "ldlt") {
-        ldlt_numeric(out, a, function);
-    } else {
-        run_numeric(out, a, function);
-    }
+    numeric_of_kind(out, a, function);
     return out;
 }
 
@@ -663,7 +686,7 @@ Factor incomplete_factorize(const SparseMatrix& a, const std::string& kind) {
     }
     check_square(a, function);
     Factor out;
-    out.kind = kind == "lu" ? "incomplete_lu" : "incomplete_cholesky";
+    out.kind = kind == "lu" ? FactorKind::IncompleteLu : FactorKind::IncompleteCholesky;
     out.ordering = "natural";
     out.rows = a.rows;
     out.cols = a.cols;
@@ -700,17 +723,7 @@ Factor refactorize(const Factor& f, const SparseMatrix& a) {
                         std::string(info(f.dtype).name) + ", got " +
                         std::string(info(a.dtype()).name));
     }
-    if (f.kind == "incomplete_lu" || f.kind == "incomplete_cholesky") {
-        incomplete_numeric(out, a, function);
-    } else if (f.kind == "qr") {
-        qr_numeric(out, a, function);
-    } else if (f.kind == "lu") {
-        lu_numeric(out, a, function);
-    } else if (f.kind == "ldlt") {
-        ldlt_numeric(out, a, function);
-    } else {
-        run_numeric(out, a, function);
-    }
+    numeric_of_kind(out, a, function);
     return out;
 }
 
@@ -802,7 +815,7 @@ NDArray refine_ldlt(const Factor& f, const NDArray& b, NDArray x, bool transpose
     const auto* ptr = reinterpret_cast<const std::int64_t*>(s.a_indptr.data());
     const auto* idx = reinterpret_cast<const std::int32_t*>(s.a_indices.data());
     visit_float(f.dtype, [&]<class T>() {
-        const T* av = reinterpret_cast<const T*>(f.parts.back().data());
+        const T* av = reinterpret_cast<const T*>(std::get<LdltParts>(f.parts).a_values.data());
         visit_float(d, [&]<class B>() {
             if constexpr ((kIsComplex<B> || !kIsComplex<T>) &&
                           sizeof(lp::Real<B>) >= sizeof(lp::Real<T>)) {
@@ -911,13 +924,13 @@ NDArray factor_solve(const Factor& f, const NDArray& b, bool transpose) {
         throw TypeError("factor_solve: b must be numeric");
     }
     NDArray x = solve_once(f, b, transpose);
-    return f.kind == "ldlt" ? refine_ldlt(f, b, x, transpose) : x;
+    return f.kind == FactorKind::Ldlt ? refine_ldlt(f, b, x, transpose) : x;
 }
 
 namespace {
 
 NDArray solve_once(const Factor& f, const NDArray& b, bool transpose) {
-    if (f.kind == "qr") {
+    if (f.kind == FactorKind::Qr) {
         return qr_solve(f, b, solve_dtype(f.dtype, b.dtype()), transpose);
     }
     const Symbolic& s = *f.symbolic;
@@ -930,10 +943,11 @@ NDArray solve_once(const Factor& f, const NDArray& b, bool transpose) {
     // Permute into the factor's numbering, solve, permute back. A Hermitian a has
     // a^T = conj(a), so the transposed solve conjugates b and the solution.
     NDArray work = NDArray::allocate(d, {f.rows, k});
-    if (f.kind == "lu") {
+    if (f.kind == FactorKind::Lu) {
         // a[:, q] = P^T L U: rows go to their pivot positions, the solution comes back through
         // the column ordering; the transposed solve runs the other way.
-        const auto* pinv = reinterpret_cast<const std::int32_t*>(f.parts[6].data());
+        const auto* pinv =
+            reinterpret_cast<const std::int32_t*>(std::get<LuParts>(f.parts).pinv.data());
         const std::int32_t* q = s.perm.data();
         for (std::int64_t i = 0; i < f.rows; ++i) {
             std::int64_t to = transpose ? i : pinv[i];
@@ -955,8 +969,8 @@ NDArray solve_once(const Factor& f, const NDArray& b, bool transpose) {
                     static_cast<std::size_t>(k * item));
     }
     bool conjugate = transpose && (d == DType::Complex64 || d == DType::Complex128);
-    if (f.kind == "incomplete_lu" || f.kind == "incomplete_cholesky") {
-        bool hermitian = f.kind == "incomplete_cholesky";
+    if (f.kind == FactorKind::IncompleteLu || f.kind == FactorKind::IncompleteCholesky) {
+        bool hermitian = f.kind == FactorKind::IncompleteCholesky;
         if (hermitian && conjugate) {
             work = unary(Unary::Conj, work, nullptr, "factor_solve");
         }
@@ -964,7 +978,7 @@ NDArray solve_once(const Factor& f, const NDArray& b, bool transpose) {
         if (hermitian && conjugate) {
             work = unary(Unary::Conj, work, nullptr, "factor_solve");
         }
-    } else if (f.kind == "ldlt") {
+    } else if (f.kind == FactorKind::Ldlt) {
         if (conjugate) {
             work = unary(Unary::Conj, work, nullptr, "factor_solve");
         }
@@ -1004,7 +1018,7 @@ NDArray solve_once(const Factor& f, const NDArray& b, bool transpose) {
 } // namespace
 
 void factor_logdet(const Factor& f, NDArray& sign, NDArray& logabsdet) {
-    if (f.kind == "incomplete_lu" || f.kind == "incomplete_cholesky") {
+    if (f.kind == FactorKind::IncompleteLu || f.kind == FactorKind::IncompleteCholesky) {
         throw ValueError("factor_logdet: an incomplete factorization does not give the "
                          "determinant; use factorize");
     }
@@ -1012,19 +1026,20 @@ void factor_logdet(const Factor& f, NDArray& sign, NDArray& logabsdet) {
     double total = 0;
     double sign_value = 1;
     std::complex<double> phase = 1.0;
-    if (f.kind == "lu" || f.kind == "qr") {
+    bool pivoted = f.kind == FactorKind::Lu || f.kind == FactorKind::Qr;
+    if (pivoted) {
         if (f.rows != f.cols) {
             throw ValueError("factor_logdet: the determinant needs a square matrix, the factored "
                              "one is (" +
                              std::to_string(f.rows) + ", " + std::to_string(f.cols) + ")");
         }
-        if (f.kind == "lu") {
+        if (f.kind == FactorKind::Lu) {
             lu_logdet(f, total, phase);
         } else {
             qr_logdet(f, total, phase);
         }
         sign_value = phase.real();
-    } else if (f.kind == "ldlt") {
+    } else if (f.kind == FactorKind::Ldlt) {
         ldlt_logdet(f, total, sign_value);
     } else
         visit_float(f.dtype, [&]<class T>() {
@@ -1045,7 +1060,7 @@ void factor_logdet(const Factor& f, NDArray& sign, NDArray& logabsdet) {
     NDArray one = NDArray::allocate(DType::Float64, {});
     *reinterpret_cast<double*>(one.data()) = sign_value;
     sign = cast(one, complex ? f.dtype : real, ignored);
-    if (complex && (f.kind == "lu" || f.kind == "qr")) {
+    if (complex && pivoted) {
         NDArray z = NDArray::allocate(DType::Complex128, {});
         *reinterpret_cast<std::complex<double>*>(z.data()) = phase;
         sign = cast(z, f.dtype, ignored);

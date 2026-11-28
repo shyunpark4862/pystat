@@ -102,7 +102,7 @@ void qr_logdet(const Factor& f, double& logabs, std::complex<double>& phase);
 /** Stored entries of V and R. */
 std::int64_t qr_nnz(const Factor& f);
 
-/** ILU(0) or IC(0) of a (out.kind "incomplete_lu" or "incomplete_cholesky"). */
+/** ILU(0) or IC(0) of a (out.kind IncompleteLu or IncompleteCholesky). */
 void incomplete_numeric(Factor& out, const SparseMatrix& a, const char* function);
 
 /** Apply the incomplete factors' solve in place (rows of work in a's numbering). */

@@ -4,10 +4,11 @@
  * Incomplete factorizations on the matrix's own pattern, for preconditioning
  * (docs/design/sparse.md section 9): ILU(0) and IC(0), serial in row order.
  *
- * Factor::parts for "incomplete_lu": 0 indptr (int64), 1 indices (int32), 2 values (L strictly
- * below the diagonal with unit diagonal implied, U on and above it, CSR with sorted rows), 3 diag
- * (int64, position of each diagonal entry). For "incomplete_cholesky": 0 indptr, 1 indices,
- * 2 values (the lower factor L, CSR, the diagonal last in each row).
+ * IncompleteLuParts, in the order of the saved state: indptr (int64), indices (int32), values (L
+ * strictly below the diagonal with unit diagonal implied, U on and above it, CSR with sorted
+ * rows), diag (int64, position of each diagonal entry). IncompleteCholeskyParts: indptr, indices,
+ * values (the lower factor L, CSR, the diagonal last in each row). The factor's values are
+ * empty.
  */
 
 #include <algorithm>
@@ -89,8 +90,10 @@ void ilu0(const SparseMatrix& a, Factor& out, const char* function) {
         }
     }
     out.values = NDArray::allocate(out.dtype, {0});
-    out.parts = {to_ndarray(ptr, DType::Int64), to_ndarray(idx, DType::Int32),
-                 to_ndarray(v, out.dtype), to_ndarray(diag, DType::Int64)};
+    out.parts = IncompleteLuParts{.indptr = to_ndarray(ptr, DType::Int64),
+                                  .indices = to_ndarray(idx, DType::Int32),
+                                  .values = to_ndarray(v, out.dtype),
+                                  .diag = to_ndarray(diag, DType::Int64)};
 }
 
 template <class T>
@@ -153,17 +156,19 @@ void ic0(const SparseMatrix& a, Factor& out, const char* function) {
         }
     }
     out.values = NDArray::allocate(out.dtype, {0});
-    out.parts = {to_ndarray(ptr, DType::Int64), to_ndarray(idx, DType::Int32),
-                 to_ndarray(v, out.dtype)};
+    out.parts = IncompleteCholeskyParts{.indptr = to_ndarray(ptr, DType::Int64),
+                                        .indices = to_ndarray(idx, DType::Int32),
+                                        .values = to_ndarray(v, out.dtype)};
 }
 
 template <class T, class B>
 void solve_ilu(const Factor& f, B* y, std::int64_t k, bool transpose) {
     std::int64_t n = f.rows;
-    const std::int64_t* p = data_of<std::int64_t>(f.parts[0]);
-    const std::int32_t* ix = data_of<std::int32_t>(f.parts[1]);
-    const T* v = data_of<T>(f.parts[2]);
-    const std::int64_t* dg = data_of<std::int64_t>(f.parts[3]);
+    const IncompleteLuParts& parts = std::get<IncompleteLuParts>(f.parts);
+    const std::int64_t* p = data_of<std::int64_t>(parts.indptr);
+    const std::int32_t* ix = data_of<std::int32_t>(parts.indices);
+    const T* v = data_of<T>(parts.values);
+    const std::int64_t* dg = data_of<std::int64_t>(parts.diag);
     auto row = [&](std::int64_t i) {
         return y + i * k;
     };
@@ -224,9 +229,10 @@ void solve_ilu(const Factor& f, B* y, std::int64_t k, bool transpose) {
 template <class T, class B>
 void solve_ic(const Factor& f, B* y, std::int64_t k) {
     std::int64_t n = f.rows;
-    const std::int64_t* p = data_of<std::int64_t>(f.parts[0]);
-    const std::int32_t* ix = data_of<std::int32_t>(f.parts[1]);
-    const T* v = data_of<T>(f.parts[2]);
+    const IncompleteCholeskyParts& parts = std::get<IncompleteCholeskyParts>(f.parts);
+    const std::int64_t* p = data_of<std::int64_t>(parts.indptr);
+    const std::int32_t* ix = data_of<std::int32_t>(parts.indices);
+    const T* v = data_of<T>(parts.values);
     auto row = [&](std::int64_t i) {
         return y + i * k;
     };
@@ -269,7 +275,7 @@ void incomplete_numeric(Factor& out, const SparseMatrix& a_in, const char* funct
         a = astype(a, out.dtype, ignored);
     }
     visit_float(out.dtype, [&]<class T>() {
-        if (out.kind == "incomplete_lu") {
+        if (out.kind == FactorKind::IncompleteLu) {
             ilu0<T>(a, out, function);
         } else {
             ic0<T>(a, out, function);
@@ -283,7 +289,7 @@ void incomplete_solve(const Factor& f, NDArray& work, std::int64_t k, bool trans
             if constexpr ((kIsComplex<B> || !kIsComplex<T>) &&
                           sizeof(lp::Real<B>) >= sizeof(lp::Real<T>)) {
                 B* y = reinterpret_cast<B*>(work.data());
-                if (f.kind == "incomplete_lu") {
+                if (f.kind == FactorKind::IncompleteLu) {
                     solve_ilu<T, B>(f, y, k, transpose);
                 } else {
                     solve_ic<T, B>(f, y, k);
@@ -294,7 +300,9 @@ void incomplete_solve(const Factor& f, NDArray& work, std::int64_t k, bool trans
 }
 
 std::int64_t incomplete_nnz(const Factor& f) {
-    return f.parts[1].size();
+    return f.kind == FactorKind::IncompleteLu
+               ? std::get<IncompleteLuParts>(f.parts).indices.size()
+               : std::get<IncompleteCholeskyParts>(f.parts).indices.size();
 }
 
 } // namespace pyst::sparse::detail

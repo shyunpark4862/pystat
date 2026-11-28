@@ -8,10 +8,11 @@
  * is factored as it is; a wide one through its conjugate transpose. Serial, so the result does
  * not depend on the thread count.
  *
- * Factor::parts: 0 Vp, 1 Vi (rows in the permuted numbering), 2 Vx, 3 beta, 4 Rp, 5 Ri, 6 Rx
- * (the diagonal last in each column), 7 pinv (int32, row i of the factored matrix is permuted
- * row pinv[i]), 8 m2 (int64, the number of permuted rows), 9 transposed (uint8, 1 when the
- * conjugate transpose was factored).
+ * QrParts, in the order of the saved state: Vp, Vi (rows in the permuted numbering), Vx, beta,
+ * Rp, Ri, Rx (the diagonal last in each column), pinv (int32, row i of the factored matrix is
+ * permuted row pinv[i]), m2 (the number of permuted rows; saved as a one-element int64 array),
+ * transposed (whether the conjugate transpose was factored; saved as a one-element uint8 array,
+ * 1 for true). The factor's values are empty.
  */
 
 #include <algorithm>
@@ -247,14 +248,17 @@ void factor_qr(const SparseMatrix& c, const T* cv, const std::vector<std::int32_
         Rp.push_back(static_cast<std::int64_t>(Ri.size()));
     }
     std::vector<T> beta_t(beta.begin(), beta.end());
-    std::vector<std::int64_t> m2v{m2};
-    std::vector<std::uint8_t> tr{static_cast<std::uint8_t>(transposed ? 1 : 0)};
     out.values = NDArray::allocate(out.dtype, {0});
-    out.parts = {to_ndarray(Vp, DType::Int64),  to_ndarray(Vi, DType::Int32),
-                 to_ndarray(Vx, out.dtype),     to_ndarray(beta_t, out.dtype),
-                 to_ndarray(Rp, DType::Int64),  to_ndarray(Ri, DType::Int32),
-                 to_ndarray(Rx, out.dtype),     to_ndarray(pinv, DType::Int32),
-                 to_ndarray(m2v, DType::Int64), to_ndarray(tr, DType::UInt8)};
+    out.parts = QrParts{.Vp = to_ndarray(Vp, DType::Int64),
+                        .Vi = to_ndarray(Vi, DType::Int32),
+                        .Vx = to_ndarray(Vx, out.dtype),
+                        .beta = to_ndarray(beta_t, out.dtype),
+                        .Rp = to_ndarray(Rp, DType::Int64),
+                        .Ri = to_ndarray(Ri, DType::Int32),
+                        .Rx = to_ndarray(Rx, out.dtype),
+                        .pinv = to_ndarray(pinv, DType::Int32),
+                        .m2 = m2,
+                        .transposed = transposed};
 }
 
 /** The least-squares solution of the factored c (tall): x = R^{-1} (Q^H P b), b of c.rows rows,
@@ -262,16 +266,17 @@ void factor_qr(const SparseMatrix& c, const T* cv, const std::vector<std::int32_
 template <class T, class B>
 void ls_typed(const Factor& f, const B* b, B* x, std::int64_t k) {
     std::int64_t n = f.symbolic->n;
-    const std::int64_t* Vp = data_of<std::int64_t>(f.parts[0]);
-    const std::int32_t* Vi = data_of<std::int32_t>(f.parts[1]);
-    const T* Vx = data_of<T>(f.parts[2]);
-    const T* beta = data_of<T>(f.parts[3]);
-    const std::int64_t* Rp = data_of<std::int64_t>(f.parts[4]);
-    const std::int32_t* Ri = data_of<std::int32_t>(f.parts[5]);
-    const T* Rx = data_of<T>(f.parts[6]);
-    const std::int32_t* pinv = data_of<std::int32_t>(f.parts[7]);
-    std::int64_t m2 = data_of<std::int64_t>(f.parts[8])[0];
-    std::int64_t mrows = f.parts[7].size();
+    const QrParts& parts = std::get<QrParts>(f.parts);
+    const std::int64_t* Vp = data_of<std::int64_t>(parts.Vp);
+    const std::int32_t* Vi = data_of<std::int32_t>(parts.Vi);
+    const T* Vx = data_of<T>(parts.Vx);
+    const T* beta = data_of<T>(parts.beta);
+    const std::int64_t* Rp = data_of<std::int64_t>(parts.Rp);
+    const std::int32_t* Ri = data_of<std::int32_t>(parts.Ri);
+    const T* Rx = data_of<T>(parts.Rx);
+    const std::int32_t* pinv = data_of<std::int32_t>(parts.pinv);
+    std::int64_t m2 = parts.m2;
+    std::int64_t mrows = parts.pinv.size();
     const std::int32_t* q = f.symbolic->perm.data();
     std::vector<B> y(u(m2));
     for (std::int64_t c = 0; c < k; ++c) {
@@ -311,16 +316,17 @@ void ls_typed(const Factor& f, const B* b, B* x, std::int64_t k) {
 template <class T, class B>
 void mn_typed(const Factor& f, const B* b, B* x, std::int64_t k) {
     std::int64_t n = f.symbolic->n;
-    const std::int64_t* Vp = data_of<std::int64_t>(f.parts[0]);
-    const std::int32_t* Vi = data_of<std::int32_t>(f.parts[1]);
-    const T* Vx = data_of<T>(f.parts[2]);
-    const T* beta = data_of<T>(f.parts[3]);
-    const std::int64_t* Rp = data_of<std::int64_t>(f.parts[4]);
-    const std::int32_t* Ri = data_of<std::int32_t>(f.parts[5]);
-    const T* Rx = data_of<T>(f.parts[6]);
-    const std::int32_t* pinv = data_of<std::int32_t>(f.parts[7]);
-    std::int64_t m2 = data_of<std::int64_t>(f.parts[8])[0];
-    std::int64_t mrows = f.parts[7].size();
+    const QrParts& parts = std::get<QrParts>(f.parts);
+    const std::int64_t* Vp = data_of<std::int64_t>(parts.Vp);
+    const std::int32_t* Vi = data_of<std::int32_t>(parts.Vi);
+    const T* Vx = data_of<T>(parts.Vx);
+    const T* beta = data_of<T>(parts.beta);
+    const std::int64_t* Rp = data_of<std::int64_t>(parts.Rp);
+    const std::int32_t* Ri = data_of<std::int32_t>(parts.Ri);
+    const T* Rx = data_of<T>(parts.Rx);
+    const std::int32_t* pinv = data_of<std::int32_t>(parts.pinv);
+    std::int64_t m2 = parts.m2;
+    std::int64_t mrows = parts.pinv.size();
     const std::int32_t* q = f.symbolic->perm.data();
     std::vector<B> y(u(m2));
     for (std::int64_t c = 0; c < k; ++c) {
@@ -428,13 +434,14 @@ void qr_numeric(Factor& out, const SparseMatrix& a, const char* function) {
 }
 
 NDArray qr_solve(const Factor& f, const NDArray& b, DType d, bool transpose) {
-    bool factored_t = data_of<std::uint8_t>(f.parts[9])[0] != 0;
+    const QrParts& parts = std::get<QrParts>(f.parts);
+    bool factored_t = parts.transposed;
     // The factored c is a (tall) or a^H (wide). Solving a x = b is least squares on c, or the
     // minimum-norm solution of c^H x = b; a^T x = b is conj of the other one on conj(b).
     bool least_squares = factored_t == transpose;
     bool conj_io = transpose && (d == DType::Complex64 || d == DType::Complex128);
     std::int64_t k = b.ndim() == 2 ? b.shape()[1] : 1;
-    std::int64_t crow = f.parts[7].size(), ccol = f.symbolic->n;
+    std::int64_t crow = parts.pinv.size(), ccol = f.symbolic->n;
     std::int64_t out_rows = least_squares ? ccol : crow;
     WarningFlags ignored;
     NDArray bc = cast(b.c_contiguous() ? b : b.copy(), d, ignored);
@@ -465,12 +472,13 @@ NDArray qr_solve(const Factor& f, const NDArray& b, DType d, bool transpose) {
 void qr_logdet(const Factor& f, double& logabs, std::complex<double>& phase) {
     std::int64_t n = f.symbolic->n;
     logabs = 0;
-    phase = parity_of(data_of<std::int32_t>(f.parts[7]), f.parts[7].size()) *
+    const QrParts& parts = std::get<QrParts>(f.parts);
+    phase = parity_of(data_of<std::int32_t>(parts.pinv), parts.pinv.size()) *
             parity_of(f.symbolic->perm.data(), n);
     visit_float(f.dtype, [&]<class T>() {
-        const std::int64_t* Rp = data_of<std::int64_t>(f.parts[4]);
-        const T* Rx = data_of<T>(f.parts[6]);
-        const T* beta = data_of<T>(f.parts[3]);
+        const std::int64_t* Rp = data_of<std::int64_t>(parts.Rp);
+        const T* Rx = data_of<T>(parts.Rx);
+        const T* beta = data_of<T>(parts.beta);
         for (std::int64_t j = 0; j < n; ++j) {
             T dgl = Rx[Rp[j + 1] - 1];
             double mag = static_cast<double>(std::abs(dgl));
@@ -489,7 +497,8 @@ void qr_logdet(const Factor& f, double& logabs, std::complex<double>& phase) {
 }
 
 std::int64_t qr_nnz(const Factor& f) {
-    return f.parts[1].size() + f.parts[5].size();
+    const QrParts& parts = std::get<QrParts>(f.parts);
+    return parts.Vi.size() + parts.Ri.size();
 }
 
 } // namespace pyst::sparse::detail

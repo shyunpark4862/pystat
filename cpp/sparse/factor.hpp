@@ -9,7 +9,9 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include "array/ndarray.hpp"
@@ -45,22 +47,94 @@ struct Symbolic {
     std::int64_t supernodes() const { return static_cast<std::int64_t>(super.size()) - 1; }
 };
 
+/** The kinds of factorization; their public names are given by factor_kind_name. */
+enum class FactorKind { Cholesky, Ldlt, Lu, Qr, IncompleteLu, IncompleteCholesky };
+
+/** The public name of a kind: "cholesky", "ldlt", "lu", "qr", "incomplete_lu" or
+ * "incomplete_cholesky". */
+const char* factor_kind_name(FactorKind kind);
+
+/** The kind with the public name `name`, or nothing for an unknown name. */
+std::optional<FactorKind> factor_kind_from_name(const std::string& name);
+
+// The arrays of each kind besides Factor::values, documented in the file that computes them.
+// to_arrays gives them in the order of the saved state; from_arrays takes that order back and
+// throws ValueError when the number of arrays, their dimensions or their dtypes do not match
+// (dtype is the factor's). Scalars are saved as one-element arrays.
+
+/** Cholesky keeps its supernodal blocks in Factor::values only (cholesky.cpp). */
+struct CholeskyParts {
+    std::vector<NDArray> to_arrays() const;
+    static CholeskyParts from_arrays(const std::vector<NDArray>& arrays, DType dtype);
+};
+
+/** LDL^H fronts and pivots, and a's values for iterative refinement (ldlt.cpp). */
+struct LdltParts {
+    NDArray front_ptr, idx, npiv, lptr, psize, d, e, a_values;
+
+    std::vector<NDArray> to_arrays() const;
+    static LdltParts from_arrays(const std::vector<NDArray>& arrays, DType dtype);
+};
+
+/** The unit lower and the upper factor by columns, and the row pivoting (lu.cpp). */
+struct LuParts {
+    NDArray Lp, Li, Lx, Up, Ui, Ux, pinv;
+
+    std::vector<NDArray> to_arrays() const;
+    static LuParts from_arrays(const std::vector<NDArray>& arrays, DType dtype);
+};
+
+/** Householder vectors, R, the row permutation and the shape of the factored matrix (qr.cpp). */
+struct QrParts {
+    NDArray Vp, Vi, Vx, beta, Rp, Ri, Rx, pinv;
+    std::int64_t m2 = 0;
+    bool transposed = false;
+
+    std::vector<NDArray> to_arrays() const;
+    static QrParts from_arrays(const std::vector<NDArray>& arrays, DType dtype);
+};
+
+/** ILU(0) factors on a's pattern, CSR (incomplete.cpp). */
+struct IncompleteLuParts {
+    NDArray indptr, indices, values, diag;
+
+    std::vector<NDArray> to_arrays() const;
+    static IncompleteLuParts from_arrays(const std::vector<NDArray>& arrays, DType dtype);
+};
+
+/** The IC(0) lower factor on a's pattern, CSR (incomplete.cpp). */
+struct IncompleteCholeskyParts {
+    NDArray indptr, indices, values;
+
+    std::vector<NDArray> to_arrays() const;
+    static IncompleteCholeskyParts from_arrays(const std::vector<NDArray>& arrays, DType dtype);
+};
+
+using FactorParts = std::variant<CholeskyParts, LdltParts, LuParts, QrParts, IncompleteLuParts,
+                                 IncompleteCholeskyParts>;
+
 /** A factorization: kind, dtype, the shared symbolic analysis and the numeric values. */
 struct Factor {
-    std::string kind;
+    FactorKind kind = FactorKind::Cholesky;
     std::string ordering;
     std::int64_t rows = 0;
     std::int64_t cols = 0;
     DType dtype = DType::Float64;
     std::shared_ptr<const Symbolic> symbolic;
     NDArray values;
-    // Arrays of kinds whose structure is decided during the numeric phase (ldlt: fronts and
-    // pivots), in a fixed order documented by each kind.
-    std::vector<NDArray> parts;
+    // The arrays decided during the numeric phase; the alternative always matches kind.
+    FactorParts parts;
 
     /** Stored entries of the factors. */
     std::int64_t nnz() const;
 };
+
+/** The arrays of f's parts in the order of the saved state. */
+std::vector<NDArray> parts_to_arrays(const Factor& f);
+
+/** The parts of a factor of `kind` and `dtype` from parts_to_arrays's arrays; ValueError when
+ * they do not match. */
+FactorParts parts_from_arrays(FactorKind kind, DType dtype, const std::vector<NDArray>& arrays);
 
 /** Factor `a` (kind "cholesky" or "ldlt"; ordering "default", "amd" or "natural"). */
 Factor factorize(const SparseMatrix& a, const std::string& kind, const std::string& ordering,
