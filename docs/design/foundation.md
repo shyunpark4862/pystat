@@ -9,9 +9,10 @@ so each one names the measurement that confirms it in step 6 of the layer cycle.
 - `Buffer` owns one allocation and is reference-counted (`std::shared_ptr`-like, atomic count).
   Arrays, views, string data and exported buffers share it.
 - Alignment is 64 bytes (one cache line on this machine; also the `.pyst` buffer alignment).
-- Allocation: up to 1 MiB from per-thread size-class caches; above that directly from the
-  operating system (`mmap`). `zeros` above 1 MiB takes fresh anonymous pages, which the system
-  already cleared, so it costs no writes. `full` and every other creation function write.
+- Allocation: from the system allocator, which reuses released pages; fresh anonymous pages
+  cost a page fault on first touch, which made an 8 MB copy three times slower. Zeroed buffers
+  above 1 MiB (`zeros`) take fresh anonymous pages (`mmap`), which the system already cleared,
+  so they cost no writes. `full` and every other creation function write.
 - Allocation failure raises `MemoryError` naming the requested size.
 - Read-only buffers (memory-mapped files, imported read-only memory) keep a read-only flag that
   every view inherits.

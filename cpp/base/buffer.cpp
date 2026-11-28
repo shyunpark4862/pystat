@@ -19,8 +19,10 @@ namespace pyst {
 
 namespace {
 
-// Above this size memory comes straight from the operating system: the pages arrive cleared and
-// are returned to the system on release instead of staying in the allocator's caches.
+// Zeroed buffers above this size come straight from the operating system, whose pages arrive
+// cleared, so they cost no writes. Other buffers of any size come from the system allocator,
+// which reuses released pages: fresh mapped pages cost a fault on first touch (an 8 MB copy takes
+// 3 times as long into them).
 constexpr std::size_t kMappedThreshold = std::size_t{1} << 20;
 
 [[noreturn]] void fail(std::size_t bytes) {
@@ -34,7 +36,7 @@ Buffer::Buffer(void* data, std::size_t size, bool writeable, Kind kind,
     : data_(data), size_(size), writeable_(writeable), kind_(kind), release_(std::move(release)) {}
 
 std::shared_ptr<Buffer> Buffer::allocate(std::size_t bytes, bool zeroed) {
-    if (bytes >= kMappedThreshold) {
+    if (zeroed && bytes >= kMappedThreshold) {
         void* p = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
         if (p == MAP_FAILED) {
             fail(bytes);
