@@ -178,8 +178,18 @@ Sections are written when their group lands.
 - **LDLᵀ** (symmetric indefinite) uses the same structure with Bunch–Kaufman 1 × 1 and 2 × 2
   pivots inside each supernode; a pivot that fails the threshold test is delayed to the parent
   supernode (MA57's approach), so the factorization is accurate for saddle-point systems.
-- **LU** is a left-looking supernodal factorization with threshold partial pivoting after a
-  COLAMD column ordering; **QR** a multifrontal Householder factorization after COLAMD, giving
-  least-squares solutions for tall systems and minimum-norm ones for wide systems.
+- **LU** is the left-looking Gilbert–Peierls factorization: column k solves L x = a[:, q[k]]
+  by a sparse triangular solve on the reach of its pattern, and takes the entry of largest
+  magnitude among unpivoted rows as pivot (the smallest row index among ties). The default
+  column ordering is minimum degree on the implicit pattern of aᵀa, with a's rows as the
+  quotient graph's initial elements (COLAMD's idea, sharing the elimination core with AMD).
+- **QR** is a left-looking Householder factorization (Davis 2006, chapter 5): R's column k is
+  the reach of column q[k] in the elimination tree of aᴴa, rows are ordered by their leftmost
+  column (empty rows stand in when the structure is rank deficient), and the Householder
+  vectors are kept for applying Qᴴ. A tall or square matrix gives least-squares solutions; a
+  wide one is factored through aᴴ and gives minimum-norm solutions; `transpose=True` solves the
+  other problem with the same factor. A zero on R's diagonal is a `LinAlgError`.
+- The supernodal and multifrontal variants of LU and QR (dense fronts on BLAS 3) are the
+  optimization step's work; their results will change only by rounding, inside the contracts.
 - **Comparators**: scipy's SuperLU for LU; single-threaded Accelerate Sparse Solvers (the
   reproducible setting) for Cholesky, LDLᵀ and QR, with the multithreaded timing recorded.

@@ -587,6 +587,9 @@ std::int64_t Factor::nnz() const {
     if (kind == "lu") {
         return lu_nnz(*this);
     }
+    if (kind == "qr") {
+        return qr_nnz(*this);
+    }
     const Symbolic& s = *symbolic;
     std::int64_t total = 0;
     for (std::int64_t k = 0; k < s.supernodes(); ++k) {
@@ -599,26 +602,41 @@ std::int64_t Factor::nnz() const {
 
 Factor factorize(const SparseMatrix& a, const std::string& kind, const std::string& ordering) {
     const char* function = "factorize";
-    if (kind != "cholesky" && kind != "ldlt" && kind != "lu") {
-        throw ValueError("factorize: kind must be \"cholesky\", \"ldlt\" or \"lu\", got \"" + kind +
-                         "\"");
+    if (kind != "cholesky" && kind != "ldlt" && kind != "lu" && kind != "qr") {
+        throw ValueError("factorize: kind must be \"cholesky\", \"ldlt\", \"lu\" or \"qr\", "
+                         "got \"" +
+                         kind + "\"");
     }
-    bool lu = kind == "lu";
+    bool lu = kind == "lu" || kind == "qr";
     if (ordering != "default" && ordering != "amd" && ordering != "natural" &&
         !(lu && ordering == "colamd")) {
         throw ValueError(std::string("factorize: ordering must be \"default\", \"amd\"") +
                          (lu ? ", \"colamd\"" : "") + " or \"natural\" for kind=\"" + kind +
                          "\", got \"" + ordering + "\"");
     }
-    check_square(a, function);
+    if (kind != "qr") {
+        check_square(a, function);
+    }
     Factor out;
     out.kind = kind;
-    out.ordering = ordering != "default" ? ordering : kind == "lu" ? "colamd" : "amd";
+    out.ordering = ordering != "default" ? ordering : lu ? "colamd" : "amd";
     out.rows = a.rows;
     out.cols = a.cols;
     out.dtype = compute_of(a.dtype());
-    out.symbolic = kind == "lu" ? analyse_lu(a, out.ordering) : analyse(a, out.ordering);
-    if (kind == "lu") {
+    if (kind == "qr") {
+        auto sym = std::make_shared<Symbolic>();
+        sym->perm = qr_ordering(a, out.ordering);
+        sym->n = static_cast<std::int64_t>(sym->perm.size());
+        sym->a_csr = a.csr;
+        sym->a_indptr = a.indptr.copy();
+        sym->a_indices = a.indices.copy();
+        out.symbolic = sym;
+    } else {
+        out.symbolic = kind == "lu" ? analyse_lu(a, out.ordering) : analyse(a, out.ordering);
+    }
+    if (kind == "qr") {
+        qr_numeric(out, a, function);
+    } else if (kind == "lu") {
         lu_numeric(out, a, function);
     } else if (kind == "ldlt") {
         ldlt_numeric(out, a, function);
@@ -648,7 +666,9 @@ Factor refactorize(const Factor& f, const SparseMatrix& a) {
                         std::string(info(f.dtype).name) + ", got " +
                         std::string(info(a.dtype()).name));
     }
-    if (f.kind == "lu") {
+    if (f.kind == "qr") {
+        qr_numeric(out, a, function);
+    } else if (f.kind == "lu") {
         lu_numeric(out, a, function);
     } else if (f.kind == "ldlt") {
         ldlt_numeric(out, a, function);
@@ -730,12 +750,17 @@ NDArray factor_solve(const Factor& f, const NDArray& b, bool transpose) {
         throw ValueError("factor_solve: b must have one or two dimensions, got " +
                          std::to_string(b.ndim()));
     }
-    if (b.shape()[0] != f.rows) {
-        throw ValueError("factor_solve: b has " + std::to_string(b.shape()[0]) +
-                         " rows, the factored matrix " + std::to_string(f.rows));
+    std::int64_t want = transpose ? f.cols : f.rows;
+    if (b.shape()[0] != want) {
+        throw ValueError("factor_solve: b has " + std::to_string(b.shape()[0]) + " rows, " +
+                         (transpose ? "the transposed matrix " : "the factored matrix ") +
+                         std::to_string(want));
     }
     if (b.dtype() == DType::String) {
         throw TypeError("factor_solve: b must be numeric");
+    }
+    if (f.kind == "qr") {
+        return qr_solve(f, b, solve_dtype(f.dtype, b.dtype()), transpose);
     }
     const Symbolic& s = *f.symbolic;
     std::int64_t k = b.ndim() == 2 ? b.shape()[1] : 1;
@@ -814,8 +839,17 @@ void factor_logdet(const Factor& f, NDArray& sign, NDArray& logabsdet) {
     double total = 0;
     double sign_value = 1;
     std::complex<double> phase = 1.0;
-    if (f.kind == "lu") {
-        lu_logdet(f, total, phase);
+    if (f.kind == "lu" || f.kind == "qr") {
+        if (f.rows != f.cols) {
+            throw ValueError("factor_logdet: the determinant needs a square matrix, the factored "
+                             "one is (" +
+                             std::to_string(f.rows) + ", " + std::to_string(f.cols) + ")");
+        }
+        if (f.kind == "lu") {
+            lu_logdet(f, total, phase);
+        } else {
+            qr_logdet(f, total, phase);
+        }
         sign_value = phase.real();
     } else if (f.kind == "ldlt") {
         ldlt_logdet(f, total, sign_value);
@@ -838,7 +872,7 @@ void factor_logdet(const Factor& f, NDArray& sign, NDArray& logabsdet) {
     NDArray one = NDArray::allocate(DType::Float64, {});
     *reinterpret_cast<double*>(one.data()) = sign_value;
     sign = cast(one, complex ? f.dtype : real, ignored);
-    if (complex && f.kind == "lu") {
+    if (complex && (f.kind == "lu" || f.kind == "qr")) {
         NDArray z = NDArray::allocate(DType::Complex128, {});
         *reinterpret_cast<std::complex<double>*>(z.data()) = phase;
         sign = cast(z, f.dtype, ignored);

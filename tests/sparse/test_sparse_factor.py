@@ -234,3 +234,52 @@ def test_lu_pivoting_and_complex():
 def test_lu_singular():
     with pytest.raises(pyst.LinAlgError, match="singular"):
         S.factorize(to_pyst(ss.csc_matrix(np.array([[1.0, 2.0], [2.0, 4.0]]))), kind="lu")
+
+
+def test_qr_least_squares_and_minimum_norm():
+    rng = np.random.default_rng(8)
+    for shape in ((120, 50), (50, 120), (60, 60)):
+        m = (ss.random(*shape, density=0.05, random_state=11) + ss.eye(*shape)).tocsc()
+        dense = m.toarray()
+        for format in ("csc", "csr"):
+            f = S.factorize(to_pyst(m, format), kind="qr")
+            assert f.kind == "qr" and f.shape == shape and f.ordering == "colamd"
+            b = rng.standard_normal((shape[0], 2))
+            c = rng.standard_normal((shape[1], 2))
+            x = S.factor_solve(f, pyst.asarray(b)).to_numpy()
+            assert np.allclose(x, np.linalg.lstsq(dense, b, rcond=None)[0], atol=1e-10)
+            y = S.factor_solve(f, pyst.asarray(c), transpose=True).to_numpy()
+            assert np.allclose(y, np.linalg.lstsq(dense.T, c, rcond=None)[0], atol=1e-10)
+    m = (ss.random(40, 40, density=0.1, random_state=12) + ss.eye(40)).tocsc()
+    with np.errstate(all="ignore"):
+        sign, exact = np.linalg.slogdet(m.toarray())
+    ld = S.factor_logdet(S.factorize(to_pyst(m), kind="qr"))
+    assert ld.sign == sign and np.isclose(ld.logabsdet, exact, rtol=1e-12)
+
+
+def test_qr_complex_and_errors():
+    rng = np.random.default_rng(9)
+    m = (
+        ss.random(70, 40, density=0.05, random_state=13)
+        + 1j * ss.random(70, 40, density=0.05, random_state=14)
+        + ss.eye(70, 40)
+    ).tocsc()
+    f = S.factorize(to_pyst(m), kind="qr")
+    b = rng.standard_normal(70) + 1j * rng.standard_normal(70)
+    assert np.allclose(
+        S.factor_solve(f, pyst.asarray(b)).to_numpy(),
+        np.linalg.lstsq(m.toarray(), b, rcond=None)[0],
+        atol=1e-10,
+    )
+    g = pickle.loads(pickle.dumps(f))
+    assert np.array_equal(
+        S.factor_solve(g, pyst.asarray(b)).to_numpy(), S.factor_solve(f, pyst.asarray(b)).to_numpy()
+    )
+    with pytest.raises(pyst.LinAlgError, match="rank deficient"):
+        S.factorize(
+            to_pyst(ss.csc_matrix(np.array([[1.0, 1.0], [1.0, 1.0], [0.0, 0.0]]))), kind="qr"
+        )
+    with pytest.raises(ValueError, match="square"):
+        S.factor_logdet(f)
+    with pytest.raises(ValueError, match="rows"):
+        S.factor_solve(f, pyst.asarray(np.ones(40)))

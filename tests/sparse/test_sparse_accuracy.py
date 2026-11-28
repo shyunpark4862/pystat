@@ -202,7 +202,59 @@ def lu_logdet_errors():
             yield abs(ld.logabsdet - exact) / (max(1.0, abs(exact)) * n * eps(dtype))
 
 
+def rectangular_matrices(dtype, tall):
+    rng = np.random.default_rng(12)
+    complex_ = np.dtype(dtype).kind == "c"
+    for m, n in ((1, 1), (6, 3), (60, 25), (400, 150), (1500, 600)):
+        if not tall:
+            m, n = n, m
+        r = ss.random(m, n, density=min(1.0, 4.0 / min(m, n)), random_state=rng)
+        if complex_:
+            r = r + 1j * ss.random(m, n, density=min(1.0, 4.0 / min(m, n)), random_state=rng)
+        yield (r + ss.eye(m, n)).tocsc()
+
+
+def qr_least_squares_errors():
+    rng = np.random.default_rng(13)
+    for dtype in DTYPES:
+        for m in rectangular_matrices(dtype, True):
+            rows, cols = m.shape
+            for format in ("csc", "csr"):
+                f = S.factorize(to_pyst(m, dtype, format), kind="qr")
+                b = rng.standard_normal((rows, 2))
+                if np.dtype(dtype).kind == "c":
+                    b = b + 1j * rng.standard_normal((rows, 2))
+                b = b.astype(dtype)
+                x = S.factor_solve(f, pyst.asarray(b)).to_numpy().astype(np.complex128)
+                a = m.astype(dtype).astype(np.complex128)
+                anorm = float(abs(a).sum(axis=1).max())
+                r = a.conj().T @ (a @ x - b)
+                yield norm(r) / (anorm * (anorm * norm(x) + norm(b)) * rows * eps(dtype))
+
+
+def qr_minimum_norm_errors():
+    rng = np.random.default_rng(14)
+    for dtype in DTYPES:
+        for m in rectangular_matrices(dtype, False):
+            rows, cols = m.shape
+            f = S.factorize(to_pyst(m, dtype), kind="qr")
+            b = rng.standard_normal((rows, 2))
+            if np.dtype(dtype).kind == "c":
+                b = b + 1j * rng.standard_normal((rows, 2))
+            b = b.astype(dtype)
+            x = S.factor_solve(f, pyst.asarray(b)).to_numpy().astype(np.complex128)
+            a = m.astype(dtype).astype(np.complex128)
+            anorm = float(abs(a).sum(axis=1).max())
+            yield norm(a @ x - b) / ((anorm * norm(x) + norm(b)) * cols * eps(dtype))
+            dense = a.toarray()
+            exact = np.linalg.lstsq(dense, b, rcond=None)[0]
+            cond = np.linalg.cond(dense)
+            yield norm(x - exact) / (norm(exact) * cols * eps(dtype) * cond)
+
+
 MEASURES = {
+    "factor_solve_qr_least_squares": qr_least_squares_errors,
+    "factor_solve_qr_minimum_norm": qr_minimum_norm_errors,
     "factor_solve_lu": lu_solve_errors,
     "factor_logdet_lu": lu_logdet_errors,
     "factor_solve_ldlt": ldlt_solve_errors,

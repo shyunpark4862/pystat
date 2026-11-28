@@ -10,6 +10,7 @@
 #include <complex>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "linalg/lapack.hpp"
 #include "sparse/factor.hpp"
@@ -85,5 +86,20 @@ void lu_logdet(const Factor& f, double& logabs, std::complex<double>& phase);
 
 /** Stored entries of L and U. */
 std::int64_t lu_nnz(const Factor& f);
+
+/** The column ordering of a QR factorization of a (or of a^H when a is wide). */
+std::vector<std::int32_t> qr_ordering(const SparseMatrix& a, const std::string& ordering);
+
+/** Householder QR of a (tall or square) or a^H (wide). */
+void qr_numeric(Factor& out, const SparseMatrix& a, const char* function);
+
+/** The least-squares or minimum-norm solution of a x = b (a^T x = b), in dtype d. */
+NDArray qr_solve(const Factor& f, const NDArray& b, DType d, bool transpose);
+
+/** log|det| and the phase of det for a square factored matrix. */
+void qr_logdet(const Factor& f, double& logabs, std::complex<double>& phase);
+
+/** Stored entries of V and R. */
+std::int64_t qr_nnz(const Factor& f);
 
 } // namespace pyst::sparse::detail
