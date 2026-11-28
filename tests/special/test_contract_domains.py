@@ -147,7 +147,23 @@ def _outside_candidates(domains):
 
 
 # Functions whose guaranteed domain is their whole mathematical domain.
-COMPLETE = {"pystat.special.erf_inv"}
+COMPLETE = {
+    f"pystat.special.{name}"
+    for name in (
+        "erf",
+        "erf_inv",
+        "erfc_inv",
+        "logit",
+        "log_add_exp",
+        "log_sub_exp",
+        "si",
+        "ci",
+        "fresnel",
+        "lambert_w",
+        "elliptic_k",
+        "elliptic_e",
+    )
+}
 
 
 @pytest.mark.parametrize("key", GROUPS, ids=IDS)

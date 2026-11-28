@@ -102,6 +102,46 @@ void hankel_jy(double nu, double x, double& j, double& y) {
     y = scale * (p * sin_chi + q * cos_chi);
 }
 
+/**
+ * J_nu(x) for nu >= 0 and x < 1/100 by its power series
+ * (x/2)^nu / Gamma(nu + 1) sum_k (-x^2/4)^k / (k! (nu + 1)_k) in double-double: the terms fall by
+ * x^2 / (4 k (nu + k)) < 3e-5 and alternate without cancellation, and the leading factor carries
+ * values far below the range where Y, and with it the Wronskian, overflows.
+ */
+double j_small(double nu, double x) {
+    DD q = two_prod(x, x) * -0.25;
+    DD term{1.0, 0.0};
+    DD sum{1.0, 0.0};
+    for (double k = 1; k < 40; ++k) {
+        term = term * q / (two_sum(nu, k) * k);
+        sum = sum + term;
+        if (std::fabs(term.hi) <= 1e-20 * std::fabs(sum.hi)) {
+            break;
+        }
+    }
+    if (nu == 0) {
+        return to_double(sum);
+    }
+    return to_double(exp_dd(log_dd(0.5 * x) * nu - lgamma_dd(two_sum(nu, 1.0))) * sum);
+}
+
+/** Y_nu from Y_mu and Y_(mu+1), nu = n + mu, by the upward recurrence in double-double. */
+double y_upward(double mu, double n, double x, DD ym, DD yp) {
+    if (n == 0) {
+        return to_double(ym);
+    }
+    // Y_(k+1) = (2k / x) Y_k - Y_(k-1).
+    for (double k = 1; k < n; ++k) {
+        DD next = two_sum(mu, k) * 2.0 / x * yp - ym;
+        ym = yp;
+        yp = next;
+        if (std::isinf(yp.hi)) {
+            break;
+        }
+    }
+    return to_double(yp);
+}
+
 /** J_nu and Y_nu for nu >= 0 and x > 0. */
 void bessel_jy_positive(double nu, double x, double& j, double& y) {
     if (x >= std::fmax(25.0, nu * nu)) {
@@ -110,6 +150,14 @@ void bessel_jy_positive(double nu, double x, double& j, double& y) {
     }
     double n = std::nearbyint(nu);
     double mu = nu - n;
+    if (x < 0.01) {
+        j = j_small(nu, x);
+        double t0 = 0;
+        double t1 = 0;
+        temme_y(mu, x, t0, t1);
+        y = y_upward(mu, n, x, {t0, 0.0}, {t1, 0.0});
+        return;
+    }
     if (x >= 25.0 && nu <= x) {
         // In the oscillatory region the upward recurrence is stable for both J and Y: start from
         // Hankel's expansion at the small orders mu and mu + 1 (accurate for x >= 25).
@@ -240,22 +288,7 @@ void bessel_jy_positive(double nu, double x, double& j, double& y) {
     }
     // J_nu = J_mu (J_nu / J_mu) with J_nu / J_mu = sign_nu / (jv 2^rescale).
     j = std::ldexp(to_double(j_mu * sign_nu / jv), static_cast<int>(-rescale));
-    if (n == 0) {
-        y = to_double(y_mu);
-        return;
-    }
-    DD ym = y_mu;
-    DD yp = y_mu1;
-    // Upward recurrence Y_(k+1) = (2k / x) Y_k - Y_(k-1) from mu to nu (double-double).
-    for (double k = 1; k < n; ++k) {
-        DD next = two_sum(mu, k) * 2.0 / x * yp - ym;
-        ym = yp;
-        yp = next;
-        if (std::isinf(yp.hi)) {
-            break;
-        }
-    }
-    y = to_double(yp);
+    y = y_upward(mu, n, x, y_mu, y_mu1);
 }
 
 } // namespace

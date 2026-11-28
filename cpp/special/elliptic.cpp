@@ -182,7 +182,7 @@ double reduce_pi(double phi, double& k) {
     return to_double((DD{phi, 0.0} - two_prod(k, kPiDd.hi)) - k * kPiDd.lo);
 }
 
-/** Jacobi sn, cn, dn for 0 < m < 1 by the descending Landen (AGM) scheme. */
+/** Jacobi sn, cn, dn for 0 < m <= 1/2 by the descending Landen (AGM) scheme. */
 void jacobi_unit(double u, double m, double& sn, double& cn, double& dn) {
     std::array<double, 40> a{};
     std::array<double, 40> c{};
@@ -198,18 +198,67 @@ void jacobi_unit(double u, double m, double& sn, double& cn, double& dn) {
         ++n;
     }
     double phi = std::ldexp(a[static_cast<std::size_t>(n)] * u, n);
-    double previous = phi;
     for (int i = n; i >= 1; --i) {
         auto ui = static_cast<std::size_t>(i);
-        previous = phi;
         phi = 0.5 * (phi + std::asin(c[ui] * std::sin(phi) / a[ui]));
     }
     sn = std::sin(phi);
     cn = std::cos(phi);
-    // dn = cos(phi_0) / cos(phi_1 - phi_0) keeps relative accuracy except where cn vanishes;
-    // there dn^2 = cn^2 + (1 - m) sn^2, a sum of non-negative terms, takes over.
-    dn = n == 0 || std::fabs(cn) < 0.25 ? std::sqrt(cn * cn + (1.0 - m) * sn * sn)
-                                        : cn / std::cos(previous - phi);
+    // dn = sqrt(1 - m sn^2) with 1 - m sn^2 >= 1/2 for m <= 1/2: the error of sn enters
+    // scaled by m sn^2 / dn^2 <= 1, so dn keeps the relative accuracy of sn.
+    dn = std::sqrt(std::fma(-m * sn, sn, 1.0));
+}
+
+/**
+ * Jacobi sn, cn, dn for 1/2 < m < 1 given the complementary modulus kp = sqrt(1 - m),
+ * by Landen's ascending transformation (DLMF 22.7.5-22.7.7): with k = sqrt(1 - kp^2),
+ * k2' = (1 - k) / (1 + k) and w = u / (1 + k2'),
+ * sn(u, k) = (1 + k2') sn cn / dn, cn(u, k) = (dn^2 - k2') / ((1 - k2') dn),
+ * dn(u, k) = (dn^2 + k2') / ((1 + k2') dn), all at (w, k2). The complementary modulus falls as
+ * k2' = kp^2 / (1 + k)^2, about kp^2 / 4, so a few steps reach kp < 1e-8, where the expansions
+ * about m = 1 to first order in kp^2 (DLMF 22.10.ii) are exact to about 1e-32. Every step is a
+ * product or a sum of positive terms (dn^2 - k2' only where cn is small), so nothing is
+ * ill-conditioned as m approaches 1, unlike the asin steps of the descending scheme.
+ */
+void jacobi_ascending(double u, double kp, double& sn, double& cn, double& dn) {
+    std::array<double, 8> steps{};
+    int n = 0;
+    // The argument w = u / prod (1 + k2') in double-double: dn and cn change relatively by
+    // about w times the relative change of w, so a rounded w would cost several ULP.
+    DD w{u, 0.0};
+    while (kp >= 1e-8 && n < 8) {
+        double k = std::sqrt((1.0 - kp) * (1.0 + kp));
+        kp = kp * kp / ((1.0 + k) * (1.0 + k));
+        steps[static_cast<std::size_t>(n++)] = kp;
+        w = w / two_sum(1.0, kp);
+    }
+    double m1 = kp * kp;
+    double wh = w.hi;
+    double t = std::tanh(wh);
+    double ch = std::cosh(wh);
+    double sech = 1.0 / ch;
+    double sc = std::sinh(wh) * ch;
+    // The low part of w to first order (tanh' = sech^2, sech' = -sech tanh), and the terms of
+    // first order in m1 = kp^2.
+    double s0 = t + sech * sech * (w.lo + 0.25 * m1 * (sc - wh));
+    double c0 = sech * (1.0 - t * (w.lo + 0.25 * m1 * (sc - wh)));
+    double d0 = sech * (1.0 - t * (w.lo - 0.25 * m1 * (sc + wh)));
+    // The steps back up in double-double, so that their roundings do not add up.
+    DD s{s0, 0.0};
+    DD c{c0, 0.0};
+    DD d{d0, 0.0};
+    for (int i = n; i-- > 0;) {
+        double q = steps[static_cast<std::size_t>(i)];
+        DD d2 = d * d;
+        DD next_s = s * c * two_sum(1.0, q) / d;
+        DD next_c = (d2 - q) / (d * two_sum(1.0, -q));
+        d = (d2 + q) / (d * two_sum(1.0, q));
+        s = next_s;
+        c = next_c;
+    }
+    sn = to_double(s);
+    cn = to_double(c);
+    dn = to_double(d);
 }
 
 } // namespace
@@ -324,10 +373,23 @@ double carlson_rg(double x, double y, double z) {
     double lo = v[0];
     double mid = v[1];
     double hi = v[2];
-    if (mid == 0) {
-        return 0.5 * std::sqrt(hi);
+    double scale = 1.0;
+    if (hi > 0x1p200 || (hi < 0x1p-200 && hi > 0)) {
+        // R_G is homogeneous of degree 1/2: R_G(4^-k v) = 2^-k R_G(v). Scaling hi to [1, 4)
+        // keeps the products below from overflowing or underflowing; arguments that underflow
+        // to zero change the result by far less than its rounding.
+        int k = std::ilogb(hi) / 2;
+        lo = std::ldexp(lo, -2 * k);
+        mid = std::ldexp(mid, -2 * k);
+        hi = std::ldexp(hi, -2 * k);
+        scale = std::ldexp(1.0, k);
     }
-    return 0.5 *
+    if (mid < hi * 0x1p-120) {
+        // R_G(x, y, z) = (sqrt(z) / 2) (1 + O((y / z) log(z / y))) for x <= y << z; the formula
+        // below would pass through an R_D that overflows.
+        return scale * 0.5 * std::sqrt(hi);
+    }
+    return scale * 0.5 *
            (mid * carlson_rf(lo, hi, mid) +
             (mid - lo) * (hi - mid) * carlson_rd(lo, hi, mid) / 3.0 + std::sqrt(lo * hi / mid));
 }
@@ -373,6 +435,18 @@ double elliptic_pi(double n, double m) {
         return n == 1 && !(m > 1) ? kInf : kNan;
     }
     double y = to_double(two_sum(1.0, -m));
+    if (n < 0 && (m >= 0 || 3.0 * n < 4.0 * m)) {
+        // R_F(0, y, 1) + (n / 3) R_J(0, y, 1, 1 - n) cancels as n falls below -1. Carlson's
+        // transformation of R_J (DLMF 19.21.12) with the distinguished argument 1, p = 1 - n and
+        // q = 1 - m / n, (p - 1)(q - 1) = m, turns it into
+        // Pi(n | m) = -m / (3 n) R_J(0, y, 1, q) + R_C(0, p q), R_C(0, w) = pi / (2 sqrt(w)),
+        // two positive terms for m >= 0. For m < 0 the first term is negative and grows as q
+        // approaches 0, so the form is used while q > 1/4 (n < 4 m / 3), where it is the more
+        // accurate of the two.
+        double q = 1.0 - m / n;
+        return -m / (3.0 * n) * carlson_rj(0.0, y, 1.0, q) +
+               0.5 * kPiDd.hi / std::sqrt((1.0 - n) * q);
+    }
     return carlson_rf(0.0, y, 1.0) + n / 3.0 * carlson_rj(0.0, y, 1.0, 1.0 - n);
 }
 
@@ -482,7 +556,13 @@ void jacobi_elliptic(double u, double m, double& sn, double& cn, double& dn) {
     if (halves != 0) {
         r = to_double((DD{u, 0.0} - two_prod(halves, two_k.hi)) - halves * two_k.lo);
     }
-    jacobi_unit(r, m, sn, cn, dn);
+    if (m > 0.5) {
+        // The asin steps of the descending scheme lose accuracy as m grows and become
+        // ill-conditioned near 1; the ascending transformation is also the faster one here.
+        jacobi_ascending(r, std::sqrt(to_double(two_sum(1.0, -m))), sn, cn, dn);
+    } else {
+        jacobi_unit(r, m, sn, cn, dn);
+    }
     if (std::fmod(halves, 2.0) != 0) {
         sn = -sn;
         cn = -cn;

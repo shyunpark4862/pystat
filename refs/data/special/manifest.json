@@ -5,7 +5,7 @@
       "reference"
     ],
     "count": 1500,
-    "key": "561e8cf5d2f50742"
+    "key": "60669806816bde7a"
   },
   "airy_ai_derivative": {
     "columns": [
@@ -13,7 +13,7 @@
       "reference"
     ],
     "count": 1500,
-    "key": "29728064594b5376"
+    "key": "a0e9dc456fd7eefd"
   },
   "airy_ai_derivative_negative": {
     "columns": [
@@ -22,7 +22,7 @@
       "envelope"
     ],
     "count": 1500,
-    "key": "bf1e8fe00a455384"
+    "key": "2cd164e42ac3b2fa"
   },
   "airy_ai_negative": {
     "columns": [
@@ -31,7 +31,7 @@
       "envelope"
     ],
     "count": 1500,
-    "key": "b74b5d6eb98eaea1"
+    "key": "61482e7b709206db"
   },
   "airy_bi": {
     "columns": [
@@ -39,7 +39,7 @@
       "reference"
     ],
     "count": 1500,
-    "key": "973b1a7e91d88638"
+    "key": "5398ca9f7c52ef94"
   },
   "airy_bi_derivative": {
     "columns": [
@@ -47,7 +47,7 @@
       "reference"
     ],
     "count": 1500,
-    "key": "5c520a0db30fe7b4"
+    "key": "b2d27786fd9a632c"
   },
   "airy_bi_derivative_negative": {
     "columns": [
@@ -56,7 +56,7 @@
       "envelope"
     ],
     "count": 1500,
-    "key": "929c93d3c92477ac"
+    "key": "00dfa2a92b7ddad8"
   },
   "airy_bi_negative": {
     "columns": [
@@ -65,7 +65,7 @@
       "envelope"
     ],
     "count": 1500,
-    "key": "fdeb6026f5684114"
+    "key": "a366d9579eca8a4e"
   },
   "bessel_i": {
     "columns": [
@@ -134,6 +134,15 @@
     "count": 300,
     "key": "0be391ec75eb39a6"
   },
+  "bessel_j_small": {
+    "columns": [
+      "nu",
+      "x",
+      "reference"
+    ],
+    "count": 900,
+    "key": "0671ca68b5b3649e"
+  },
   "bessel_j_zero": {
     "columns": [
       "nu",
@@ -187,8 +196,8 @@
       "b",
       "reference"
     ],
-    "count": 2000,
-    "key": "2ac437e465042461"
+    "count": 3000,
+    "key": "4a2a7bd76add74aa"
   },
   "beta_inc": {
     "columns": [
@@ -197,8 +206,8 @@
       "x",
       "reference"
     ],
-    "count": 2000,
-    "key": "e4630cfbf5d380ef"
+    "count": 2900,
+    "key": "44bbf966ce5405d5"
   },
   "beta_inc_inv": {
     "columns": [
@@ -208,7 +217,7 @@
       "reference"
     ],
     "count": 200,
-    "key": "411929d6afa65e0e"
+    "key": "1af24137868986ee"
   },
   "beta_inc_inv_upper": {
     "columns": [
@@ -218,7 +227,7 @@
       "reference"
     ],
     "count": 200,
-    "key": "03a2ff3d4acf84e1"
+    "key": "0dd134cd8c2e1aae"
   },
   "beta_inc_upper": {
     "columns": [
@@ -227,8 +236,8 @@
       "x",
       "reference"
     ],
-    "count": 2000,
-    "key": "91a91ebaf92ee340"
+    "count": 2800,
+    "key": "cc5b8032e89e484f"
   },
   "binomial": {
     "columns": [
@@ -236,8 +245,8 @@
       "k",
       "reference"
     ],
-    "count": 2000,
-    "key": "5b6869762ebf5e49"
+    "count": 3000,
+    "key": "76a8487789e7b906"
   },
   "carlson_rd": {
     "columns": [
@@ -247,7 +256,7 @@
       "reference"
     ],
     "count": 1300,
-    "key": "7c5f5e0c680b90d2"
+    "key": "24028f7f2ac5cbe1"
   },
   "carlson_rf": {
     "columns": [
@@ -257,7 +266,7 @@
       "reference"
     ],
     "count": 1300,
-    "key": "0aa494f66c8d4bad"
+    "key": "70f897f7ffe70946"
   },
   "carlson_rg": {
     "columns": [
@@ -299,7 +308,7 @@
       "envelope"
     ],
     "count": 2000,
-    "key": "291e26c404299b58"
+    "key": "3ebbeb725e2b1eec"
   },
   "dawson": {
     "columns": [
@@ -315,7 +324,7 @@
       "reference"
     ],
     "count": 1000,
-    "key": "c57b66ab51fc3b90"
+    "key": "f810a8b2760ad211"
   },
   "ei": {
     "columns": [
@@ -323,7 +332,7 @@
       "reference"
     ],
     "count": 2000,
-    "key": "78754a0d64e33884"
+    "key": "3d7a0baa2b417c07"
   },
   "elliptic_e": {
     "columns": [
@@ -331,7 +340,7 @@
       "reference"
     ],
     "count": 2000,
-    "key": "6ac87186e8c9c624"
+    "key": "4858f5f4bfb06cb6"
   },
   "elliptic_e_incomplete": {
     "columns": [
@@ -339,8 +348,8 @@
       "phi",
       "reference"
     ],
-    "count": 1000,
-    "key": "908ad01c00a60b5d"
+    "count": 1600,
+    "key": "4412deb248d7bb80"
   },
   "elliptic_k": {
     "columns": [
@@ -348,7 +357,7 @@
       "reference"
     ],
     "count": 2000,
-    "key": "4148cb4c4029ab97"
+    "key": "b1d60945123b822d"
   },
   "elliptic_k_incomplete": {
     "columns": [
@@ -356,8 +365,17 @@
       "phi",
       "reference"
     ],
-    "count": 1000,
-    "key": "7eea7639eb78bec8"
+    "count": 1600,
+    "key": "1567ed7561f6da6b"
+  },
+  "elliptic_k_incomplete_near_one": {
+    "columns": [
+      "m",
+      "phi",
+      "reference"
+    ],
+    "count": 600,
+    "key": "7664cd62a9354aee"
   },
   "elliptic_pi": {
     "columns": [
@@ -365,8 +383,8 @@
       "m",
       "reference"
     ],
-    "count": 1000,
-    "key": "4224f109cf84d812"
+    "count": 1300,
+    "key": "9684e445260a6b23"
   },
   "elliptic_pi_incomplete": {
     "columns": [
@@ -378,6 +396,15 @@
     "count": 1000,
     "key": "8190ecc53163c23f"
   },
+  "elliptic_pi_negative": {
+    "columns": [
+      "n",
+      "m",
+      "reference"
+    ],
+    "count": 1500,
+    "key": "03c0b77a7c19ab8e"
+  },
   "elliptic_pi_principal": {
     "columns": [
       "n",
@@ -385,8 +412,8 @@
       "reference",
       "envelope"
     ],
-    "count": 500,
-    "key": "cc494537fcad844c"
+    "count": 1000,
+    "key": "62758bc531ad3133"
   },
   "en": {
     "columns": [
@@ -395,7 +422,7 @@
       "reference"
     ],
     "count": 1600,
-    "key": "babcc333334c4178"
+    "key": "a88388549f09f11f"
   },
   "erf": {
     "columns": [
@@ -403,7 +430,7 @@
       "reference"
     ],
     "count": 3000,
-    "key": "a61ff5e118fbd759"
+    "key": "f3b0d8e0615b487e"
   },
   "erf_complex": {
     "columns": [
@@ -459,7 +486,7 @@
       "reference"
     ],
     "count": 3000,
-    "key": "c2e39ae40b53172e"
+    "key": "ca00fe1d0559288e"
   },
   "erfc_complex": {
     "columns": [
@@ -507,7 +534,7 @@
       "reference"
     ],
     "count": 3000,
-    "key": "ef95e966b1a39c54"
+    "key": "ea877f2074d593b1"
   },
   "erfc_scaled": {
     "columns": [
@@ -515,7 +542,7 @@
       "reference"
     ],
     "count": 3000,
-    "key": "97f67cd1b9791a5f"
+    "key": "3e7b6ac1c474b2df"
   },
   "erfc_scaled_complex": {
     "columns": [
@@ -563,7 +590,7 @@
       "reference"
     ],
     "count": 500,
-    "key": "a859c79de64f68b9"
+    "key": "6dcc6570e6e67289"
   },
   "fresnel_c": {
     "columns": [
@@ -579,7 +606,7 @@
       "reference"
     ],
     "count": 600,
-    "key": "15f2e5b1bb91214c"
+    "key": "9ef4e5a59765f6fd"
   },
   "fresnel_s": {
     "columns": [
@@ -595,7 +622,7 @@
       "reference"
     ],
     "count": 600,
-    "key": "aa13f238771cd99f"
+    "key": "4f1d016b42cbddc8"
   },
   "gamma": {
     "columns": [
@@ -603,7 +630,7 @@
       "reference"
     ],
     "count": 3500,
-    "key": "fcd0e6ca90023501"
+    "key": "451a6a8e4b48c01f"
   },
   "gamma_complex": {
     "columns": [
@@ -631,8 +658,8 @@
       "x",
       "reference"
     ],
-    "count": 2300,
-    "key": "285cec82c300a671"
+    "count": 2400,
+    "key": "c41203e87e3bd88c"
   },
   "gamma_inc_inv": {
     "columns": [
@@ -641,7 +668,7 @@
       "reference"
     ],
     "count": 400,
-    "key": "8ca8fe90530ba0ee"
+    "key": "4c54771b61cc0ba2"
   },
   "gamma_inc_inv_upper": {
     "columns": [
@@ -650,7 +677,7 @@
       "reference"
     ],
     "count": 400,
-    "key": "f45683590a6338b3"
+    "key": "11310ee6187e796b"
   },
   "gamma_inc_upper": {
     "columns": [
@@ -658,8 +685,8 @@
       "x",
       "reference"
     ],
-    "count": 2300,
-    "key": "f2af130c5b760021"
+    "count": 2400,
+    "key": "60f2b95b322bf5c6"
   },
   "hyp1f1": {
     "columns": [
@@ -692,6 +719,25 @@
     "count": 1200,
     "key": "600f0585cfdfbd7d"
   },
+  "jacobi_elliptic_cn_near_one": {
+    "columns": [
+      "u",
+      "m",
+      "reference",
+      "envelope"
+    ],
+    "count": 600,
+    "key": "8db24b4a51a57b29"
+  },
+  "jacobi_elliptic_cn_one": {
+    "columns": [
+      "u",
+      "m",
+      "reference"
+    ],
+    "count": 200,
+    "key": "edc4e39ebac0bee0"
+  },
   "jacobi_elliptic_dn": {
     "columns": [
       "u",
@@ -700,6 +746,24 @@
     ],
     "count": 1200,
     "key": "f1fb70945394b77a"
+  },
+  "jacobi_elliptic_dn_near_one": {
+    "columns": [
+      "u",
+      "m",
+      "reference"
+    ],
+    "count": 600,
+    "key": "23d520725be54448"
+  },
+  "jacobi_elliptic_dn_one": {
+    "columns": [
+      "u",
+      "m",
+      "reference"
+    ],
+    "count": 200,
+    "key": "edc4e39ebac0bee0"
   },
   "jacobi_elliptic_sn": {
     "columns": [
@@ -711,13 +775,32 @@
     "count": 1200,
     "key": "d61417be72b57116"
   },
+  "jacobi_elliptic_sn_near_one": {
+    "columns": [
+      "u",
+      "m",
+      "reference",
+      "envelope"
+    ],
+    "count": 600,
+    "key": "ab870d5d94190aaf"
+  },
+  "jacobi_elliptic_sn_one": {
+    "columns": [
+      "u",
+      "m",
+      "reference"
+    ],
+    "count": 200,
+    "key": "3b5c7d589aedf61e"
+  },
   "lambert_w": {
     "columns": [
       "x",
       "reference"
     ],
     "count": 2000,
-    "key": "d3e4d2ca9bc0310e"
+    "key": "da6c28d3d542fe50"
   },
   "lambert_w_minus_one": {
     "columns": [
@@ -725,16 +808,17 @@
       "reference"
     ],
     "count": 2000,
-    "key": "b5be6e0a385260f1"
+    "key": "c670a528ebded5af"
   },
   "log_add_exp": {
     "columns": [
       "x",
       "y",
-      "reference"
+      "reference",
+      "condition"
     ],
-    "count": 5000,
-    "key": "5d1bc718e8812559"
+    "count": 4000,
+    "key": "b6a5030573c326c6"
   },
   "log_beta": {
     "columns": [
@@ -743,7 +827,7 @@
       "reference"
     ],
     "count": 2000,
-    "key": "f08061a782bed829"
+    "key": "7c7e2dded0c1fd1f"
   },
   "log_gamma": {
     "columns": [
@@ -786,10 +870,11 @@
     "columns": [
       "x",
       "y",
-      "reference"
+      "reference",
+      "condition"
     ],
-    "count": 2000,
-    "key": "b986a7cf85855df9"
+    "count": 3000,
+    "key": "ac066f2a96800212"
   },
   "logistic": {
     "columns": [
@@ -797,7 +882,7 @@
       "reference"
     ],
     "count": 1000,
-    "key": "0e8f50b6a19fa9b8"
+    "key": "53542dd3d5490bcd"
   },
   "logistic_large": {
     "columns": [
@@ -805,7 +890,7 @@
       "reference"
     ],
     "count": 200,
-    "key": "80d81070eb59ed3a"
+    "key": "43a107eacd299ba8"
   },
   "logit": {
     "columns": [
@@ -813,7 +898,7 @@
       "reference"
     ],
     "count": 2000,
-    "key": "2979770c246d9cb8"
+    "key": "0f18919ca96704a7"
   },
   "owens_t": {
     "columns": [
@@ -822,7 +907,7 @@
       "reference"
     ],
     "count": 1500,
-    "key": "c28348717c723d59"
+    "key": "449b55f88a9fdb02"
   },
   "pochhammer": {
     "columns": [
@@ -830,8 +915,8 @@
       "m",
       "reference"
     ],
-    "count": 4000,
-    "key": "e31073f6e518375d"
+    "count": 4500,
+    "key": "438888ed6d41708e"
   },
   "polygamma": {
     "columns": [
@@ -840,7 +925,7 @@
       "reference"
     ],
     "count": 3000,
-    "key": "13e6da64999c0328"
+    "key": "548bfa619960ed82"
   },
   "polygamma_n": {
     "columns": [
@@ -848,8 +933,18 @@
       "x",
       "reference"
     ],
-    "count": 2500,
-    "key": "e3d3354fe789c593"
+    "count": 1500,
+    "key": "b1d38bc3af7fde85"
+  },
+  "polygamma_negative": {
+    "columns": [
+      "n",
+      "x",
+      "reference",
+      "condition"
+    ],
+    "count": 2000,
+    "key": "2584ad9a227cd10d"
   },
   "reciprocal_gamma": {
     "columns": [
@@ -857,7 +952,7 @@
       "reference"
     ],
     "count": 3500,
-    "key": "907a381359861700"
+    "key": "756ff09f3c1a93f6"
   },
   "reciprocal_gamma_zero": {
     "columns": [
@@ -873,7 +968,7 @@
       "reference"
     ],
     "count": 2000,
-    "key": "9da3b92265b2871e"
+    "key": "5da2ee5b3f37b056"
   },
   "softplus": {
     "columns": [
@@ -881,7 +976,7 @@
       "reference"
     ],
     "count": 1000,
-    "key": "aa7fcfad7dded0f9"
+    "key": "85c45dfbfeb163fc"
   },
   "softplus_large": {
     "columns": [
@@ -889,7 +984,7 @@
       "reference"
     ],
     "count": 200,
-    "key": "ea15ef2f8d62bdfd"
+    "key": "0511308ddf32603d"
   },
   "x_log1p_y": {
     "columns": [
@@ -898,7 +993,7 @@
       "reference"
     ],
     "count": 1000,
-    "key": "7186480d3de0b07b"
+    "key": "aa76626a736257e2"
   },
   "x_log1p_y_zero": {
     "columns": [
@@ -916,7 +1011,7 @@
       "reference"
     ],
     "count": 1000,
-    "key": "8e860ed23b34fbef"
+    "key": "89f4997c85d36110"
   },
   "x_log_y_zero": {
     "columns": [

@@ -46,15 +46,20 @@
   2^17 units of work (an addition is one unit), whatever the rank.
 - `pyst.special` kernels are scalar: about 11 ns per element for `erf` on one thread. Step 6
   vectorizes them (the polynomial pieces suit NEON) and removes the per-element dispatch.
-- `log_gamma` guarantees positive arguments only: next to every pole on the negative axis log |Γ|
-  crosses zero, where relative error has no meaning. An error measure divided by the condition
-  number (process section 5.2) would cover it; the accuracy tool measures relative ULP only so far.
+- Contracts may name a `condition` expression: the error is divided by the condition number
+  where it exceeds 1 (process section 5.2). `log_gamma` on the negative axis, `polygamma(0, x)`
+  for x < 0, `log_add_exp` and `log_sub_exp` near their zeros use it.
 - `gamma_inc` needs about 9 sqrt(a) series or continued-fraction steps in double-double when x is
   near a (about 30 microseconds at a = 10^6); Temme's uniform expansion is the step-6 remedy.
-- `beta_inc(upper=True)` reaches 5 ULP for a below about 0.05, where the median lies far below the
-  mean; DiDonato and Morris's small-a expansions are the remedy.
-- Elliptic: `elliptic_pi` with n < -1 and `jacobi_elliptic` with m > 0.99 lie outside the
-  guaranteed domain (cancellation between the two Carlson terms; ill-conditioned Landen steps).
+- `beta_inc(upper=True)` for a below 1e-6 is guaranteed only above x = 0.01: below the mean,
+  1 - I is formed from I close to 1, and `lgamma_dd` truncates Stirling's series at z = 8 with an
+  absolute error of about 1e-22 (5 ULP at a = 1e-8, no accuracy left near a = 1e-280). A
+  first-order expansion in a (DiDonato and Morris's APSER) or Stirling's series from z = 16
+  would close the gap.
+- `elliptic_pi` for m < 0 and n < -1 near n = m reaches 8 ULP (either form of Pi cancels by a few
+  bits). `jacobi_elliptic` with m > 1 or m < 0 stays outside the guaranteed domain: the
+  reciprocal and imaginary modulus transformations round the scaled argument u sqrt(m) (tens of
+  ULP, dn relative near its zeros).
 - `hyp1f1` sums its series in double-double, about |x| terms: 10 microseconds per element at
   |x| = 250. Recurrences in the parameters or uniform expansions are the step-6 remedy; outside
   the guaranteed domain very large |x| with negative parameters still costs O(|x|).

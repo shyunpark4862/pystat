@@ -88,6 +88,11 @@ double owens_t(double h, double a) {
     // T(h, a) = (Q(h) + Q(a h)) / 2 - Q(h) Q(a h) - T(a h, 1 / a) for a > 1, h >= 0.
     DD ah = two_prod(a, h);
     double qh = normal_q({h, 0.0});
+    if (!(ah.hi < 40.0)) {
+        // Q(a h) and T(a h, 1 / a) <= Q(a h) are below the smallest subnormal number, and a h
+        // may overflow.
+        return sign * 0.5 * qh;
+    }
     double qah = normal_q(ah);
     return sign * (0.5 * (qh + qah) - qh * qah - owens_t_small_a(ah, 1.0 / a));
 }

@@ -71,6 +71,9 @@ function. Functions are added in dependency order; each section is written when 
 | `x_log_y(x, y)`, `x_log1p_y(x, y)` | `0` when x = 0 and y is not `nan`, otherwise `x · log(y)` and `x · log1p(y)` |
 | `gcd(a, b)`, `lcm(a, b)` | Integer dtypes. Binary GCD of the absolute values; `lcm = |a / gcd · b|`, `0` when either is 0. Results wrap like integer arithmetic (conventions section 3), so `gcd(INT64_MIN, 0)` is `INT64_MIN` |
 
+- Contracts: `log_add_exp` and `log_sub_exp` are guaranteed on the whole plane; where the result
+  crosses zero the error is divided by the condition number (process section 5.2).
+
 ## 4. Error functions
 
 - `erf(x)`: `x · P(x²)` for |x| < 0.5, otherwise `±(1 − erfc(|x|))`.
@@ -122,6 +125,8 @@ function. Functions are added in dependency order; each section is written when 
   double-double, so `x − x₀` keeps its relative accuracy), polynomials on [2, 10), the asymptotic
   series beyond, `ψ(x + 1) − 1/x` below 1 and the reflection `ψ(1 − x) − π cot(πx)` for x < 0.
   For n ≥ 1, `(−1)ⁿ⁺¹ n! ζ(n + 1, x)`, shifted to positive x by the recurrence.
+  On the negative axis digamma has a zero between every two poles; its contract there divides the
+  error by the condition number `|x ψ′(x) / ψ(x)|`.
 - `zeta(s, q)`: Euler–Maclaurin summation with direct terms up to `a ≥ max(12, (s + 60)/π)`, where the 30 tail terms decrease by at least 4 each, (each power
   corrected to first order for the rounding of its base) and the Bernoulli tail; for q = 1, the
   entire function `(s − 1) ζ(s)` as a piecewise polynomial on [−1, 1.5], and the functional
@@ -166,12 +171,15 @@ function. Functions are added in dependency order; each section is written when 
 ## 7. Incomplete beta
 
 - The prefix `xᵃ (1 − x)ᵇ / (a B(a, b))` is a double-double exponential of
-  `a log x + b log(1 − x) − log a − log B(a, b)`, with `1 − x` formed exactly by `two_sum`.
+  `a log x + b log(1 − x) − log a − log B(a, b)`, every term in double-double, with `1 − x`
+  formed exactly by `two_sum`.
 - `beta_inc(a, b, x)` evaluates the continued fraction of I (modified Lentz in double-double) for
   x below the mean a/(a + b), and 1 − I from it; above, the same fraction for
-  `I_(1−x)(b, a) = 1 − I_x(a, b)` with `1 − x` exact, and I = 1 minus it. For very small a the
-  median lies far below the mean and 1 − I loses a few bits (5 ULP); DiDonato and Morris's
-  small-a expansions would recover them.
+  `I_(1−x)(b, a) = 1 − I_x(a, b)` with `1 − x` exact, and I = 1 minus it. The fraction stops at
+  a relative change of 1e-20; below the mean I lies close to 1 for small a, and when it exceeds
+  0.999 the fraction runs on to 1e-30 so that 1 − I keeps its digits. For a below 1e-6 and x
+  below the mean the truncation of Stirling's series in `log B(a, b)` (about 1e-22 absolute)
+  limits 1 − I, so the complement is guaranteed for those a only above x = 0.01.
 - `beta_inc_inv(a, b, p)` solves `I_z(α, β) = t` with `t ≤ 1/2`, where `z = x` or, through the
   symmetry, `z = 1 − x` with the parameters swapped. The unknown is z when the root is at most
   1/2 (I at 1/2 is at least t) and `w = 1 − z` otherwise, so it is never close to 1. The start is
@@ -204,7 +212,7 @@ function. Functions are added in dependency order; each section is written when 
   `e x + 1` in double-double) the unknown is `v = 1 + W`, solved by Newton's method on
   `(v − 1) eᵛ + 1 = e x + 1`, a series without constant or linear term, so v keeps its relative
   accuracy; elsewhere the series in x near 0, a logarithmic start and the third-order iteration of
-  Fritsch, Shafer and Crowley.
+  Fritsch, Shafer and Crowley, with `log(x/w)` as `log|x| − log|w|` for subnormal x.
 
 ## 9. Elliptic integrals and Jacobi's functions
 
@@ -221,18 +229,27 @@ function. Functions are added in dependency order; each section is written when 
 - R_C uses `atan` and `atanh` or `acosh` forms, never `acos(sqrt(x/y))`, which loses its accuracy
   as x approaches y.
 - R_G from R_F and R_D with the middle argument as z, so that all terms are non-negative
-  (DLMF 19.21.10).
+  (DLMF 19.21.10); arguments beyond 2^±200 are scaled by a power of 4 first (R_G is homogeneous
+  of degree 1/2), so that the products of the formula neither overflow nor underflow.
 - `elliptic_k(m)`, `elliptic_e(m)`: the arithmetic-geometric mean in double-double,
   `K = π / (2 AGM(1, √(1 − m)))`, `E = K (1 − Σ 2ⁿ⁻¹ cₙ²)`. With `phi`: φ = kπ + r (r formed with
   π in double-double), `F = sin r R_F(cos² r, cos² r + (1 − m) sin² r, 1) + 2k K`, and likewise
-  E with R_D and Π with R_J. Π(n | m) for n > 1 is the principal value.
+  E with R_D and Π with R_J. Π(n | m) for n > 1 is the principal value. For n < 0 the two terms
+  of `R_F + (n/3) R_J(0, 1 − m, 1, 1 − n)` cancel as n falls below −1; Carlson's transformation
+  of R_J (DLMF 19.21.12) with the distinguished argument 1 and `q = 1 − m/n` gives
+  `Π = −m/(3n) R_J(0, 1 − m, 1, q) + π / (2 √((1 − n) q))`, two positive terms for m ≥ 0, used
+  for m ≥ 0 and, for m < 0, while q > 1/4 (where it is the more accurate form).
 - `jacobi_elliptic(u, m)`: u is reduced modulo 2K (K in double-double, with the sign changes of sn
-  and cn), then the descending Landen scheme (AGM): `φ_N = 2ᴺ a_N u`,
-  `φ_(n−1) = (φ_n + asin(c_n sin φ_n / a_n)) / 2`, sn = sin φ₀, cn = cos φ₀;
-  dn = cos φ₀ / cos(φ₁ − φ₀), or `sqrt(cn² + (1 − m) sn²)` where cn is small. m = 0 and 1 give the
-  circular and hyperbolic functions; m > 1 and m < 0 use the reciprocal and imaginary modulus
-  transformations. The guaranteed domain stops at m = 0.99, where the asin steps become
-  ill-conditioned. sn and cn are measured against the envelope 1.
+  and cn). For m ≤ 1/2 the descending Landen scheme (AGM): `φ_N = 2ᴺ a_N u`,
+  `φ_(n−1) = (φ_n + asin(c_n sin φ_n / a_n)) / 2`, sn = sin φ₀, cn = cos φ₀ and
+  `dn = sqrt(1 − m sn²)`. For m > 1/2, where the asin steps lose accuracy and become
+  ill-conditioned towards m = 1, Landen's ascending transformation (DLMF 22.7.5–22.7.7): the
+  complementary modulus falls as `k₂' = k'² / (1 + k)²`, so a few steps reach k' < 10⁻⁸, where
+  the expansions about m = 1 to first order in k'² (DLMF 22.10.ii) apply; the scaled argument
+  `u / Π(1 + k₂')` is a double-double and the steps back up run in double-double. m = 0 and 1 give
+  the circular and hyperbolic functions; m > 1 and m < 0 use the reciprocal and imaginary modulus
+  transformations (outside the guaranteed domain: the rounding of the scaled argument costs
+  tens of ULP). sn and cn are measured against the envelope 1.
 
 ## 10. Owen's T
 
@@ -242,8 +259,9 @@ function. Functions are added in dependency order; each section is written when 
   is a double-double exponential of `−h²/2`.
 - For a > 1, `T(h, a) = (Q(h) + Q(ah))/2 − Q(h) Q(ah) − T(ah, 1/a)` with `ah` formed exactly;
   `Q(x) = erfc(x/√2)/2` applies the low part of `x/√2` to first order, since the relative
-  sensitivity of Q grows like x². T is even in h and odd in a; `T(0, a) = atan(a)/(2π)`,
-  `T(h, ∞) = Q(|h|)/2`.
+  sensitivity of Q grows like x². Above `ah = 40`, Q(ah) and `T(ah, 1/a) ≤ Q(ah)` are below the
+  smallest subnormal number and T = Q(h)/2. T is even in h and odd in a;
+  `T(0, a) = atan(a)/(2π)`, `T(h, ∞) = Q(|h|)/2`.
 - References integrate rigorously with flint for |a| ≤ 1 and use the identity above for |a| > 1.
 
 ## 11. Modified Bessel functions I and K
@@ -282,6 +300,10 @@ function. Functions are added in dependency order; each section is written when 
   for `p + iq = (J′ + iY′)/(J + iY)` in double-double, which gives J_μ, Y_μ and Y_(μ+1). Y then
   recurs upward to ν in double-double. Every `ν + k` in the fractions and recurrences is an exact
   double-double sum.
+- x < 1/100: J by its power series `(x/2)^ν / Γ(ν + 1) Σ (−x²/4)ᵏ / (k! (ν + 1)ₖ)` in
+  double-double (the terms fall by more than 3·10⁴ and alternate without cancellation), which also
+  reaches the values far below the range where Y, and with it the Wronskian, overflows; Y from
+  Temme's series and the upward recurrence. Its contract there is relative.
 - Negative orders: `J_(−ν) = cos(νπ) J_ν − sin(νπ) Y_ν` and `Y_(−ν) = sin(νπ) J_ν + cos(νπ) Y_ν`.
   Negative x for integer ν by parity; Y of negative x and J of negative x with non-integer order
   are `nan`.

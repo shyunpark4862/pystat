@@ -337,9 +337,11 @@ double lambert_w(double x, double branch) {
         double l2 = std::log(lower ? -l1 : l1);
         w = l1 - l2 + l2 / l1;
     }
-    // Fritsch, Shafer and Crowley's iteration: third-order convergence.
+    // Fritsch, Shafer and Crowley's iteration: third-order convergence. For subnormal x the
+    // quotient x / w would lose its digits, so its logarithm is taken as a difference.
+    bool tiny = std::fabs(x) < 0x1p-1000;
     for (int iteration = 0; iteration < 6; ++iteration) {
-        double z = std::log(x / w) - w;
+        double z = (tiny ? std::log(std::fabs(x)) - std::log(std::fabs(w)) : std::log(x / w)) - w;
         double r = 2.0 * (1.0 + w) * (1.0 + w + 2.0 * z / 3.0);
         double e = z / (1.0 + w) * (r - z) / (r - 2.0 * z);
         w += w * e;

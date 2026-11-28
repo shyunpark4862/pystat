@@ -456,7 +456,7 @@
    }
   ],
   "ndarray": "float64",
-  "sha256": "b72f4a219ab6d7788d857bb520d5b993629f92c10b3faea9fc52c703991fa871",
+  "sha256": "3dbf63010e11167fe017ddbf9f59b3cba60b077e93a702d18bc539ab25c1a769",
   "shape": [
    200000
   ]
@@ -493,7 +493,7 @@
    }
   ],
   "ndarray": "float64",
-  "sha256": "34790685f1239160bf7b7218d8a0679c57a4d94332ff5c4f54b223aa175e532b",
+  "sha256": "456bfdd2c8c2db8be5366ecaee99963c89fb9f68efae207704c7659b8570c466",
   "shape": [
    200000
   ]
@@ -501,32 +501,32 @@
  "beta_inc_inv": {
   "head": [
    {
-    "float": "0x1.1bba301e13452p-176"
+    "float": "0x1.1bba301e13379p-176"
    },
    {
-    "float": "0x1.a41b101035710p-174"
+    "float": "0x1.a41b1010356aap-174"
    },
    {
-    "float": "0x1.27521960c79cdp-171"
+    "float": "0x1.27521960c79c2p-171"
    },
    {
-    "float": "0x1.8b202d6909302p-169"
+    "float": "0x1.8b202d69091ebp-169"
    },
    {
-    "float": "0x1.f8284fe1ea1cep-167"
+    "float": "0x1.f8284fe1ea153p-167"
    },
    {
-    "float": "0x1.33570f5bf726ap-164"
+    "float": "0x1.33570f5bf71f8p-164"
    },
    {
-    "float": "0x1.66bb369936f96p-162"
+    "float": "0x1.66bb36993707cp-162"
    },
    {
-    "float": "0x1.9190f77293f48p-160"
+    "float": "0x1.9190f77293ea6p-160"
    }
   ],
   "ndarray": "float64",
-  "sha256": "bf324133a7a3e159c9512e11dfe5ba99d3cbca4fecfc6868097724dcc8d45e7b",
+  "sha256": "40a08fc38cfff3ee97ea58d091f033a3b98280853f7bf083383d30e226e77614",
   "shape": [
    200000
   ]
@@ -1864,32 +1864,32 @@
    {
     "head": [
      {
-      "float": "-0x1.e789fe969193fp-1"
+      "float": "-0x1.e789fe9691940p-1"
      },
      {
       "float": "-0x1.e790491be868bp-1"
      },
      {
-      "float": "-0x1.e79692a040401p-1"
+      "float": "-0x1.e79692a040400p-1"
      },
      {
       "float": "-0x1.e79cdb23b1568p-1"
      },
      {
-      "float": "-0x1.e7a322a653e58p-1"
+      "float": "-0x1.e7a322a653e57p-1"
      },
      {
       "float": "-0x1.e7a969284024dp-1"
      },
      {
-      "float": "-0x1.e7afaea98e473p-1"
+      "float": "-0x1.e7afaea98e472p-1"
      },
      {
       "float": "-0x1.e7b5f32a567fap-1"
      }
     ],
     "ndarray": "float64",
-    "sha256": "d7626e69f5b822d2d1eb556bc48031fb02bf4d25d4466f23d4852bf7a04a2410",
+    "sha256": "95c94101e8189a397cc36b4c0fc755eeae4a9f0a8758c33814b4bb57671e4066",
     "shape": [
      200000
     ]
@@ -1897,32 +1897,32 @@
    {
     "head": [
      {
-      "float": "-0x1.38ba571a3ad23p-2"
+      "float": "-0x1.38ba571a3ad20p-2"
      },
      {
-      "float": "-0x1.389319419e63fp-2"
+      "float": "-0x1.389319419e63ep-2"
      },
      {
-      "float": "-0x1.386bdc3dd47bap-2"
+      "float": "-0x1.386bdc3dd47bcp-2"
      },
      {
-      "float": "-0x1.3844a00ed409cp-2"
+      "float": "-0x1.3844a00ed409bp-2"
      },
      {
-      "float": "-0x1.381d64b493f8ep-2"
+      "float": "-0x1.381d64b493f90p-2"
      },
      {
-      "float": "-0x1.37f62a2f0b268p-2"
+      "float": "-0x1.37f62a2f0b263p-2"
      },
      {
-      "float": "-0x1.37cef07e30783p-2"
+      "float": "-0x1.37cef07e30782p-2"
      },
      {
-      "float": "-0x1.37a7b7a1fab8dp-2"
+      "float": "-0x1.37a7b7a1fab8cp-2"
      }
     ],
     "ndarray": "float64",
-    "sha256": "c912be75c4cf2ec34e5e903f6df86c3f8cb5b2719b60943c3f5692878825c5d5",
+    "sha256": "84be9ccd602d278bf74a598c87c345f34423746e31b0fdd5bd510130312393f1",
     "shape": [
      200000
     ]
@@ -1933,29 +1933,29 @@
       "float": "0x1.0c4e8b691c348p-1"
      },
      {
-      "float": "0x1.0c45660514b94p-1"
+      "float": "0x1.0c45660514b93p-1"
      },
      {
-      "float": "0x1.0c3c41a8b9a44p-1"
+      "float": "0x1.0c3c41a8b9a46p-1"
      },
      {
-      "float": "0x1.0c331e541121bp-1"
+      "float": "0x1.0c331e541121cp-1"
      },
      {
-      "float": "0x1.0c29fc07215b4p-1"
+      "float": "0x1.0c29fc07215b5p-1"
      },
      {
-      "float": "0x1.0c20dac1f0771p-1"
+      "float": "0x1.0c20dac1f076ep-1"
      },
      {
-      "float": "0x1.0c17ba84849bep-1"
+      "float": "0x1.0c17ba84849bdp-1"
      },
      {
-      "float": "0x1.0c0e9b4ee3ea3p-1"
+      "float": "0x1.0c0e9b4ee3ea2p-1"
      }
     ],
     "ndarray": "float64",
-    "sha256": "b27e4c33377921be76a575df75d4b876625aedead7ed6532a8701f9888f7a957",
+    "sha256": "a7e8f3d2147aa70f102cdcc86a27fc7f4f7f37b37c26bf18b32ad36311aec9e0",
     "shape": [
      200000
     ]

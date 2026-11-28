@@ -234,7 +234,7 @@ def test_multi_output_functions_compute_all_results_together():
     # One warning per call, however many results lie outside their domains.
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        S.jacobi_elliptic(pyst.array([1.0, 2.0]), 0.995)
+        S.jacobi_elliptic(pyst.array([1.0, 2.0]), 1.5)
     assert len([w for w in caught if issubclass(w.category, AccuracyWarning)]) == 1
 
 

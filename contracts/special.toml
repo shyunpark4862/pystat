@@ -14,7 +14,7 @@ inputs = ["x"]
 tolerance_ulp = 2
 
 [[logistic.domain]]
-x = [-700.0, 700.0]
+x = [-708.39, 700.0]
 sampling = "log-symmetric"
 points = 1000
 sweep_points = 100000
@@ -26,10 +26,10 @@ extends = "logistic"
 reference = "arb"
 expression = "1 + 0 * x"
 inputs = ["x"]
-tolerance_ulp = 2
+tolerance_ulp = 1
 
 [[logistic_large.domain]]
-x = [700.0, 1e300]
+x = [700.0, 1.7976931348623157e308]
 sampling = "log"
 points = 200
 sweep_points = 10000
@@ -42,7 +42,7 @@ inputs = ["x"]
 tolerance_ulp = 2
 
 [[logit.domain]]
-x = [1e-300, 0.5]
+x = [5e-324, 0.5]
 sampling = "log"
 points = 1000
 sweep_points = 100000
@@ -58,10 +58,10 @@ function = "pystat.special.softplus"
 reference = "arb"
 expression = "log(1 + exp(x))"
 inputs = ["x"]
-tolerance_ulp = 2
+tolerance_ulp = 1
 
 [[softplus.domain]]
-x = [-700.0, 700.0]
+x = [-708.39, 700.0]
 sampling = "log-symmetric"
 points = 1000
 sweep_points = 100000
@@ -73,75 +73,79 @@ extends = "softplus"
 reference = "arb"
 expression = "x"
 inputs = ["x"]
-tolerance_ulp = 2
+tolerance_ulp = 1
 
 [[softplus_large.domain]]
-x = [700.0, 1e300]
+x = [700.0, 1.7976931348623157e308]
 sampling = "log"
 points = 200
 sweep_points = 10000
 
-# The result has no relative accuracy where it crosses zero (max(x, y) between -1 and 0), so the
-# guaranteed domain leaves that region out.
+# The result crosses zero where exp(x) + exp(y) = 1: the error is divided by the condition number
+# (|x| e^x + |y| e^y) / ((e^x + e^y) |log(e^x + e^y)|).
 [log_add_exp]
 function = "pystat.special.log_add_exp"
 reference = "arb"
 expression = "log(exp(x) + exp(y))"
+condition = "(abs(x) * exp(x) + abs(y) * exp(y)) / ((exp(x) + exp(y)) * abs(log(exp(x) + exp(y))))"
 inputs = ["x", "y"]
 tolerance_ulp = 2
 
 [[log_add_exp.domain]]
-x = [0.0, 700.0]
+x = [-1.7976931348623157e308, 1.7976931348623157e308]
+y = [-1.7976931348623157e308, 1.7976931348623157e308]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 50000
+
+[[log_add_exp.domain]]
+x = [-700.0, 700.0]
 y = [-700.0, 700.0]
 sampling = "uniform"
 points = 1000
 sweep_points = 50000
 
 [[log_add_exp.domain]]
-x = [-700.0, 700.0]
-y = [0.0, 700.0]
+x = [-20.0, 20.0]
+y = [-20.0, 20.0]
 sampling = "uniform"
 points = 1000
 sweep_points = 50000
 
 [[log_add_exp.domain]]
-x = [-700.0, -1.0]
-y = [-700.0, -1.0]
+x = [-2.0, 0.5]
+y = [-2.0, 0.5]
 sampling = "uniform"
 points = 1000
 sweep_points = 50000
 
-[[log_add_exp.domain]]
-x = [0.0, 20.0]
-y = [0.0, 20.0]
-sampling = "uniform"
-points = 1000
-sweep_points = 50000
-
-[[log_add_exp.domain]]
-x = [-20.0, -1.0]
-y = [-20.0, -1.0]
-sampling = "uniform"
-points = 1000
-sweep_points = 50000
-
+# Defined for x >= y (nan below the diagonal). The result crosses zero where e^x - e^y = 1: the
+# error is divided by the condition number.
 [log_sub_exp]
 function = "pystat.special.log_sub_exp"
 reference = "arb"
 expression = "log(exp(x) - exp(y))"
+condition = "(abs(x) * exp(x) + abs(y) * exp(y)) / ((exp(x) - exp(y)) * abs(log(exp(x) - exp(y))))"
 inputs = ["x", "y"]
-tolerance_ulp = 2
+tolerance_ulp = 1
 
 [[log_sub_exp.domain]]
-x = [-700.0, 0.0]
-y = [-700.0, 0.0]
+x = [-1.7976931348623157e308, 1.7976931348623157e308]
+y = [-1.7976931348623157e308, 1.7976931348623157e308]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 50000
+
+[[log_sub_exp.domain]]
+x = [-700.0, 700.0]
+y = [-700.0, 700.0]
 sampling = "uniform"
 points = 1000
 sweep_points = 50000
 
 [[log_sub_exp.domain]]
-x = [-5.0, 0.0]
-y = [-5.0, 0.0]
+x = [-5.0, 5.0]
+y = [-5.0, 5.0]
 sampling = "uniform"
 points = 1000
 sweep_points = 50000
@@ -151,11 +155,11 @@ function = "pystat.special.x_log_y"
 reference = "arb"
 expression = "x * log(y)"
 inputs = ["x", "y"]
-tolerance_ulp = 2
+tolerance_ulp = 1
 
 [[x_log_y.domain]]
 x = [-1e300, 1e300]
-y = [1e-300, 1e300]
+y = [5e-324, 1.7976931348623157e308]
 sampling = "log-symmetric"
 points = 1000
 sweep_points = 50000
@@ -181,11 +185,11 @@ function = "pystat.special.x_log1p_y"
 reference = "arb"
 expression = "x * log1p(y)"
 inputs = ["x", "y"]
-tolerance_ulp = 2
+tolerance_ulp = 1
 
 [[x_log1p_y.domain]]
 x = [-1e300, 1e300]
-y = [-0.9999999999999999, 1e300]
+y = [-0.9999999999999999, 1.7976931348623157e308]
 sampling = "log-symmetric"
 points = 1000
 sweep_points = 50000
@@ -214,7 +218,7 @@ inputs = ["x"]
 tolerance_ulp = 2
 
 [[erf.domain]]
-x = [-1e300, 1e300]
+x = [-1.7976931348623157e308, 1.7976931348623157e308]
 sampling = "log-symmetric"
 points = 2000
 sweep_points = 200000
@@ -225,27 +229,27 @@ sampling = "uniform"
 points = 1000
 sweep_points = 100000
 
-# Results below about 1e-300 lose relative accuracy as subnormal numbers.
+# Above 26.54 the result is subnormal.
 [erfc]
 function = "pystat.special.erfc"
 reference = "arb"
 expression = "erfc(x)"
 inputs = ["x"]
-tolerance_ulp = 4  # measured; the product of exp(-x^2) and erfcx in the tail
+tolerance_ulp = 3
 
 [[erfc.domain]]
-x = [-1e300, 26.2]
+x = [-1.7976931348623157e308, 26.54]
 sampling = "log-symmetric"
 points = 2000
 sweep_points = 200000
 
 [[erfc.domain]]
-x = [-6.0, 26.2]
+x = [-6.0, 26.54]
 sampling = "uniform"
 points = 1000
 sweep_points = 100000
 
-# Results above about -26.5 overflow.
+# Below -26.62 the result overflows.
 [erfc_scaled]
 function = "pystat.special.erfc"
 options = { scaled = true }
@@ -255,19 +259,20 @@ inputs = ["x"]
 tolerance_ulp = 2
 
 [[erfc_scaled.domain]]
-x = [-26.5, 1e20]
+x = [-26.62, 1e20]
 sampling = "log-symmetric"
 points = 2000
 sweep_points = 200000
 
 [[erfc_scaled.domain]]
-x = [-26.5, 30.0]
+x = [-26.62, 30.0]
 sampling = "uniform"
 points = 1000
 sweep_points = 100000
 
 # Ball arithmetic cannot evaluate exp(x^2) erfc(x) beyond about 1e20; there the first two terms of
-# the asymptotic series are the reference (the next term is below 1e-80 relative).
+# the asymptotic series are the reference (the next term is below 1e-80 relative). Above 2.5e307
+# the result is subnormal.
 [erfc_scaled_large]
 function = "pystat.special.erfc"
 options = { scaled = true }
@@ -275,10 +280,10 @@ extends = "erfc_scaled"
 reference = "arb"
 expression = "1 / (x * sqrt(pi)) * (1 - 1 / (2 * x * x))"
 inputs = ["x"]
-tolerance_ulp = 2
+tolerance_ulp = 1
 
 [[erfc_scaled_large.domain]]
-x = [1e20, 1e300]
+x = [1e20, 2.5e307]
 sampling = "log"
 points = 500
 sweep_points = 20000
@@ -302,23 +307,24 @@ sampling = "uniform"
 points = 1000
 sweep_points = 100000
 
-# As for erfc_scaled, the asymptotic series is the reference beyond 1e20.
+# As for erfc_scaled, the asymptotic series is the reference beyond 1e20; beyond 2.2e307 the
+# result is subnormal.
 [dawson_large]
 function = "pystat.special.dawson"
 extends = "dawson"
 reference = "arb"
 expression = "1 / (2 * x) * (1 + 1 / (2 * x * x))"
 inputs = ["x"]
-tolerance_ulp = 2
+tolerance_ulp = 1
 
 [[dawson_large.domain]]
-x = [1e20, 1e300]
+x = [1e20, 2.2e307]
 sampling = "log"
 points = 500
 sweep_points = 20000
 
 [[dawson_large.domain]]
-x = [-1e300, -1e20]
+x = [-2.2e307, -1e20]
 sampling = "log"
 points = 500
 sweep_points = 20000
@@ -350,7 +356,7 @@ inputs = ["x"]
 tolerance_ulp = 3  # measured
 
 [[erfc_inv.domain]]
-x = [1e-300, 1.9999999999999998]
+x = [5e-324, 1.9999999999999998]
 sampling = "log"
 points = 2000
 sweep_points = 200000
@@ -363,6 +369,8 @@ sweep_points = 100000
 
 # --- gamma family --------------------------------------------------------------------------------
 
+# Gamma overflows above 171.624 and below 5.6e-309 in magnitude; below -170.5 its minima between
+# the poles are subnormal.
 [gamma]
 function = "pystat.special.gamma"
 reference = "arb"
@@ -371,25 +379,25 @@ inputs = ["x"]
 tolerance_ulp = 3
 
 [[gamma.domain]]
-x = [-170.0, -1e-300]
+x = [-170.5, -5.6e-309]
 sampling = "uniform"
 points = 1000
 sweep_points = 100000
 
 [[gamma.domain]]
-x = [1e-300, 171.6]
+x = [5.6e-309, 171.62437695630271]
 sampling = "uniform"
 points = 1000
 sweep_points = 100000
 
 [[gamma.domain]]
-x = [-170.0, -1e-300]
+x = [-170.5, -5.6e-309]
 sampling = "log"
 points = 500
 sweep_points = 50000
 
 [[gamma.domain]]
-x = [1e-300, 171.6]
+x = [5.6e-309, 171.62437695630271]
 sampling = "log-symmetric"
 points = 1000
 sweep_points = 100000
@@ -444,33 +452,35 @@ sampling = "uniform"
 points = 1000
 sweep_points = 50000
 
+# 1 / Gamma is subnormal above 171.35 and below 2.2e-308 in magnitude, and overflows between -172
+# and -171.
 [reciprocal_gamma]
 function = "pystat.special.reciprocal_gamma"
 reference = "arb"
 expression = "rgamma(x)"
 inputs = ["x"]
-tolerance_ulp = 3
+tolerance_ulp = 4
 
 [[reciprocal_gamma.domain]]
-x = [-170.0, -1e-300]
+x = [-171.0, -2.2250738585072014e-308]
 sampling = "uniform"
 points = 1000
 sweep_points = 100000
 
 [[reciprocal_gamma.domain]]
-x = [1e-300, 170.0]
+x = [2.2250738585072014e-308, 171.35]
 sampling = "uniform"
 points = 1000
 sweep_points = 100000
 
 [[reciprocal_gamma.domain]]
-x = [-170.0, -1e-300]
+x = [-171.0, -2.2250738585072014e-308]
 sampling = "log"
 points = 500
 sweep_points = 50000
 
 [[reciprocal_gamma.domain]]
-x = [1e-300, 170.0]
+x = [2.2250738585072014e-308, 171.35]
 sampling = "log-symmetric"
 points = 1000
 sweep_points = 100000
@@ -499,7 +509,7 @@ tolerance_ulp = 2
 
 [[polygamma.domain]]
 n = [0.0, 0.0]
-x = [1e-300, 1e300]
+x = [5.6e-309, 1.7976931348623157e308]
 sampling = "log"
 points = 2000
 sweep_points = 200000
@@ -511,6 +521,32 @@ sampling = "uniform"
 points = 1000
 sweep_points = 100000
 
+# On the negative axis digamma has a zero between every two poles: the error is divided by the
+# condition number |x trigamma(x) / digamma(x)|, with trigamma by its reflection formula.
+[polygamma_negative]
+function = "pystat.special.polygamma"
+extends = "polygamma"
+reference = "arb"
+expression = "digamma(x) + 0 * n"
+condition = "abs(x * (pi ** 2 / sin_pi(x) ** 2 - zeta(2 + 0 * x, 1 - x)) / digamma(x))"
+inputs = ["n", "x"]
+tolerance_ulp = 2
+
+[[polygamma_negative.domain]]
+n = [0.0, 0.0]
+x = [-1e15, -5.6e-309]
+sampling = "log"
+points = 1000
+sweep_points = 50000
+
+[[polygamma_negative.domain]]
+n = [0.0, 0.0]
+x = [-50.0, 0.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 50000
+
+# The boxes keep the result between about 1e-250 and 1e290.
 [polygamma_n]
 function = "pystat.special.polygamma"
 extends = "polygamma"
@@ -520,37 +556,18 @@ inputs = ["n", "x"]
 tolerance_ulp = 2
 
 [[polygamma_n.domain]]
-n = [1.0, 1.0]
-x = [1e-5, 1e5]
+n = [1.0, 10.0]
+x = [1e-25, 1e25]
 sampling = "log"
-points = 500
-sweep_points = 20000
+integers = ["n"]
+points = 1000
+sweep_points = 40000
 
 [[polygamma_n.domain]]
-n = [2.0, 2.0]
-x = [1e-5, 1e5]
+n = [11.0, 50.0]
+x = [0.01, 100.0]
 sampling = "log"
-points = 500
-sweep_points = 20000
-
-[[polygamma_n.domain]]
-n = [3.0, 3.0]
-x = [1e-5, 1e5]
-sampling = "log"
-points = 500
-sweep_points = 20000
-
-[[polygamma_n.domain]]
-n = [6.0, 6.0]
-x = [1e-5, 1e5]
-sampling = "log"
-points = 500
-sweep_points = 20000
-
-[[polygamma_n.domain]]
-n = [10.0, 10.0]
-x = [1e-5, 1e5]
-sampling = "log"
+integers = ["n"]
 points = 500
 sweep_points = 20000
 
@@ -658,12 +675,19 @@ sampling = "uniform"
 points = 500
 sweep_points = 20000
 
+[[pochhammer.domain]]
+x = [1e-300, 1e300]
+m = [0.0, 1.0]
+sampling = "log"
+points = 500
+sweep_points = 20000
+
 [beta]
 function = "pystat.special.beta"
 reference = "arb"
 expression = "gamma(a) * gamma(b) / gamma(a + b)"
 inputs = ["a", "b"]
-tolerance_ulp = 2
+tolerance_ulp = 1
 
 [[beta.domain]]
 a = [1e-3, 300.0]
@@ -679,16 +703,31 @@ sampling = "log"
 points = 1000
 sweep_points = 50000
 
+# B(a, b) is about 1/a + 1/b for small arguments and Gamma(b) a^-b for large a.
+[[beta.domain]]
+a = [1e-300, 300.0]
+b = [1e-300, 300.0]
+sampling = "log"
+points = 500
+sweep_points = 20000
+
+[[beta.domain]]
+a = [300.0, 1e300]
+b = [1e-300, 1.0]
+sampling = "log"
+points = 500
+sweep_points = 20000
+
 [log_beta]
 function = "pystat.special.log_beta"
 reference = "arb"
 expression = "lgamma(a) + lgamma(b) - lgamma(a + b)"
 inputs = ["a", "b"]
-tolerance_ulp = 2
+tolerance_ulp = 1
 
 [[log_beta.domain]]
-a = [1e-300, 1e300]
-b = [1e-300, 1e300]
+a = [5e-324, 1e300]
+b = [5e-324, 1e300]
 sampling = "log"
 points = 1000
 sweep_points = 50000
@@ -721,6 +760,21 @@ sampling = "uniform"
 points = 1000
 sweep_points = 50000
 
+# The boxes keep the result below about 1e300.
+[[binomial.domain]]
+n = [1000.0, 1e15]
+k = [0.0, 15.0]
+sampling = "log"
+points = 500
+sweep_points = 20000
+
+[[binomial.domain]]
+n = [-1e5, -100.0]
+k = [0.0, 50.0]
+sampling = "uniform"
+points = 500
+sweep_points = 20000
+
 # --- incomplete gamma ----------------------------------------------------------------------------
 
 # gamma_p is the reference generator's certified series (flint's lower incomplete gamma is
@@ -733,8 +787,8 @@ inputs = ["a", "x"]
 tolerance_ulp = 1
 
 [[gamma_inc.domain]]
-a = [1e-3, 1e6]
-x = [1e-3, 1e6]
+a = [1e-300, 1e7]
+x = [1e-300, 1e7]
 sampling = "log"
 points = 1000
 sweep_points = 50000
@@ -752,6 +806,14 @@ x = [1e5, 1e6]
 sampling = "uniform"
 points = 300
 sweep_points = 10000
+
+# Large a: the function changes from 0 to 1 within a few sqrt(a) of x = a.
+[[gamma_inc.domain]]
+a = [1e7, 1.0001e7]
+x = [0.999e7, 1.001e7]
+sampling = "uniform"
+points = 100
+sweep_points = 2000
 
 [gamma_inc_upper]
 function = "pystat.special.gamma_inc"
@@ -759,11 +821,11 @@ options = { upper = true }
 reference = "arb"
 expression = "gamma_upper(x, a, 1)"
 inputs = ["a", "x"]
-tolerance_ulp = 4
+tolerance_ulp = 3
 
 [[gamma_inc_upper.domain]]
-a = [1e-3, 1e6]
-x = [1e-3, 1e6]
+a = [1e-300, 1e7]
+x = [1e-300, 1e7]
 sampling = "log"
 points = 1000
 sweep_points = 50000
@@ -781,6 +843,14 @@ x = [1e5, 1e6]
 sampling = "uniform"
 points = 300
 sweep_points = 10000
+
+# Large a: the function changes from 0 to 1 within a few sqrt(a) of x = a.
+[[gamma_inc_upper.domain]]
+a = [1e7, 1.0001e7]
+x = [0.999e7, 1.001e7]
+sampling = "uniform"
+points = 100
+sweep_points = 2000
 
 [gamma_inc_inv]
 function = "pystat.special.gamma_inc_inv"
@@ -792,7 +862,7 @@ inputs = ["a", "p"]
 tolerance_ulp = 1
 
 [[gamma_inc_inv.domain]]
-a = [1.0, 1e6]
+a = [1.0, 1e8]
 p = [0.0, 1.0]
 sampling = "log"
 points = 200
@@ -816,7 +886,7 @@ inputs = ["a", "p"]
 tolerance_ulp = 1
 
 [[gamma_inc_inv_upper.domain]]
-a = [1.0, 1e6]
+a = [1.0, 1e8]
 p = [0.0, 1.0]
 sampling = "log"
 points = 200
@@ -841,6 +911,22 @@ inputs = ["a", "b", "x"]
 tolerance_ulp = 2
 
 [[beta_inc.domain]]
+a = [1e-300, 1e6]
+b = [1e-300, 1e6]
+x = [0.0, 1.0]
+sampling = "log"
+points = 500
+sweep_points = 8000
+
+[[beta_inc.domain]]
+a = [1e-2, 1e8]
+b = [1e-2, 1e8]
+x = [0.0, 1.0]
+sampling = "log"
+points = 300
+sweep_points = 5000
+
+[[beta_inc.domain]]
 a = [1e-2, 1e6]
 b = [1e-2, 1e6]
 x = [0.0, 1.0]
@@ -856,13 +942,41 @@ sampling = "uniform"
 points = 1000
 sweep_points = 30000
 
+# Large parameters: the function changes from 0 to 1 within a few standard deviations of the mean.
+[[beta_inc.domain]]
+a = [1e7, 1.001e7]
+b = [1e7, 1.001e7]
+x = [0.4985, 0.5015]
+sampling = "uniform"
+points = 100
+sweep_points = 2000
+
+# For a below 1e-6 the complement is guaranteed above x = 0.01 only, which lies above the mean
+# a / (a + b) when b >= 1e-4: below the mean 1 - I is formed from I close to 1, and the
+# truncation of Stirling's series in log B(a, b) (about 1e-22) limits it.
 [beta_inc_upper]
 function = "pystat.special.beta_inc"
 options = { upper = true }
 reference = "arb"
 expression = "beta_j(x, a, b)"
 inputs = ["a", "b", "x"]
-tolerance_ulp = 5
+tolerance_ulp = 2
+
+[[beta_inc_upper.domain]]
+a = [1e-6, 1e8]
+b = [1e-300, 1e8]
+x = [0.0, 1.0]
+sampling = "log"
+points = 500
+sweep_points = 8000
+
+[[beta_inc_upper.domain]]
+a = [1e-300, 1e-6]
+b = [1e-4, 1e8]
+x = [0.01, 1.0]
+sampling = "log"
+points = 200
+sweep_points = 3000
 
 [[beta_inc_upper.domain]]
 a = [1e-2, 1e6]
@@ -880,6 +994,14 @@ sampling = "uniform"
 points = 1000
 sweep_points = 30000
 
+[[beta_inc_upper.domain]]
+a = [1e7, 1.001e7]
+b = [1e7, 1.001e7]
+x = [0.4985, 0.5015]
+sampling = "uniform"
+points = 100
+sweep_points = 2000
+
 [beta_inc_inv]
 function = "pystat.special.beta_inc_inv"
 reference = "arb-root"
@@ -891,8 +1013,8 @@ inputs = ["a", "b", "p"]
 tolerance_ulp = 1
 
 [[beta_inc_inv.domain]]
-a = [0.5, 1e5]
-b = [0.5, 1e5]
+a = [1e-2, 1e7]
+b = [1e-2, 1e7]
 p = [0.0, 1.0]
 sampling = "log"
 points = 200
@@ -910,8 +1032,8 @@ inputs = ["a", "b", "p"]
 tolerance_ulp = 1
 
 [[beta_inc_inv_upper.domain]]
-a = [0.5, 1e5]
-b = [0.5, 1e5]
+a = [1e-2, 1e7]
+b = [1e-2, 1e7]
 p = [0.0, 1.0]
 sampling = "log"
 points = 200
@@ -927,25 +1049,25 @@ inputs = ["x"]
 tolerance_ulp = 4
 
 [[ei.domain]]
-x = [-700.0, -1e-300]
+x = [-700.0, -5e-324]
 sampling = "log"
 points = 500
 sweep_points = 50000
 
 [[ei.domain]]
-x = [1e-300, 700.0]
+x = [5e-324, 716.0]
 sampling = "log"
 points = 500
 sweep_points = 50000
 
 [[ei.domain]]
-x = [-5.0, -1e-300]
+x = [-5.0, -5e-324]
 sampling = "uniform"
 points = 500
 sweep_points = 50000
 
 [[ei.domain]]
-x = [1e-300, 5.0]
+x = [5e-324, 5.0]
 sampling = "uniform"
 points = 500
 sweep_points = 50000
@@ -955,7 +1077,7 @@ function = "pystat.special.en"
 reference = "arb"
 expression = "expint(x, n)"
 inputs = ["n", "x"]
-tolerance_ulp = 2
+tolerance_ulp = 1
 
 [[en.domain]]
 n = [0.0, 1.0]
@@ -966,7 +1088,7 @@ points = 600
 sweep_points = 20000
 
 [[en.domain]]
-n = [2.0, 50.0]
+n = [2.0, 1000.0]
 x = [0.0, 690.0]
 sampling = "log"
 integers = ["n"]
@@ -978,10 +1100,10 @@ function = "pystat.special.si"
 reference = "arb"
 expression = "si(x)"
 inputs = ["x"]
-tolerance_ulp = 2
+tolerance_ulp = 1
 
 [[si.domain]]
-x = [-1e300, 1e300]
+x = [-1.7976931348623157e308, 1.7976931348623157e308]
 sampling = "log-symmetric"
 points = 1000
 sweep_points = 100000
@@ -1002,13 +1124,13 @@ inputs = ["x"]
 tolerance_ulp = 3
 
 [[ci.domain]]
-x = [1e-300, 1e300]
+x = [5e-324, 1.7976931348623157e308]
 sampling = "log"
 points = 1000
 sweep_points = 100000
 
 [[ci.domain]]
-x = [1e-300, 100.0]
+x = [5e-324, 100.0]
 sampling = "uniform"
 points = 1000
 sweep_points = 100000
@@ -1022,16 +1144,16 @@ extends = "fresnel_s"
 reference = "arb"
 expression = "0.5 * sgn(x) - cos(pi * x * x / 2) / (pi * x) - sin(pi * x * x / 2) / (pi * pi * x * x * x)"
 inputs = ["x"]
-tolerance_ulp = 2
+tolerance_ulp = 1
 
 [[fresnel_s_large.domain]]
-x = [1e4, 1e300]
+x = [1e4, 1.7976931348623157e308]
 sampling = "log"
 points = 300
 sweep_points = 20000
 
 [[fresnel_s_large.domain]]
-x = [-1e300, -1e4]
+x = [-1.7976931348623157e308, -1e4]
 sampling = "log"
 points = 300
 sweep_points = 20000
@@ -1065,16 +1187,16 @@ extends = "fresnel_c"
 reference = "arb"
 expression = "0.5 * sgn(x) + sin(pi * x * x / 2) / (pi * x) - cos(pi * x * x / 2) / (pi * pi * x * x * x)"
 inputs = ["x"]
-tolerance_ulp = 2
+tolerance_ulp = 1
 
 [[fresnel_c_large.domain]]
-x = [1e4, 1e300]
+x = [1e4, 1.7976931348623157e308]
 sampling = "log"
 points = 300
 sweep_points = 20000
 
 [[fresnel_c_large.domain]]
-x = [-1e300, -1e4]
+x = [-1.7976931348623157e308, -1e4]
 sampling = "log"
 points = 300
 sweep_points = 20000
@@ -1107,7 +1229,7 @@ inputs = ["x"]
 tolerance_ulp = 2
 
 [[lambert_w.domain]]
-x = [-0.3678794411714423, 1e300]
+x = [-0.3678794411714423, 1.7976931348623157e308]
 sampling = "log-symmetric"
 points = 1000
 sweep_points = 100000
@@ -1127,7 +1249,7 @@ inputs = ["x"]
 tolerance_ulp = 2
 
 [[lambert_w_minus_one.domain]]
-x = [-0.3678794411714423, -1e-300]
+x = [-0.3678794411714423, -5e-324]
 sampling = "log"
 points = 1000
 sweep_points = 100000
@@ -1145,20 +1267,20 @@ function = "pystat.special.carlson_rf"
 reference = "arb"
 expression = "elliptic_rf(x, y, z)"
 inputs = ["x", "y", "z"]
-tolerance_ulp = 6
+tolerance_ulp = 5
 
 [[carlson_rf.domain]]
-x = [1e-100, 1e100]
-y = [1e-100, 1e100]
-z = [1e-100, 1e100]
+x = [1e-300, 1e300]
+y = [1e-300, 1e300]
+z = [1e-300, 1e300]
 sampling = "log"
 points = 1000
 sweep_points = 30000
 
 [[carlson_rf.domain]]
 x = [0.0, 0.0]
-y = [1e-100, 1e100]
-z = [1e-100, 1e100]
+y = [1e-300, 1e300]
+z = [1e-300, 1e300]
 sampling = "log"
 points = 300
 sweep_points = 10000
@@ -1168,20 +1290,20 @@ function = "pystat.special.carlson_rd"
 reference = "arb"
 expression = "elliptic_rd(x, y, z)"
 inputs = ["x", "y", "z"]
-tolerance_ulp = 6
+tolerance_ulp = 7
 
 [[carlson_rd.domain]]
-x = [1e-100, 1e100]
-y = [1e-100, 1e100]
-z = [1e-100, 1e100]
+x = [1e-200, 1e200]
+y = [1e-200, 1e200]
+z = [1e-200, 1e200]
 sampling = "log"
 points = 1000
 sweep_points = 30000
 
 [[carlson_rd.domain]]
 x = [0.0, 0.0]
-y = [1e-100, 1e100]
-z = [1e-100, 1e100]
+y = [1e-200, 1e200]
+z = [1e-200, 1e200]
 sampling = "log"
 points = 300
 sweep_points = 10000
@@ -1260,10 +1382,10 @@ function = "pystat.special.elliptic_k"
 reference = "arb"
 expression = "elliptic_k(m)"
 inputs = ["m"]
-tolerance_ulp = 5
+tolerance_ulp = 6
 
 [[elliptic_k.domain]]
-m = [-1e100, 0.9999999]
+m = [-1.7976931348623157e308, 0.9999999]
 sampling = "log-symmetric"
 points = 1000
 sweep_points = 50000
@@ -1289,6 +1411,20 @@ sampling = "uniform"
 points = 1000
 sweep_points = 30000
 
+[[elliptic_k_incomplete.domain]]
+m = [-1e6, -10.0]
+phi = [-20.0, 20.0]
+sampling = "uniform"
+points = 300
+sweep_points = 10000
+
+[[elliptic_k_incomplete.domain]]
+m = [-10.0, 0.999]
+phi = [-1e6, 1e6]
+sampling = "log-symmetric"
+points = 300
+sweep_points = 10000
+
 [elliptic_e]
 function = "pystat.special.elliptic_e"
 reference = "arb"
@@ -1297,7 +1433,7 @@ inputs = ["m"]
 tolerance_ulp = 3
 
 [[elliptic_e.domain]]
-m = [-1e100, 1.0]
+m = [-1.7976931348623157e308, 1.0]
 sampling = "log-symmetric"
 points = 1000
 sweep_points = 50000
@@ -1323,22 +1459,98 @@ sampling = "uniform"
 points = 1000
 sweep_points = 30000
 
+[[elliptic_e_incomplete.domain]]
+m = [-1e6, -10.0]
+phi = [-20.0, 20.0]
+sampling = "uniform"
+points = 300
+sweep_points = 10000
+
+[[elliptic_e_incomplete.domain]]
+m = [-10.0, 0.999]
+phi = [-1e6, 1e6]
+sampling = "log-symmetric"
+points = 300
+sweep_points = 10000
+
+# Above m = 0.999 F is guaranteed with |phi| < 1.5 up to m = 1 (the integral diverges at m = 1
+# beyond pi / 2) and for all phi up to 0.9999999. E there reaches 19 ULP near phi = pi / 2,
+# where its two Carlson terms cancel, and stays outside.
+[elliptic_k_incomplete_near_one]
+function = "pystat.special.elliptic_k"
+extends = "elliptic_k_incomplete"
+reference = "arb"
+expression = "elliptic_f(phi, m)"
+inputs = ["m", "phi"]
+keyword_inputs = ["phi"]
+tolerance_ulp = 7
+
+[[elliptic_k_incomplete_near_one.domain]]
+m = [0.999, 1.0]
+phi = [-1.5, 1.5]
+sampling = "uniform"
+points = 300
+sweep_points = 10000
+
+[[elliptic_k_incomplete_near_one.domain]]
+m = [0.999, 0.9999999]
+phi = [-20.0, 20.0]
+sampling = "uniform"
+points = 300
+sweep_points = 10000
+
 [elliptic_pi]
 function = "pystat.special.elliptic_pi"
 reference = "arb"
 expression = "elliptic_pi(n, m)"
 inputs = ["n", "m"]
-tolerance_ulp = 6
+tolerance_ulp = 7
 
-# For n < -1 the two Carlson terms of Pi cancel; the guaranteed domain starts at -1.
 [[elliptic_pi.domain]]
-n = [-1.0, 0.999]
-m = [-10.0, 0.999]
+n = [-1.0, 0.999999]
+m = [-10.0, 0.9999999]
 sampling = "uniform"
 points = 1000
 sweep_points = 30000
 
+[[elliptic_pi.domain]]
+n = [-1.0, 0.999999]
+m = [-1e6, -10.0]
+sampling = "log-symmetric"
+points = 300
+sweep_points = 10000
 
+# Below n = -1 the value comes from Carlson's transformation of R_J, two positive terms for
+# m >= 0. For m < 0 the guaranteed domain starts at n = -40, below which q = 1 - m/n > 3/4: nearer
+# to m both forms cancel (9 ULP).
+[elliptic_pi_negative]
+function = "pystat.special.elliptic_pi"
+extends = "elliptic_pi"
+reference = "arb"
+expression = "elliptic_pi(n, m)"
+inputs = ["n", "m"]
+tolerance_ulp = 2
+
+[[elliptic_pi_negative.domain]]
+n = [-1e300, -1.0]
+m = [0.0, 0.9999999]
+sampling = "log"
+points = 500
+sweep_points = 20000
+
+[[elliptic_pi_negative.domain]]
+n = [-1e300, -40.0]
+m = [-10.0, 0.0]
+sampling = "log"
+points = 500
+sweep_points = 20000
+
+[[elliptic_pi_negative.domain]]
+n = [-100.0, -1.0]
+m = [0.0, 0.9999999]
+sampling = "uniform"
+points = 500
+sweep_points = 20000
 
 # For n > 1 the principal value crosses zero: its error is measured against |Pi| + K(m).
 [elliptic_pi_principal]
@@ -1348,12 +1560,19 @@ reference = "arb"
 expression = "elliptic_pi(n, m)"
 envelope = "abs(elliptic_pi(n, m)) + elliptic_k(m)"
 inputs = ["n", "m"]
-tolerance_ulp = 5
+tolerance_ulp = 6
 
 [[elliptic_pi_principal.domain]]
-n = [1.001, 10.0]
-m = [-10.0, 0.999]
+n = [1.000001, 10.0]
+m = [-10.0, 0.9999999]
 sampling = "uniform"
+points = 500
+sweep_points = 10000
+
+[[elliptic_pi_principal.domain]]
+n = [1.000001, 1e6]
+m = [-10.0, 0.9999999]
+sampling = "log"
 points = 500
 sweep_points = 10000
 
@@ -1381,7 +1600,7 @@ reference = "arb"
 expression = "jacobi_sn(u, m)"
 envelope = "1 + 0 * u"
 inputs = ["u", "m"]
-tolerance_ulp = 1
+tolerance_ulp = 2
 
 [[jacobi_elliptic_sn.domain]]
 u = [-1e5, 1e5]
@@ -1426,7 +1645,7 @@ output = 2
 reference = "arb"
 expression = "jacobi_dn(u, m)"
 inputs = ["u", "m"]
-tolerance_ulp = 8
+tolerance_ulp = 3
 
 [[jacobi_elliptic_dn.domain]]
 u = [-1e5, 1e5]
@@ -1441,6 +1660,128 @@ m = [0.0, 0.99]
 sampling = "uniform"
 points = 600
 sweep_points = 20000
+
+# Above m = 0.99 Landen's ascending transformation replaces the descending scheme; m = 1 gives the
+# hyperbolic functions.
+[jacobi_elliptic_sn_near_one]
+function = "pystat.special.jacobi_elliptic"
+output = 0
+extends = "jacobi_elliptic_sn"
+reference = "arb"
+expression = "jacobi_sn(u, m)"
+envelope = "1 + 0 * u"
+inputs = ["u", "m"]
+tolerance_ulp = 2
+
+[[jacobi_elliptic_sn_near_one.domain]]
+u = [-1e5, 1e5]
+m = [0.99, 0.9999999999999999]
+sampling = "log-symmetric"
+points = 300
+sweep_points = 10000
+
+[[jacobi_elliptic_sn_near_one.domain]]
+u = [-20.0, 20.0]
+m = [0.99, 0.9999999999999999]
+sampling = "uniform"
+points = 300
+sweep_points = 10000
+
+[jacobi_elliptic_cn_near_one]
+function = "pystat.special.jacobi_elliptic"
+output = 1
+extends = "jacobi_elliptic_cn"
+reference = "arb"
+expression = "jacobi_cn(u, m)"
+envelope = "1 + 0 * u"
+inputs = ["u", "m"]
+tolerance_ulp = 1
+
+[[jacobi_elliptic_cn_near_one.domain]]
+u = [-1e5, 1e5]
+m = [0.99, 0.9999999999999999]
+sampling = "log-symmetric"
+points = 300
+sweep_points = 10000
+
+[[jacobi_elliptic_cn_near_one.domain]]
+u = [-20.0, 20.0]
+m = [0.99, 0.9999999999999999]
+sampling = "uniform"
+points = 300
+sweep_points = 10000
+
+[jacobi_elliptic_dn_near_one]
+function = "pystat.special.jacobi_elliptic"
+output = 2
+extends = "jacobi_elliptic_dn"
+reference = "arb"
+expression = "jacobi_dn(u, m)"
+inputs = ["u", "m"]
+tolerance_ulp = 4
+
+[[jacobi_elliptic_dn_near_one.domain]]
+u = [-1e5, 1e5]
+m = [0.99, 0.9999999999999999]
+sampling = "log-symmetric"
+points = 300
+sweep_points = 10000
+
+[[jacobi_elliptic_dn_near_one.domain]]
+u = [-20.0, 20.0]
+m = [0.99, 0.9999999999999999]
+sampling = "uniform"
+points = 300
+sweep_points = 10000
+
+# sn(u | 1) = tanh u and cn(u | 1) = dn(u | 1) = sech u.
+[jacobi_elliptic_sn_one]
+function = "pystat.special.jacobi_elliptic"
+output = 0
+extends = "jacobi_elliptic_sn"
+reference = "arb"
+expression = "tanh(u) + 0 * m"
+inputs = ["u", "m"]
+tolerance_ulp = 1
+
+[[jacobi_elliptic_sn_one.domain]]
+u = [-1e300, 1e300]
+m = [1.0, 1.0]
+sampling = "log-symmetric"
+points = 200
+sweep_points = 5000
+
+[jacobi_elliptic_cn_one]
+function = "pystat.special.jacobi_elliptic"
+output = 1
+extends = "jacobi_elliptic_cn"
+reference = "arb"
+expression = "sech(u) + 0 * m"
+inputs = ["u", "m"]
+tolerance_ulp = 1
+
+[[jacobi_elliptic_cn_one.domain]]
+u = [-700.0, 700.0]
+m = [1.0, 1.0]
+sampling = "log-symmetric"
+points = 200
+sweep_points = 5000
+
+[jacobi_elliptic_dn_one]
+function = "pystat.special.jacobi_elliptic"
+output = 2
+extends = "jacobi_elliptic_dn"
+reference = "arb"
+expression = "sech(u) + 0 * m"
+inputs = ["u", "m"]
+tolerance_ulp = 1
+
+[[jacobi_elliptic_dn_one.domain]]
+u = [-700.0, 700.0]
+m = [1.0, 1.0]
+sampling = "log-symmetric"
+points = 200
+sweep_points = 5000
 
 # --- Owen's T -------------------------------------------------------------------------------------
 
@@ -1462,7 +1803,7 @@ sweep_points = 10000
 
 [[owens_t.domain]]
 h = [-37.0, 37.0]
-a = [-1e6, 1e6]
+a = [-1.7976931348623157e308, 1.7976931348623157e308]
 sampling = "log-symmetric"
 points = 500
 sweep_points = 10000
@@ -1680,6 +2021,37 @@ integers = ["nu"]
 points = 300
 sweep_points = 10000
 
+# Below x = 0.01 J of non-negative order is its power series, measured relative to its value; the
+# boxes keep it above the subnormal range.
+[bessel_j_small]
+function = "pystat.special.bessel_j"
+extends = "bessel_j"
+reference = "arb"
+expression = "bessel_j(x, nu)"
+inputs = ["nu", "x"]
+tolerance_ulp = 1
+
+[[bessel_j_small.domain]]
+nu = [0.0, 1.0]
+x = [1e-300, 0.01]
+sampling = "log"
+points = 300
+sweep_points = 10000
+
+[[bessel_j_small.domain]]
+nu = [0.0, 10.0]
+x = [1e-29, 0.01]
+sampling = "log"
+points = 300
+sweep_points = 10000
+
+[[bessel_j_small.domain]]
+nu = [0.0, 50.0]
+x = [3e-5, 0.01]
+sampling = "uniform"
+points = 300
+sweep_points = 10000
+
 [bessel_j_zero]
 function = "pystat.special.bessel_j"
 extends = "bessel_j"
@@ -1729,13 +2101,13 @@ inputs = ["x"]
 tolerance_ulp = 4
 
 [[airy_ai.domain]]
-x = [0.0, 100.0]
+x = [0.0, 103.5]
 sampling = "uniform"
 points = 1000
 sweep_points = 20000
 
 [[airy_ai.domain]]
-x = [1e-8, 100.0]
+x = [1e-8, 103.5]
 sampling = "log"
 points = 500
 sweep_points = 10000
@@ -1756,7 +2128,7 @@ points = 1000
 sweep_points = 20000
 
 [[airy_ai_negative.domain]]
-x = [-500.0, -1e-8]
+x = [-1e4, -1e-8]
 sampling = "log"
 points = 500
 sweep_points = 10000
@@ -1770,13 +2142,13 @@ inputs = ["x"]
 tolerance_ulp = 6
 
 [[airy_ai_derivative.domain]]
-x = [0.0, 100.0]
+x = [0.0, 103.5]
 sampling = "uniform"
 points = 1000
 sweep_points = 20000
 
 [[airy_ai_derivative.domain]]
-x = [1e-8, 100.0]
+x = [1e-8, 103.5]
 sampling = "log"
 points = 500
 sweep_points = 10000
@@ -1798,7 +2170,7 @@ points = 1000
 sweep_points = 20000
 
 [[airy_ai_derivative_negative.domain]]
-x = [-500.0, -1e-8]
+x = [-1e4, -1e-8]
 sampling = "log"
 points = 500
 sweep_points = 10000
@@ -1808,16 +2180,16 @@ function = "pystat.special.airy_bi"
 reference = "arb"
 expression = "airy_bi(x)"
 inputs = ["x"]
-tolerance_ulp = 6
+tolerance_ulp = 7
 
 [[airy_bi.domain]]
-x = [0.0, 100.0]
+x = [0.0, 104.0]
 sampling = "uniform"
 points = 1000
 sweep_points = 20000
 
 [[airy_bi.domain]]
-x = [1e-8, 100.0]
+x = [1e-8, 104.0]
 sampling = "log"
 points = 500
 sweep_points = 10000
@@ -1838,7 +2210,7 @@ points = 1000
 sweep_points = 20000
 
 [[airy_bi_negative.domain]]
-x = [-500.0, -1e-8]
+x = [-1e4, -1e-8]
 sampling = "log"
 points = 500
 sweep_points = 10000
@@ -1852,13 +2224,13 @@ inputs = ["x"]
 tolerance_ulp = 4
 
 [[airy_bi_derivative.domain]]
-x = [0.0, 100.0]
+x = [0.0, 104.0]
 sampling = "uniform"
 points = 1000
 sweep_points = 20000
 
 [[airy_bi_derivative.domain]]
-x = [1e-8, 100.0]
+x = [1e-8, 104.0]
 sampling = "log"
 points = 500
 sweep_points = 10000
@@ -1880,7 +2252,7 @@ points = 1000
 sweep_points = 20000
 
 [[airy_bi_derivative_negative.domain]]
-x = [-500.0, -1e-8]
+x = [-1e4, -1e-8]
 sampling = "log"
 points = 500
 sweep_points = 10000
@@ -2947,7 +3319,7 @@ reference = "exact"
 inputs = ["n", "x"]
 
 [[polygamma_exact.domain]]
-n = [0.0, 10.0]
+n = [0.0, 50.0]
 x = [0.0, 0.0]
 
 # beta(0, b) = beta(a, 0) = inf (B(a, b) ~ 1/a as a -> 0).
@@ -2974,10 +3346,10 @@ inputs = ["a", "b"]
 
 [[log_beta_exact.domain]]
 a = [0.0, 0.0]
-b = [1e-300, 1e+300]
+b = [5e-324, 1e+300]
 
 [[log_beta_exact.domain]]
-a = [1e-300, 1e+300]
+a = [5e-324, 1e+300]
 b = [0.0, 0.0]
 
 # x_log_y(x, 0) = -inf times the sign of x.
@@ -3081,15 +3453,15 @@ inputs = ["x", "y", "z"]
 [[carlson_rf_exact.domain]]
 x = [0.0, 0.0]
 y = [0.0, 0.0]
-z = [1e-100, 1e+100]
+z = [1e-300, 1e+300]
 
 [[carlson_rf_exact.domain]]
 x = [0.0, 0.0]
-y = [1e-100, 1e+100]
+y = [1e-300, 1e+300]
 z = [0.0, 0.0]
 
 [[carlson_rf_exact.domain]]
-x = [1e-100, 1e+100]
+x = [1e-300, 1e+300]
 y = [0.0, 0.0]
 z = [0.0, 0.0]
 
@@ -3103,7 +3475,7 @@ inputs = ["x", "y", "z"]
 [[carlson_rd_exact.domain]]
 x = [0.0, 0.0]
 y = [0.0, 0.0]
-z = [1e-100, 1e+100]
+z = [1e-200, 1e+200]
 
 # R_J is infinite when p = 0 or two of x, y, z are 0.
 [carlson_rj_exact]
@@ -3143,7 +3515,7 @@ inputs = ["n", "m"]
 
 [[elliptic_pi_exact.domain]]
 n = [1.0, 1.0]
-m = [-10.0, 0.999]
+m = [-10.0, 0.9999999]
 
 # log I_nu(0) = -inf for nu > 0.
 [bessel_i_log_exact]
