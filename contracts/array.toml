@@ -1831,3 +1831,1962 @@ integers = ["y"]
 sampling = "log"
 points = 100
 sweep_points = 20000
+
+# --- Complex arguments: elementary functions and arithmetic ---
+#
+# The boxes cover |x| and |y| log-uniformly up to the overflow of the result (separate boxes for
+# complex64 where its range ends first), the square [-3, 3]^2 or [-10, 10]^2, subnormal parts, the
+# zeros of sin, cos, sinh and cosh at a thousand ulps from k pi / 2 for k up to 10^22 + 13, the
+# poles of tan and tanh, the unit circle near 1 for log and log10, and the negative real axis for
+# sqrt. multiply and divide are the operators * and /, abs is abs(z) (measured in ULP of |z|),
+# angle is pyst.angle, and power is z ** w.
+#
+# log, log10, sqrt, tan, tanh, division and the complex64 power have their own kernels
+# (cpp/array/complex_elementary.hpp and the square root in elementwise_unary_complex.cpp); exp,
+# sin, cos, sinh, cosh, multiplication and abs are those of the C++ standard library. The
+# complex128 power has no entry: the standard library evaluates exp(w log z) in float64, whose
+# relative error grows with |w log z| (2e4 ULP at |w| = 1e4 near |z| = 1), and an accurate kernel
+# needs double-double log and arg.
+
+[exp_complex]
+function = "pystat.exp"
+argument = "complex"
+output = "real"
+reference = "arb"
+expression = "re(exp(cx(x, y)))"
+envelope = "abs(exp(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+tolerance_ulp_complex64 = 2
+
+[[exp_complex.domain]]
+x = [-745.1, 709.782712893384]
+y = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+dtypes = ["complex128"]
+sampling = "log-symmetric"
+points = 600
+sweep_points = 100000
+
+[[exp_complex.domain]]
+x = [-103.9, 88.72283935546875]
+y = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+dtypes = ["complex64"]
+sampling = "log-symmetric"
+points = 400
+sweep_points = 50000
+
+[[exp_complex.domain]]
+x = [-5.0, 5.0]
+y = [-10.0, 10.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[exp_complex.domain]]
+x = [-1e-06, 1e-06]
+y = [-1e-06, 1e-06]
+sampling = "uniform"
+points = 100
+sweep_points = 10000
+
+[exp_complex_imag]
+function = "pystat.exp"
+extends = "exp_complex"
+argument = "complex"
+output = "imag"
+reference = "arb"
+expression = "im(exp(cx(x, y)))"
+envelope = "abs(exp(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+tolerance_ulp_complex64 = 2
+
+[[exp_complex_imag.domain]]
+x = [-745.1, 709.782712893384]
+y = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+dtypes = ["complex128"]
+sampling = "log-symmetric"
+points = 600
+sweep_points = 100000
+
+[[exp_complex_imag.domain]]
+x = [-103.9, 88.72283935546875]
+y = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+dtypes = ["complex64"]
+sampling = "log-symmetric"
+points = 400
+sweep_points = 50000
+
+[[exp_complex_imag.domain]]
+x = [-5.0, 5.0]
+y = [-10.0, 10.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[exp_complex_imag.domain]]
+x = [-1e-06, 1e-06]
+y = [-1e-06, 1e-06]
+sampling = "uniform"
+points = 100
+sweep_points = 10000
+
+[log_complex]
+function = "pystat.log"
+argument = "complex"
+output = "real"
+reference = "arb"
+expression = "re(log(cx(x, y)))"
+envelope = "abs(log(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+tolerance_ulp_complex64 = 2
+
+[[log_complex.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+y = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+sampling = "log-symmetric"
+points = 600
+sweep_points = 100000
+
+[[log_complex.domain]]
+x = [-3.0, 3.0]
+y = [-3.0, 3.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[log_complex.domain]]
+x = [0.5, 1.5]
+y = [-0.5, 0.5]
+sampling = "uniform"
+points = 200
+sweep_points = 50000
+
+[[log_complex.domain]]
+x = [0.999, 1.001]
+y = [-1.0, 1.0]
+sampling = "log-symmetric"
+points = 200
+sweep_points = 20000
+
+[[log_complex.domain]]
+x = [0.999999, 1.000001]
+y = [-1e-06, 1e-06]
+sampling = "uniform"
+points = 100
+sweep_points = 10000
+
+[[log_complex.domain]]
+x = [0.999999999999, 1.000000000001]
+y = [-1e-12, 1e-12]
+sampling = "uniform"
+points = 100
+sweep_points = 10000
+
+[[log_complex.domain]]
+x = [-1.0, 1.0]
+y = [0.999, 1.001]
+sampling = "uniform"
+points = 100
+sweep_points = 10000
+
+[[log_complex.domain]]
+x = [5e-324, 2.2250738585072014e-308]
+y = [5e-324, 2.2250738585072014e-308]
+dtypes = ["complex128"]
+sampling = "log"
+points = 50
+sweep_points = 5000
+
+[log_complex_imag]
+function = "pystat.log"
+extends = "log_complex"
+argument = "complex"
+output = "imag"
+reference = "arb"
+expression = "im(log(cx(x, y)))"
+envelope = "abs(log(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+tolerance_ulp_complex64 = 1
+
+[[log_complex_imag.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+y = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+sampling = "log-symmetric"
+points = 600
+sweep_points = 100000
+
+[[log_complex_imag.domain]]
+x = [-3.0, 3.0]
+y = [-3.0, 3.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[log_complex_imag.domain]]
+x = [0.5, 1.5]
+y = [-0.5, 0.5]
+sampling = "uniform"
+points = 200
+sweep_points = 50000
+
+[[log_complex_imag.domain]]
+x = [0.999, 1.001]
+y = [-1.0, 1.0]
+sampling = "log-symmetric"
+points = 200
+sweep_points = 20000
+
+[[log_complex_imag.domain]]
+x = [0.999999, 1.000001]
+y = [-1e-06, 1e-06]
+sampling = "uniform"
+points = 100
+sweep_points = 10000
+
+[[log_complex_imag.domain]]
+x = [0.999999999999, 1.000000000001]
+y = [-1e-12, 1e-12]
+sampling = "uniform"
+points = 100
+sweep_points = 10000
+
+[[log_complex_imag.domain]]
+x = [-1.0, 1.0]
+y = [0.999, 1.001]
+sampling = "uniform"
+points = 100
+sweep_points = 10000
+
+[[log_complex_imag.domain]]
+x = [5e-324, 2.2250738585072014e-308]
+y = [5e-324, 2.2250738585072014e-308]
+dtypes = ["complex128"]
+sampling = "log"
+points = 50
+sweep_points = 5000
+
+[log10_complex]
+function = "pystat.log10"
+argument = "complex"
+output = "real"
+reference = "arb"
+expression = "re(log(cx(x, y)) / log(cx(10, 0)))"
+envelope = "abs(log(cx(x, y)) / log(cx(10, 0)))"
+inputs = ["x", "y"]
+tolerance_ulp = 2
+tolerance_ulp_complex64 = 2
+
+[[log10_complex.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+y = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+sampling = "log-symmetric"
+points = 600
+sweep_points = 100000
+
+[[log10_complex.domain]]
+x = [-3.0, 3.0]
+y = [-3.0, 3.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[log10_complex.domain]]
+x = [0.5, 1.5]
+y = [-0.5, 0.5]
+sampling = "uniform"
+points = 200
+sweep_points = 50000
+
+[[log10_complex.domain]]
+x = [0.999, 1.001]
+y = [-1.0, 1.0]
+sampling = "log-symmetric"
+points = 200
+sweep_points = 20000
+
+[[log10_complex.domain]]
+x = [0.999999, 1.000001]
+y = [-1e-06, 1e-06]
+sampling = "uniform"
+points = 100
+sweep_points = 10000
+
+[[log10_complex.domain]]
+x = [0.999999999999, 1.000000000001]
+y = [-1e-12, 1e-12]
+sampling = "uniform"
+points = 100
+sweep_points = 10000
+
+[[log10_complex.domain]]
+x = [-1.0, 1.0]
+y = [0.999, 1.001]
+sampling = "uniform"
+points = 100
+sweep_points = 10000
+
+[[log10_complex.domain]]
+x = [5e-324, 2.2250738585072014e-308]
+y = [5e-324, 2.2250738585072014e-308]
+dtypes = ["complex128"]
+sampling = "log"
+points = 50
+sweep_points = 5000
+
+[log10_complex_imag]
+function = "pystat.log10"
+extends = "log10_complex"
+argument = "complex"
+output = "imag"
+reference = "arb"
+expression = "im(log(cx(x, y)) / log(cx(10, 0)))"
+envelope = "abs(log(cx(x, y)) / log(cx(10, 0)))"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+tolerance_ulp_complex64 = 2
+
+[[log10_complex_imag.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+y = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+sampling = "log-symmetric"
+points = 600
+sweep_points = 100000
+
+[[log10_complex_imag.domain]]
+x = [-3.0, 3.0]
+y = [-3.0, 3.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[log10_complex_imag.domain]]
+x = [0.5, 1.5]
+y = [-0.5, 0.5]
+sampling = "uniform"
+points = 200
+sweep_points = 50000
+
+[[log10_complex_imag.domain]]
+x = [0.999, 1.001]
+y = [-1.0, 1.0]
+sampling = "log-symmetric"
+points = 200
+sweep_points = 20000
+
+[[log10_complex_imag.domain]]
+x = [0.999999, 1.000001]
+y = [-1e-06, 1e-06]
+sampling = "uniform"
+points = 100
+sweep_points = 10000
+
+[[log10_complex_imag.domain]]
+x = [0.999999999999, 1.000000000001]
+y = [-1e-12, 1e-12]
+sampling = "uniform"
+points = 100
+sweep_points = 10000
+
+[[log10_complex_imag.domain]]
+x = [-1.0, 1.0]
+y = [0.999, 1.001]
+sampling = "uniform"
+points = 100
+sweep_points = 10000
+
+[[log10_complex_imag.domain]]
+x = [5e-324, 2.2250738585072014e-308]
+y = [5e-324, 2.2250738585072014e-308]
+dtypes = ["complex128"]
+sampling = "log"
+points = 50
+sweep_points = 5000
+
+[sqrt_complex]
+function = "pystat.sqrt"
+argument = "complex"
+output = "real"
+reference = "arb"
+expression = "re(sqrt(cx(x, y)))"
+envelope = "abs(sqrt(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+tolerance_ulp_complex64 = 2
+
+[[sqrt_complex.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+y = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+sampling = "log-symmetric"
+points = 600
+sweep_points = 100000
+
+[[sqrt_complex.domain]]
+x = [-3.0, 3.0]
+y = [-3.0, 3.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[sqrt_complex.domain]]
+x = [-1.7976931348623157e+308, -1.0]
+y = [-1e-10, 1e-10]
+sampling = "log-symmetric"
+points = 100
+sweep_points = 10000
+
+[[sqrt_complex.domain]]
+x = [5e-324, 2.2250738585072014e-308]
+y = [5e-324, 2.2250738585072014e-308]
+dtypes = ["complex128"]
+sampling = "log"
+points = 50
+sweep_points = 5000
+
+[[sqrt_complex.domain]]
+x = [-2.2250738585072014e-308, -5e-324]
+y = [5e-324, 2.2250738585072014e-308]
+dtypes = ["complex128"]
+sampling = "log"
+points = 50
+sweep_points = 5000
+
+[sqrt_complex_imag]
+function = "pystat.sqrt"
+extends = "sqrt_complex"
+argument = "complex"
+output = "imag"
+reference = "arb"
+expression = "im(sqrt(cx(x, y)))"
+envelope = "abs(sqrt(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+tolerance_ulp_complex64 = 2
+
+[[sqrt_complex_imag.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+y = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+sampling = "log-symmetric"
+points = 600
+sweep_points = 100000
+
+[[sqrt_complex_imag.domain]]
+x = [-3.0, 3.0]
+y = [-3.0, 3.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[sqrt_complex_imag.domain]]
+x = [-1.7976931348623157e+308, -1.0]
+y = [-1e-10, 1e-10]
+sampling = "log-symmetric"
+points = 100
+sweep_points = 10000
+
+[[sqrt_complex_imag.domain]]
+x = [5e-324, 2.2250738585072014e-308]
+y = [5e-324, 2.2250738585072014e-308]
+dtypes = ["complex128"]
+sampling = "log"
+points = 50
+sweep_points = 5000
+
+[[sqrt_complex_imag.domain]]
+x = [-2.2250738585072014e-308, -5e-324]
+y = [5e-324, 2.2250738585072014e-308]
+dtypes = ["complex128"]
+sampling = "log"
+points = 50
+sweep_points = 5000
+
+[sin_complex]
+function = "pystat.sin"
+argument = "complex"
+output = "real"
+reference = "arb"
+expression = "re(sin(cx(x, y)))"
+envelope = "abs(sin(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 2
+tolerance_ulp_complex64 = 2
+
+[[sin_complex.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+y = [-710.4758600739439, 710.4758600739439]
+dtypes = ["complex128"]
+sampling = "log-symmetric"
+points = 600
+sweep_points = 100000
+
+[[sin_complex.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+y = [-89.41598629223294, 89.41598629223294]
+dtypes = ["complex64"]
+sampling = "log-symmetric"
+points = 400
+sweep_points = 50000
+
+[[sin_complex.domain]]
+x = [-10.0, 10.0]
+y = [-10.0, 10.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[sin_complex.domain]]
+x = [-10.0, 10.0]
+y = [700.0, 710.4758600739439]
+dtypes = ["complex128"]
+sampling = "uniform"
+points = 50
+sweep_points = 5000
+
+[[sin_complex.domain]]
+x = [3.141592653589349, 3.141592653590237]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[sin_complex.domain]]
+x = [21.991148575125, 21.991148575132105]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[sin_complex.domain]]
+x = [1115.2653920241492, 1115.265392024604]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[sin_complex.domain]]
+x = [3141592675.580465, 3141592675.5814185]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[sin_complex.domain]]
+x = [3.141592653589374e+22, 3.141592653590213e+22]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[sin_complex_imag]
+function = "pystat.sin"
+extends = "sin_complex"
+argument = "complex"
+output = "imag"
+reference = "arb"
+expression = "im(sin(cx(x, y)))"
+envelope = "abs(sin(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+tolerance_ulp_complex64 = 2
+
+[[sin_complex_imag.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+y = [-710.4758600739439, 710.4758600739439]
+dtypes = ["complex128"]
+sampling = "log-symmetric"
+points = 600
+sweep_points = 100000
+
+[[sin_complex_imag.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+y = [-89.41598629223294, 89.41598629223294]
+dtypes = ["complex64"]
+sampling = "log-symmetric"
+points = 400
+sweep_points = 50000
+
+[[sin_complex_imag.domain]]
+x = [-10.0, 10.0]
+y = [-10.0, 10.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[sin_complex_imag.domain]]
+x = [-10.0, 10.0]
+y = [700.0, 710.4758600739439]
+dtypes = ["complex128"]
+sampling = "uniform"
+points = 50
+sweep_points = 5000
+
+[[sin_complex_imag.domain]]
+x = [3.141592653589349, 3.141592653590237]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[sin_complex_imag.domain]]
+x = [21.991148575125, 21.991148575132105]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[sin_complex_imag.domain]]
+x = [1115.2653920241492, 1115.265392024604]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[sin_complex_imag.domain]]
+x = [3141592675.580465, 3141592675.5814185]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[sin_complex_imag.domain]]
+x = [3.141592653589374e+22, 3.141592653590213e+22]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[cos_complex]
+function = "pystat.cos"
+argument = "complex"
+output = "real"
+reference = "arb"
+expression = "re(cos(cx(x, y)))"
+envelope = "abs(cos(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 2
+tolerance_ulp_complex64 = 2
+
+[[cos_complex.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+y = [-710.4758600739439, 710.4758600739439]
+dtypes = ["complex128"]
+sampling = "log-symmetric"
+points = 600
+sweep_points = 100000
+
+[[cos_complex.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+y = [-89.41598629223294, 89.41598629223294]
+dtypes = ["complex64"]
+sampling = "log-symmetric"
+points = 400
+sweep_points = 50000
+
+[[cos_complex.domain]]
+x = [-10.0, 10.0]
+y = [-10.0, 10.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[cos_complex.domain]]
+x = [-10.0, 10.0]
+y = [700.0, 710.4758600739439]
+dtypes = ["complex128"]
+sampling = "uniform"
+points = 50
+sweep_points = 5000
+
+[[cos_complex.domain]]
+x = [4.7123889803838015, 4.712388980385578]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[cos_complex.domain]]
+x = [23.561944901919897, 23.561944901927003]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[cos_complex.domain]]
+x = [1116.8361883509442, 1116.836188351399]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[cos_complex.domain]]
+x = [3141592677.1512613, 3141592677.152215]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[cos_complex.domain]]
+x = [3.141592653589374e+22, 3.141592653590213e+22]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[cos_complex_imag]
+function = "pystat.cos"
+extends = "cos_complex"
+argument = "complex"
+output = "imag"
+reference = "arb"
+expression = "im(cos(cx(x, y)))"
+envelope = "abs(cos(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+tolerance_ulp_complex64 = 2
+
+[[cos_complex_imag.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+y = [-710.4758600739439, 710.4758600739439]
+dtypes = ["complex128"]
+sampling = "log-symmetric"
+points = 600
+sweep_points = 100000
+
+[[cos_complex_imag.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+y = [-89.41598629223294, 89.41598629223294]
+dtypes = ["complex64"]
+sampling = "log-symmetric"
+points = 400
+sweep_points = 50000
+
+[[cos_complex_imag.domain]]
+x = [-10.0, 10.0]
+y = [-10.0, 10.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[cos_complex_imag.domain]]
+x = [-10.0, 10.0]
+y = [700.0, 710.4758600739439]
+dtypes = ["complex128"]
+sampling = "uniform"
+points = 50
+sweep_points = 5000
+
+[[cos_complex_imag.domain]]
+x = [4.7123889803838015, 4.712388980385578]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[cos_complex_imag.domain]]
+x = [23.561944901919897, 23.561944901927003]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[cos_complex_imag.domain]]
+x = [1116.8361883509442, 1116.836188351399]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[cos_complex_imag.domain]]
+x = [3141592677.1512613, 3141592677.152215]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[cos_complex_imag.domain]]
+x = [3.141592653589374e+22, 3.141592653590213e+22]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[sinh_complex]
+function = "pystat.sinh"
+argument = "complex"
+output = "real"
+reference = "arb"
+expression = "re(sinh(cx(x, y)))"
+envelope = "abs(sinh(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+tolerance_ulp_complex64 = 2
+
+[[sinh_complex.domain]]
+x = [-710.4758600739439, 710.4758600739439]
+y = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+dtypes = ["complex128"]
+sampling = "log-symmetric"
+points = 600
+sweep_points = 100000
+
+[[sinh_complex.domain]]
+x = [-89.41598629223294, 89.41598629223294]
+y = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+dtypes = ["complex64"]
+sampling = "log-symmetric"
+points = 400
+sweep_points = 50000
+
+[[sinh_complex.domain]]
+x = [-10.0, 10.0]
+y = [-10.0, 10.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[sinh_complex.domain]]
+x = [700.0, 710.4758600739439]
+y = [-10.0, 10.0]
+dtypes = ["complex128"]
+sampling = "uniform"
+points = 50
+sweep_points = 5000
+
+[[sinh_complex.domain]]
+x = [-1e-10, 1e-10]
+y = [3.141592653589349, 3.141592653590237]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[sinh_complex.domain]]
+x = [-1e-10, 1e-10]
+y = [21.991148575125, 21.991148575132105]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[sinh_complex.domain]]
+x = [-1e-10, 1e-10]
+y = [1115.2653920241492, 1115.265392024604]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[sinh_complex.domain]]
+x = [-1e-10, 1e-10]
+y = [3141592675.580465, 3141592675.5814185]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[sinh_complex.domain]]
+x = [-1e-10, 1e-10]
+y = [3.141592653589374e+22, 3.141592653590213e+22]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[sinh_complex_imag]
+function = "pystat.sinh"
+extends = "sinh_complex"
+argument = "complex"
+output = "imag"
+reference = "arb"
+expression = "im(sinh(cx(x, y)))"
+envelope = "abs(sinh(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 2
+tolerance_ulp_complex64 = 2
+
+[[sinh_complex_imag.domain]]
+x = [-710.4758600739439, 710.4758600739439]
+y = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+dtypes = ["complex128"]
+sampling = "log-symmetric"
+points = 600
+sweep_points = 100000
+
+[[sinh_complex_imag.domain]]
+x = [-89.41598629223294, 89.41598629223294]
+y = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+dtypes = ["complex64"]
+sampling = "log-symmetric"
+points = 400
+sweep_points = 50000
+
+[[sinh_complex_imag.domain]]
+x = [-10.0, 10.0]
+y = [-10.0, 10.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[sinh_complex_imag.domain]]
+x = [700.0, 710.4758600739439]
+y = [-10.0, 10.0]
+dtypes = ["complex128"]
+sampling = "uniform"
+points = 50
+sweep_points = 5000
+
+[[sinh_complex_imag.domain]]
+x = [-1e-10, 1e-10]
+y = [3.141592653589349, 3.141592653590237]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[sinh_complex_imag.domain]]
+x = [-1e-10, 1e-10]
+y = [21.991148575125, 21.991148575132105]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[sinh_complex_imag.domain]]
+x = [-1e-10, 1e-10]
+y = [1115.2653920241492, 1115.265392024604]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[sinh_complex_imag.domain]]
+x = [-1e-10, 1e-10]
+y = [3141592675.580465, 3141592675.5814185]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[sinh_complex_imag.domain]]
+x = [-1e-10, 1e-10]
+y = [3.141592653589374e+22, 3.141592653590213e+22]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[cosh_complex]
+function = "pystat.cosh"
+argument = "complex"
+output = "real"
+reference = "arb"
+expression = "re(cosh(cx(x, y)))"
+envelope = "abs(cosh(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 2
+tolerance_ulp_complex64 = 2
+
+[[cosh_complex.domain]]
+x = [-710.4758600739439, 710.4758600739439]
+y = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+dtypes = ["complex128"]
+sampling = "log-symmetric"
+points = 600
+sweep_points = 100000
+
+[[cosh_complex.domain]]
+x = [-89.41598629223294, 89.41598629223294]
+y = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+dtypes = ["complex64"]
+sampling = "log-symmetric"
+points = 400
+sweep_points = 50000
+
+[[cosh_complex.domain]]
+x = [-10.0, 10.0]
+y = [-10.0, 10.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[cosh_complex.domain]]
+x = [700.0, 710.4758600739439]
+y = [-10.0, 10.0]
+dtypes = ["complex128"]
+sampling = "uniform"
+points = 50
+sweep_points = 5000
+
+[[cosh_complex.domain]]
+x = [-1e-10, 1e-10]
+y = [4.7123889803838015, 4.712388980385578]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[cosh_complex.domain]]
+x = [-1e-10, 1e-10]
+y = [23.561944901919897, 23.561944901927003]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[cosh_complex.domain]]
+x = [-1e-10, 1e-10]
+y = [1116.8361883509442, 1116.836188351399]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[cosh_complex.domain]]
+x = [-1e-10, 1e-10]
+y = [3141592677.1512613, 3141592677.152215]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[cosh_complex.domain]]
+x = [-1e-10, 1e-10]
+y = [3.141592653589374e+22, 3.141592653590213e+22]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[cosh_complex_imag]
+function = "pystat.cosh"
+extends = "cosh_complex"
+argument = "complex"
+output = "imag"
+reference = "arb"
+expression = "im(cosh(cx(x, y)))"
+envelope = "abs(cosh(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 2
+tolerance_ulp_complex64 = 2
+
+[[cosh_complex_imag.domain]]
+x = [-710.4758600739439, 710.4758600739439]
+y = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+dtypes = ["complex128"]
+sampling = "log-symmetric"
+points = 600
+sweep_points = 100000
+
+[[cosh_complex_imag.domain]]
+x = [-89.41598629223294, 89.41598629223294]
+y = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+dtypes = ["complex64"]
+sampling = "log-symmetric"
+points = 400
+sweep_points = 50000
+
+[[cosh_complex_imag.domain]]
+x = [-10.0, 10.0]
+y = [-10.0, 10.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[cosh_complex_imag.domain]]
+x = [700.0, 710.4758600739439]
+y = [-10.0, 10.0]
+dtypes = ["complex128"]
+sampling = "uniform"
+points = 50
+sweep_points = 5000
+
+[[cosh_complex_imag.domain]]
+x = [-1e-10, 1e-10]
+y = [4.7123889803838015, 4.712388980385578]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[cosh_complex_imag.domain]]
+x = [-1e-10, 1e-10]
+y = [23.561944901919897, 23.561944901927003]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[cosh_complex_imag.domain]]
+x = [-1e-10, 1e-10]
+y = [1116.8361883509442, 1116.836188351399]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[cosh_complex_imag.domain]]
+x = [-1e-10, 1e-10]
+y = [3141592677.1512613, 3141592677.152215]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[cosh_complex_imag.domain]]
+x = [-1e-10, 1e-10]
+y = [3.141592653589374e+22, 3.141592653590213e+22]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[tan_complex]
+function = "pystat.tan"
+argument = "complex"
+output = "real"
+reference = "arb"
+expression = "re(tan(cx(x, y)))"
+envelope = "abs(tan(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 2
+tolerance_ulp_complex64 = 2
+
+[[tan_complex.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+y = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+sampling = "log-symmetric"
+points = 600
+sweep_points = 100000
+
+[[tan_complex.domain]]
+x = [-3.0, 3.0]
+y = [-3.0, 3.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[tan_complex.domain]]
+x = [-10.0, 10.0]
+y = [-30.0, 30.0]
+sampling = "uniform"
+points = 200
+sweep_points = 20000
+
+[[tan_complex.domain]]
+x = [1.5706963267948966, 1.5708963267948965]
+y = [-0.0001, 0.0001]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[[tan_complex.domain]]
+x = [1.5707963167948966, 1.5707963367948965]
+y = [-1e-08, 1e-08]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[[tan_complex.domain]]
+x = [1.5697963267948967, 1.5717963267948964]
+y = [-1e-300, 1e-300]
+sampling = "log-symmetric"
+points = 100
+sweep_points = 10000
+
+[[tan_complex.domain]]
+x = [3.141592653589349, 3.141592653590237]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan_complex.domain]]
+x = [21.991148575125, 21.991148575132105]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan_complex.domain]]
+x = [1115.2653920241492, 1115.265392024604]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan_complex.domain]]
+x = [3141592675.580465, 3141592675.5814185]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan_complex.domain]]
+x = [3.141592653589374e+22, 3.141592653590213e+22]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan_complex.domain]]
+x = [4.7123889803838015, 4.712388980385578]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan_complex.domain]]
+x = [23.561944901919897, 23.561944901927003]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan_complex.domain]]
+x = [1116.8361883509442, 1116.836188351399]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan_complex.domain]]
+x = [3141592677.1512613, 3141592677.152215]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan_complex.domain]]
+x = [3.141592653589374e+22, 3.141592653590213e+22]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[tan_complex_imag]
+function = "pystat.tan"
+extends = "tan_complex"
+argument = "complex"
+output = "imag"
+reference = "arb"
+expression = "im(tan(cx(x, y)))"
+envelope = "abs(tan(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 2
+tolerance_ulp_complex64 = 2
+
+[[tan_complex_imag.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+y = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+sampling = "log-symmetric"
+points = 600
+sweep_points = 100000
+
+[[tan_complex_imag.domain]]
+x = [-3.0, 3.0]
+y = [-3.0, 3.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[tan_complex_imag.domain]]
+x = [-10.0, 10.0]
+y = [-30.0, 30.0]
+sampling = "uniform"
+points = 200
+sweep_points = 20000
+
+[[tan_complex_imag.domain]]
+x = [1.5706963267948966, 1.5708963267948965]
+y = [-0.0001, 0.0001]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[[tan_complex_imag.domain]]
+x = [1.5707963167948966, 1.5707963367948965]
+y = [-1e-08, 1e-08]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[[tan_complex_imag.domain]]
+x = [1.5697963267948967, 1.5717963267948964]
+y = [-1e-300, 1e-300]
+sampling = "log-symmetric"
+points = 100
+sweep_points = 10000
+
+[[tan_complex_imag.domain]]
+x = [3.141592653589349, 3.141592653590237]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan_complex_imag.domain]]
+x = [21.991148575125, 21.991148575132105]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan_complex_imag.domain]]
+x = [1115.2653920241492, 1115.265392024604]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan_complex_imag.domain]]
+x = [3141592675.580465, 3141592675.5814185]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan_complex_imag.domain]]
+x = [3.141592653589374e+22, 3.141592653590213e+22]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan_complex_imag.domain]]
+x = [4.7123889803838015, 4.712388980385578]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan_complex_imag.domain]]
+x = [23.561944901919897, 23.561944901927003]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan_complex_imag.domain]]
+x = [1116.8361883509442, 1116.836188351399]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan_complex_imag.domain]]
+x = [3141592677.1512613, 3141592677.152215]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan_complex_imag.domain]]
+x = [3.141592653589374e+22, 3.141592653590213e+22]
+y = [-1e-10, 1e-10]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[tanh_complex]
+function = "pystat.tanh"
+argument = "complex"
+output = "real"
+reference = "arb"
+expression = "re(tanh(cx(x, y)))"
+envelope = "abs(tanh(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 2
+tolerance_ulp_complex64 = 2
+
+[[tanh_complex.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+y = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+sampling = "log-symmetric"
+points = 600
+sweep_points = 100000
+
+[[tanh_complex.domain]]
+x = [-3.0, 3.0]
+y = [-3.0, 3.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[tanh_complex.domain]]
+x = [-30.0, 30.0]
+y = [-10.0, 10.0]
+sampling = "uniform"
+points = 200
+sweep_points = 20000
+
+[[tanh_complex.domain]]
+x = [-0.0001, 0.0001]
+y = [1.5706963267948966, 1.5708963267948965]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[[tanh_complex.domain]]
+x = [-1e-08, 1e-08]
+y = [1.5707963167948966, 1.5707963367948965]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[[tanh_complex.domain]]
+x = [-1e-300, 1e-300]
+y = [1.5697963267948967, 1.5717963267948964]
+sampling = "log-symmetric"
+points = 100
+sweep_points = 10000
+
+[[tanh_complex.domain]]
+x = [-1e-10, 1e-10]
+y = [3.141592653589349, 3.141592653590237]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tanh_complex.domain]]
+x = [-1e-10, 1e-10]
+y = [21.991148575125, 21.991148575132105]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tanh_complex.domain]]
+x = [-1e-10, 1e-10]
+y = [1115.2653920241492, 1115.265392024604]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tanh_complex.domain]]
+x = [-1e-10, 1e-10]
+y = [3141592675.580465, 3141592675.5814185]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tanh_complex.domain]]
+x = [-1e-10, 1e-10]
+y = [3.141592653589374e+22, 3.141592653590213e+22]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tanh_complex.domain]]
+x = [-1e-10, 1e-10]
+y = [4.7123889803838015, 4.712388980385578]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tanh_complex.domain]]
+x = [-1e-10, 1e-10]
+y = [23.561944901919897, 23.561944901927003]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tanh_complex.domain]]
+x = [-1e-10, 1e-10]
+y = [1116.8361883509442, 1116.836188351399]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tanh_complex.domain]]
+x = [-1e-10, 1e-10]
+y = [3141592677.1512613, 3141592677.152215]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tanh_complex.domain]]
+x = [-1e-10, 1e-10]
+y = [3.141592653589374e+22, 3.141592653590213e+22]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[tanh_complex_imag]
+function = "pystat.tanh"
+extends = "tanh_complex"
+argument = "complex"
+output = "imag"
+reference = "arb"
+expression = "im(tanh(cx(x, y)))"
+envelope = "abs(tanh(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 2
+tolerance_ulp_complex64 = 2
+
+[[tanh_complex_imag.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+y = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+sampling = "log-symmetric"
+points = 600
+sweep_points = 100000
+
+[[tanh_complex_imag.domain]]
+x = [-3.0, 3.0]
+y = [-3.0, 3.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[tanh_complex_imag.domain]]
+x = [-30.0, 30.0]
+y = [-10.0, 10.0]
+sampling = "uniform"
+points = 200
+sweep_points = 20000
+
+[[tanh_complex_imag.domain]]
+x = [-0.0001, 0.0001]
+y = [1.5706963267948966, 1.5708963267948965]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[[tanh_complex_imag.domain]]
+x = [-1e-08, 1e-08]
+y = [1.5707963167948966, 1.5707963367948965]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[[tanh_complex_imag.domain]]
+x = [-1e-300, 1e-300]
+y = [1.5697963267948967, 1.5717963267948964]
+sampling = "log-symmetric"
+points = 100
+sweep_points = 10000
+
+[[tanh_complex_imag.domain]]
+x = [-1e-10, 1e-10]
+y = [3.141592653589349, 3.141592653590237]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tanh_complex_imag.domain]]
+x = [-1e-10, 1e-10]
+y = [21.991148575125, 21.991148575132105]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tanh_complex_imag.domain]]
+x = [-1e-10, 1e-10]
+y = [1115.2653920241492, 1115.265392024604]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tanh_complex_imag.domain]]
+x = [-1e-10, 1e-10]
+y = [3141592675.580465, 3141592675.5814185]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tanh_complex_imag.domain]]
+x = [-1e-10, 1e-10]
+y = [3.141592653589374e+22, 3.141592653590213e+22]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tanh_complex_imag.domain]]
+x = [-1e-10, 1e-10]
+y = [4.7123889803838015, 4.712388980385578]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tanh_complex_imag.domain]]
+x = [-1e-10, 1e-10]
+y = [23.561944901919897, 23.561944901927003]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tanh_complex_imag.domain]]
+x = [-1e-10, 1e-10]
+y = [1116.8361883509442, 1116.836188351399]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tanh_complex_imag.domain]]
+x = [-1e-10, 1e-10]
+y = [3141592677.1512613, 3141592677.152215]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tanh_complex_imag.domain]]
+x = [-1e-10, 1e-10]
+y = [3.141592653589374e+22, 3.141592653590213e+22]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[power_complex64]
+function = "operator.pow"
+argument = "complex"
+output = "real"
+reference = "arb"
+expression = "re(cx(x, y) ** cx(u, v))"
+envelope = "abs(cx(x, y) ** cx(u, v))"
+inputs = ["x", "y", "u", "v"]
+dtype = "complex64"
+tolerance_ulp = 1
+
+[[power_complex64.domain]]
+x = [-3.0, 3.0]
+y = [-3.0, 3.0]
+u = [-3.0, 3.0]
+v = [-3.0, 3.0]
+sampling = "uniform"
+points = 400
+sweep_points = 100000
+
+[[power_complex64.domain]]
+x = [-1000.0, 1000.0]
+y = [-1000.0, 1000.0]
+u = [-10.0, 10.0]
+v = [-10.0, 10.0]
+sampling = "log-symmetric"
+points = 300
+sweep_points = 50000
+
+[[power_complex64.domain]]
+x = [0.999, 1.001]
+y = [-0.001, 0.001]
+u = [-10000.0, 10000.0]
+v = [-10000.0, 10000.0]
+sampling = "uniform"
+points = 200
+sweep_points = 30000
+
+[[power_complex64.domain]]
+x = [-3.0, 3.0]
+y = [-3.0, 3.0]
+u = [-8.0, 8.0]
+v = [0.0, 0.0]
+integers = ["u"]
+sampling = "uniform"
+points = 200
+sweep_points = 30000
+
+[[power_complex64.domain]]
+x = [-10000000000.0, 10000000000.0]
+y = [-10000000000.0, 10000000000.0]
+u = [-2.0, 2.0]
+v = [0.0, 0.0]
+sampling = "log-symmetric"
+points = 200
+sweep_points = 30000
+
+[power_complex64_imag]
+function = "operator.pow"
+extends = "power_complex64"
+argument = "complex"
+output = "imag"
+reference = "arb"
+expression = "im(cx(x, y) ** cx(u, v))"
+envelope = "abs(cx(x, y) ** cx(u, v))"
+inputs = ["x", "y", "u", "v"]
+dtype = "complex64"
+tolerance_ulp = 1
+
+[[power_complex64_imag.domain]]
+x = [-3.0, 3.0]
+y = [-3.0, 3.0]
+u = [-3.0, 3.0]
+v = [-3.0, 3.0]
+sampling = "uniform"
+points = 400
+sweep_points = 100000
+
+[[power_complex64_imag.domain]]
+x = [-1000.0, 1000.0]
+y = [-1000.0, 1000.0]
+u = [-10.0, 10.0]
+v = [-10.0, 10.0]
+sampling = "log-symmetric"
+points = 300
+sweep_points = 50000
+
+[[power_complex64_imag.domain]]
+x = [0.999, 1.001]
+y = [-0.001, 0.001]
+u = [-10000.0, 10000.0]
+v = [-10000.0, 10000.0]
+sampling = "uniform"
+points = 200
+sweep_points = 30000
+
+[[power_complex64_imag.domain]]
+x = [-3.0, 3.0]
+y = [-3.0, 3.0]
+u = [-8.0, 8.0]
+v = [0.0, 0.0]
+integers = ["u"]
+sampling = "uniform"
+points = 200
+sweep_points = 30000
+
+[[power_complex64_imag.domain]]
+x = [-10000000000.0, 10000000000.0]
+y = [-10000000000.0, 10000000000.0]
+u = [-2.0, 2.0]
+v = [0.0, 0.0]
+sampling = "log-symmetric"
+points = 200
+sweep_points = 30000
+
+[multiply_complex]
+function = "operator.mul"
+argument = "complex"
+output = "real"
+reference = "arb"
+expression = "re(cx(x, y) * cx(u, v))"
+envelope = "abs(cx(x, y) * cx(u, v))"
+inputs = ["x", "y", "u", "v"]
+tolerance_ulp = 1
+tolerance_ulp_complex64 = 2
+
+[[multiply_complex.domain]]
+x = [-1e+150, 1e+150]
+y = [-1e+150, 1e+150]
+u = [-1e+150, 1e+150]
+v = [-1e+150, 1e+150]
+dtypes = ["complex128"]
+sampling = "log-symmetric"
+points = 400
+sweep_points = 100000
+
+[[multiply_complex.domain]]
+x = [-1e+18, 1e+18]
+y = [-1e+18, 1e+18]
+u = [-1e+18, 1e+18]
+v = [-1e+18, 1e+18]
+dtypes = ["complex64"]
+sampling = "log-symmetric"
+points = 300
+sweep_points = 50000
+
+[[multiply_complex.domain]]
+x = [-10.0, 10.0]
+y = [-10.0, 10.0]
+u = [-10.0, 10.0]
+v = [-10.0, 10.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[multiply_complex_imag]
+function = "operator.mul"
+extends = "multiply_complex"
+argument = "complex"
+output = "imag"
+reference = "arb"
+expression = "im(cx(x, y) * cx(u, v))"
+envelope = "abs(cx(x, y) * cx(u, v))"
+inputs = ["x", "y", "u", "v"]
+tolerance_ulp = 1
+tolerance_ulp_complex64 = 2
+
+[[multiply_complex_imag.domain]]
+x = [-1e+150, 1e+150]
+y = [-1e+150, 1e+150]
+u = [-1e+150, 1e+150]
+v = [-1e+150, 1e+150]
+dtypes = ["complex128"]
+sampling = "log-symmetric"
+points = 400
+sweep_points = 100000
+
+[[multiply_complex_imag.domain]]
+x = [-1e+18, 1e+18]
+y = [-1e+18, 1e+18]
+u = [-1e+18, 1e+18]
+v = [-1e+18, 1e+18]
+dtypes = ["complex64"]
+sampling = "log-symmetric"
+points = 300
+sweep_points = 50000
+
+[[multiply_complex_imag.domain]]
+x = [-10.0, 10.0]
+y = [-10.0, 10.0]
+u = [-10.0, 10.0]
+v = [-10.0, 10.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[divide_complex]
+function = "operator.truediv"
+argument = "complex"
+output = "real"
+reference = "arb"
+expression = "re(cx(x, y) / cx(u, v))"
+envelope = "abs(cx(x, y) / cx(u, v))"
+inputs = ["x", "y", "u", "v"]
+tolerance_ulp = 1
+tolerance_ulp_complex64 = 1
+
+[[divide_complex.domain]]
+x = [-1e+150, 1e+150]
+y = [-1e+150, 1e+150]
+u = [-1e+150, 1e+150]
+v = [-1e+150, 1e+150]
+dtypes = ["complex128"]
+sampling = "log-symmetric"
+points = 400
+sweep_points = 100000
+
+[[divide_complex.domain]]
+x = [-1e+18, 1e+18]
+y = [-1e+18, 1e+18]
+u = [-1e+18, 1e+18]
+v = [-1e+18, 1e+18]
+dtypes = ["complex64"]
+sampling = "log-symmetric"
+points = 300
+sweep_points = 50000
+
+[[divide_complex.domain]]
+x = [-10.0, 10.0]
+y = [-10.0, 10.0]
+u = [-10.0, 10.0]
+v = [-10.0, 10.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[divide_complex.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+y = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+u = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+v = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+dtypes = ["complex128"]
+sampling = "log-symmetric"
+points = 200
+sweep_points = 50000
+
+[divide_complex_imag]
+function = "operator.truediv"
+extends = "divide_complex"
+argument = "complex"
+output = "imag"
+reference = "arb"
+expression = "im(cx(x, y) / cx(u, v))"
+envelope = "abs(cx(x, y) / cx(u, v))"
+inputs = ["x", "y", "u", "v"]
+tolerance_ulp = 1
+tolerance_ulp_complex64 = 1
+
+[[divide_complex_imag.domain]]
+x = [-1e+150, 1e+150]
+y = [-1e+150, 1e+150]
+u = [-1e+150, 1e+150]
+v = [-1e+150, 1e+150]
+dtypes = ["complex128"]
+sampling = "log-symmetric"
+points = 400
+sweep_points = 100000
+
+[[divide_complex_imag.domain]]
+x = [-1e+18, 1e+18]
+y = [-1e+18, 1e+18]
+u = [-1e+18, 1e+18]
+v = [-1e+18, 1e+18]
+dtypes = ["complex64"]
+sampling = "log-symmetric"
+points = 300
+sweep_points = 50000
+
+[[divide_complex_imag.domain]]
+x = [-10.0, 10.0]
+y = [-10.0, 10.0]
+u = [-10.0, 10.0]
+v = [-10.0, 10.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[divide_complex_imag.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+y = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+u = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+v = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+dtypes = ["complex128"]
+sampling = "log-symmetric"
+points = 200
+sweep_points = 50000
+
+[abs_complex]
+function = "builtins.abs"
+argument = "complex"
+reference = "arb"
+expression = "abs(cx(x, y))"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+tolerance_ulp_complex64 = 1
+
+[[abs_complex.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+y = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+sampling = "log-symmetric"
+points = 600
+sweep_points = 100000
+
+[[abs_complex.domain]]
+x = [-10.0, 10.0]
+y = [-10.0, 10.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[abs_complex.domain]]
+x = [5e-324, 1e-300]
+y = [5e-324, 1e-300]
+dtypes = ["complex128"]
+sampling = "log"
+points = 100
+sweep_points = 10000
+
+[[abs_complex.domain]]
+x = [1e+300, 1.7976931348623157e+308]
+y = [1e+300, 1.7976931348623157e+308]
+dtypes = ["complex128"]
+sampling = "log"
+points = 100
+sweep_points = 10000
+
+[angle_complex]
+function = "pystat.angle"
+argument = "complex"
+reference = "arb"
+expression = "atan2(y, x)"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+tolerance_ulp_complex64 = 1
+
+[[angle_complex.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+y = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+sampling = "log-symmetric"
+points = 600
+sweep_points = 100000
+
+[[angle_complex.domain]]
+x = [-10.0, 10.0]
+y = [-10.0, 10.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[angle_complex.domain]]
+x = [5e-324, 1e-300]
+y = [5e-324, 1e-300]
+dtypes = ["complex128"]
+sampling = "log"
+points = 100
+sweep_points = 10000
+
+[[angle_complex.domain]]
+x = [1e+300, 1.7976931348623157e+308]
+y = [1e+300, 1.7976931348623157e+308]
+dtypes = ["complex128"]
+sampling = "log"
+points = 100
+sweep_points = 10000

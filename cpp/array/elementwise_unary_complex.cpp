@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <limits>
 
+#include "array/complex_elementary.hpp"
 #include "array/complex_math.hpp"
 #include "array/elementwise_ops.hpp"
 
@@ -41,14 +42,18 @@ std::complex<P> complex_sqrt(std::complex<P> z) {
         return x > P(0) ? std::complex<P>{x, std::copysign(P(0), y)}
                         : std::complex<P>{P(0), std::copysign(-x, y)};
     }
-    // Tiny arguments are scaled up by an even power of two first, so that |x| / 2 and
-    // hypot(x, y) / 2 do not underflow (sqrt(z 4^k) = sqrt(z) 2^k).
+    // Tiny arguments are scaled up and huge ones down by an even power of two, so that |x| / 2
+    // and hypot(x, y) / 2 neither underflow nor overflow (sqrt(z 4^k) = sqrt(z) 2^k).
     constexpr int kScale = std::numeric_limits<P>::max_exponent - 24;
-    if (std::fmax(std::fabs(x), std::fabs(y)) <
-        std::ldexp(P(1), std::numeric_limits<P>::min_exponent + 4)) {
+    P m = std::fmax(std::fabs(x), std::fabs(y));
+    if (m < std::ldexp(P(1), std::numeric_limits<P>::min_exponent + 4)) {
         std::complex<P> r = complex_sqrt(
             std::complex<P>{std::ldexp(x, 2 * (kScale / 2)), std::ldexp(y, 2 * (kScale / 2))});
         return {std::ldexp(r.real(), -(kScale / 2)), std::ldexp(r.imag(), -(kScale / 2))};
+    }
+    if (m > std::ldexp(P(1), std::numeric_limits<P>::max_exponent - 4)) {
+        std::complex<P> r = complex_sqrt(std::complex<P>{std::ldexp(x, -4), std::ldexp(y, -4)});
+        return {std::ldexp(r.real(), 2), std::ldexp(r.imag(), 2)};
     }
     // Halves keep |x| + hypot(x, y) from overflowing.
     P t = std::sqrt((std::fabs(x) / P(2)) + std::hypot(x, y) / P(2));
@@ -137,7 +142,7 @@ struct Sqrt {
     }
 };
 
-// The functions of <complex> and of complex_math.hpp, one functor each.
+// The functions of <complex>, complex_math.hpp and complex_elementary.hpp, one functor each.
 #define PYST_COMPLEX_FUNCTOR(Name, fn)                                                             \
     struct Name {                                                                                  \
         template <class C>                                                                         \
@@ -147,17 +152,17 @@ struct Sqrt {
     }
 
 PYST_COMPLEX_FUNCTOR(Exp, std::exp);
-PYST_COMPLEX_FUNCTOR(Log, std::log);
-PYST_COMPLEX_FUNCTOR(Log10, std::log10);
+PYST_COMPLEX_FUNCTOR(Log, complex_log);
+PYST_COMPLEX_FUNCTOR(Log10, complex_log10);
 PYST_COMPLEX_FUNCTOR(Sin, std::sin);
 PYST_COMPLEX_FUNCTOR(Cos, std::cos);
-PYST_COMPLEX_FUNCTOR(Tan, std::tan);
+PYST_COMPLEX_FUNCTOR(Tan, complex_tan);
 PYST_COMPLEX_FUNCTOR(Asin, complex_asin);
 PYST_COMPLEX_FUNCTOR(Acos, complex_acos);
 PYST_COMPLEX_FUNCTOR(Atan, complex_atan);
 PYST_COMPLEX_FUNCTOR(Sinh, std::sinh);
 PYST_COMPLEX_FUNCTOR(Cosh, std::cosh);
-PYST_COMPLEX_FUNCTOR(Tanh, std::tanh);
+PYST_COMPLEX_FUNCTOR(Tanh, complex_tanh);
 PYST_COMPLEX_FUNCTOR(Asinh, complex_asinh);
 PYST_COMPLEX_FUNCTOR(Acosh, complex_acosh);
 PYST_COMPLEX_FUNCTOR(Atanh, complex_atanh);

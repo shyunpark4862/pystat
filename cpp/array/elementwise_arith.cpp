@@ -11,6 +11,7 @@
 #include <limits>
 #include <type_traits>
 
+#include "array/complex_elementary.hpp"
 #include "array/elementwise_ops.hpp"
 
 namespace pyst::detail {
@@ -140,7 +141,11 @@ struct Multiply {
 struct TrueDivide {
     template <class T>
     T operator()(T x, T y) const {
-        return x / y;
+        if constexpr (is_complex_v<T>) {
+            return complex_divide(x, y);
+        } else {
+            return x / y;
+        }
     }
 };
 
@@ -171,6 +176,8 @@ struct Power {
     T operator()(T x, T y) const {
         if constexpr (is_int_v<T>) {
             return int_pow(x, y);
+        } else if constexpr (std::is_same_v<T, std::complex<float>>) {
+            return complex_power_float(x, y);
         } else {
             return std::pow(x, y);
         }

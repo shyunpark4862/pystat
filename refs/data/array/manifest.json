@@ -1,4 +1,22 @@
 {
+  "abs_complex": {
+    "columns": [
+      "x",
+      "y",
+      "reference"
+    ],
+    "count": 1100,
+    "key": "ee10883c424edc28"
+  },
+  "abs_complex_complex64": {
+    "columns": [
+      "x",
+      "y",
+      "reference"
+    ],
+    "count": 900,
+    "key": "af79c4154453b1d6"
+  },
   "acos": {
     "columns": [
       "x",
@@ -110,6 +128,24 @@
     ],
     "count": 1500,
     "key": "85ecac3ccd7eb71a"
+  },
+  "angle_complex": {
+    "columns": [
+      "x",
+      "y",
+      "reference"
+    ],
+    "count": 1100,
+    "key": "7b039dfa57a6f963"
+  },
+  "angle_complex_complex64": {
+    "columns": [
+      "x",
+      "y",
+      "reference"
+    ],
+    "count": 900,
+    "key": "deb972bdacf5050d"
   },
   "asin": {
     "columns": [
@@ -377,6 +413,46 @@
     "count": 1410,
     "key": "84e185dc1aab4dfd"
   },
+  "cos_complex": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1000,
+    "key": "78c0321111ff2d71"
+  },
+  "cos_complex_complex64": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 700,
+    "key": "4cb6d86df7375547"
+  },
+  "cos_complex_imag": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1000,
+    "key": "b77baa7534652e4a"
+  },
+  "cos_complex_imag_complex64": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 700,
+    "key": "05c510b3f982c3b2"
+  },
   "cos_float32": {
     "columns": [
       "x",
@@ -393,6 +469,46 @@
     "count": 1500,
     "key": "83fae395b9fb9a26"
   },
+  "cosh_complex": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1000,
+    "key": "2e1904b1f4872188"
+  },
+  "cosh_complex_complex64": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 700,
+    "key": "146dd040ea43d6f4"
+  },
+  "cosh_complex_imag": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1000,
+    "key": "18381fcd265a8d4d"
+  },
+  "cosh_complex_imag_complex64": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 700,
+    "key": "17532183a443708a"
+  },
   "cosh_float32": {
     "columns": [
       "x",
@@ -401,6 +517,54 @@
     "count": 1500,
     "key": "daf389590e2023dd"
   },
+  "divide_complex": {
+    "columns": [
+      "x",
+      "y",
+      "u",
+      "v",
+      "reference",
+      "envelope"
+    ],
+    "count": 900,
+    "key": "deb8f07cac98bb4b"
+  },
+  "divide_complex_complex64": {
+    "columns": [
+      "x",
+      "y",
+      "u",
+      "v",
+      "reference",
+      "envelope"
+    ],
+    "count": 600,
+    "key": "0d17287db6be1dfe"
+  },
+  "divide_complex_imag": {
+    "columns": [
+      "x",
+      "y",
+      "u",
+      "v",
+      "reference",
+      "envelope"
+    ],
+    "count": 900,
+    "key": "0d6ba7ae7511e00a"
+  },
+  "divide_complex_imag_complex64": {
+    "columns": [
+      "x",
+      "y",
+      "u",
+      "v",
+      "reference",
+      "envelope"
+    ],
+    "count": 600,
+    "key": "2dadabb6f0f337d2"
+  },
   "exp": {
     "columns": [
       "x",
@@ -408,6 +572,46 @@
     ],
     "count": 1500,
     "key": "e32c6e8be1005370"
+  },
+  "exp_complex": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1000,
+    "key": "81e889a6351ace4c"
+  },
+  "exp_complex_complex64": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 800,
+    "key": "02c0334113d1c96a"
+  },
+  "exp_complex_imag": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1000,
+    "key": "8b86fef46f95feed"
+  },
+  "exp_complex_imag_complex64": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 800,
+    "key": "5cb634b7877450b5"
   },
   "exp_float32": {
     "columns": [
@@ -467,6 +671,46 @@
     "count": 1500,
     "key": "65e4169c641ea2fc"
   },
+  "log10_complex": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1650,
+    "key": "b558255fa8ee5d8c"
+  },
+  "log10_complex_complex64": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1600,
+    "key": "2defbaf8786ca900"
+  },
+  "log10_complex_imag": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1650,
+    "key": "83eda02648900d1a"
+  },
+  "log10_complex_imag_complex64": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1600,
+    "key": "07e789e1e901ef27"
+  },
   "log10_float32": {
     "columns": [
       "x",
@@ -507,6 +751,46 @@
     "count": 1498,
     "key": "f8dfeac35a994cfc"
   },
+  "log_complex": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1650,
+    "key": "ee558a7a37365351"
+  },
+  "log_complex_complex64": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1600,
+    "key": "b990f53682d25523"
+  },
+  "log_complex_imag": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1650,
+    "key": "d978f58958e89666"
+  },
+  "log_complex_imag_complex64": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1599,
+    "key": "8c1d32d9585f093c"
+  },
   "log_float32": {
     "columns": [
       "x",
@@ -514,6 +798,54 @@
     ],
     "count": 1497,
     "key": "2710cf519e84e3e6"
+  },
+  "multiply_complex": {
+    "columns": [
+      "x",
+      "y",
+      "u",
+      "v",
+      "reference",
+      "envelope"
+    ],
+    "count": 700,
+    "key": "3896c12e0103a6de"
+  },
+  "multiply_complex_complex64": {
+    "columns": [
+      "x",
+      "y",
+      "u",
+      "v",
+      "reference",
+      "envelope"
+    ],
+    "count": 600,
+    "key": "6e8d70d3c5fa167e"
+  },
+  "multiply_complex_imag": {
+    "columns": [
+      "x",
+      "y",
+      "u",
+      "v",
+      "reference",
+      "envelope"
+    ],
+    "count": 700,
+    "key": "6885b5253403afdf"
+  },
+  "multiply_complex_imag_complex64": {
+    "columns": [
+      "x",
+      "y",
+      "u",
+      "v",
+      "reference",
+      "envelope"
+    ],
+    "count": 600,
+    "key": "69adcaec86839be3"
   },
   "power": {
     "columns": [
@@ -523,6 +855,30 @@
     ],
     "count": 1900,
     "key": "fc4486b8de46ab36"
+  },
+  "power_complex64": {
+    "columns": [
+      "x",
+      "y",
+      "u",
+      "v",
+      "reference",
+      "envelope"
+    ],
+    "count": 1300,
+    "key": "a77acc799f816daa"
+  },
+  "power_complex64_imag": {
+    "columns": [
+      "x",
+      "y",
+      "u",
+      "v",
+      "reference",
+      "envelope"
+    ],
+    "count": 1300,
+    "key": "a825db5a0dcc579a"
   },
   "power_float32": {
     "columns": [
@@ -541,6 +897,46 @@
     "count": 1410,
     "key": "f8ff2ecf1f9d4170"
   },
+  "sin_complex": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1000,
+    "key": "2630277ce822305d"
+  },
+  "sin_complex_complex64": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 700,
+    "key": "e17e65867a455997"
+  },
+  "sin_complex_imag": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1000,
+    "key": "a43a84d1c20ced74"
+  },
+  "sin_complex_imag_complex64": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 700,
+    "key": "876e01f9de907ffd"
+  },
   "sin_float32": {
     "columns": [
       "x",
@@ -556,6 +952,46 @@
     ],
     "count": 1500,
     "key": "a03d355b004fed19"
+  },
+  "sinh_complex": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1000,
+    "key": "21ecaaab296048f6"
+  },
+  "sinh_complex_complex64": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 700,
+    "key": "56ecf83d5b50b0d3"
+  },
+  "sinh_complex_imag": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1000,
+    "key": "e62d95c8b49a1a62"
+  },
+  "sinh_complex_imag_complex64": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 700,
+    "key": "d773dfeb44acf148"
   },
   "sinh_float32": {
     "columns": [
@@ -573,6 +1009,46 @@
     "count": 1000,
     "key": "d283a74adeca3a3c"
   },
+  "sqrt_complex": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1100,
+    "key": "5443489ff3767652"
+  },
+  "sqrt_complex_complex64": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1000,
+    "key": "1016306dfb2527e6"
+  },
+  "sqrt_complex_imag": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1100,
+    "key": "4e9103a46870ac29"
+  },
+  "sqrt_complex_imag_complex64": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1000,
+    "key": "b949711ecbc43bb1"
+  },
   "sqrt_float32": {
     "columns": [
       "x",
@@ -589,6 +1065,46 @@
     "count": 1520,
     "key": "bb9d9ee03d2da777"
   },
+  "tan_complex": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1500,
+    "key": "18685b134de970fd"
+  },
+  "tan_complex_complex64": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1200,
+    "key": "7c7e630cf08822a2"
+  },
+  "tan_complex_imag": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1500,
+    "key": "9b0884ab803d1a20"
+  },
+  "tan_complex_imag_complex64": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1200,
+    "key": "efbd3059327f3c50"
+  },
   "tan_float32": {
     "columns": [
       "x",
@@ -604,6 +1120,46 @@
     ],
     "count": 1300,
     "key": "6cb91b8544461d7e"
+  },
+  "tanh_complex": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1500,
+    "key": "b7b6eff72b8f56f0"
+  },
+  "tanh_complex_complex64": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1200,
+    "key": "326aaa3e7c649691"
+  },
+  "tanh_complex_imag": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1500,
+    "key": "7a11ad84ed18ce39"
+  },
+  "tanh_complex_imag_complex64": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1200,
+    "key": "34079cc67b737431"
   },
   "tanh_float32": {
     "columns": [
