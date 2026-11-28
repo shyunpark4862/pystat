@@ -178,7 +178,7 @@ def test_one_norm_estimate():
     exact = float(abs(m).sum(axis=0).max())
     est = S.one_norm_estimate(to_pyst(m))
     assert exact / 3 <= est <= exact * (1 + 1e-14)
-    assert S.one_norm_estimate(to_pyst(m), t=200) == pytest.approx(exact)
+    assert S.one_norm_estimate(to_pyst(m), blocks=200) == pytest.approx(exact)
     assert S.one_norm_estimate(to_pyst(m)) == est  # reproducible
     with pytest.raises(TypeError, match="rmatvec"):
         S.one_norm_estimate(S.LinearOperator((3, 3), _double, dtype="float64"))
@@ -237,8 +237,8 @@ def test_nan_right_hand_side_does_not_converge():
 
 def test_review_errors():
     a = S.from_dense(pyst.asarray(np.diag(np.arange(1.0, 6.0))))
-    with pytest.raises(TypeError, match="expected an int for 't'"):
-        S.one_norm_estimate(a, t=2.0)
+    with pytest.raises(TypeError, match="expected an int for 'blocks'"):
+        S.one_norm_estimate(a, blocks=2.0)
     with pytest.raises(ValueError, match="finite"):
         S.expm_multiply(a, pyst.full(5, 1.0), t=float("nan"))
     op = S.LinearOperator((5, 5), lambda x: x[:2], dtype="float64")

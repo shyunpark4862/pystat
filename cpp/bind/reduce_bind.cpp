@@ -97,7 +97,9 @@ nb::object run(Reduce op, nb::handle x, nb::handle axis, nb::handle keepdims,
             throw TypeError(std::string(name) + ": weights are not accepted for sparse matrices");
         }
         if (!out.is_none()) {
-            throw ValueError(std::string(name) + ": out cannot be used with a sparse matrix");
+            throw TypeError(std::string(name) +
+                            ": out is not supported for a sparse matrix; convert with "
+                            "pyst.sparse.to_dense(x) to write into an array");
         }
         const auto& a = nb::cast<const sparse::SparseMatrix&>(x);
         std::vector<int> axes = axes_arg(axis, 2, name);

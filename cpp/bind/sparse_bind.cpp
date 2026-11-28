@@ -339,7 +339,7 @@ nb::object iterative_result(const sp::IterativeResult& r, const char* function) 
                               std::to_string(r.iterations) + " iterations (residual norm " +
                               std::to_string(r.residual_norm) + ")" +
                               (std::string(function) == "iterative_least_squares"
-                                   ? "; raise max_iter or loosen atol and btol"
+                                   ? "; raise max_iter or loosen rtol and normal_rtol"
                                    : "; raise max_iter, loosen rtol or add a preconditioner");
         if (PyErr_WarnEx(warning.ptr(), message.c_str(), 1) != 0) {
             throw nb::python_error();
@@ -823,7 +823,7 @@ void bind_sparse(nb::module_& parent) {
         "LinearOperator applying an approximation of a^-1.");
     m.def(
         "iterative_least_squares",
-        [](nb::handle a, nb::handle b, double damp, nb::handle atol, nb::handle btol,
+        [](nb::handle a, nb::handle b, double damp, nb::handle rtol, nb::handle normal_rtol,
            nb::handle max_iter, nb::handle x0) {
             const char* f = "iterative_least_squares";
             sp::Operator op = operator_arg(a, f, "a", false);
@@ -831,15 +831,17 @@ void bind_sparse(nb::module_& parent) {
             if (!x0.is_none()) {
                 start = array_arg(x0, f, "x0");
             }
-            return iterative_result(sp::lsmr(op, array_arg(b, f, "b"), damp, optional_float(atol),
-                                             optional_float(btol),
+            return iterative_result(sp::lsmr(op, array_arg(b, f, "b"), damp, optional_float(rtol),
+                                             optional_float(normal_rtol),
                                              optional_index(max_iter, f, "max_iter"), start),
                                     f);
         },
         nb::arg("a"), nb::arg("b"), nb::kw_only(), nb::arg("damp") = 0.0,
-        nb::arg("atol") = nb::none(), nb::arg("btol") = nb::none(),
+        nb::arg("rtol") = nb::none(), nb::arg("normal_rtol") = nb::none(),
         nb::arg("max_iter") = nb::none(), nb::arg("x0") = nb::none(),
-        "LSMR for min ||a x - b||^2 + damp^2 ||x||^2 (atol and btol default to sqrt(eps)).");
+        "LSMR for min ||a x - b||^2 + damp^2 ||x||^2. Stops when ||r|| <= rtol ||b|| + "
+        "normal_rtol ||a|| ||x|| (a compatible system) or ||a^H r|| <= normal_rtol ||a|| ||r|| "
+        "(least squares); both default to sqrt(eps).");
 
     m.def(
         "from_coordinates",

@@ -27,7 +27,7 @@ structure (`hermitian=`, `structure=`), the algorithm (`method=`) and what is re
 different form (banded storage, Toeplitz generators, the two diagonals of a tridiagonal matrix, an
 existing factorization) or when the problem is a different one: a truncated decomposition computes
 `k` eigenpairs or singular triplets by iterative methods, with a convergence result, and is one
-feature per decomposition (`partial_svd`, `partial_eigh`, `partial_eig`). Truncated decompositions
+feature per decomposition (`partial_svd`, `partial_eig`). Truncated decompositions
 of sparse input are not batched. **Results**: functions return arrays or, for factorizations and
 other multi-part results, named tuples: tuple subclasses with fixed field names, whose classes live
 in `pyst.linalg.results`. The field order is documented and unpacking works as for any tuple (`l, u,
@@ -93,11 +93,11 @@ labels of its input, so `Frames` is `no` throughout and a frame is converted wit
 | Left eigenvectors (`eig(..., left=True)`) | exclude | The left eigenvectors of `a` are the right eigenvectors of its conjugate transpose, and their main use (eigenvalue condition numbers) has no user in the upper layers | S | — | no |
 | `partial_svd(a, k, *, method="lanczos", v0=None, tol, max_iter, rng=None)` | include | The `k` largest singular triplets without a full decomposition, by Golub–Kahan–Lanczos bidiagonalization with thick restart: truncated SVD and latent semantic analysis of large and sparse count matrices, PCA of large data, low-rank approximation, the spectral norm (`k=1`). Accepts dense arrays, `SparseMatrix` and `LinearOperator`; returns `(u, s, vh, converged)` | L | Lanczos kernel, `svd` | no |
 | `partial_svd(method="randomized", oversamples=, power_iterations=, rng=)` | include | Randomized range finding gives truncated SVDs of very large matrices with a fixed number of passes over the data, which suits embeddings where moderate accuracy suffices | M | `qr`, `svd`, `pyst.random` | no |
-| `partial_eigh(a, k, *, which, sigma=None, v0=None, tol, max_iter, rng=None)` | include | A few extreme eigenpairs of a large symmetric or Hermitian matrix by thick-restart Lanczos: spectral clustering and embedding, graph connectivity, principal components of large covariance operators. Accepts dense arrays, `SparseMatrix` and `LinearOperator`; returns `(w, v, converged)` | L | Lanczos kernel, `eig_tridiagonal` | no |
-| `partial_eigh(sigma=)` shift-invert | include | Eigenvalues nearest a shift, in particular the smallest eigenvalues of graph Laplacians (Fiedler vector), converge in few iterations only with shift-invert through an LDLᵀ or Cholesky factorization (`ldl` for dense input, `pyst.sparse.factorize` for sparse input) | M | `ldl`, `cholesky`, `pyst.sparse.factorize` | no |
-| Generalized problems `Ax = λBx` in `partial_eigh` | exclude | Their main uses are finite-element vibration problems, out of scope; a symmetric positive definite `B` can be handled by the caller with a Cholesky factor and a `LinearOperator` | M | — | no |
-| `partial_eig(a, k, *, which, sigma=None, v0=None, tol, max_iter, rng=None)` | include | A few eigenvalues of a large unsymmetric matrix by Krylov–Schur: stability of Jacobians in ODE and optimization, spectral gaps of Markov transition matrices. Accepts dense arrays, `SparseMatrix` and `LinearOperator` | L | Krylov–Schur kernel, `schur` | no |
-| LOBPCG | exclude | Its niche (preconditioned extreme eigenvalues) is covered by shift-invert Lanczos in `partial_eigh` | M | — | no |
+| `partial_eig(a, k, *, hermitian=True, which, sigma=None, v0=None, rtol, max_iter, rng=None)` | include | A few extreme eigenpairs of a large symmetric or Hermitian matrix by thick-restart Lanczos: spectral clustering and embedding, graph connectivity, principal components of large covariance operators. Accepts dense arrays, `SparseMatrix` and `LinearOperator`; returns `(w, v, converged)` | L | Lanczos kernel, `eig_tridiagonal` | no |
+| `partial_eig(hermitian=True, sigma=)` shift-invert | include | Eigenvalues nearest a shift, in particular the smallest eigenvalues of graph Laplacians (Fiedler vector), converge in few iterations only with shift-invert through an LDLᵀ or Cholesky factorization (`ldl` for dense input, `pyst.sparse.factorize` for sparse input) | M | `ldl`, `cholesky`, `pyst.sparse.factorize` | no |
+| Generalized problems `Ax = λBx` in `partial_eig(hermitian=True)` | exclude | Their main uses are finite-element vibration problems, out of scope; a symmetric positive definite `B` can be handled by the caller with a Cholesky factor and a `LinearOperator` | M | — | no |
+| `partial_eig(a, k, *, which, sigma=None, v0=None, rtol, max_iter, rng=None)` | include | A few eigenvalues of a large unsymmetric matrix by Krylov–Schur: stability of Jacobians in ODE and optimization, spectral gaps of Markov transition matrices. Accepts dense arrays, `SparseMatrix` and `LinearOperator` | L | Krylov–Schur kernel, `schur` | no |
+| LOBPCG | exclude | Its niche (preconditioned extreme eigenvalues) is covered by shift-invert Lanczos in `partial_eig(hermitian=True)` | M | — | no |
 | `schur(a, *, output="real", sort=None)` | include | Real or complex Schur form `(t, z)`; `sort` (`"left_half_plane"`, `"inside_unit_circle"`, ...) orders eigenvalues to give invariant subspaces. Basis of matrix functions, Sylvester and Riccati solvers | S | `hessenberg` | no |
 | `hessenberg(a)` | include | Returns `(h, q)`; reduces repeated shifted solves `(a - σI)x = b` (frequency responses, implicit ODE steps with changing step size) to O(n²) each. Thin layer over LAPACK `gehrd` | S | — | no |
 | `qz(a, b, *, output="real", sort=None)` | include | Generalized Schur form `(aa, bb, q, z)` with eigenvalue ordering; the stable way to solve discrete Riccati equations with singular matrices and generalized eigenvalue problems with infinite eigenvalues. Thin layer over LAPACK `gges`/`tgsen` | S | — | no |
@@ -174,7 +174,7 @@ labels of its input, so `Frames` is `no` throughout and a frame is converted wit
 
 **L4 learning**
 - `pyst.embed`: `partial_svd(a, k, method="randomized", rng=)` for PCA and truncated SVD of large
-  dense and sparse matrices, `partial_eigh` for spectral embedding; `eig(hermitian=True,
+  dense and sparse matrices, `partial_eig(hermitian=True)` for spectral embedding; `eig(hermitian=True,
   index_range=)` for the leading or trailing eigenvectors in classical MDS, spectral embedding and
   factor analysis; `polar` for Procrustes alignment and rotations; `sqrtm(hermitian=True)` and
   `cholesky` for whitening (ICA).
@@ -185,7 +185,7 @@ labels of its input, so `Frames` is `no` throughout and a frame is converted wit
 - `pyst.cluster`: `cholesky`, `logdet` and `inv(structure="positive_definite")` for Gaussian
   mixture covariances, batched over components.
 - `pyst.text`: `partial_svd` on sparse count matrices for latent semantic analysis.
-- `pyst.cluster`, `pyst.graph`: `partial_eigh(sigma=)` for Laplacian spectra in spectral
+- `pyst.cluster`, `pyst.graph`: `partial_eig(hermitian=True, sigma=)` for Laplacian spectra in spectral
   clustering and connectivity.
 - Throughout: batched `cholesky`/`logdet`/`solve` over a leading component axis, and
   deterministic signs of singular and eigenvectors (a fixed sign rule) so that results are
@@ -197,7 +197,7 @@ labels of its input, so `Frames` is `no` throughout and a frame is converted wit
 
 - **Rule B (decided)**: "a function that exists for dense arrays accepts a `SparseMatrix` under the
   same name when its operation is defined for sparse input". The truncated decompositions
-  (`partial_svd`, `partial_eigh`, `partial_eig`) and the sparse support of `solve`,
+  (`partial_svd`, `partial_eig`) and the sparse support of `solve`,
   `least_squares`, `logdet`, `vector_norm`, `matrix_norm`, `trace`, `kron` and `block_diag` listed
   in the [sparse scope](sparse.md) rely on it.
 
@@ -210,7 +210,7 @@ labels of its input, so `Frames` is `no` throughout and a frame is converted wit
 - `least_squares` is the linear problem; the nonlinear one is `pyst.optim.nonlinear_least_squares`.
 - `rank` keeps its name.
 - Truncated decompositions are `partial_svd` (methods `"lanczos"` and `"randomized"`),
-  `partial_eigh` (with shift-invert) and `partial_eig`; `svd` has no randomized option.
+  `partial_eig` (with `hermitian=` and shift-invert); `svd` has no randomized option.
 - `solve_riccati` and `qz`: included.
 - `funm`, non-integer `matrix_power`, `solve_circulant`, `solve_tridiagonal` and the nearest
   correlation matrix: excluded.

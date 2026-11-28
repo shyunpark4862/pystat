@@ -96,9 +96,9 @@ def test_errors(g):
     w = to_pyst((ss.random(6, 3, density=0.5, random_state=7) + ss.eye(6, 3)).tocsc())
     with pytest.raises(ValueError, match="square"):
         L.solve(w, pyst.asarray(np.ones(6)))
-    with pytest.raises(ValueError, match="method"):
+    with pytest.raises(TypeError, match="method"):
         L.least_squares(w, pyst.asarray(np.ones(6)), method="svd")
-    with pytest.raises(ValueError, match="rtol"):
+    with pytest.raises(TypeError, match="rtol"):
         L.least_squares(w, pyst.asarray(np.ones(6)), rtol=1e-8)
     with pytest.raises(ValueError, match="unit_diagonal"):
         L.solve(to_pyst(g), pyst.asarray(np.ones(100)), unit_diagonal=True)

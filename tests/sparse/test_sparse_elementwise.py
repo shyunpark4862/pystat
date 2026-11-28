@@ -133,7 +133,7 @@ def test_other_errors(pair):
         a / b
     with pytest.raises(ValueError, match="differ"):
         a + S.random((3, 3), 0.5)
-    with pytest.raises(ValueError, match="out cannot"):
+    with pytest.raises(TypeError, match="out is not supported"):
         pyst.sqrt(a, out=pyst.asarray(x))
     with pytest.raises(ValueError, match="broadcast"):
         a * pyst.asarray(np.ones(7))

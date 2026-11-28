@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""partial_eigh, partial_eig and partial_svd on dense, sparse and matrix-free input."""
+"""partial_eig and partial_svd on dense, sparse and matrix-free input."""
 
 import numpy as np
 import pytest
@@ -24,6 +24,10 @@ def to_pyst(m, format="csr"):
     )
 
 
+def eigh(a, k, **options):
+    return L.partial_eig(a, k, hermitian=True, **options)
+
+
 @pytest.fixture
 def lap():
     # Tridiagonal with a random diagonal: simple eigenvalues, so eigenvectors are unique.
@@ -34,9 +38,9 @@ def lap():
 @pytest.mark.parametrize(
     "which", ["largest", "smallest", "largest_magnitude", "smallest_magnitude"]
 )
-def test_partial_eigh(lap, which):
+def test_partial_eig_hermitian(lap, which):
     ev = np.linalg.eigvalsh(lap.toarray())
-    r = L.partial_eigh(to_pyst(lap), 4, which=which, rng=pyst.random.Generator(1))
+    r = eigh(to_pyst(lap), 4, which=which, rng=pyst.random.Generator(1))
     assert isinstance(r, L.results.PartialEig) and r.converged
     key = {
         "largest": -ev,
@@ -58,33 +62,33 @@ def test_partial_eigh(lap, which):
 def test_shift_invert_dense_complex_batch(lap):
     ev = np.linalg.eigvalsh(lap.toarray())
     gen = pyst.random.Generator(2)
-    r = L.partial_eigh(to_pyst(lap, "csc"), 3, sigma=0.0, rng=gen)
+    r = eigh(to_pyst(lap, "csc"), 3, sigma=0.0, rng=gen)
     assert np.allclose(r.w.to_numpy(), ev[:3], atol=1e-12)
     d = np.random.default_rng(3).standard_normal((50, 50))
     d = d + d.T
-    r = L.partial_eigh(pyst.asarray(d), 3, sigma=0.5, rng=gen)
+    r = eigh(pyst.asarray(d), 3, sigma=0.5, rng=gen)
     near = np.sort(np.linalg.eigvalsh(d)[np.argsort(abs(np.linalg.eigvalsh(d) - 0.5))[:3]])
     assert np.allclose(r.w.to_numpy(), near, atol=1e-11)
-    b = L.partial_eigh(pyst.asarray(np.stack([d, 2 * d])), 2, rng=gen)
+    b = eigh(pyst.asarray(np.stack([d, 2 * d])), 2, rng=gen)
     assert b.w.shape == (2, 2) and b.v.shape == (2, 50, 2)
     assert b.converged.to_numpy().tolist() == [True, True]
     n = 400
     h = lap + 1j * (ss.diags([0.4], [1], shape=(n, n)) - ss.diags([0.4], [-1], shape=(n, n)))
-    r = L.partial_eigh(to_pyst(h), 2, rng=gen)
+    r = eigh(to_pyst(h), 2, rng=gen)
     assert r.v.dtype == pyst.complex128 and r.w.dtype == pyst.float64
     assert np.allclose(h @ r.v.to_numpy(), r.v.to_numpy() * r.w.to_numpy(), atol=1e-11)
-    f = L.partial_eigh(to_pyst(lap).astype(pyst.float32), 2, rng=gen)
+    f = eigh(to_pyst(lap).astype(pyst.float32), 2, rng=gen)
     assert f.w.dtype == pyst.float32
 
 
 def test_linear_operator_and_v0(lap):
     a = to_pyst(lap)
     op = S.LinearOperator(lap.shape, lambda x: a @ x, rmatvec=lambda y: a @ y, dtype="float64")
-    r = L.partial_eigh(op, 2, v0=pyst.asarray(np.ones(400)))
-    s = L.partial_eigh(op, 2, v0=pyst.asarray(np.ones(400)))
+    r = eigh(op, 2, v0=pyst.asarray(np.ones(400)))
+    s = eigh(op, 2, v0=pyst.asarray(np.ones(400)))
     assert np.array_equal(r.w.to_numpy(), s.w.to_numpy())  # a fixed start is reproducible
     with pytest.raises(TypeError, match="shift-invert"):
-        L.partial_eigh(op, 2, sigma=0.0)
+        eigh(op, 2, sigma=0.0)
 
 
 @pytest.mark.parametrize(
@@ -161,13 +165,13 @@ def test_partial_svd():
 def test_errors(lap):
     a = to_pyst(lap)
     with pytest.raises(ValueError, match="k must"):
-        L.partial_eigh(a, 0)
+        eigh(a, 0)
     with pytest.raises(ValueError, match="which"):
-        L.partial_eigh(a, 2, which="largest_real")
+        eigh(a, 2, which="largest_real")
     with pytest.raises(ValueError, match="which"):
         L.partial_eig(a, 2, which="largest")
     with pytest.raises(ValueError, match="real"):
-        L.partial_eigh(a, 2, sigma=1j)
+        eigh(a, 2, sigma=1j)
     with pytest.raises(ValueError, match="method"):
         L.partial_svd(a, 2, method="arpack")
     with pytest.raises(ValueError, match="randomized"):
@@ -175,7 +179,7 @@ def test_errors(lap):
     with pytest.raises(TypeError, match="adjoint"):
         L.partial_svd(S.LinearOperator((5, 5), lambda x: x, dtype="float64"), 1)
     with pytest.warns(pyst.warnings.ConvergenceWarning):
-        r = L.partial_eigh(a, 3, max_iter=1, rng=pyst.random.Generator(1))
+        r = eigh(a, 3, max_iter=1, rng=pyst.random.Generator(1))
     assert r.converged is False
 
 
@@ -185,12 +189,12 @@ def test_invariant_subspaces():
         return pyst.random.Generator(1)
 
     eye = to_pyst(ss.eye(100).tocsr())
-    r = L.partial_eigh(eye, 4, rng=g())
+    r = eigh(eye, 4, rng=g())
     assert r.converged and np.allclose(r.w.to_numpy(), 1.0, atol=1e-12)
     v = r.v.to_numpy()
     assert np.allclose(v.T @ v, np.eye(4), atol=1e-12)
-    assert np.allclose(L.partial_eigh(eye, 3, sigma=0.5, rng=g()).w.to_numpy(), 1.0, atol=1e-12)
-    assert np.allclose(L.partial_eigh(pyst.asarray(2 * np.eye(60)), 3, rng=g()).w.to_numpy(), 2.0)
+    assert np.allclose(eigh(eye, 3, sigma=0.5, rng=g()).w.to_numpy(), 1.0, atol=1e-12)
+    assert np.allclose(eigh(pyst.asarray(2 * np.eye(60)), 3, rng=g()).w.to_numpy(), 2.0)
     two = to_pyst(ss.diags(np.r_[np.ones(50), 2 * np.ones(50)]).tocsr())
     assert np.allclose(L.partial_eig(two, 3, rng=g()).w.to_numpy(), 2.0, atol=1e-12)
     assert np.allclose(L.partial_eig(eye, 3, rng=g()).w.to_numpy(), 1.0, atol=1e-12)
@@ -207,3 +211,15 @@ def test_zero_singular_values():
         assert np.allclose(vh @ vh.T, np.eye(3), atol=1e-14)
         assert np.allclose(m @ vh.T, u * s, atol=1e-14)
         assert np.allclose(m.T @ u, vh.T * s, atol=1e-14)
+
+
+def test_options_of_one_mode(lap):
+    a = to_pyst(lap)
+    with pytest.raises(ValueError, match="which does not apply with sigma"):
+        eigh(a, 2, which="largest", sigma=0.0)
+    with pytest.raises(ValueError, match="lanczos"):
+        L.partial_svd(a, 2, method="randomized", v0=pyst.asarray(np.ones(400)))
+    with pytest.raises(ValueError, match="randomized"):
+        L.partial_svd(a, 2, oversamples=10)
+    with pytest.raises(TypeError, match="which"):
+        eigh(a, 2, which=1)

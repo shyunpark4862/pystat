@@ -38,17 +38,21 @@ def _column_sums(y):
     return _core.sum(abs(y), axis=0)
 
 
-def one_norm_estimate(a, *, t=2):
+def one_norm_estimate(a, *, blocks=2):
     """Estimate ||a||_1 from a few products with a and a^H (block estimator of Higham and
     Tisseur 2000). The starting block is deterministic: ones, then square waves of +-1 with periods
     2, 4, 8, ... (Rademacher functions), so the estimate draws no random numbers.
 
-    Exact for t >= n; never larger than the true norm. A LinearOperator needs its rmatvec."""
+    `blocks` is the number of columns of the block; exact for blocks >= n; never larger than the
+    true norm. A LinearOperator needs its rmatvec."""
     rows, n = _shape(a, "one_norm_estimate")
-    if isinstance(t, bool) or not isinstance(t, int):
-        raise TypeError(f"one_norm_estimate: expected an int for 't', got {type(t).__name__}")
-    if t < 1:
-        raise ValueError(f"one_norm_estimate: t must be at least 1, got {t}")
+    if isinstance(blocks, bool) or not isinstance(blocks, int):
+        raise TypeError(
+            f"one_norm_estimate: expected an int for 'blocks', got {type(blocks).__name__}"
+        )
+    if blocks < 1:
+        raise ValueError(f"one_norm_estimate: blocks must be at least 1, got {blocks}")
+    t = blocks
     if isinstance(a, LinearOperator) and a.rmatvec is None:
         raise TypeError("one_norm_estimate: the LinearOperator needs its rmatvec")
     if n == 0:

@@ -81,5 +81,5 @@ def test_rejected():
         pyst.prod(a)
     with pytest.raises(TypeError, match="weights"):
         pyst.mean(a, weights=pyst.full((5, 5), 1.0))
-    with pytest.raises(ValueError, match="out"):
+    with pytest.raises(TypeError, match="to_dense"):
         pyst.sum(a, axis=0, out=pyst.full(5, 0.0))

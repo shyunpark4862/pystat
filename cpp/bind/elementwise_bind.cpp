@@ -147,7 +147,9 @@ nb::object inplace_operator(Binary op, nb::handle self, nb::handle other, const 
 nb::object unary_function(Unary op, nb::handle x, nb::handle out, const char* name) {
     if (is_sparse(x)) {
         if (!out.is_none()) {
-            throw ValueError(std::string(name) + ": out cannot be used with a sparse matrix");
+            throw TypeError(std::string(name) +
+                            ": out is not supported for a sparse matrix; convert with "
+                            "pyst.sparse.to_dense(x) to write into an array");
         }
         return sparse_unary(op, x, name);
     }
@@ -171,7 +173,9 @@ nb::object binary_function(Binary op, nb::handle a, nb::handle b, nb::handle out
                            NanPolicy nan = NanPolicy::Propagate) {
     if (is_sparse(a) || is_sparse(b)) {
         if (!out.is_none()) {
-            throw ValueError(std::string(name) + ": out cannot be used with a sparse matrix");
+            throw TypeError(std::string(name) +
+                            ": out is not supported for a sparse matrix; convert with "
+                            "pyst.sparse.to_dense(x) to write into an array");
         }
         return sparse_binary(op, a, b, name, nan);
     }

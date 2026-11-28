@@ -226,8 +226,10 @@ Sections are written when their group lands.
   the right, so the residual they test is the true one; CG and MINRES take a Hermitian positive
   definite preconditioner. The preconditioner is anything accepted as an operator (applied as
   M r ≈ a⁻¹ r) or a `Factor` (applied by `factor_solve`), including the incomplete ones.
-- **iterative_least_squares(a, b, *, damp=0.0, atol=None, btol=None, max_iter=None, x0=None)**
-  is LSMR (Fong and Saunders 2011) with its stopping rules; atol and btol default to √ε.
+- **iterative_least_squares(a, b, *, damp=0.0, rtol=None, normal_rtol=None, max_iter=None,
+  x0=None)** is LSMR (Fong and Saunders 2011) with its stopping rules: ‖r‖ ≤ rtol ‖b‖ +
+  normal_rtol ‖a‖ ‖x‖ or ‖aᴴ r‖ ≤ normal_rtol ‖a‖ ‖r‖ (their btol and atol), both √ε by
+  default.
 - Both return `IterativeResult(x, converged, iterations, residual_norm)`; a run that does not
   converge returns its last iterate with converged=False and a ConvergenceWarning.
 - **Reproducibility.** Inner products and norms are pairwise sums over fixed blocks combined in
@@ -235,7 +237,7 @@ Sections are written when their group lands.
 - **incomplete_factorize(a, *, kind="lu")** gives ILU(0) ("lu") or IC(0) ("cholesky") on a's
   pattern as a `Factor` of kind "incomplete_lu" or "incomplete_cholesky", accepted by
   `factor_solve` and as a preconditioner.
-- **one_norm_estimate(a, *, t=2)** is the block 1-norm estimator of Higham and Tisseur (2000)
+- **one_norm_estimate(a, *, blocks=2)** is the block 1-norm estimator of Higham and Tisseur (2000)
   with a deterministic starting block (ones, then Rademacher columns of +-1), so it takes no
   `rng`; **expm_multiply(a, b, *, t=1.0)** the truncated
   Taylor method of Al-Mohy and Higham (2011) with its choice of degree and scaling from

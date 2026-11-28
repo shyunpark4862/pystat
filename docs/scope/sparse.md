@@ -4,7 +4,7 @@
 sparsity: construction and conversion, arithmetic that keeps the result sparse, direct
 factorizations with fill-reducing orderings, Krylov iterative solvers and preconditioners,
 matrix-free linear operators, and the action of the matrix exponential. Truncated eigenvalue and
-singular value decompositions (`partial_eigh`, `partial_eig`, `partial_svd`) are in `pyst.linalg`
+singular value decompositions (`partial_eig`, `partial_svd`) are in `pyst.linalg`
 and accept `SparseMatrix` and `LinearOperator`. There is one sparse class,
 `pyst.sparse.SparseMatrix`, stored as CSR or CSC (its `format`); it is never converted to or from a
 dense `ndarray` implicitly. Two placement rules decide where a sparse feature lives, both derived
@@ -113,7 +113,7 @@ belongs to `pyst.io` (L1); dense banded and structured matrices belong to `pyst.
 | `LinearOperator(shape, matvec, *, rmatvec=None, matmat=None, dtype)` | include | Matrix-free operators: Jacobian-vector products, implicitly centred sparse data (`X - 1μᵀ`) for PCA, inverses through factorizations, compositions; accepted by every iterative, eigenvalue and exponential function | S | — | no |
 | `@`, `+`, `-`, scalar `*` and `.T` on `LinearOperator` | include | Composition, sums, scaling and the adjoint (when `rmatvec` is given) build operators like `AᵀA + λI` without forming them | S | `LinearOperator` | no |
 | Conversion function from matrices to operators (`aslinearoperator`) | exclude | Functions that take operators accept `SparseMatrix` and dense arrays directly | S | — | no |
-| `partial_eigh`, `partial_eig`, `partial_svd` in `pyst.sparse` | exclude | Truncated decompositions are one feature each in `pyst.linalg`, which accepts `SparseMatrix` and `LinearOperator` (owner rule B); shift-invert there uses `factorize` for sparse input | — | — | no |
+| `partial_eig`, `partial_svd` in `pyst.sparse` | exclude | Truncated decompositions are one feature each in `pyst.linalg`, which accepts `SparseMatrix` and `LinearOperator` (owner rule B); shift-invert there uses `factorize` for sparse input | — | — | no |
 | `expm_multiply(a, b, *, t=1.0)` | include | The action `exp(tA)B` without forming `exp(tA)`: transition probabilities of continuous-time Markov chains and multi-state survival models, linear ODE systems, exponential integrators; `t` may be an array of times; accepts `SparseMatrix`, `LinearOperator` and dense arrays | M | `one_norm_estimate` | no |
 | `pyst.linalg.expm(a)` for a sparse `a` | exclude | The exponential of a sparse matrix is generally dense; `expm_multiply` covers the uses | M | — | no |
 | `one_norm_estimate(a, *, t=2)` | include | Estimates ‖A‖₁ from a few products (block 1-norm estimator); needed by `expm_multiply`, and gives condition estimates ‖A‖₁‖A⁻¹‖₁ when `A⁻¹` is a factor wrapped in a `LinearOperator` | S | `LinearOperator` | no |
@@ -136,7 +136,7 @@ belongs to `pyst.io` (L1); dense banded and structured matrices belong to `pyst.
   writable `data`; `a.T` as a free reverse graph; `from_coordinates` and `from_components` for edge
   lists and neighbour lists; `pyst.sum(a, axis=)` and `pyst.sum(a != 0, axis=)` for weighted and
   unweighted degrees; `maximum(a, a.T)` and `a + a.T` for symmetrization; `drop_zeros`;
-  `pyst.linalg.partial_eigh` with `sigma` for Laplacian spectra; sparse `@` with vectors for power
+  `pyst.linalg.partial_eig(hermitian=True)` with `sigma` for Laplacian spectra; sparse `@` with vectors for power
   iteration.
 - **L2 `pyst.ode`**: sparse Jacobians assembled with `from_coordinates` on a fixed pattern;
   `M - h·γ·J` with sparse `+`, `-` and scalar `*`, keeping explicit zeros so the pattern stays
@@ -166,11 +166,11 @@ belongs to `pyst.io` (L1); dense banded and structured matrices belong to `pyst.
   `pyst.concat` along columns; `x @ x.T` for co-occurrence and cosine similarity; `astype` to
   `float32`.
 - **L4 `pyst.embed`**: `pyst.linalg.partial_svd` with both methods on `SparseMatrix` and on
-  `LinearOperator` (centred data for PCA of sparse input); `pyst.linalg.partial_eigh` for spectral
+  `LinearOperator` (centred data for PCA of sparse input); `pyst.linalg.partial_eig(hermitian=True)` for spectral
   embedding; column means; sparse `@` with dense blocks.
 - **L4 `pyst.cluster`, `pyst.learn`**: neighbour graphs built with `from_components` from k-d tree
   results; symmetrization with `pyst.maximum(a, a.T)`; thresholding with comparisons and
-  `drop_zeros`; degree normalization with broadcast `*` and `/`; `pyst.linalg.partial_eigh` with
+  `drop_zeros`; degree normalization with broadcast `*` and `/`; `pyst.linalg.partial_eig(hermitian=True)` with
   `sigma` or `which` for normalized Laplacians in spectral clustering; feature scaling of sparse
   inputs with `pyst.max(abs(x), axis=0)` and broadcast `/`; `x @ w` and `x @ y.T` for linear models
   and pairwise similarities.
@@ -194,7 +194,7 @@ belongs to `pyst.io` (L1); dense banded and structured matrices belong to `pyst.
 - BiCGSTAB: included. LSQR: excluded.
 - ILU(0) and IC(0): included.
 - Generalized symmetric eigenproblems: excluded.
-- Truncated decompositions: in `pyst.linalg` (`partial_svd`, `partial_eigh`, `partial_eig`).
+- Truncated decompositions: in `pyst.linalg` (`partial_svd`, `partial_eig`).
 - Direct factorizations: pystat's own kernels. Accelerate's Sparse Solvers were measured and are
   not reproducible run to run at a fixed thread count; the owner chose own deterministic
   supernodal and multifrontal kernels over registering an exception.

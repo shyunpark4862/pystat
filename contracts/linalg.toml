@@ -298,14 +298,9 @@ function = "pystat.linalg.solve_riccati"
 measure = "the same for the discrete equation"
 tolerance = 1.0
 
-[partial_eigh]
-function = "pystat.linalg.partial_eigh"
-measure = "max ||a v_i - w_i v_i|| / (||a|| n eps) and ||v^H v - I|| / (n eps), every `which` and sigma, sparse, dense and complex Hermitian matrices"
-tolerance = 1.0
-
 [partial_eig]
 function = "pystat.linalg.partial_eig"
-measure = "max ||a v_i - w_i v_i|| / (||a|| n eps), every `which` with distinct wanted eigenvalues and sigma, real and complex matrices"
+measure = "max ||a v_i - w_i v_i|| / (||a|| n eps), every `which` with distinct wanted eigenvalues and sigma, sparse, dense and complex matrices; with hermitian=True also ||v^H v - I|| / (n eps)"
 tolerance = 1.0
 
 [partial_svd]

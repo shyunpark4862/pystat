@@ -574,7 +574,7 @@ void sym_ortho(Rl a, Rl b, Rl& c, Rl& s, Rl& r) {
 } // namespace
 
 IterativeResult lsmr(const Operator& a, const NDArray& b, double damp,
-                     std::optional<double> atol_in, std::optional<double> btol_in,
+                     std::optional<double> rtol_in, std::optional<double> normal_rtol_in,
                      std::optional<std::int64_t> max_iter_in, const NDArray& x0) {
     const char* function = "iterative_least_squares";
     if (!a.adjoint) {
@@ -589,8 +589,12 @@ IterativeResult lsmr(const Operator& a, const NDArray& b, double damp,
         throw ValueError("iterative_least_squares: damp must be non-negative");
     }
     DType d = compute_dtype(a.dtype, b.dtype());
-    double atol = atol_in.value_or(default_rtol(d));
-    double btol = btol_in.value_or(default_rtol(d));
+    // In Fong and Saunders' notation btol is rtol and atol is normal_rtol.
+    double atol = normal_rtol_in.value_or(default_rtol(d));
+    double btol = rtol_in.value_or(default_rtol(d));
+    if (!(atol >= 0) || !(btol >= 0)) {
+        throw ValueError("iterative_least_squares: rtol and normal_rtol must be non-negative");
+    }
     std::int64_t n = a.cols;
     std::int64_t max_iter =
         max_iter_in.value_or(std::max<std::int64_t>(1000, 10 * std::min(a.rows, a.cols)));

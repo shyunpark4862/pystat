@@ -288,7 +288,7 @@ void small_eigh(std::int64_t m, std::vector<T> h, std::vector<double>& w, std::v
         dsyev_(&jobz, &uplo, &nn, h.data(), &nn, w.data(), work.data(), &lwork, &info);
     }
     if (info != 0) {
-        throw LinAlgError("partial_eigh: the projected eigenproblem did not converge");
+        throw LinAlgError("partial_eig: the projected eigenproblem did not converge");
     }
     s = std::move(h);
 }
@@ -558,12 +558,12 @@ void check_k(std::int64_t k, std::int64_t n, const char* function) {
 
 PartialResult partial_eigh(const sparse::Operator& a, const PartialOptions& o) {
     if (a.rows != a.cols) {
-        throw ValueError("partial_eigh: the operator must be square");
+        throw ValueError("partial_eig: the operator must be square");
     }
-    check_k(o.k, a.rows, "partial_eigh");
+    check_k(o.k, a.rows, "partial_eig");
     static const char* names[] = {"largest", "smallest", "largest_magnitude", "smallest_magnitude"};
     if (std::find(std::begin(names), std::end(names), o.which) == std::end(names)) {
-        throw ValueError("partial_eigh: which must be \"largest\", \"smallest\", "
+        throw ValueError("partial_eig: which must be \"largest\", \"smallest\", "
                          "\"largest_magnitude\" or \"smallest_magnitude\", got \"" +
                          o.which + "\"");
     }

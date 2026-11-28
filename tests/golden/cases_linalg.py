@@ -125,10 +125,19 @@ def cases():
     def g(seed):
         return pyst.random.Generator(seed)
 
-    yield "partial_eigh", lambda: L.partial_eigh(sym, 6, rng=g(23))
-    yield "partial_eigh smallest", lambda: L.partial_eigh(sym, 4, which="smallest", rng=g(24))
-    yield "partial_eigh sigma", lambda: L.partial_eigh(sym, 4, sigma=1.0, rng=g(25))
-    yield "partial_eigh dense batch", lambda: L.partial_eigh(spd[None] * 1.0, 3, rng=g(26))
+    yield "partial_eig hermitian", lambda: L.partial_eig(sym, 6, hermitian=True, rng=g(23))
+    yield (
+        "partial_eig hermitian smallest",
+        lambda: L.partial_eig(sym, 4, hermitian=True, which="smallest", rng=g(24)),
+    )
+    yield (
+        "partial_eig hermitian sigma",
+        lambda: L.partial_eig(sym, 4, hermitian=True, sigma=1.0, rng=g(25)),
+    )
+    yield (
+        "partial_eig hermitian dense batch",
+        lambda: L.partial_eig(spd[None] * 1.0, 3, hermitian=True, rng=g(26)),
+    )
     yield "partial_eig", lambda: L.partial_eig(gen, 5, rng=g(27))
     yield "partial_eig sigma", lambda: L.partial_eig(gen, 3, sigma=0.1, rng=g(28))
     yield "partial_svd", lambda: L.partial_svd(rect, 5, rng=g(29))

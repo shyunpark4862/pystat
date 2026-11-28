@@ -239,21 +239,22 @@ lands.
 
 ## 9. Partial decompositions
 
-`partial_eigh`, `partial_eig` and `partial_svd` accept dense arrays (batches give one result per
+`partial_eig` (with `hermitian=`) and `partial_svd` accept dense arrays (batches give one result per
 matrix), `SparseMatrix` and `LinearOperator`; every input becomes one `sparse::Operator`, whose
 sparse products run inline. Results are `PartialEig(w, v, converged)` and
 `PartialSVD(u, s, vh, converged)` in `pyst.linalg.results`.
 
-- `which` for `partial_eigh`: `"largest"` (default), `"smallest"`, `"largest_magnitude"`,
-  `"smallest_magnitude"`; for `partial_eig`: `"largest_magnitude"` (default),
+- `which` with `hermitian=True`: `"largest"` (default), `"smallest"`, `"largest_magnitude"`,
+  `"smallest_magnitude"`; otherwise `"largest_magnitude"` (default),
   `"smallest_magnitude"`, `"largest_real"`, `"smallest_real"`, `"largest_imag"`,
-  `"smallest_imag"`. With `sigma` the eigenvalues nearest the shift are found and `which` is not
-  used; `partial_eigh` takes a real `sigma` only.
-- Output order: `partial_eigh` returns eigenvalues in ascending order, `partial_eig` the most
+  `"smallest_imag"`. With `sigma` the eigenvalues nearest the shift are found; `which` given
+  together with `sigma` is a `ValueError` (conventions section 7, options of one mode). With
+  `hermitian=True`, `sigma` must be real.
+- Output order: with `hermitian=True` eigenvalues come in ascending order, otherwise the most
   wanted first, `partial_svd` singular values in descending order. Every vector has unit norm
   and its entry of largest magnitude real and positive (`partial_svd`: the left singular
   vector, with v following).
-- Defaults: `tol` gives residual estimates of eps ||a|| (machine precision of the input),
+- Defaults: `rtol` gives residual estimates of eps ||a|| (machine precision of the input),
   `max_iter = max(1000, 10 n)` restarts. `converged` is one bool per matrix; a `False` comes with
   a `ConvergenceWarning`.
 - Without `v0` or `rng` the start vector draws fresh entropy (conventions section 7); with
@@ -261,13 +262,13 @@ sparse products run inline. Results are `PartialEig(w, v, converged)` and
 
 Algorithms:
 
-- `partial_eigh`: thick-restart Lanczos (Wu and Simon 2000) with full reorthogonalization by
+- `hermitian=True`: thick-restart Lanczos (Wu and Simon 2000) with full reorthogonalization by
   classical Gram-Schmidt applied twice as BLAS gemv. The subspace has max(3k + 1, 30) vectors and
   a restart keeps the k wanted Ritz vectors and half of the rest. The projected matrix holds only
   the Lanczos coefficients and the restart's arrow: the reorthogonalization coefficients are
   rounding noise, and storing them couples converged pairs back in, so residual estimates
   stall above eps ||a|| (measured: five times the products on a 2-D Laplacian).
-- `partial_eig`: Krylov-Schur (Stewart 2001) on the complex Schur form of the projected
+- `hermitian=False`: Krylov-Schur (Stewart 2001) on the complex Schur form of the projected
   Hessenberg matrix (zgees), reordered by ztrsen in two passes (the wanted k first, since ztrsen
   keeps relative order), eigenvectors by ztrevc. Real input gives complex eigenpairs.
 - `converged` means that the k returned pairs have residual estimates below `tol`. For the
@@ -278,9 +279,12 @@ Algorithms:
 - Shift-invert: the operator becomes (a - sigma I)^-1 through `pyst.sparse.factorize` for sparse
   input or a dense LU, and eigenvalues map back as sigma + 1/theta. A `LinearOperator` cannot be
   shifted and raises `TypeError`.
-- `partial_svd`, `method="lanczos"` (default): `partial_eigh` on the Hermitian dilation
+- `partial_svd`, `method="lanczos"` (default): thick-restart Lanczos on the Hermitian dilation
   [[0, a], [a^H, 0]], whose largest eigenvalues are the singular values; needs the adjoint
   (a `LinearOperator` with its rmatvec). `method="randomized"` (Halko, Martinsson and Tropp
   2011): a Gaussian block of k + `oversamples` (default 10) columns, `power_iterations`
   (default 2) passes through a and a^H with QR after each, then the SVD of the small projection;
   `converged` is always `True`, and accuracy depends on the decay of the singular values.
+  `oversamples` and `power_iterations` apply to the randomized method only, `v0`, `rtol` and
+  `max_iter` to Lanczos only; each is `None` by default and a `ValueError` where it does not
+  apply.

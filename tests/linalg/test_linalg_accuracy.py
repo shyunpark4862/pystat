@@ -760,28 +760,27 @@ def partial_measure(name):
                 e2 = np.linalg.norm(dense.conj().T @ u[:, i] - s[i] * v)
                 worst = max(worst, max(e1, e2) / (a_norm * n * eps(np.float64)))
         return worst
-    hermitian = name == "partial_eigh"
-    whiches = (
-        ["largest", "smallest", "largest_magnitude"]
-        if hermitian
-        else ["largest_magnitude", "largest_real", "smallest_real"]
-    )
-    for kind, m in _partial_cases(hermitian):
-        dense = m.toarray() if kind == "sparse" else m
-        a = _as_pyst(kind, m)
-        n = dense.shape[0]
-        a_norm = norm(dense)
-        runs = [dict(which=w) for w in whiches] + [dict(sigma=0.3)]
-        for opts in runs:
-            f = L.partial_eigh if hermitian else L.partial_eig
-            r = f(a, 4, rng=gen, **opts)
-            w, v = r.w.to_numpy(), r.v.to_numpy()
-            for i in range(4):
-                res = np.linalg.norm(dense @ v[:, i] - w[i] * v[:, i])
-                worst = max(worst, res / (a_norm * n * eps(np.float64)))
-            if hermitian:
-                gram = v.conj().T @ v - np.eye(4)
-                worst = max(worst, np.abs(gram).max() / (n * eps(np.float64)))
+    for hermitian in (True, False):
+        whiches = (
+            ["largest", "smallest", "largest_magnitude"]
+            if hermitian
+            else ["largest_magnitude", "largest_real", "smallest_real"]
+        )
+        for kind, m in _partial_cases(hermitian):
+            dense = m.toarray() if kind == "sparse" else m
+            a = _as_pyst(kind, m)
+            n = dense.shape[0]
+            a_norm = norm(dense)
+            runs = [dict(which=w) for w in whiches] + [dict(sigma=0.3)]
+            for opts in runs:
+                r = L.partial_eig(a, 4, hermitian=hermitian, rng=gen, **opts)
+                w, v = r.w.to_numpy(), r.v.to_numpy()
+                for i in range(4):
+                    res = np.linalg.norm(dense @ v[:, i] - w[i] * v[:, i])
+                    worst = max(worst, res / (a_norm * n * eps(np.float64)))
+                if hermitian:
+                    gram = v.conj().T @ v - np.eye(4)
+                    worst = max(worst, np.abs(gram).max() / (n * eps(np.float64)))
     return worst
 
 

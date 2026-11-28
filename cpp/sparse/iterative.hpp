@@ -49,8 +49,8 @@ struct IterativeResult {
 IterativeResult iterative_solve(const Operator& a, const NDArray& b, const IterativeOptions& o);
 
 /** LSMR on min ||a x - b||^2 + damp^2 ||x||^2. */
-IterativeResult lsmr(const Operator& a, const NDArray& b, double damp, std::optional<double> atol,
-                     std::optional<double> btol, std::optional<std::int64_t> max_iter,
+IterativeResult lsmr(const Operator& a, const NDArray& b, double damp, std::optional<double> rtol,
+                     std::optional<double> normal_rtol, std::optional<std::int64_t> max_iter,
                      const NDArray& x0);
 
 } // namespace pyst::sparse

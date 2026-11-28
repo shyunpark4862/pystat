@@ -281,15 +281,15 @@ nb::object each_matrix(nb::handle a, const char* function, F f) {
 }
 
 la::PartialOptions partial_options(std::int64_t k, const std::string& which, nb::handle v0,
-                                   nb::handle tol, nb::handle max_iter, nb::handle rng,
+                                   nb::handle rtol, nb::handle max_iter, nb::handle rng,
                                    const char* function) {
     la::PartialOptions o;
     o.k = k;
     o.which = which;
-    if (!tol.is_none()) {
-        o.tol = nb::cast<double>(tol);
+    if (!rtol.is_none()) {
+        o.tol = nb::cast<double>(rtol);
         if (!(*o.tol > 0)) {
-            throw ValueError(std::string(function) + ": tol must be positive");
+            throw ValueError(std::string(function) + ": rtol must be positive");
         }
     }
     if (!max_iter.is_none()) {
@@ -502,14 +502,15 @@ void bind_linalg(nb::module_& parent) {
             if (is_sparse(a)) {
                 const auto& m = nb::cast<const sparse::SparseMatrix&>(a);
                 if (method != "qr") {
-                    throw ValueError("least_squares: a sparse matrix is solved by sparse QR "
-                                     "(method=\"qr\"); singular values come from "
-                                     "pyst.linalg.partial_svd");
+                    throw TypeError("least_squares: method=\"" + method +
+                                    "\" is not supported for a sparse matrix, which is solved by "
+                                    "sparse QR; convert with pyst.sparse.to_dense(a) for the "
+                                    "dense methods");
                 }
                 if (!rtol.is_none()) {
-                    throw ValueError("least_squares: rtol needs a rank-revealing factorization, "
-                                     "which sparse QR is not; a rank-deficient sparse matrix is a "
-                                     "LinAlgError");
+                    throw TypeError("least_squares: rtol is not supported for a sparse matrix "
+                                    "(sparse QR is not rank-revealing); convert with "
+                                    "pyst.sparse.to_dense(a) for a rank-revealing solve");
                 }
                 x = sparse::least_squares(m, array_arg(b, "least_squares", "b"));
                 return named("LeastSquares", nb::cast(x), nb::cast(std::min(m.rows, m.cols)));
@@ -676,76 +677,92 @@ void bind_linalg(nb::module_& parent) {
             return nb::cast(la::block_diag(blocks));
         },
         "Block-diagonal matrix of the given matrices, leading axes broadcast.");
-    for (bool hermitian : {true, false}) {
-        const char* name = hermitian ? "partial_eigh" : "partial_eig";
-        m.def(
-            name,
-            [hermitian, name](nb::handle a, nb::handle k, const std::string& which,
-                              nb::handle sigma, nb::handle v0, nb::handle tol, nb::handle max_iter,
-                              nb::handle rng) {
-                std::int64_t kk = index_arg(k, name, "k");
-                nb::object out = each_matrix(a, name, [&](nb::handle m) {
-                    la::PartialOptions o = partial_options(kk, which, v0, tol, max_iter, rng, name);
-                    o.precision = precision_of(m);
-                    sparse::Operator op;
-                    if (!sigma.is_none()) {
-                        std::complex<double> s = nb::cast<std::complex<double>>(sigma);
-                        if (hermitian && s.imag() != 0) {
-                            throw ValueError("partial_eigh: sigma must be real");
-                        }
-                        o.shift_invert = true;
-                        o.sigma = s;
-                        op = shift_invert(m, s, hermitian, name);
-                    } else {
-                        op = operator_arg(m, name, "a", false);
+    m.def(
+        "partial_eig",
+        [](nb::handle a, nb::handle k, nb::handle hermitian_, nb::handle which_, nb::handle sigma,
+           nb::handle v0, nb::handle rtol, nb::handle max_iter, nb::handle rng) {
+            const char* name = "partial_eig";
+            std::int64_t kk = index_arg(k, name, "k");
+            bool hermitian = flag(hermitian_, name, "hermitian");
+            if (!which_.is_none() && !sigma.is_none()) {
+                throw ValueError("partial_eig: which does not apply with sigma (the eigenvalues "
+                                 "nearest sigma are found); give one of them");
+            }
+            if (!which_.is_none() && !nb::isinstance<nb::str>(which_)) {
+                throw TypeError(std::string("partial_eig: expected a str for 'which', got ") +
+                                nb::type_name(which_.type()).c_str());
+            }
+            std::string which = which_.is_none() ? (hermitian ? "largest" : "largest_magnitude")
+                                                 : nb::cast<std::string>(which_);
+            nb::object out = each_matrix(a, name, [&](nb::handle m) {
+                la::PartialOptions o = partial_options(kk, which, v0, rtol, max_iter, rng, name);
+                o.precision = precision_of(m);
+                sparse::Operator op;
+                if (!sigma.is_none()) {
+                    std::complex<double> s = nb::cast<std::complex<double>>(sigma);
+                    if (hermitian && s.imag() != 0) {
+                        throw ValueError("partial_eig: sigma must be real with hermitian=True");
                     }
-                    la::PartialResult r =
-                        hermitian ? la::partial_eigh(op, o) : la::partial_eig(op, o);
-                    WarningFlags ignored;
-                    DType real = o.precision == DType::Float32 || o.precision == DType::Complex64
-                                     ? DType::Float32
-                                     : DType::Float64;
-                    DType vec =
-                        r.v.dtype() == DType::Complex128
-                            ? (real == DType::Float32 ? DType::Complex64 : DType::Complex128)
-                            : real;
-                    DType wd = r.w.dtype() == DType::Complex128 ? vec : real;
-                    return std::pair{
-                        std::vector<NDArray>{cast(r.w, wd, ignored), cast(r.v, vec, ignored)},
-                        r.converged};
-                });
-                nb::tuple t = nb::borrow<nb::tuple>(out);
-                nb::list arrays = nb::borrow<nb::list>(t[0]);
-                return named("PartialEig", arrays[0], arrays[1], t[1]);
-            },
-            nb::arg("a"), nb::arg("k"), nb::kw_only(),
-            nb::arg("which") = hermitian ? "largest" : "largest_magnitude",
-            nb::arg("sigma") = nb::none(), nb::arg("v0") = nb::none(), nb::arg("tol") = nb::none(),
-            nb::arg("max_iter") = nb::none(), nb::arg("rng") = nb::none(),
-            hermitian
-                ? "k eigenpairs of a Hermitian matrix or operator by thick-restart Lanczos (w "
-                  "ascending); with sigma, the eigenvalues nearest sigma by shift-invert."
-                : "k eigenpairs of a general matrix or operator by Krylov-Schur, the most wanted "
-                  "first; with sigma, the eigenvalues nearest sigma by shift-invert. converged "
-                  "means "
-                  "the returned pairs are accurate; for which=\"smallest_magnitude\" use sigma=0 "
-                  "to be sure no nearer eigenvalue is skipped.");
-    }
+                    o.shift_invert = true;
+                    o.sigma = s;
+                    op = shift_invert(m, s, hermitian, name);
+                } else {
+                    op = operator_arg(m, name, "a", false);
+                }
+                la::PartialResult r = hermitian ? la::partial_eigh(op, o) : la::partial_eig(op, o);
+                WarningFlags ignored;
+                DType real = o.precision == DType::Float32 || o.precision == DType::Complex64
+                                 ? DType::Float32
+                                 : DType::Float64;
+                DType vec = r.v.dtype() == DType::Complex128
+                                ? (real == DType::Float32 ? DType::Complex64 : DType::Complex128)
+                                : real;
+                DType wd = r.w.dtype() == DType::Complex128 ? vec : real;
+                return std::pair{
+                    std::vector<NDArray>{cast(r.w, wd, ignored), cast(r.v, vec, ignored)},
+                    r.converged};
+            });
+            nb::tuple t = nb::borrow<nb::tuple>(out);
+            nb::list arrays = nb::borrow<nb::list>(t[0]);
+            return named("PartialEig", arrays[0], arrays[1], t[1]);
+        },
+        nb::arg("a"), nb::arg("k"), nb::kw_only(), nb::arg("hermitian") = false,
+        nb::arg("which") = nb::none(), nb::arg("sigma") = nb::none(), nb::arg("v0") = nb::none(),
+        nb::arg("rtol") = nb::none(), nb::arg("max_iter") = nb::none(), nb::arg("rng") = nb::none(),
+        "k eigenpairs of a matrix or operator: thick-restart Lanczos with hermitian=True (w "
+        "ascending; which \"largest\" by default), Krylov-Schur otherwise (the most wanted first; "
+        "which \"largest_magnitude\" by default); with sigma, the eigenvalues nearest sigma by "
+        "shift-invert. converged means the returned pairs are accurate; for "
+        "which=\"smallest_magnitude\" use sigma=0 to be sure no nearer eigenvalue is skipped.");
     m.def(
         "partial_svd",
-        [](nb::handle a, nb::handle k, const std::string& method, nb::handle v0, nb::handle tol,
+        [](nb::handle a, nb::handle k, const std::string& method, nb::handle v0, nb::handle rtol,
            nb::handle max_iter, nb::handle oversamples, nb::handle power_iterations,
            nb::handle rng) {
             const char* name = "partial_svd";
             std::int64_t kk = index_arg(k, name, "k");
-            std::int64_t over = index_arg(oversamples, name, "oversamples");
-            std::int64_t power = index_arg(power_iterations, name, "power_iterations");
-            if (method != "randomized" && (over != 10 || power != 2)) {
+            if (method != "lanczos" && method != "randomized") {
+                throw ValueError(
+                    "partial_svd: method must be \"lanczos\" or \"randomized\", got \"" + method +
+                    "\"");
+            }
+            bool randomized = method == "randomized";
+            if (!randomized && (!oversamples.is_none() || !power_iterations.is_none())) {
                 throw ValueError("partial_svd: oversamples and power_iterations apply to "
                                  "method=\"randomized\" only");
             }
+            if (randomized && (!v0.is_none() || !rtol.is_none() || !max_iter.is_none())) {
+                throw ValueError("partial_svd: v0, rtol and max_iter apply to "
+                                 "method=\"lanczos\" only");
+            }
+            std::int64_t over =
+                oversamples.is_none() ? 10 : index_arg(oversamples, name, "oversamples");
+            std::int64_t power = power_iterations.is_none()
+                                     ? 2
+                                     : index_arg(power_iterations, name, "power_iterations");
             nb::object out = each_matrix(a, name, [&](nb::handle m) {
-                la::PartialOptions o = partial_options(kk, "largest", v0, tol, max_iter, rng, name);
+                la::PartialOptions o =
+                    partial_options(kk, "largest", v0, rtol, max_iter, rng, name);
                 o.precision = precision_of(m);
                 sparse::Operator op = operator_arg(m, name, "a", false);
                 la::PartialResult r = la::partial_svd(op, o, method, over, power);
@@ -766,10 +783,12 @@ void bind_linalg(nb::module_& parent) {
             return named("PartialSVD", arrays[0], arrays[1], arrays[2], t[1]);
         },
         nb::arg("a"), nb::arg("k"), nb::kw_only(), nb::arg("method") = "lanczos",
-        nb::arg("v0") = nb::none(), nb::arg("tol") = nb::none(), nb::arg("max_iter") = nb::none(),
-        nb::arg("oversamples") = 10, nb::arg("power_iterations") = 2, nb::arg("rng") = nb::none(),
+        nb::arg("v0") = nb::none(), nb::arg("rtol") = nb::none(), nb::arg("max_iter") = nb::none(),
+        nb::arg("oversamples") = nb::none(), nb::arg("power_iterations") = nb::none(),
+        nb::arg("rng") = nb::none(),
         "The k largest singular triplets by Lanczos on [[0, a], [a^H, 0]] or by randomized range "
-        "finding (method=\"randomized\", with oversamples and power_iterations).");
+        "finding (method=\"randomized\": oversamples, default 10, and power_iterations, default "
+        "2).");
     m.def(
         "toeplitz",
         [](nb::handle c, nb::handle r) {
