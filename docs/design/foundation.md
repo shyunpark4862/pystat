@@ -63,8 +63,22 @@ so each one names the measurement that confirms it in step 6 of the layer cycle.
 - One n-dimensional iterator for all element-wise work: it broadcasts (zero strides), coalesces
   adjacent dimensions that are contiguous together, and exposes an inner loop over the longest
   contiguous run.
-- Inner loops are written with a thin SIMD layer over clang's vector extensions, with NEON
-  intrinsics where an instruction has no portable form. No assembly.
+- The iterator classifies every operand of each inner run as contiguous (unit stride, aligned),
+  scalar (stride 0, broadcast) or strided, and calls a typed loop
+  `void(const A* a, const B* b, R* out, int64 n)` for that case: both inputs contiguous, one
+  scalar, an output that is the very same elements as an input (in place), or byte steps for
+  anything else. The typed loops are plain counted loops that clang auto-vectorizes (NEON, 128
+  bits); every variant applies the same scalar operation to each element, so results do not
+  depend on the layout, the run boundaries or the thread count. Where auto-vectorization is not
+  enough, a thin layer over clang's vector extensions or NEON intrinsics is used. No assembly.
+- The loops of each operation and dtype sit in a table of function pointers (`BinaryLoop`,
+  `UnaryLoop` in `cpp/array/loops.hpp`), one translation unit per kernel family (arithmetic,
+  comparisons and bitwise, real unary, complex unary).
+- An input whose dtype differs from the compute dtype is cast on load: chunks of 512 elements
+  are converted into a buffer by the cast loop of `cast.cpp` and the typed loop reads the buffer.
+- Each loop declares its work per element in units of one addition; blocks hold 65536 units of
+  work (at least 1024 elements), so the serial threshold depends on the work and not on the rank
+  or the row length.
 - Reductions use pairwise summation within fixed-size blocks and combine blocks in a fixed order
   (conventions section 8), so the result does not depend on the thread count and is more accurate
   than a running sum.
@@ -118,6 +132,8 @@ for the interpreter's own built-in functions. Small calls decide comparisons for
 
 - Element-wise functions and reductions accept `out=`: an existing writeable array with exactly the
   result's shape and dtype. It avoids an allocation in loops. No other argument writes in place.
+- Augmented assignment (`x += y`) writes the result straight into `x` when it has `x`'s dtype and
+  shape (`binary_assign`); otherwise it computes a temporary and casts it into `x`.
 
 ## 9. Printing
 

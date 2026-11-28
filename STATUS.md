@@ -28,14 +28,21 @@
   library now uses its own algorithm. Other complex functions need the accuracy sweep of step 5.
 - String heap reads are lock-free and parallel string copies give the same heap layout at any
   thread count; casts from numbers to strings still build strings on one thread.
-- Several kernels convert through temporary arrays (mixed dtypes, strided reductions); each is
-  marked with a TODO for the optimization step.
+- Strided reductions convert through temporary arrays (marked with a TODO for the optimization
+  step); mixed-dtype element-wise operations cast on load per chunk.
 - `pyst.random` (first measurements, 10 threads): uniform, integers and the internal samplers are
   2 to 7 times faster than numpy, weighted `choice` 65 times. `permutation` is level with numpy,
   and `choice(replace=False)` for k above n/16 is 1.5 to 2 times slower (serial partial
   Fisher–Yates); both are for step 6.
-- `strided_loop` now splits long rows into parallel segments; one-dimensional element-wise loops
-  were serial before (10 million `exp` went from 45 ms to 6 ms on 10 threads).
+- Element-wise loops are typed per operand layout and vectorized; against numpy (1 thread, 20 000
+  elements in cache and 10 million): add, multiply, comparisons and sqrt of float64, float32 and
+  int32 at 0.90 to 1.0 in cache (the gap is the fixed call overhead, about 0.2 us) and 0.92 to 1.0
+  at 10 million, float64 comparisons 1.3 to 1.4, float64 + int32 1.8; at 10 threads 1.7 to 3.8 at
+  10 million. Casts: float64 to float32 0.86 to 0.90 at 1 thread, 1.9 at 10 threads; float64 to
+  int32 0.48 to 0.51 at 1 thread (pystat counts the lossy elements for CastWarning, numpy does
+  not), 3.6 at 10 threads. Augmented assignment still computes a temporary in the binding until it
+  calls `binary_assign` (measured with it: 0.97 to 1.06 at 1 thread). Loops run in parallel above
+  2^17 units of work (an addition is one unit), whatever the rank.
 - `pyst.special` kernels are scalar: about 11 ns per element for `erf` on one thread. Step 6
   vectorizes them (the polynomial pieces suit NEON) and removes the per-element dispatch.
 - `log_gamma` guarantees positive arguments only: next to every pole on the negative axis log |Γ|

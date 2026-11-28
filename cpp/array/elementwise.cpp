@@ -103,19 +103,23 @@ T load(const char* p) {
 template <class Pred>
 bool any_of(const NDArray& a, Pred pred) {
     return detail::visit(a.dtype(), [&]<class T>() {
-        std::vector<char> found(static_cast<std::size_t>(loop_blocks_upper_bound(a.shape())), 0);
+        constexpr std::int64_t kCost = 1;
+        std::vector<char> found(static_cast<std::size_t>(loop_blocks_upper_bound(a.shape(), kCost)),
+                                0);
         std::array<char*, 1> base{a.data()};
         std::array<Shape, 1> strides{a.strides()};
-        strided_loop<1>(a.shape(), base, strides,
-                        [&](std::int64_t block, const std::array<char*, 1>& p,
-                            const std::array<std::int64_t, 1>& s, std::int64_t n) {
-                            for (std::int64_t i = 0; i < n; ++i) {
-                                if (pred(load<T>(p[0] + i * s[0]))) {
-                                    found[static_cast<std::size_t>(block)] = 1;
-                                    return;
-                                }
-                            }
-                        });
+        strided_loop<1>(
+            a.shape(), base, strides,
+            [&](std::int64_t block, const std::array<char*, 1>& p,
+                const std::array<std::int64_t, 1>& s, std::int64_t n) {
+                for (std::int64_t i = 0; i < n; ++i) {
+                    if (pred(load<T>(p[0] + i * s[0]))) {
+                        found[static_cast<std::size_t>(block)] = 1;
+                        return;
+                    }
+                }
+            },
+            kCost);
         for (char f : found) {
             if (f != 0) {
                 return true;

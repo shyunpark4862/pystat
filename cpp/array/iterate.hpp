@@ -15,19 +15,24 @@
 
 namespace pyst {
 
-/** Elements per parallel block of the cheapest loops. Blocks depend on the data, never on threads.
- */
+/** Elements per block of the cheapest loops. Blocks depend on the data, never on threads. */
 inline constexpr std::int64_t kBlockElements = std::int64_t{1} << 16;
 
-/** Below this many elements a loop runs on the calling thread alone. */
+/** Below this many elements the hand-written parallel loops of other modules run serially. */
 inline constexpr std::int64_t kSerialElements = std::int64_t{1} << 15;
 
 /**
- * Work of one parallel block, in units of the cheapest element operation (an addition). A loop
- * whose elements cost `cost` units each gets blocks of kBlockWork / cost elements, so that the
- * threshold below which it runs serially depends on its work and not on its rank or row length.
+ * Work of one block, in units of the cheapest element operation (an addition). A loop whose
+ * elements cost `cost` units each gets blocks of kBlockWork / cost elements.
  */
 inline constexpr std::int64_t kBlockWork = kBlockElements;
+
+/**
+ * Below this much work strided_loop runs its blocks on the calling thread: waking the pool costs
+ * about 10 microseconds on the target machine, the time of some 50 000 additions in cache. The
+ * threshold depends on the work only, not on the rank or the row length.
+ */
+inline constexpr std::int64_t kSerialWork = std::int64_t{1} << 17;
 
 /** The fewest elements of a block, however expensive the elements are. */
 inline constexpr std::int64_t kMinBlockElements = std::int64_t{1} << 10;
@@ -130,13 +135,15 @@ inline Layout classify(const char* p, std::int64_t step, std::int64_t itemsize,
  * element once. `block` is the index of the deterministic block the run belongs to; per-block
  * results (sums, warning counts) indexed by it can be combined in order afterwards.
  *
- * @param cost  Work per element in units of one addition; it sets the block size (block_elements).
+ * @param cost  Work per element in units of one addition: it sets the block size (block_elements)
+ *              and, with kSerialWork, whether the blocks run in parallel. The default 0 stands
+ *              for a cost not stated: blocks of kBlockElements, parallel whenever there are two.
  * @return The number of blocks used.
  */
 template <int N, class Inner>
 std::int64_t strided_loop(const Shape& shape, const std::array<char*, N>& base,
                           const std::array<Shape, N>& strides, Inner&& inner,
-                          std::int64_t cost = 1) {
+                          std::int64_t cost = 0) {
     const LoopGeometry<N> g = coalesce<N>(shape, strides);
     const auto nd = static_cast<std::size_t>(g.nd);
     const std::int64_t n = g.shape[nd - 1];
@@ -185,8 +192,11 @@ std::int64_t strided_loop(const Shape& shape, const std::array<char*, N>& base,
             }
         }
     };
-    if (plan.n_blocks == 1) {
-        run_block(0);
+    if (plan.n_blocks == 1 || (cost > 0 && rows * n * cost < kSerialWork)) {
+        // The same blocks, in order on this thread: per-block results do not change.
+        for (std::int64_t block = 0; block < plan.n_blocks; ++block) {
+            run_block(block);
+        }
     } else {
         parallel_for(plan.n_blocks, run_block);
     }
@@ -197,7 +207,7 @@ std::int64_t strided_loop(const Shape& shape, const std::array<char*, N>& base,
  * Number of blocks strided_loop uses at most for `shape` and `cost` (to size per-block result
  * arrays).
  */
-inline std::int64_t loop_blocks_upper_bound(const Shape& shape, std::int64_t cost = 1) {
+inline std::int64_t loop_blocks_upper_bound(const Shape& shape, std::int64_t cost = 0) {
     std::int64_t total = 1;
     for (std::int64_t e : shape) {
         total *= e;
