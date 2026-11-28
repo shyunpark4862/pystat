@@ -207,11 +207,11 @@ void dawson(const double* x, double* y, std::int64_t n, DomainCount& count) {
 }
 
 void erf_inv(const double* y, double* x, std::int64_t n, DomainCount& count) {
-    detail::batch<1>(kDomainErfinv, [](double a) { return erf_inv(a); }, {y}, x, n, count);
+    detail::batch<1>(kDomainErfInv, [](double a) { return erf_inv(a); }, {y}, x, n, count);
 }
 
 void erfc_inv(const double* q, double* x, std::int64_t n, DomainCount& count) {
-    detail::batch<1>(kDomainErfcinv, [](double a) { return erfc_inv(a); }, {q}, x, n, count);
+    detail::batch<1>(kDomainErfcInv, [](double a) { return erfc_inv(a); }, {q}, x, n, count);
 }
 
 } // namespace pyst::special

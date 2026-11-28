@@ -155,12 +155,12 @@ void log_sub_exp(const double* x, const double* y, double* r, std::int64_t n, Do
 
 void x_log_y(const double* x, const double* y, double* r, std::int64_t n, DomainCount& count) {
     detail::batch<2>(
-        kDomainXlogy, [](double a, double b) { return x_log_y(a, b); }, {x, y}, r, n, count);
+        kDomainXLogY, [](double a, double b) { return x_log_y(a, b); }, {x, y}, r, n, count);
 }
 
 void x_log1p_y(const double* x, const double* y, double* r, std::int64_t n, DomainCount& count) {
     detail::batch<2>(
-        kDomainXlog1py, [](double a, double b) { return x_log1p_y(a, b); }, {x, y}, r, n, count);
+        kDomainXLog1pY, [](double a, double b) { return x_log1p_y(a, b); }, {x, y}, r, n, count);
 }
 
 void gcd(const std::int64_t* a, const std::int64_t* b, std::int64_t* r, std::int64_t n) {

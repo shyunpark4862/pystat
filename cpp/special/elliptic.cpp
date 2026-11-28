@@ -524,8 +524,8 @@ void elliptic_k(const double* m, double* y, std::int64_t n, DomainCount& count) 
 
 void elliptic_k(const double* m, const double* phi, double* y, std::int64_t n, DomainCount& count) {
     detail::batch<2>(
-        kDomainEllipticF, [](double a, double b) { return elliptic_f(b, a); }, {m, phi}, y, n,
-        count);
+        kDomainEllipticKIncomplete, [](double a, double b) { return elliptic_f(b, a); }, {m, phi},
+        y, n, count);
 }
 
 void elliptic_e(const double* m, double* y, std::int64_t n, DomainCount& count) {
@@ -566,9 +566,9 @@ void jacobi_elliptic(const double* u, const double* m, double* sn, double* cn, d
         sn[i] = s;
         cn[i] = c;
         dn[i] = d;
-        outside += counts_outside(kDomainJacobiSn, {a, b}, s) ||
-                           counts_outside(kDomainJacobiCn, {a, b}, c) ||
-                           counts_outside(kDomainJacobiDn, {a, b}, d)
+        outside += counts_outside(kDomainJacobiEllipticSn, {a, b}, s) ||
+                           counts_outside(kDomainJacobiEllipticCn, {a, b}, c) ||
+                           counts_outside(kDomainJacobiEllipticDn, {a, b}, d)
                        ? 1
                        : 0;
     }

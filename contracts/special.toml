@@ -145,14 +145,14 @@ sampling = "uniform"
 points = 1000
 sweep_points = 50000
 
-[xlogy]
+[x_log_y]
 function = "pystat.special.x_log_y"
 reference = "arb"
 expression = "x * log(y)"
 inputs = ["x", "y"]
 tolerance_ulp = 2
 
-[[xlogy.domain]]
+[[x_log_y.domain]]
 x = [-1e300, 1e300]
 y = [1e-300, 1e300]
 sampling = "log-symmetric"
@@ -160,29 +160,29 @@ points = 1000
 sweep_points = 50000
 
 # x = 0 gives 0 for every y that is not nan, including y = 0.
-[xlogy_zero]
+[x_log_y_zero]
 function = "pystat.special.x_log_y"
-extends = "xlogy"
+extends = "x_log_y"
 reference = "arb"
 expression = "0 * x"
 inputs = ["x", "y"]
 tolerance_ulp = 0
 
-[[xlogy_zero.domain]]
+[[x_log_y_zero.domain]]
 x = [0.0, 0.0]
 y = [0.0, 1e300]
 sampling = "uniform"
 points = 50
 sweep_points = 1000
 
-[xlog1py]
+[x_log1p_y]
 function = "pystat.special.x_log1p_y"
 reference = "arb"
 expression = "x * log1p(y)"
 inputs = ["x", "y"]
 tolerance_ulp = 2
 
-[[xlog1py.domain]]
+[[x_log1p_y.domain]]
 x = [-1e300, 1e300]
 y = [-0.9999999999999999, 1e300]
 sampling = "log-symmetric"
@@ -190,15 +190,15 @@ points = 1000
 sweep_points = 50000
 
 # x = 0 gives 0 for every y that is not nan, including y = -1.
-[xlog1py_zero]
+[x_log1p_y_zero]
 function = "pystat.special.x_log1p_y"
-extends = "xlog1py"
+extends = "x_log1p_y"
 reference = "arb"
 expression = "0 * x"
 inputs = ["x", "y"]
 tolerance_ulp = 0
 
-[[xlog1py_zero.domain]]
+[[x_log1p_y_zero.domain]]
 x = [0.0, 0.0]
 y = [-1.0, 1e300]
 sampling = "uniform"
@@ -322,39 +322,39 @@ sampling = "log"
 points = 500
 sweep_points = 20000
 
-[erfinv]
+[erf_inv]
 function = "pystat.special.erf_inv"
 reference = "arb"
 expression = "erfinv(x)"
 inputs = ["x"]
 tolerance_ulp = 3  # measured
 
-[[erfinv.domain]]
+[[erf_inv.domain]]
 x = [-0.9999999999999999, 0.9999999999999999]
 sampling = "log-symmetric"
 points = 2000
 sweep_points = 200000
 
-[[erfinv.domain]]
+[[erf_inv.domain]]
 x = [0.5, 0.9999999999999999]
 sampling = "uniform"
 points = 1000
 sweep_points = 100000
 
-[erfcinv]
+[erfc_inv]
 function = "pystat.special.erfc_inv"
 reference = "arb"
 expression = "erfcinv(x)"
 inputs = ["x"]
 tolerance_ulp = 3  # measured
 
-[[erfcinv.domain]]
+[[erfc_inv.domain]]
 x = [1e-300, 1.9999999999999998]
 sampling = "log"
 points = 2000
 sweep_points = 200000
 
-[[erfcinv.domain]]
+[[erfc_inv.domain]]
 x = [0.5, 1.9999999999999998]
 sampling = "uniform"
 points = 1000
@@ -1242,14 +1242,14 @@ sampling = "uniform"
 points = 1000
 sweep_points = 50000
 
-[elliptic_f]
+[elliptic_k_incomplete]
 function = "pystat.special._contract.elliptic_k_incomplete"
 reference = "arb"
 expression = "elliptic_f(phi, m)"
 inputs = ["m", "phi"]
 tolerance_ulp = 5
 
-[[elliptic_f.domain]]
+[[elliptic_k_incomplete.domain]]
 m = [-10.0, 0.999]
 phi = [-20.0, 20.0]
 sampling = "uniform"
@@ -1339,7 +1339,7 @@ points = 1000
 sweep_points = 30000
 
 # sn and cn oscillate through zero: their error is measured against the envelope 1.
-[jacobi_sn]
+[jacobi_elliptic_sn]
 function = "pystat.special.jacobi_elliptic"
 output = 0
 reference = "arb"
@@ -1348,21 +1348,21 @@ envelope = "1 + 0 * u"
 inputs = ["u", "m"]
 tolerance_ulp = 1
 
-[[jacobi_sn.domain]]
+[[jacobi_elliptic_sn.domain]]
 u = [-1e5, 1e5]
 m = [0.001, 0.99]
 sampling = "log-symmetric"
 points = 600
 sweep_points = 20000
 
-[[jacobi_sn.domain]]
+[[jacobi_elliptic_sn.domain]]
 u = [-20.0, 20.0]
 m = [0.0, 0.99]
 sampling = "uniform"
 points = 600
 sweep_points = 20000
 
-[jacobi_cn]
+[jacobi_elliptic_cn]
 function = "pystat.special.jacobi_elliptic"
 output = 1
 reference = "arb"
@@ -1371,21 +1371,21 @@ envelope = "1 + 0 * u"
 inputs = ["u", "m"]
 tolerance_ulp = 3
 
-[[jacobi_cn.domain]]
+[[jacobi_elliptic_cn.domain]]
 u = [-1e5, 1e5]
 m = [0.001, 0.99]
 sampling = "log-symmetric"
 points = 600
 sweep_points = 20000
 
-[[jacobi_cn.domain]]
+[[jacobi_elliptic_cn.domain]]
 u = [-20.0, 20.0]
 m = [0.0, 0.99]
 sampling = "uniform"
 points = 600
 sweep_points = 20000
 
-[jacobi_dn]
+[jacobi_elliptic_dn]
 function = "pystat.special.jacobi_elliptic"
 output = 2
 reference = "arb"
@@ -1393,14 +1393,14 @@ expression = "jacobi_dn(u, m)"
 inputs = ["u", "m"]
 tolerance_ulp = 8
 
-[[jacobi_dn.domain]]
+[[jacobi_elliptic_dn.domain]]
 u = [-1e5, 1e5]
 m = [0.001, 0.99]
 sampling = "log-symmetric"
 points = 600
 sweep_points = 20000
 
-[[jacobi_dn.domain]]
+[[jacobi_elliptic_dn.domain]]
 u = [-20.0, 20.0]
 m = [0.0, 0.99]
 sampling = "uniform"
@@ -2856,29 +2856,29 @@ x = [0.0, 0.0]
 x = [1.0, 1.0]
 
 # erf_inv(-1) = -inf and erf_inv(1) = inf.
-[erfinv_exact]
+[erf_inv_exact]
 function = "pystat.special.erf_inv"
-extends = "erfinv"
+extends = "erf_inv"
 reference = "exact"
 inputs = ["x"]
 
-[[erfinv_exact.domain]]
+[[erf_inv_exact.domain]]
 x = [-1.0, -1.0]
 
-[[erfinv_exact.domain]]
+[[erf_inv_exact.domain]]
 x = [1.0, 1.0]
 
 # erfc_inv(0) = inf and erfc_inv(2) = -inf.
-[erfcinv_exact]
+[erfc_inv_exact]
 function = "pystat.special.erfc_inv"
-extends = "erfcinv"
+extends = "erfc_inv"
 reference = "exact"
 inputs = ["x"]
 
-[[erfcinv_exact.domain]]
+[[erfc_inv_exact.domain]]
 x = [0.0, 0.0]
 
-[[erfcinv_exact.domain]]
+[[erfc_inv_exact.domain]]
 x = [2.0, 2.0]
 
 # gamma(+-0) = +-inf.
@@ -2945,7 +2945,7 @@ b = [0.0, 0.0]
 # x_log_y(x, 0) = -inf times the sign of x.
 [x_log_y_exact]
 function = "pystat.special.x_log_y"
-extends = "xlogy"
+extends = "x_log_y"
 reference = "exact"
 inputs = ["x", "y"]
 
@@ -2956,7 +2956,7 @@ y = [0.0, 0.0]
 # x_log1p_y(x, -1) = -inf times the sign of x.
 [x_log1p_y_exact]
 function = "pystat.special.x_log1p_y"
-extends = "xlog1py"
+extends = "x_log1p_y"
 reference = "exact"
 inputs = ["x", "y"]
 

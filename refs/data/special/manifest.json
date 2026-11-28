@@ -342,15 +342,6 @@
     "count": 1000,
     "key": "908ad01c00a60b5d"
   },
-  "elliptic_f": {
-    "columns": [
-      "m",
-      "phi",
-      "reference"
-    ],
-    "count": 1000,
-    "key": "7eea7639eb78bec8"
-  },
   "elliptic_k": {
     "columns": [
       "m",
@@ -358,6 +349,15 @@
     ],
     "count": 2000,
     "key": "4148cb4c4029ab97"
+  },
+  "elliptic_k_incomplete": {
+    "columns": [
+      "m",
+      "phi",
+      "reference"
+    ],
+    "count": 1000,
+    "key": "7eea7639eb78bec8"
   },
   "elliptic_pi": {
     "columns": [
@@ -445,6 +445,14 @@
     "count": 2000,
     "key": "a2909ee8e6eca2e5"
   },
+  "erf_inv": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 3000,
+    "key": "41c30cf5188c3b26"
+  },
   "erfc": {
     "columns": [
       "x",
@@ -492,6 +500,14 @@
     ],
     "count": 2000,
     "key": "acbe238bb898e98b"
+  },
+  "erfc_inv": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 3000,
+    "key": "ef95e966b1a39c54"
   },
   "erfc_scaled": {
     "columns": [
@@ -548,22 +564,6 @@
     ],
     "count": 500,
     "key": "a859c79de64f68b9"
-  },
-  "erfcinv": {
-    "columns": [
-      "x",
-      "reference"
-    ],
-    "count": 3000,
-    "key": "ef95e966b1a39c54"
-  },
-  "erfinv": {
-    "columns": [
-      "x",
-      "reference"
-    ],
-    "count": 3000,
-    "key": "41c30cf5188c3b26"
   },
   "fresnel_c": {
     "columns": [
@@ -682,7 +682,7 @@
     "count": 5780,
     "key": "be86ac351aeddfe5"
   },
-  "jacobi_cn": {
+  "jacobi_elliptic_cn": {
     "columns": [
       "u",
       "m",
@@ -692,7 +692,7 @@
     "count": 1200,
     "key": "600f0585cfdfbd7d"
   },
-  "jacobi_dn": {
+  "jacobi_elliptic_dn": {
     "columns": [
       "u",
       "m",
@@ -701,7 +701,7 @@
     "count": 1200,
     "key": "f1fb70945394b77a"
   },
-  "jacobi_sn": {
+  "jacobi_elliptic_sn": {
     "columns": [
       "u",
       "m",
@@ -882,7 +882,7 @@
     "count": 200,
     "key": "ea15ef2f8d62bdfd"
   },
-  "xlog1py": {
+  "x_log1p_y": {
     "columns": [
       "x",
       "y",
@@ -891,7 +891,7 @@
     "count": 1000,
     "key": "7186480d3de0b07b"
   },
-  "xlog1py_zero": {
+  "x_log1p_y_zero": {
     "columns": [
       "x",
       "y",
@@ -900,7 +900,7 @@
     "count": 50,
     "key": "031943d34226b2cd"
   },
-  "xlogy": {
+  "x_log_y": {
     "columns": [
       "x",
       "y",
@@ -909,7 +909,7 @@
     "count": 1000,
     "key": "8e860ed23b34fbef"
   },
-  "xlogy_zero": {
+  "x_log_y_zero": {
     "columns": [
       "x",
       "y",
