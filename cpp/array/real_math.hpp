@@ -73,7 +73,10 @@ inline double tan_f64_reduced(double x) {
     double q = -1.0 / hi;
     double e = std::fma(q, hi, 1.0) + q * low;
     double odd = std::fma(q, e, q);
-    double result = (static_cast<std::int64_t>(k) & 1) != 0 ? odd : hi;
+    // The parity of k in floating point: the vectorized loop also passes the large, infinite and
+    // nan arguments that tan_f64_large replaces, and converting those to an integer is undefined.
+    double half = k * 0.5;
+    double result = half != std::trunc(half) ? odd : hi;
     // A zero keeps its sign: the reduction would give +0 for -0.
     return x == 0.0 ? x : result;
 }
