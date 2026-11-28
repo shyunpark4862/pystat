@@ -10,7 +10,7 @@ Marcum Q) are methods of distribution objects in `pyst.dist`, which build on the
 inverse functions here; evaluation of orthogonal polynomials belongs to `pyst.poly`; elementary
 functions (`exp`, `log1p`, `expm1`, ...) and axis-wise reductions (`log_sum_exp`, `softmax`,
 `log_softmax`) live at the top level, while the element-wise numerically stable helpers
-(`log_add_exp`, `log_sub_exp`, `logistic`, `logit`, `softplus`, `xlogy`, `xlog1py`) live here;
+(`log_add_exp`, `log_sub_exp`, `logistic`, `logit`, `softplus`, `x_log_y`, `x_log1p_y`) live here;
 `sinc` is `pyst.signal`; statistical transforms (Box–Cox) live in `pyst.stats`. Every function
 broadcasts all of its arguments, gives a Python scalar for Python scalars, widens integer input to
 `float64`, returns `nan` without a warning outside the mathematical domain, and emits
@@ -28,7 +28,7 @@ high-precision reference tools, with no external numerical code.
 | Name | Decision | Reason | Cost | Depends on | Frames |
 |---|---|---|---|---|---|
 | `gamma(x)` | include | Normalizing constant of most continuous distributions and the real-argument factorial; complex input serves characteristic functions, Mellin transforms and asymptotics. Real and complex. Exact at integers up to 22 (so `factorial(n)` is `gamma(n + 1)`) | M | — | yes |
-| `log_gamma(x, return_sign=False)` | include | Log-likelihoods of count, gamma, beta and Dirichlet models, where Γ overflows beyond 171; `return_sign=True` gives (log\|Γ(x)\|, sign) for negative real x. Complex input gives the continuous principal branch (not the logarithm of `gamma`), needed for characteristic functions of log-gamma variables | M | `gamma` | yes |
+| `log_gamma(x, return_sign=False)` | include | Log-likelihoods of count, gamma, beta and Dirichlet models, where Γ overflows beyond 171; `return_sign=True` gives `LogGamma(sign, log_abs_gamma)` (pyst.special.results) for negative real x. Complex input gives the continuous principal branch (not the logarithm of `gamma`), needed for characteristic functions of log-gamma variables | M | `gamma` | yes |
 | `reciprocal_gamma(x)` | include | Entire function, zero at the poles of Γ; the natural form of the terms 1/Γ(b + k) in Bessel and hypergeometric series where poles cancel. Real only | S | `gamma` | yes |
 | `polygamma(n, x)` | include | Integer n ≥ 0. n = 0 (digamma): maximum-likelihood equations of gamma, beta, Dirichlet and negative binomial models, expected logarithms in variational inference (topic models), entropies of gamma and beta; needs a dedicated expansion around its positive root to keep relative accuracy. n = 1 (trigamma): Fisher information of gamma, beta and negative binomial parameters (Newton steps, standard errors). Higher n: cumulants of log-gamma and log-beta variables | M | `zeta` | yes |
 | `digamma(x)` | exclude | Is `polygamma(0, x)`; one feature, one name | S | `polygamma` | no |
@@ -55,9 +55,9 @@ high-precision reference tools, with no external numerical code.
 | `faddeeva(z)` | exclude | Equals `erfc(-1j*z, scaled=True)`; one feature, one name | S | `erfc` | no |
 | `erfi(x)` | exclude | Is −i·`erf`(i·x) for complex input, and 2/√π·exp(x²)·`dawson`(x) for real input | S | `erf`, `dawson` | no |
 | `dawson(x)` | include | Dawson integral for real x: the Hilbert transform of a Gaussian (analytic signals of Gaussian pulses), Voigt profiles on the real axis, heat conduction; cheaper and more accurate than the imaginary part of complex w | S | — | yes |
-| `erfinv(y)` | include | Probit transforms and normal quantiles near the centre; minimax rational pieces plus one correction step | S | `erf` | yes |
-| `erfcinv(y)` | include | Normal quantiles in the far tail (probabilities down to 1e-300), where 1 − y would lose all digits | S | `erfc` | yes |
-| Normal CDF, log CDF and quantile functions | exclude | Are `pyst.dist.Normal(0, 1).cdf`, `logcdf` and `ppf`; one feature, one name | S | `erfc`, `erfcinv` | no |
+| `erf_inv(y)` | include | Probit transforms and normal quantiles near the centre; minimax rational pieces plus one correction step | S | `erf` | yes |
+| `erfc_inv(y)` | include | Normal quantiles in the far tail (probabilities down to 1e-300), where 1 − y would lose all digits | S | `erfc` | yes |
+| Normal CDF, log CDF and quantile functions | exclude | Are `pyst.dist.Normal(0, 1).cdf`, `logcdf` and `ppf`; one feature, one name | S | `erfc`, `erfc_inv` | no |
 | `ei(x)` | include | Exponential integral Ei for real x: moments of Gompertz and log-distributions, the logarithmic integral li(x) = Ei(log x), heat and well-flow solutions | S | — | yes |
 | `en(n, x)` | include | Generalized exponential integral Eₙ for integer n ≥ 0 and x ≥ 0 (n = 1 is E₁): Theis well function, radiative transfer, Gompertz and shifted Gompertz moments, tail integrals of exponential families | M | `ei` | yes |
 | Complex E₁ | exclude | Oscillatory integrals and scattering; no statistical use and an extra M of complex-plane regimes | M | `en` | no |
@@ -89,7 +89,7 @@ high-precision reference tools, with no external numerical code.
 | Generalized hypergeometric pFq and complex 1F1, 2F1 | exclude | Each is an L-sized project; no upper-layer need | L | `hyp1f1`, `hyp2f1` | no |
 | `lambert_w(x, branch=0)` | include | Real x ≥ −1/e, branches 0 and −1: closed-form quantiles of Lambert W × F transformed distributions, explicit solutions of Michaelis–Menten kinetics (ODE reference problems), equations of the form x·eˣ = c in sample-size and queueing formulas. Halley iteration from tuned starting values | S | — | yes |
 | Complex Lambert W (all branches) | exclude | Delay-differential characteristic roots; delay equations are out of scope | M | `lambert_w` | no |
-| `zeta(s, q=1.0)` | include | Real s: Riemann zeta (q = 1, s ≠ 1, with reflection for s < 1) and Hurwitz zeta (q > 0, s > 1). Normalizers of the zeta (Zipf) and truncated Zipf distributions, `polygamma` via ζ(n + 1, x), lattice sums. Euler–Maclaurin with Bernoulli tables | M | `gamma` | yes |
+| `zeta(s, *, q=1.0)` | include | Real s: Riemann zeta (q = 1, s ≠ 1, with reflection for s < 1) and Hurwitz zeta (q > 0, s > 1). Normalizers of the zeta (Zipf) and truncated Zipf distributions, `polygamma` via ζ(n + 1, x), lattice sums. Euler–Maclaurin with Bernoulli tables | M | `gamma` | yes |
 | Complex-argument zeta | exclude | Analytic number theory; no use in upper layers | M | `zeta` | no |
 | `polylog(s, x)` | exclude | Fermi–Dirac and Bose–Einstein integrals and the dilogarithm in physics; the only statistical case, Li₁(x) = −log(1 − x) for the log-series distribution, is elementary | M | `zeta` | no |
 | `carlson_rf(x, y, z)` | include | Symmetric elliptic integral of the first kind; Carlson's forms are the computational base of all elliptic integrals and of integrals reducible to them, with a duplication algorithm that converges uniformly | S | — | yes |
@@ -97,9 +97,9 @@ high-precision reference tools, with no external numerical code.
 | `carlson_rj(x, y, z, p)` | include | Symmetric integral of the third kind, including the Cauchy principal value for p < 0; base of `elliptic_pi` | S | `carlson_rf`, `carlson_rd` | yes |
 | `carlson_rg(x, y, z)` | include | Completely symmetric integral of the second kind: surface area of an ellipsoid, the second-kind integral in symmetric form | S | `carlson_rf`, `carlson_rd` | yes |
 | `carlson_rc(x, y)` | exclude | Is `carlson_rf(x, y, y)` and an elementary arctangent or inverse hyperbolic form; kept internal for `carlson_rj` | S | — | no |
-| `elliptic_k(m, phi=None)` | include | Complete integral K(m), or the incomplete F(φ \| m) when `phi` is given; parameter m = k². Pendulum periods, arc lengths, magnetic fields of current loops, elliptic (Cauer) filter design in `pyst.signal` | S | `carlson_rf` | yes |
-| `elliptic_e(m, phi=None)` | include | Complete E(m), or incomplete E(φ \| m): ellipse perimeters, ellipsoid surfaces, elastic curves | S | `carlson_rf`, `carlson_rd` | yes |
-| `elliptic_pi(n, m, phi=None)` | include | Complete or incomplete integral of the third kind: gravitational and magnetic fields of rings, geodesic problems; cheap once `carlson_rj` exists | S | `carlson_rj` | yes |
+| `elliptic_k(m, *, phi=None)` | include | Complete integral K(m), or the incomplete F(φ \| m) when `phi` is given; parameter m = k². Pendulum periods, arc lengths, magnetic fields of current loops, elliptic (Cauer) filter design in `pyst.signal` | S | `carlson_rf` | yes |
+| `elliptic_e(m, *, phi=None)` | include | Complete E(m), or incomplete E(φ \| m): ellipse perimeters, ellipsoid surfaces, elastic curves | S | `carlson_rf`, `carlson_rd` | yes |
+| `elliptic_pi(n, m, *, phi=None)` | include | Complete or incomplete integral of the third kind: gravitational and magnetic fields of rings, geodesic problems; cheap once `carlson_rj` exists | S | `carlson_rj` | yes |
 | `jacobi_elliptic(u, m)` | include | Returns (sn, cn, dn): pole and zero placement of elliptic filters in `pyst.signal`, exact solutions of the nonlinear pendulum and Duffing oscillator (ODE reference problems). Accuracy near m → 1 and for large u needs care | M | `elliptic_k` | yes |
 | Jacobi theta, nome, Weierstrass functions | exclude | Number theory and physics; not needed by upper layers | M | `elliptic_k` | no |
 | Heuman's lambda and Jacobi's zeta function | exclude | Compositions of K, E and F | S | `elliptic_k`, `elliptic_e` | no |
@@ -112,8 +112,8 @@ high-precision reference tools, with no external numerical code.
 | `log_add_exp(x, y)` | include | log(eˣ + eʸ) element-wise: forward–backward recursions of hidden Markov models (`pyst.ts`), mixture likelihoods (`pyst.cluster`), summing probabilities held as logarithms | S | — | yes |
 | `log_sub_exp(x, y)` | include | log(eˣ − eʸ) for x ≥ y: log-survival from a log-CDF (`log_sub_exp(0, l)` is log(1 − eˡ)), differences of CDFs in log space for interval-censored and ordinal likelihoods | S | — | yes |
 | `log_sum_exp`, `softmax`, `log_softmax` | exclude | Axis-wise reductions and normalizations; they belong with the reductions at the top level, which own axis handling and deterministic blocked summation | S | — | no |
-| `xlogy(x, y)` | include | x·log y with 0·log 0 = 0: entropy, Kullback–Leibler divergence, deviance and multinomial log-likelihoods | S | — | yes |
-| `xlog1py(x, y)` | include | x·log(1 + y) with the same zero rule: binomial log-likelihood terms k·log(1 − p) accurate for small p | S | — | yes |
+| `x_log_y(x, y)` | include | x·log y with 0·log 0 = 0: entropy, Kullback–Leibler divergence, deviance and multinomial log-likelihoods | S | — | yes |
+| `x_log1p_y(x, y)` | include | x·log(1 + y) with the same zero rule: binomial log-likelihood terms k·log(1 − p) accurate for small p | S | — | yes |
 | `log1pmx(x)` | exclude | log(1 + x) − x is an internal kernel of `gamma_inc` and of saddle-point pmfs; `pyst.dist` reaches it through the C++ internals | S | — | no |
 | `exprel(x)` | exclude | (eˣ − 1)/x is `expm1(x) / x` within about 1.5 ULP except at the removable point x = 0; rarely needed | S | — | no |
 | Box–Cox transform and its inverse | exclude | Statistical transform; belongs to `pyst.stats` | S | — | no |
@@ -142,12 +142,12 @@ high-precision reference tools, with no external numerical code.
 **L3.**
 - `pyst.dist`, continuous: gamma, chi-square, Erlang (`gamma_inc`, `gamma_inc_inv`); beta,
   Student t, F (`beta_inc`, `beta_inc_inv`); normal and log-normal CDF, log CDF and quantile in the
-  tails (`erfc(scaled=True)`, `erfcinv`, `erfinv`); skew-normal and bivariate normal (`owens_t`);
+  tails (`erfc(scaled=True)`, `erfc_inv`, `erf_inv`); skew-normal and bivariate normal (`owens_t`);
   von Mises, von Mises–Fisher, Rice (`bessel_i`, also with `log=True`); normal-inverse Gaussian,
   generalized hyperbolic, variance gamma, GIG (`bessel_k`, also with `log=True`); every density
   (`log_gamma`, `log_beta`, `pochhammer`); entropies (`polygamma(0, ·)`).
 - `pyst.dist`, discrete: binomial, negative binomial (`beta_inc`, `beta_inc_inv`); Poisson
-  (`gamma_inc`); Skellam (`bessel_i(scaled=True)`); zeta and truncated Zipf (`zeta(s, q)`).
+  (`gamma_inc`); Skellam (`bessel_i(scaled=True)`); zeta and truncated Zipf (`zeta(s, q=q)`).
 - `pyst.dist`, noncentral distributions: noncentral chi-square, F, beta and t are Poisson mixtures
   summed from the mode outwards with the recurrences above; they need relative accuracy of
   `gamma_inc` and `beta_inc` for parameters up to about 10⁶, the prefix factors, and `log_gamma`
@@ -162,7 +162,7 @@ high-precision reference tools, with no external numerical code.
   `log_sub_exp` for ordinal and censored models); negative binomial and beta regression
   (`polygamma`, `log_gamma`).
 - `pyst.ts`: hidden Markov recursions (`log_add_exp`).
-- `pyst.stats`: entropy and divergences (`xlogy`); circular statistics (`bessel_i`).
+- `pyst.stats`: entropy and divergences (`x_log_y`); circular statistics (`bessel_i`).
 - `pyst.bayes`: conjugate posteriors and marginal likelihoods (`log_gamma`, `log_beta`,
   `log_add_exp`, `log_sub_exp`).
 - `pyst.smooth`: von Mises kernels on the circle (`bessel_i(scaled=True)`).
@@ -213,7 +213,7 @@ high-precision reference tools, with no external numerical code.
 - Logarithms of Bessel I and K: the `log=` option of `bessel_i` and `bessel_k`; no `log_bessel_i`,
   no `log_bessel_k`.
 - Complex input: accepted by `gamma`, `log_gamma`, `erf` and `erfc` only.
-- `log_add_exp`, `log_sub_exp`, `logistic`, `logit`, `softplus`, `xlogy`, `xlog1py`: here, as
+- `log_add_exp`, `log_sub_exp`, `logistic`, `logit`, `softplus`, `x_log_y`, `x_log1p_y`: here, as
   element-wise helpers; the axis-wise `log_sum_exp`, `softmax` and `log_softmax` are top level.
 
 **Decided with the owner**

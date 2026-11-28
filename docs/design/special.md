@@ -16,18 +16,39 @@ function. Functions are added in dependency order; each section is written when 
   (`gcd`, `lcm`) are the exception: they take integer dtypes only and keep the promoted dtype.
 - **Evaluation.** Kernels are written for `float64`. A `float32` result is the `float64` value
   rounded once (owner rule C), so it is within 0.5 float32 ULP plus the `float64` error.
-- **Scalars.** When every argument is a Python number, the kernel is called directly and a Python
-  float is returned, without creating arrays.
-- **Arrays.** Arguments of another dtype are converted to `float64` first; the loop runs over the
-  broadcast shape in the deterministic blocks of `strided_loop`, and `out=` (exact shape and dtype,
-  writeable) receives the result.
+- **Kernels.** Every function has batched C++ kernels in `cpp/special/special.hpp`, the API for
+  upper layers: the same name and argument order as the Python function, contiguous `float64`
+  inputs and outputs, the element count, the options, and a `DomainCount` for AccuracyWarning.
+  Multi-result functions (`fresnel`, `jacobi_elliptic`, `log_gamma(return_sign=True)`) evaluate
+  their kernel once per element for all results. Each batched kernel is defined next to its
+  scalar kernel so that the scalar kernel inlines into the loop; the interface leaves room for
+  vectorized loops. Scalar kernels stay callable for code with loops of its own.
+- **Scalars.** When every argument is a Python number, the binding calls the batched kernel on one
+  element and returns a Python float (a tuple for several results), without creating arrays.
+- **Arrays.** The drivers of `cpp/special/driver.hpp` evaluate a batched kernel over the broadcast
+  shape in the deterministic blocks of `strided_loop`. Runs of contiguous `float64` go to the
+  kernel directly; other dtypes, strides and broadcast arguments are converted on load into
+  buffers of 256 elements (foundation section 3), and `float32` results are stored rounded once,
+  so no full temporary is built. An argument that overlaps a result other than element for
+  element is copied first. The bindings release the GIL above 2¹⁴ elements (`without_gil`).
+- **`out=`** (exact shape and dtype, writeable) receives the result; for several results it is a
+  tuple of arrays, one per result, that do not share memory.
 - **Outside the mathematical domain** a kernel returns `nan`, with no warning.
 - **AccuracyWarning.** Each function has a guaranteed domain: the union of the boxes of its entries
   in `contracts/special.toml`, converted to C++ at build time (`tools/contract_domains.py`), so the
   contract is the single source of the domain. An element is counted when all its arguments are
-  finite, its result is finite, and it lies in no box. Infinite arguments and infinite results
-  (exact poles and limits such as `logit(0)`, or overflow, which the result itself shows) never
-  warn; results that underflow to zero or to subnormal numbers do. The check is one comparison per bound and argument, fused into the kernel loop.
+  finite, its result is not `nan`, and it lies in no box; an element of a multi-result function is
+  counted once when some result lies outside its own domain. Infinite results count like finite
+  ones, so an overflow outside the guaranteed domain warns. Exact infinite limits (poles and
+  limits such as `logit(0)`, `gamma(0)`, `bessel_k(nu, 0)`) are boxes of entries with
+  `reference = "exact"`, which have no reference values; tests check that they are infinite and
+  silent. Results that underflow to zero or to subnormal numbers warn outside the domain. The
+  check is one comparison per bound and argument, fused into the kernel loop.
+- Options with a default are keyword-only (conventions section 1), including the amplitude `phi`
+  of the elliptic integrals and the Hurwitz parameter `q` of `zeta`: a default makes them options,
+  and their absence selects another mode (the complete integral, the Riemann function). The
+  accuracy tools pass contract inputs positionally, so those entries name the positional forms of
+  `pystat.special._contract`.
 
 ## 2. Polynomial coefficients
 
@@ -48,7 +69,7 @@ function. Functions are added in dependency order; each section is written when 
 | `softplus(x)` | `x + log1p(exp(−x))` for x > 0, `log1p(exp(x))` otherwise |
 | `log_add_exp(x, y)` | `m + log1p(exp(−|x − y|))` with `m = max(x, y)`; equal infinities return themselves |
 | `log_sub_exp(x, y)` | `x + log(−expm1(y − x))` when `y − x > −log 2`, `x + log1p(−exp(y − x))` otherwise; `−inf` for x = y, `nan` for x < y |
-| `xlogy(x, y)`, `xlog1py(x, y)` | `0` when x = 0 and y is not `nan`, otherwise `x · log(y)` and `x · log1p(y)` |
+| `x_log_y(x, y)`, `x_log1p_y(x, y)` | `0` when x = 0 and y is not `nan`, otherwise `x · log(y)` and `x · log1p(y)` |
 | `gcd(a, b)`, `lcm(a, b)` | Integer dtypes. Binary GCD of the absolute values; `lcm = |a / gcd · b|`, `0` when either is 0. Results wrap like integer arithmetic (conventions section 3), so `gcd(INT64_MIN, 0)` is `INT64_MIN` |
 
 ## 4. Error functions
@@ -63,11 +84,11 @@ function. Functions are added in dependency order; each section is written when 
   below about −26.6.
 - `dawson(x)`: `x · P(x²)` for |x| < 1, piecewise polynomials on [1, 16), and the asymptotic series
   `1 / (2x) · Σ (2n − 1)!! / (2x²)ⁿ` from 16 on; odd.
-- `erfinv(y)`: `y · P(w)` with `w = −log1p(−y²)` for |y| < 7/8; otherwise `±erfcinv(1 − |y|)`
+- `erf_inv(y)`: `y · P(w)` with `w = −log1p(−y²)` for |y| < 7/8; otherwise `±erfc_inv(1 − |y|)`
   (`1 − |y|` is exact). `±1` give `±inf`; outside [−1, 1] `nan`.
-- `erfcinv(q)`: for q ≤ 1/8 a piecewise polynomial in `u = sqrt(−log(q (2 − q)))`, valid down to
-  the smallest subnormal; for q ≥ 15/8, `−erfcinv(2 − q)` (exact difference). In between,
-  `erfinv(1 − q)` with `1 − q = y + e` split exactly and `e` applied to first order through the
+- `erfc_inv(q)`: for q ≤ 1/8 a piecewise polynomial in `u = sqrt(−log(q (2 − q)))`, valid down to
+  the smallest subnormal; for q ≥ 15/8, `−erfc_inv(2 − q)` (exact difference). In between,
+  `erf_inv(1 − q)` with `1 − q = y + e` split exactly and `e` applied to first order through the
   derivative `√π/2 · exp(x²)`. `0` and `2` give `±inf`; outside [0, 2] `nan`.
 - `erfc(x)` for x ≥ 0.5 fuses the factor `1 − l` into `erfcx(x) · (1 − l)` with one fused
   multiply-add.
@@ -89,9 +110,11 @@ function. Functions are added in dependency order; each section is written when 
   `digamma`, or the same formula in logarithms below −170. Poles give `nan`, `±0` give `±inf`.
 - `log_gamma(x)`: dedicated factors `(x − 1) P(x)` and `(x − 2) P(x)` around the zeros at 1 and 2,
   `log Γ(x + 1) − log x` below 1/2, `log` of the polynomial up to 8, `lgamma_dd` beyond, and the
-  reflection in double-double for x < 0. `return_sign=True` adds the sign of Γ.
+  reflection in double-double for x < 0. `return_sign=True` returns
+  `pyst.special.results.LogGamma(sign, log_abs_gamma)`, in the order of `pyst.linalg.logdet`.
 - `reciprocal_gamma(x)`: `1/Γ(x)` for x > 0 (double-double beyond 171), `sin(πx) Γ(1 − x) / π`
-  for x < 0, exactly 0 at the poles.
+  for x < 0, in double-double logarithms where Γ(1 − x) overflows (the product is finite down to
+  about −171.09, and next to the poles down to about −177), exactly 0 at the poles.
 - `polygamma(0, x)` (digamma): `(x − x₀) P(x)` around the positive zero `x₀` (stored as a
   double-double, so `x − x₀` keeps its relative accuracy), polynomials on [2, 10), the asymptotic
   series beyond, `ψ(x + 1) − 1/x` below 1 and the reflection `ψ(1 − x) − π cot(πx)` for x < 0.
