@@ -28,9 +28,12 @@ def _base(name):
 
 
 def _key(table):
-    """The call a contract entry describes: function, options and complex argument."""
+    """The call a contract entry describes: function, options, complex argument, and the inputs
+    passed by keyword (as pairs of position and name)."""
     options = tuple(sorted(table.get("options", {}).items()))
-    return table["function"], options, table.get("argument")
+    keywords = table.get("keyword_inputs", [])
+    by_keyword = tuple((i, n) for i, n in enumerate(table["inputs"]) if n in keywords)
+    return table["function"], options, table.get("argument"), by_keyword
 
 
 def _output_index(table):
@@ -67,7 +70,11 @@ def _groups():
 
 
 GROUPS = _groups()
-IDS = [f"{k[0].rsplit('.', 1)[1]}{dict(k[1]) or ''}{'-complex' if k[2] else ''}" for k in GROUPS]
+IDS = [
+    f"{k[0].rsplit('.', 1)[1]}{dict(k[1]) or ''}{''.join(f'-{n}' for _, n in k[3])}"
+    f"{'-complex' if k[2] else ''}"
+    for k in GROUPS
+]
 
 
 def _inside(domains, point):
@@ -87,15 +94,22 @@ def _middle(lo, hi):
     return lo / 2 + hi / 2
 
 
+def _split(key, values):
+    """Positional and keyword arguments of the call `key` from one value per input."""
+    by_keyword = dict(key[3])
+    args = [v for i, v in enumerate(values) if i not in by_keyword]
+    return args, {name: values[i] for i, name in by_keyword.items()}
+
+
 def _call(key, point):
-    function, options, argument = key
+    function, options, argument, _ = key
     f = accuracy.resolve(function)
-    args = list(point)
+    args, kwargs = _split(key, list(point))
     if argument == "complex":
         args = [complex(args[0], args[1]), *args[2:]]
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        value = f(*args, **dict(options))
+        value = f(*args, **kwargs, **dict(options))
     warned = any(issubclass(w.category, AccuracyWarning) for w in caught)
     parts = []
     for v in value if isinstance(value, tuple) else (value,):
@@ -170,9 +184,6 @@ def test_exact_limits_are_infinite_and_silent(entry):
 
 REAL_KEYS = [k for k in GROUPS if k[2] is None and not k[0].endswith(("gcd", "lcm"))]
 REAL_IDS = [i for k, i in zip(GROUPS, IDS, strict=True) if k in REAL_KEYS]
-# The public functions themselves; the positional forms of pystat.special._contract take no out.
-PUBLIC_KEYS = [k for k in REAL_KEYS if "._contract." not in k[0]]
-PUBLIC_IDS = [i for k, i in zip(REAL_KEYS, REAL_IDS, strict=True) if k in PUBLIC_KEYS]
 
 
 def _points(key, count=6):
@@ -190,7 +201,14 @@ def _points(key, count=6):
 
 
 def _function(key):
-    return accuracy.resolve(key[0]), dict(key[1])
+    """The function of the call `key`, applied to one value per input."""
+    f, options = accuracy.resolve(key[0]), dict(key[1])
+
+    def call(*values, **extra):
+        args, kwargs = _split(key, list(values))
+        return f(*args, **kwargs, **options, **extra)
+
+    return call
 
 
 def _results(value):
@@ -203,11 +221,11 @@ def _same(a, b):
 
 @pytest.mark.parametrize("key", REAL_KEYS, ids=REAL_IDS)
 def test_float32_is_the_float64_result_rounded_once(key):
-    f, options = _function(key)
+    f = _function(key)
     single = [pyst.array(c).astype(pyst.float32) for c in _points(key)]
     with pyst.warnings.ignore(AccuracyWarning):
-        narrow = _results(f(*single, **options))
-        wide = _results(f(*(a.astype(pyst.float64) for a in single), **options))
+        narrow = _results(f(*single))
+        wide = _results(f(*(a.astype(pyst.float64) for a in single)))
     for r, w in zip(narrow, wide, strict=True):
         assert r.dtype == pyst.float32
         assert _same(r, np.asarray(w).astype(np.float32))
@@ -216,34 +234,34 @@ def test_float32_is_the_float64_result_rounded_once(key):
 @pytest.mark.parametrize("key", REAL_KEYS, ids=REAL_IDS)
 @pytest.mark.parametrize("dtype", [pyst.bool, pyst.uint8, pyst.int32, pyst.int64])
 def test_integer_and_bool_input_gives_float64(key, dtype):
-    f, options = _function(key)
+    f = _function(key)
     values = [1, 2, 3] if dtype != pyst.bool else [0, 1, 1]
     n = len(GROUPS[key][0][0])
     with pyst.warnings.ignore(AccuracyWarning):
-        exact = _results(f(*(pyst.array(values, dtype=dtype),) * n, **options))
-        wide = _results(f(*(pyst.array([float(v) for v in values]),) * n, **options))
+        exact = _results(f(*(pyst.array(values, dtype=dtype),) * n))
+        wide = _results(f(*(pyst.array([float(v) for v in values]),) * n))
     for r, w in zip(exact, wide, strict=True):
         assert r.dtype == pyst.float64
         assert _same(r, w)
 
 
-@pytest.mark.parametrize("key", PUBLIC_KEYS, ids=PUBLIC_IDS)
+@pytest.mark.parametrize("key", REAL_KEYS, ids=REAL_IDS)
 def test_out_receives_the_result(key):
-    f, options = _function(key)
+    f = _function(key)
     args = [pyst.array(c) for c in _points(key)]
     with pyst.warnings.ignore(AccuracyWarning):
-        expected = _results(f(*args, **options))
+        expected = _results(f(*args))
         outs = [pyst.zeros(r.shape) for r in expected]
         out = tuple(outs) if len(outs) > 1 else outs[0]
-        returned = f(*args, **options, out=out)
+        returned = f(*args, out=out)
         assert returned is out
         for o, e in zip(outs, expected, strict=True):
             assert _same(o, e)
         # A float32 out takes the float32 result.
         single = [a.astype(pyst.float32) for a in args]
         outs32 = [pyst.zeros(r.shape).astype(pyst.float32) for r in expected]
-        f(*single, **options, out=tuple(outs32) if len(outs32) > 1 else outs32[0])
-        for o, e in zip(outs32, _results(f(*single, **options)), strict=True):
+        f(*single, out=tuple(outs32) if len(outs32) > 1 else outs32[0])
+        for o, e in zip(outs32, _results(f(*single)), strict=True):
             assert _same(o, e)
 
 
@@ -287,22 +305,21 @@ COMPLEX_KEYS = sorted({k for k in GROUPS if k[2] == "complex"})
 
 @pytest.mark.parametrize("key", COMPLEX_KEYS, ids=[str(k) for k in COMPLEX_KEYS])
 def test_complex64_is_the_complex128_result_rounded_once(key):
-    f, options = _function(key)
+    f = _function(key)
     re, im = _points(key)[:2]
     z = pyst.array([complex(a, b) for a, b in zip(re, im, strict=True)])
     with pyst.warnings.ignore(pyst.warnings.CastWarning):
         single = z.astype(pyst.complex64)
-    narrow = f(single, **options)
-    wide = f(single.astype(pyst.complex128), **options)
+    narrow = f(single)
+    wide = f(single.astype(pyst.complex128))
     assert narrow.dtype == pyst.complex64
     with np.errstate(over="ignore"):
         assert _same(narrow, np.asarray(wide).astype(np.complex64))
     out = pyst.zeros(z.shape).astype(pyst.complex128)
-    assert f(z, **options, out=out) is out and _same(out, f(z, **options))
+    assert f(z, out=out) is out and _same(out, f(z))
 
 
 def test_every_public_function_is_covered():
     S = pyst.special
     called = {k[0].rsplit(".", 1)[1] for k in GROUPS if k[0].startswith("pystat.special.")}
-    called |= {"elliptic_k", "elliptic_e", "elliptic_pi", "zeta"}  # also through _contract
     assert set(S.__all__) - called == {"gcd", "lcm", "results"}

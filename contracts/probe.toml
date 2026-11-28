@@ -3,6 +3,7 @@
 #   reference      "arb": closed-form expression evaluated with ball arithmetic
 #   expression     expression over the inputs; functions are methods of flint.arb
 #   inputs         argument names, in call order
+#   keyword_inputs inputs passed by keyword (options of the function); they are the last inputs
 #   domain         guaranteed domain: one interval per input, a sampling rule and point counts
 #   tolerance_ulp  largest allowed error inside the domain, in units in the last place
 

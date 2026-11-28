@@ -66,8 +66,17 @@ def load_contracts(modules: list[str]) -> list[Entry]:
             continue
         with path.open("rb") as stream:
             for name, table in tomllib.load(stream).items():
+                check_keyword_inputs(f"{path.stem}/{name}", table)
                 entries.append(Entry(path.stem, name, table))
     return entries
+
+
+def check_keyword_inputs(ident: str, table: dict) -> None:
+    """Inputs passed by keyword are the last inputs, so that `inputs` stays in call order."""
+    keywords = table.get("keyword_inputs", [])
+    inputs = table.get("inputs", [])
+    if keywords and inputs[len(inputs) - len(keywords) :] != keywords:
+        raise ValueError(f"{ident}: keyword_inputs {keywords} are not the last inputs {inputs}")
 
 
 # Bump when sampling or evaluation changes in a way that changes stored values. Formatting or

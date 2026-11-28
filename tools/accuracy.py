@@ -49,20 +49,32 @@ def resolve(path: str) -> object:
     return getattr(importlib.import_module(module), name)
 
 
+def split_inputs(table: dict, values: list) -> tuple[list, dict]:
+    """The positional and keyword arguments of a call of a contract entry, from one value per
+    input in the order of `inputs`: the inputs named by `keyword_inputs` are passed by keyword."""
+    keywords = table.get("keyword_inputs", [])
+    args = [v for name, v in zip(table["inputs"], values, strict=True) if name not in keywords]
+    kwargs = {name: v for name, v in zip(table["inputs"], values, strict=True) if name in keywords}
+    return args, kwargs
+
+
 def evaluate_all(
     function: object,
     inputs: list,
     options: dict,
     output: int | str | None = None,
     argument: str | None = None,
+    keyword_inputs: dict | None = None,
 ) -> list[float]:
     """The function at every point: one call on float64 arrays when it is element-wise (pystat's
     element-wise functions give the same bits for arrays and scalars, and run on all threads),
     otherwise one call per point. `output` selects one element of a tuple result, or "real" or
     "imag" of a complex one; `argument = "complex"` passes the first two inputs as the real and
-    imaginary parts of one complex argument."""
+    imaginary parts of one complex argument. `keyword_inputs` maps argument names to input
+    columns passed by keyword, after the positional `inputs`."""
     import pystat
 
+    keyword_inputs = keyword_inputs or {}
     count = len(inputs[0])
     if argument == "complex":
         inputs = [[complex(a, b) for a, b in zip(inputs[0], inputs[1], strict=True)], *inputs[2:]]
@@ -75,7 +87,10 @@ def evaluate_all(
         return value if output is None else value[output]
 
     try:
-        result = pick(function(*(pystat.array(list(column)) for column in inputs), **options))
+        arrays = {name: pystat.array(list(column)) for name, column in keyword_inputs.items()}
+        result = pick(
+            function(*(pystat.array(list(column)) for column in inputs), **arrays, **options)
+        )
     except TypeError:
         result = None
     if (
@@ -84,18 +99,29 @@ def evaluate_all(
         and (result.dtype == pystat.float64)
     ):
         return list(memoryview(result))
-    return [pick(function(*(column[i] for column in inputs), **options)) for i in range(count)]
+    return [
+        pick(
+            function(
+                *(column[i] for column in inputs),
+                **{name: column[i] for name, column in keyword_inputs.items()},
+                **options,
+            )
+        )
+        for i in range(count)
+    ]
 
 
 def evaluate_entry(entry: refs.Entry, inputs: list) -> list[float]:
-    """The function of a contract entry at every point of `inputs`."""
+    """The function of a contract entry at every point of `inputs` (one column per input)."""
     table = entry.table
+    positional, keywords = split_inputs(table, inputs)
     return evaluate_all(
         resolve(table["function"]),
-        inputs,
+        positional,
         table.get("options", {}),
         table.get("output"),
         table.get("argument"),
+        keywords,
     )
 
 

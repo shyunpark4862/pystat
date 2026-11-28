@@ -46,9 +46,8 @@ function. Functions are added in dependency order; each section is written when 
   check is one comparison per bound and argument, fused into the kernel loop.
 - Options with a default are keyword-only (conventions section 1), including the amplitude `phi`
   of the elliptic integrals and the Hurwitz parameter `q` of `zeta`: a default makes them options,
-  and their absence selects another mode (the complete integral, the Riemann function). The
-  accuracy tools pass contract inputs positionally, so those entries name the positional forms of
-  `pystat.special._contract`.
+  and their absence selects another mode (the complete integral, the Riemann function). Their
+  contract entries name them in `keyword_inputs`, and the accuracy tools pass them by keyword.
 
 ## 2. Polynomial coefficients
 

@@ -5,8 +5,9 @@ Usage: python tools/contract_domains.py CONTRACT OUTPUT
 
 For every entry of CONTRACT (a contracts/*.toml file) the output defines
 ``kDomain<Name>``: a std::array of Box<N>, one box per ``[[<entry>.domain]]`` table, each holding
-the closed interval of every input in call order; entries with ``extends = "<name>"`` add their
-boxes to that entry instead. Kernels count an element for AccuracyWarning when
+the closed interval of every input in the order of ``inputs``, which is the call order of the
+kernel (inputs named by ``keyword_inputs`` come last); entries with ``extends = "<name>"`` add
+their boxes to that entry instead. Kernels count an element for AccuracyWarning when
 it lies in no box, so the contract is the only place where a domain is written down.
 """
 
@@ -34,6 +35,10 @@ def main() -> int:
     }
     for name, entry in contract.items():
         inputs = entry["inputs"]
+        keywords = entry.get("keyword_inputs", [])
+        if keywords and inputs[len(inputs) - len(keywords) :] != keywords:
+            print(f"{name}: keyword_inputs {keywords} are not the last inputs", file=sys.stderr)
+            return 1
         for domain in entry["domain"]:
             bounds = ", ".join(
                 f"{{{_number(domain[i][0])}, {_number(domain[i][1])}}}" for i in inputs

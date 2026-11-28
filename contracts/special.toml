@@ -1,7 +1,8 @@
-# Accuracy contract of pyst.special. Each table is one function entry (format: contracts/probe.toml);
-# `options` are keyword arguments passed with every call; `extends` names the entry whose domain
-# the boxes of this entry enlarge (used where the reference needs another expression). The union of an entry's domain boxes is
-# the function's guaranteed domain: tests and sweeps measure it, and the kernels emit
+# Accuracy contract of pyst.special. Each table is one function entry (format:
+# contracts/probe.toml); `options` are keyword arguments passed with every call, `keyword_inputs`
+# the inputs passed by keyword; `extends` names the entry whose domain the boxes of this entry
+# enlarge (used where the reference needs another expression). The union of an entry's domain boxes
+# is the function's guaranteed domain: tests and sweeps measure it, and the kernels emit
 # AccuracyWarning outside it (tools/contract_domains.py). The integer functions gcd and lcm are
 # exact and have no entry.
 
@@ -525,10 +526,11 @@ points = 500
 sweep_points = 20000
 
 [zeta]
-function = "pystat.special._contract.hurwitz_zeta"
+function = "pystat.special.zeta"
 reference = "arb"
 expression = "zeta(s, q)"
 inputs = ["s", "q"]
+keyword_inputs = ["q"]
 tolerance_ulp = 2
 
 [[zeta.domain]]
@@ -570,11 +572,12 @@ sweep_points = 50000
 # Ball arithmetic cannot evaluate zeta at large non-integer s; there three terms of the series are
 # the reference (the rest is below 4^-64 relative).
 [zeta_large]
-function = "pystat.special._contract.hurwitz_zeta"
+function = "pystat.special.zeta"
 extends = "zeta"
 reference = "arb"
 expression = "1 + 2 ** (-s) + 3 ** (-s) + 0 * q"
 inputs = ["s", "q"]
+keyword_inputs = ["q"]
 tolerance_ulp = 2
 
 [[zeta_large.domain]]
@@ -1243,10 +1246,11 @@ points = 1000
 sweep_points = 50000
 
 [elliptic_k_incomplete]
-function = "pystat.special._contract.elliptic_k_incomplete"
+function = "pystat.special.elliptic_k"
 reference = "arb"
 expression = "elliptic_f(phi, m)"
 inputs = ["m", "phi"]
+keyword_inputs = ["phi"]
 tolerance_ulp = 5
 
 [[elliptic_k_incomplete.domain]]
@@ -1276,10 +1280,11 @@ points = 1000
 sweep_points = 50000
 
 [elliptic_e_incomplete]
-function = "pystat.special._contract.elliptic_e_incomplete"
+function = "pystat.special.elliptic_e"
 reference = "arb"
 expression = "elliptic_e_inc(phi, m)"
 inputs = ["m", "phi"]
+keyword_inputs = ["phi"]
 tolerance_ulp = 6
 
 [[elliptic_e_incomplete.domain]]
@@ -1324,10 +1329,11 @@ points = 500
 sweep_points = 10000
 
 [elliptic_pi_incomplete]
-function = "pystat.special._contract.elliptic_pi_incomplete"
+function = "pystat.special.elliptic_pi"
 reference = "arb"
 expression = "elliptic_pi_inc(n, phi, m)"
 inputs = ["n", "m", "phi"]
+keyword_inputs = ["phi"]
 tolerance_ulp = 5
 
 [[elliptic_pi_incomplete.domain]]
