@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "array/cast.hpp"
+#include "array/complex_math.hpp"
 #include "array/iterate.hpp"
 #include "array/string_heap.hpp"
 #include "base/error.hpp"
@@ -239,6 +240,10 @@ std::complex<P> complex_sqrt(std::complex<P> z) {
     P x = z.real(), y = z.imag();
     if (std::isinf(y)) {
         return {std::numeric_limits<P>::infinity(), y};
+    }
+    // C99 G.6.4.2: sqrt(+inf + i nan) = +inf + i nan and sqrt(-inf + i nan) = nan +- i inf.
+    if (std::isinf(x) && std::isnan(y)) {
+        return x > P(0) ? std::complex<P>{x, y} : std::complex<P>{y, -x};
     }
     if (std::isnan(x) || std::isnan(y)) {
         return {std::numeric_limits<P>::quiet_NaN(), std::numeric_limits<P>::quiet_NaN()};
@@ -876,13 +881,13 @@ NDArray unary(Unary op, const NDArray& x_in, const NDArray* out, const std::stri
                 run_unary<C, C>(x, r, [](C v) { return std::tan(v); });
                 return;
             case Unary::Asin:
-                run_unary<C, C>(x, r, [](C v) { return std::asin(v); });
+                run_unary<C, C>(x, r, [](C v) { return detail::complex_asin(v); });
                 return;
             case Unary::Acos:
-                run_unary<C, C>(x, r, [](C v) { return std::acos(v); });
+                run_unary<C, C>(x, r, [](C v) { return detail::complex_acos(v); });
                 return;
             case Unary::Atan:
-                run_unary<C, C>(x, r, [](C v) { return std::atan(v); });
+                run_unary<C, C>(x, r, [](C v) { return detail::complex_atan(v); });
                 return;
             case Unary::Sinh:
                 run_unary<C, C>(x, r, [](C v) { return std::sinh(v); });
@@ -894,13 +899,13 @@ NDArray unary(Unary op, const NDArray& x_in, const NDArray* out, const std::stri
                 run_unary<C, C>(x, r, [](C v) { return std::tanh(v); });
                 return;
             case Unary::Asinh:
-                run_unary<C, C>(x, r, [](C v) { return std::asinh(v); });
+                run_unary<C, C>(x, r, [](C v) { return detail::complex_asinh(v); });
                 return;
             case Unary::Acosh:
-                run_unary<C, C>(x, r, [](C v) { return std::acosh(v); });
+                run_unary<C, C>(x, r, [](C v) { return detail::complex_acosh(v); });
                 return;
             case Unary::Atanh:
-                run_unary<C, C>(x, r, [](C v) { return std::atanh(v); });
+                run_unary<C, C>(x, r, [](C v) { return detail::complex_atanh(v); });
                 return;
             default:
                 undefined(name, x_in.dtype());
