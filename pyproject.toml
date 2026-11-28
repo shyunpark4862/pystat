@@ -46,7 +46,7 @@ addopts = "--strict-markers -p no:cacheprovider"
 line-length = 100
 # ruff 0.16 treats py315 as experimental; nothing here needs 3.15-only syntax yet.
 target-version = "py314"
-extend-exclude = ["third_party", "build"]
+extend-exclude = ["third_party", "build", ".claude"]
 
 [tool.ruff.format]
 quote-style = "double"

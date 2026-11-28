@@ -75,7 +75,7 @@ def reduction_cases():
 def shape_cases():
     x = pyst.arange(0, 12).reshape((3, 4))
     yield "stack", lambda: pyst.stack([pyst.arange(0, 3), pyst.arange(0, 3.0)], axis=1)
-    yield "roll flat", lambda: pyst.roll(x, 5)
+    yield "roll last axis", lambda: pyst.roll(x, 5)
     yield "pad reflect 2d", lambda: pyst.pad(x, ((1, 1), (2, 0)), mode="reflect")
     yield "where", lambda: pyst.where(x % 3 == 0, x, -x)
     yield "clip", lambda: pyst.clip(pyst.linspace(-2.0, 2.0, 9), low=-1.0, high=1.5)
