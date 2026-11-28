@@ -62,4 +62,8 @@ def cases():
     yield "jacobi_elliptic", lambda: S.jacobi_elliptic(x * 3.0, 0.8)
     yield "owens_t", lambda: S.owens_t(x, 0.6)
     yield "owens_t large a", lambda: S.owens_t(1.5, a)
+    yield "bessel_i", lambda: S.bessel_i(2.25, a)
+    yield "bessel_i large order", lambda: S.bessel_i(120.0, a * 10.0, log=True)
+    yield "bessel_k", lambda: S.bessel_k(0.75, a)
+    yield "bessel_k scaled", lambda: S.bessel_k(7.5, a * 100.0, scaled=True)
     yield "gcd", lambda: S.gcd(pyst.arange(100_000), 360)

@@ -123,6 +123,11 @@ double elliptic_pi_incomplete(double n, double phi, double m);
 /** Jacobi's elliptic functions sn, cn, dn of u with parameter m. */
 void jacobi_elliptic(double u, double m, double& sn, double& cn, double& dn);
 
+/** Modified Bessel functions of real order: `scaled` gives e^-|x| I or e^x K, `log` the logarithm
+ * (of the scaled value when both are set). */
+double bessel_i(double nu, double x, bool scaled, bool log);
+double bessel_k(double nu, double x, bool scaled, bool log);
+
 /** Owen's T function T(h, a). */
 double owens_t(double h, double a);
 

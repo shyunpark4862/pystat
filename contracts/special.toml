@@ -1438,3 +1438,166 @@ a = [-2.0, 2.0]
 sampling = "uniform"
 points = 500
 sweep_points = 10000
+
+# --- modified Bessel functions ---------------------------------------------------------------------
+
+[bessel_i]
+function = "pystat.special.bessel_i"
+reference = "arb"
+expression = "bessel_i(x, nu)"
+inputs = ["nu", "x"]
+tolerance_ulp = 6
+
+[[bessel_i.domain]]
+nu = [0.0, 50.0]
+x = [0.01, 700.0]
+sampling = "log"
+points = 1000
+sweep_points = 30000
+
+[[bessel_i.domain]]
+nu = [0.0, 10.0]
+x = [0.0, 30.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 30000
+
+# Negative non-integer orders give zeros: the error is measured against |I_nu| + I_|nu|.
+[bessel_i_negative]
+function = "pystat.special.bessel_i"
+extends = "bessel_i"
+reference = "arb"
+expression = "bessel_i(x, nu)"
+envelope = "abs(bessel_i(x, nu)) + bessel_i(x, -nu)"
+inputs = ["nu", "x"]
+tolerance_ulp = 5
+
+[[bessel_i_negative.domain]]
+nu = [-50.0, 0.0]
+x = [0.01, 700.0]
+sampling = "log"
+points = 500
+sweep_points = 20000
+
+# Integer orders are defined for negative x (I_n(-x) = (-1)^n I_n(x)).
+[bessel_i_negative_x]
+function = "pystat.special.bessel_i"
+extends = "bessel_i"
+reference = "arb"
+expression = "bessel_i(x, nu)"
+inputs = ["nu", "x"]
+tolerance_ulp = 5
+
+[[bessel_i_negative_x.domain]]
+nu = [-50.0, 50.0]
+x = [-700.0, -0.01]
+sampling = "uniform"
+integers = ["nu"]
+points = 300
+sweep_points = 10000
+
+[bessel_i_scaled]
+function = "pystat.special.bessel_i"
+options = { scaled = true }
+reference = "arb"
+expression = "bessel_i_scaled(x, nu)"
+inputs = ["nu", "x"]
+tolerance_ulp = 6
+
+[[bessel_i_scaled.domain]]
+nu = [0.0, 50.0]
+x = [0.01, 1e5]
+sampling = "log"
+points = 1000
+sweep_points = 30000
+
+# Logarithms are measured against 1 + |log|: where they are near zero their absolute error is
+# what matters.
+[bessel_i_log]
+function = "pystat.special.bessel_i"
+options = { log = true }
+reference = "arb"
+expression = "log(bessel_i(x, nu))"
+envelope = "1 + abs(log(bessel_i(x, nu)))"
+inputs = ["nu", "x"]
+tolerance_ulp = 3
+
+[[bessel_i_log.domain]]
+nu = [0.0, 1e4]
+x = [0.01, 1e5]
+sampling = "log"
+points = 1000
+sweep_points = 30000
+
+[bessel_k]
+function = "pystat.special.bessel_k"
+reference = "arb"
+expression = "bessel_k_safe(x, nu)"
+inputs = ["nu", "x"]
+tolerance_ulp = 6
+
+[[bessel_k.domain]]
+nu = [-50.0, 0.0]
+x = [0.01, 700.0]
+sampling = "log"
+points = 300
+sweep_points = 10000
+
+[[bessel_k.domain]]
+nu = [0.0, 50.0]
+x = [0.01, 700.0]
+sampling = "log"
+points = 1000
+sweep_points = 30000
+
+[[bessel_k.domain]]
+nu = [0.0, 10.0]
+x = [0.01, 30.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 30000
+
+[bessel_k_scaled]
+function = "pystat.special.bessel_k"
+options = { scaled = true }
+reference = "arb"
+expression = "bessel_k_scaled(x, nu)"
+inputs = ["nu", "x"]
+tolerance_ulp = 4
+
+[[bessel_k_scaled.domain]]
+nu = [-50.0, 0.0]
+x = [0.01, 1e5]
+sampling = "log"
+points = 300
+sweep_points = 10000
+
+[[bessel_k_scaled.domain]]
+nu = [0.0, 50.0]
+x = [0.01, 1e5]
+sampling = "log"
+points = 1000
+sweep_points = 30000
+
+[bessel_k_log]
+function = "pystat.special.bessel_k"
+options = { log = true }
+reference = "arb"
+expression = "log(bessel_k_safe(x, nu))"
+envelope = "1 + abs(log(bessel_k_safe(x, nu)))"
+inputs = ["nu", "x"]
+tolerance_ulp = 3
+
+[[bessel_k_log.domain]]
+nu = [-50.0, 0.0]
+x = [0.01, 1e5]
+sampling = "log"
+points = 300
+sweep_points = 10000
+
+[[bessel_k_log.domain]]
+nu = [0.0, 1e4]
+x = [0.01, 1e5]
+sampling = "log"
+points = 1000
+sweep_points = 30000

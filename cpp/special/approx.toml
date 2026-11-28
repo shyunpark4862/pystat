@@ -263,3 +263,22 @@ k = [0, 19]
 [inv_sqrt2]
 value = "1 / sqrt(2)"
 split = true
+
+# --- Bessel functions ---------------------------------------------------------------------------
+
+# Temme's Gamma_1(mu) = (1/Gamma(1 - mu) - 1/Gamma(1 + mu)) / (2 mu) and
+# Gamma_2(mu) = (1/Gamma(1 - mu) + 1/Gamma(1 + mu)) / 2 for |mu| <= 1/2.
+[temme_gamma1]
+f = "(rgamma(1 - x) - rgamma(1 + x)) / (2 * x)"
+breaks = [-0.5, 0.0, 0.5]
+tolerance = 1e-18
+
+[temme_gamma2]
+f = "(rgamma(1 - x) + rgamma(1 + x)) / 2"
+breaks = [-0.5, 0.0, 0.5]
+tolerance = 1e-18
+
+# Debye's polynomials u_0 .. u_12 (enough for orders of at least 50).
+[debye_u]
+kind = "debye"
+terms = 13

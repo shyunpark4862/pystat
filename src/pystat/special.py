@@ -11,6 +11,8 @@ from pystat import _core
 
 _impl = _core.special
 
+bessel_i = _impl.bessel_i
+bessel_k = _impl.bessel_k
 beta = _impl.beta
 beta_inc = _impl.beta_inc
 beta_inc_inv = _impl.beta_inc_inv
@@ -55,6 +57,8 @@ xlogy = _impl.xlogy
 zeta = _impl.zeta
 
 __all__ = [
+    "bessel_i",
+    "bessel_k",
     "beta",
     "beta_inc",
     "beta_inc_inv",

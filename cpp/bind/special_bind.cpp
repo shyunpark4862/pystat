@@ -402,6 +402,52 @@ void bind_special(nb::module_& parent) {
     PYST_BINARY(owens_t, "h", "a", kDomainOwensT,
                 "Return Owen's T function T(h, a) = 1/(2 pi) * integral_0^a exp(-h**2 (1 + x**2) / "
                 "2) / (1 + x**2) dx.");
+    m.def(
+        "bessel_i",
+        [](nb::handle nu, nb::handle x, nb::handle scaled, nb::handle log, nb::handle o) {
+            bool s = flag_arg(scaled, "bessel_i", "scaled");
+            bool l = flag_arg(log, "bessel_i", "log");
+            if (l) {
+                return real_call<2>(
+                    "bessel_i", {nu, x}, o, sp::kDomainBesselILog,
+                    [s](double a, double b) { return sp::bessel_i(a, b, s, true); });
+            }
+            if (s) {
+                return real_call<2>(
+                    "bessel_i", {nu, x}, o, sp::kDomainBesselIScaled,
+                    [](double a, double b) { return sp::bessel_i(a, b, true, false); });
+            }
+            return real_call<2>("bessel_i", {nu, x}, o, sp::kDomainBesselI, [](double a, double b) {
+                return sp::bessel_i(a, b, false, false);
+            });
+        },
+        nb::arg("nu"), nb::arg("x"), nb::kw_only(), nb::arg("scaled") = false,
+        nb::arg("log") = false, out,
+        "Return the modified Bessel function of the first kind I_nu(x) of real order; "
+        "`scaled=True` gives exp(-|x|) I_nu(x), `log=True` its logarithm.");
+    m.def(
+        "bessel_k",
+        [](nb::handle nu, nb::handle x, nb::handle scaled, nb::handle log, nb::handle o) {
+            bool s = flag_arg(scaled, "bessel_k", "scaled");
+            bool l = flag_arg(log, "bessel_k", "log");
+            if (l) {
+                return real_call<2>(
+                    "bessel_k", {nu, x}, o, sp::kDomainBesselKLog,
+                    [s](double a, double b) { return sp::bessel_k(a, b, s, true); });
+            }
+            if (s) {
+                return real_call<2>(
+                    "bessel_k", {nu, x}, o, sp::kDomainBesselKScaled,
+                    [](double a, double b) { return sp::bessel_k(a, b, true, false); });
+            }
+            return real_call<2>("bessel_k", {nu, x}, o, sp::kDomainBesselK, [](double a, double b) {
+                return sp::bessel_k(a, b, false, false);
+            });
+        },
+        nb::arg("nu"), nb::arg("x"), nb::kw_only(), nb::arg("scaled") = false,
+        nb::arg("log") = false, out,
+        "Return the modified Bessel function of the second kind K_nu(x) of real order, x > 0; "
+        "`scaled=True` gives exp(x) K_nu(x), `log=True` its logarithm.");
     PYST_UNARY(ei, kDomainEi, "Return the exponential integral Ei(x).");
     PYST_BINARY(en, "n", "x", kDomainEn,
                 "Return the generalized exponential integral E_n(x) for integer n >= 0 and "

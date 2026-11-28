@@ -71,15 +71,6 @@ double rc(double x, double y) {
     return std::atanh(std::sqrt((x - y) / x)) / std::sqrt(x - y);
 }
 
-/** sqrt of a double-double. */
-DD sqrt_dd(DD a) {
-    double s = std::sqrt(a.hi);
-    if (s == 0) {
-        return {0.0, 0.0};
-    }
-    return DD{s, 0.0} + to_double(a - two_prod(s, s)) / (2.0 * s);
-}
-
 /** R_F by duplication in double-double, for the principal value of R_J where terms cancel. */
 DD rf_dd(double x0, double y0, double z0) {
     DD x{x0, 0.0};

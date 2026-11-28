@@ -216,3 +216,25 @@ function. Functions are added in dependency order; each section is written when 
   sensitivity of Q grows like x². T is even in h and odd in a; `T(0, a) = atan(a)/(2π)`,
   `T(h, ∞) = Q(|h|)/2`.
 - References integrate rigorously with flint for |a| ≤ 1 and use the identity above for |a| > 1.
+
+## 11. Modified Bessel functions I and K
+
+- Values are carried as `m · 2ᵉ` with a separate exponent, scaled by `e^(∓x)`, so that orders
+  and arguments whose I or K over- or underflow still give `scaled=True` and `log=True` results;
+  `log=True` with `scaled=True` is the logarithm of the scaled value.
+- Orders ν ≥ 50: Debye's uniform expansion with `z = x/ν`, `w = √(1 + z²)`, `t = 1/w`,
+  `η = w + log(z/(1 + w))`; the exponent `ν(η − z)` is formed in double-double. Debye's
+  polynomials `u₀ … u₁₂` are generated in exact rationals by `tools/approx.py`; their thirteenth
+  term is below 4·10⁻²¹ for ν ≥ 50.
+- Orders below 50, x ≥ max(30, ν²): Hankel's asymptotic expansions.
+- Otherwise ν = n + μ with |μ| ≤ 1/2: K_μ and K_(μ+1) from Temme's series for x < 1 and from
+  Steed's continued fraction in Thompson and Barnett's form for x ≥ 1, both accumulated in
+  double-double (the fraction's two sequences are rescaled against each other as they drift
+  apart); `I_(ν+1)/I_ν` from its continued fraction, the downward recurrence to μ, the
+  Wronskian `I K′ − I′ K = −1/x`, and the upward recurrence of K, both recurrences in
+  double-double. For x² ≤ 4(ν + 1) I is the power series with its positive terms instead.
+- Negative orders: `K_(−ν) = K_ν`, `I_(−ν) = I_ν + (2/π) sin(νπ) K_ν` with the terms aligned on
+  their exponents. Negative x for integer ν by parity; I_ν of negative non-integer order and
+  negative x is `nan`.
+- Contracts: logarithms are measured against `1 + |log|`, and negative non-integer orders, which
+  have zeros, against `|I_ν| + I_|ν|`.

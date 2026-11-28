@@ -1,4 +1,79 @@
 {
+  "bessel_i": {
+    "columns": [
+      "nu",
+      "x",
+      "reference"
+    ],
+    "count": 2000,
+    "key": "54ce9f81d417bc6c"
+  },
+  "bessel_i_log": {
+    "columns": [
+      "nu",
+      "x",
+      "reference",
+      "envelope"
+    ],
+    "count": 1000,
+    "key": "cde0578c4a118331"
+  },
+  "bessel_i_negative": {
+    "columns": [
+      "nu",
+      "x",
+      "reference",
+      "envelope"
+    ],
+    "count": 500,
+    "key": "ac4243d3c645eaf1"
+  },
+  "bessel_i_negative_x": {
+    "columns": [
+      "nu",
+      "x",
+      "reference"
+    ],
+    "count": 300,
+    "key": "a8b30019496afa9c"
+  },
+  "bessel_i_scaled": {
+    "columns": [
+      "nu",
+      "x",
+      "reference"
+    ],
+    "count": 1000,
+    "key": "eb98378276ef9451"
+  },
+  "bessel_k": {
+    "columns": [
+      "nu",
+      "x",
+      "reference"
+    ],
+    "count": 2300,
+    "key": "b4fb934dfd4fa725"
+  },
+  "bessel_k_log": {
+    "columns": [
+      "nu",
+      "x",
+      "reference",
+      "envelope"
+    ],
+    "count": 1300,
+    "key": "b27994a40333d0bb"
+  },
+  "bessel_k_scaled": {
+    "columns": [
+      "nu",
+      "x",
+      "reference"
+    ],
+    "count": 1300,
+    "key": "101f9b2699e7edcd"
+  },
   "beta": {
     "columns": [
       "a",

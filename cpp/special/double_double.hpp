@@ -92,6 +92,16 @@ inline DD operator/(DD a, DD b) {
     return quick_two_sum(q1, q2) + q3;
 }
 
+/** sqrt(a) for a >= 0, by one Newton step from the float64 square root. */
+inline DD sqrt_dd(DD a) {
+    double s = std::sqrt(a.hi);
+    if (s == 0) {
+        return {0.0, 0.0};
+    }
+    DD r = a - two_prod(s, s);
+    return quick_two_sum(s, (r.hi + r.lo) / (2.0 * s));
+}
+
 /** The float64 nearest to a. */
 inline double to_double(DD a) {
     return a.hi + a.lo;

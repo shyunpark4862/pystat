@@ -252,6 +252,10 @@ def _owens_t(h: object, a: object) -> object:
     return sign * ((qh + qah) / 2 - qh * qah - _owens_t(a * h, 1 / a))
 
 
+def _tiny_order(nu: object) -> object:
+    return 0 * nu if abs(float(nu.mid())) < 1e-100 else nu
+
+
 def _arb_namespace(flint_module: object) -> dict:
     arb = flint_module.arb  # type: ignore[attr-defined]
 
@@ -281,6 +285,11 @@ def _arb_namespace(flint_module: object) -> dict:
     ):
         namespace[name] = _acb_real(name)
     namespace["owens_t"] = _owens_t
+    namespace["bessel_i_scaled"] = lambda x, nu: x.bessel_i(nu, scaled=True)
+    # K is even and smooth in the order: below |nu| = 1e-100, K_nu = K_0 to far beyond float64
+    # precision, and flint cannot evaluate such tiny non-zero orders.
+    namespace["bessel_k_scaled"] = lambda x, nu: x.bessel_k(_tiny_order(nu), scaled=True)
+    namespace["bessel_k_safe"] = lambda x, nu: x.bessel_k(_tiny_order(nu))
     namespace["jacobi_sn"] = _jacobi(0)
     namespace["jacobi_cn"] = _jacobi(1)
     namespace["jacobi_dn"] = _jacobi(2)

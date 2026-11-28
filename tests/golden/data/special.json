@@ -1,4 +1,136 @@
 {
+ "bessel_i": {
+  "head": [
+   {
+    "float": "0x1.5e02e75a5e772p-19"
+   },
+   {
+    "float": "0x1.69ee65e01572bp-19"
+   },
+   {
+    "float": "0x1.7612c50509e00p-19"
+   },
+   {
+    "float": "0x1.82703a497bc4dp-19"
+   },
+   {
+    "float": "0x1.8f06fa990f87fp-19"
+   },
+   {
+    "float": "0x1.9bd73a4e84f83p-19"
+   },
+   {
+    "float": "0x1.a8e12d3749854p-19"
+   },
+   {
+    "float": "0x1.b6250696e792cp-19"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "eb442a8d32a4483382551ef7b579e444b7bdb3a176dc313b43865dd6dfe8a751",
+  "shape": [
+   200000
+  ]
+ },
+ "bessel_i large order": {
+  "head": [
+   {
+    "float": "-0x1.98a66e44e54cfp+9"
+   },
+   {
+    "float": "-0x1.97c1d0ec0816ap+9"
+   },
+   {
+    "float": "-0x1.96e08de461e11p+9"
+   },
+   {
+    "float": "-0x1.96028c5e0101ep+9"
+   },
+   {
+    "float": "-0x1.9527b498774a8p+9"
+   },
+   {
+    "float": "-0x1.944fefd39828dp+9"
+   },
+   {
+    "float": "-0x1.937b28414556fp+9"
+   },
+   {
+    "float": "-0x1.92a948f833eb7p+9"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "ce29834932e381e5eaf3dc1cdbc104bac486291b5e03ffd3fc02c6de98e26c8f",
+  "shape": [
+   200000
+  ]
+ },
+ "bessel_k": {
+  "head": [
+   {
+    "float": "0x1.0458fdc6203a8p+5"
+   },
+   {
+    "float": "0x1.0173424c25c1dp+5"
+   },
+   {
+    "float": "0x1.fd40e108ce779p+4"
+   },
+   {
+    "float": "0x1.f7bf921a6d352p+4"
+   },
+   {
+    "float": "0x1.f2612d6117016p+4"
+   },
+   {
+    "float": "0x1.ed245b6e64471p+4"
+   },
+   {
+    "float": "0x1.e807d69357e0dp+4"
+   },
+   {
+    "float": "0x1.e30a69bb008d0p+4"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "c10ab12bc32a87200dff59e9c149a2142991a04c0ad9ea0e5b5166ce2f76593d",
+  "shape": [
+   200000
+  ]
+ },
+ "bessel_k scaled": {
+  "head": [
+   {
+    "float": "0x1.b0b087b57c843p+18"
+   },
+   {
+    "float": "0x1.88618bed0b0fdp+18"
+   },
+   {
+    "float": "0x1.6467907a960bcp+18"
+   },
+   {
+    "float": "0x1.443c79c9ce0bfp+18"
+   },
+   {
+    "float": "0x1.276c1b93a07bap+18"
+   },
+   {
+    "float": "0x1.0d919a7cbf9b0p+18"
+   },
+   {
+    "float": "0x1.ecaa6f058db1ap+17"
+   },
+   {
+    "float": "0x1.c2d4e69f5c1e5p+17"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "372e25d1fc457849bade81419bb916bac753d4ad0008bb140b2932b2ffc95380",
+  "shape": [
+   200000
+  ]
+ },
  "beta": {
   "head": [
    {

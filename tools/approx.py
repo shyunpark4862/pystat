@@ -19,7 +19,9 @@ rounded to float64; all pieces of an entry share that degree.
 
 An entry with ``value`` is a constant instead: the expression rounded to float64, or, with
 ``split = true``, a double-double {hi, lo}. An entry with ``values`` and ``k = [first, last]`` is an
-array of float64 constants, the expression evaluated at k = first .. last.
+array of float64 constants, the expression evaluated at k = first .. last. An entry with
+``kind = "debye"`` and ``terms`` is the table of Debye's polynomials for the uniform asymptotic
+expansions of Bessel functions.
 
 ``--check`` exits with status 1 when the committed file differs from what the specification gives.
 """
@@ -157,6 +159,46 @@ def _generate(name: str, entry: dict) -> tuple[str, int, float]:
     return text, degree, rounded
 
 
+def _debye(name: str, entry: dict) -> str:
+    """The Debye polynomials u_k(t), k < terms, exactly in rationals then rounded: u_0 = 1,
+    u_(k+1)(t) = t^2 (1 - t^2) u_k'(t) / 2 + (1/8) integral_0^t (1 - 5 s^2) u_k(s) ds."""
+    from fractions import Fraction
+
+    def mul(p: list, q: list) -> list:
+        r = [Fraction(0)] * (len(p) + len(q) - 1)
+        for i, a in enumerate(p):
+            for j, b in enumerate(q):
+                r[i + j] += a * b
+        return r
+
+    polys = [[Fraction(1)]]
+    for _ in range(entry["terms"] - 1):
+        u = polys[-1]
+        derivative = [i * c for i, c in enumerate(u)][1:] or [Fraction(0)]
+        first = mul(
+            [Fraction(0), Fraction(0), Fraction(1, 2), Fraction(0), Fraction(-1, 2)], derivative
+        )
+        integrand = mul([Fraction(1), Fraction(0), Fraction(-5)], u)
+        second = [Fraction(0)] + [c / (8 * (i + 1)) for i, c in enumerate(integrand)]
+        n = max(len(first), len(second))
+        polys.append(
+            [
+                (first[i] if i < len(first) else 0) + (second[i] if i < len(second) else 0)
+                for i in range(n)
+            ]
+        )
+    width = max(len(q) for q in polys)
+    rows = []
+    for q in polys:
+        values = [float(c) for c in q] + [0.0] * (width - len(q))
+        rows.append("    {" + ", ".join(v.hex() for v in values) + "},")
+    kind = f"std::array<std::array<double, {width}>, {len(polys)}>"
+    return (
+        f"// {name}: Debye polynomials u_k(t), coefficients of t^0 .. t^{width - 1}.\n"
+        f"inline constexpr {kind} {_ident(name)}{{{{\n" + "\n".join(rows) + "\n}};\n"
+    )
+
+
 def _ident(name: str) -> str:
     return "k" + "".join(part.capitalize() for part in name.split("_"))
 
@@ -195,6 +237,9 @@ def main() -> int:
     for name, entry in spec.items():
         if "value" in entry or "values" in entry:
             parts.append(_constant(name, entry))
+            continue
+        if entry.get("kind") == "debye":
+            parts.append(_debye(name, entry))
             continue
         text, degree, worst = _generate(name, entry)
         print(f"{name}: degree {degree}, relative error {worst:.2e}", file=sys.stderr)

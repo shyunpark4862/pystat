@@ -1,0 +1,378 @@
+// SPDX-License-Identifier: MIT
+/**
+ * @file
+ * Modified Bessel functions I and K of real order (docs/design/special.md section 11).
+ */
+
+#include <cmath>
+#include <cstddef>
+#include <limits>
+
+#include "special/approx.hpp"
+#include "special/double_double.hpp"
+#include "special/special.hpp"
+
+namespace pyst::special {
+
+namespace {
+
+constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
+constexpr double kInf = std::numeric_limits<double>::infinity();
+constexpr double kTiny = 1e-300;
+/** Orders from which the Debye expansion is used. */
+constexpr double kDebyeOrder = 50.0;
+
+/** m 2^e: a value whose exponent may exceed the float64 range. */
+struct Wide {
+    double m = 0;
+    double e = 0;
+};
+
+Wide normalized(double m, double e) {
+    if (m == 0 || !std::isfinite(m)) {
+        return {m, 0};
+    }
+    int k = 0;
+    double f = std::frexp(m, &k);
+    return {f, e + k};
+}
+
+/** A Wide from a double-double logarithm. */
+Wide from_log(DD l) {
+    if (!std::isfinite(l.hi)) {
+        return {l.hi > 0 ? kInf : 0.0, 0};
+    }
+    double e = std::floor(l.hi / kLn2.hi);
+    return normalized(to_double(exp_dd(l - kLn2 * e)), e);
+}
+
+/** m 2^e e^(sign x) as a float64 (overflow to inf, underflow to 0). */
+double expand(Wide w, double x, double sign) {
+    if (w.m == 0 || !std::isfinite(w.m)) {
+        return w.m;
+    }
+    double j = std::nearbyint(sign * x / kLn2.hi);
+    DD r = DD{sign * x, 0.0} - kLn2 * j;
+    double total = w.e + j;
+    if (total > 2000) {
+        return std::copysign(kInf, w.m);
+    }
+    if (total < -2200) {
+        return std::copysign(0.0, w.m);
+    }
+    return std::ldexp(w.m * to_double(exp_dd(r)), static_cast<int>(total));
+}
+
+/** log |m 2^e| + sign x. */
+double log_of(Wide w, double x, double sign) {
+    if (w.m == 0) {
+        return -kInf;
+    }
+    return to_double(log_dd(std::fabs(w.m)) + kLn2 * w.e + sign * x);
+}
+
+/**
+ * K_mu, K_(mu+1) for |mu| <= 1/2 and 0 < x < 2 by Temme's series (unscaled), accumulated in
+ * double-double: near x = 2 the float64 sums lose several digits.
+ */
+void temme_series(double mu, double x, double& k0, double& k1) {
+    double half = 0.5 * x;
+    double pimu = kPiDd.hi * mu;
+    double fact = std::fabs(pimu) < 1e-15 ? 1.0 : pimu / sinpi(mu);
+    double d = -std::log(half);
+    double e = mu * d;
+    double fact2 = std::fabs(e) < 1e-8 ? 1.0 + e * e / 6.0 : std::sinh(e) / e;
+    double gam1 = kTemmeGamma1(mu);
+    double gam2 = kTemmeGamma2(mu);
+    DD ff{fact * (gam1 * std::cosh(e) + gam2 * fact2 * d), 0.0};
+    DD sum = ff;
+    double ee = std::exp(e);
+    // p = (x/2)^-mu Gamma(1 + mu) / 2, q = (x/2)^mu Gamma(1 - mu) / 2.
+    DD p{0.5 * ee / reciprocal_gamma(1.0 + mu), 0.0};
+    DD q{0.5 / (ee * reciprocal_gamma(1.0 - mu)), 0.0};
+    DD c{1.0, 0.0};
+    DD d2 = two_prod(half, half);
+    DD sum1 = p;
+    for (double i = 1; i < 500; ++i) {
+        ff = (ff * i + p + q) / to_double(two_prod(i, i) - mu * mu);
+        c = c * d2 / i;
+        p = p / (i - mu);
+        q = q / (i + mu);
+        DD del = c * ff;
+        sum = sum + del;
+        sum1 = sum1 + c * (p - ff * i);
+        if (std::fabs(del.hi) < 1e-20 * std::fabs(sum.hi)) {
+            break;
+        }
+    }
+    k0 = to_double(sum);
+    k1 = to_double(sum1 * 2.0 / x);
+}
+
+/**
+ * e^x K_mu, e^x K_(mu+1) for |mu| <= 1/2 and x >= 2 by Steed's continued fraction (Thompson and
+ * Barnett's form of Temme's method), in double-double.
+ */
+void steed_fraction(double mu, double x, double& k0, double& k1) {
+    DD b{2.0 * (1.0 + x), 0.0};
+    DD d = DD{1.0, 0.0} / b;
+    DD h = d;
+    DD delh = d;
+    DD q1{0.0, 0.0};
+    DD q2{1.0, 0.0};
+    DD a1 = DD{0.25, 0.0} - two_prod(mu, mu);
+    DD q = a1;
+    DD c = a1;
+    DD a = -a1;
+    DD s = DD{1.0, 0.0} + q * delh;
+    for (double i = 1; i < 100000; ++i) {
+        a = a - 2.0 * i;
+        c = -(a * c) / (i + 1.0);
+        DD qnew = (q1 - b * q2) / a;
+        q1 = q2;
+        q2 = qnew;
+        // c_i and q_i drift apart in magnitude (one grows as the other shrinks) while only their
+        // products enter, so they are rescaled oppositely.
+        if (std::fabs(c.hi) > 1e100) {
+            c = c * 1e-100;
+            q1 = q1 * 1e100;
+            q2 = q2 * 1e100;
+            qnew = q2;
+        } else if (std::fabs(c.hi) < 1e-100 && c.hi != 0) {
+            c = c * 1e100;
+            q1 = q1 * 1e-100;
+            q2 = q2 * 1e-100;
+            qnew = q2;
+        }
+        q = q + c * qnew;
+        b = b + 2.0;
+        d = DD{1.0, 0.0} / (b + a * d);
+        delh = (b * d - 1.0) * delh;
+        h = h + delh;
+        DD dels = q * delh;
+        s = s + dels;
+        if (std::fabs(dels.hi / s.hi) < 1e-20) {
+            break;
+        }
+    }
+    DD root = sqrt_dd(DD{kPiDd.hi, kPiDd.lo} / (2.0 * x));
+    DD kk0 = root / s;
+    k0 = to_double(kk0);
+    k1 = to_double(kk0 * (DD{mu + 0.5, 0.0} + x - a1 * h) / x);
+}
+
+/** e^-x I_nu and e^x K_nu, nu >= 0, x > 0, as Wide values. */
+void scaled_ik(double nu, double x, Wide& is, Wide& ks) {
+    if (nu >= kDebyeOrder) {
+        // Debye's uniform expansion with z = x / nu, w = sqrt(1 + z^2), t = 1 / w,
+        // eta = w + log(z / (1 + w)): I = e^(nu eta) / (sqrt(2 pi nu) w^(1/2)) sum u_k(t) / nu^k,
+        // K = sqrt(pi / (2 nu)) e^(-nu eta) / w^(1/2) sum (-1)^k u_k(t) / nu^k.
+        DD z = DD{x, 0.0} / nu;
+        DD w = sqrt_dd(z * z + 1.0);
+        double t = 1.0 / w.hi;
+        double sum_i = 0;
+        double sum_k = 0;
+        double scale = 1.0;
+        for (std::size_t k = 0; k < kDebyeU.size(); ++k) {
+            const auto& u = kDebyeU[k];
+            double value = u[u.size() - 1];
+            for (std::size_t j = u.size() - 1; j-- > 0;) {
+                value = std::fma(value, t, u[j]);
+            }
+            sum_i += value * scale;
+            sum_k += ((k & 1U) != 0 ? -value : value) * scale;
+            scale /= nu;
+        }
+        // nu (eta - z) = nu (1 / (w + z) + log(z / (1 + w))).
+        DD eta_minus_z = DD{1.0, 0.0} / (w + z) + log_dd(z / (w + 1.0));
+        DD exponent = eta_minus_z * nu;
+        DD quarter = log_dd(w) * 0.5;
+        is = from_log(exponent - log_dd(2.0 * kPiDd.hi * nu) * 0.5 - quarter + std::log(sum_i));
+        ks = from_log(-exponent + log_dd(kPiDd.hi / (2.0 * nu)) * 0.5 - quarter + std::log(sum_k));
+        return;
+    }
+    if (x >= std::fmax(30.0, nu * nu)) {
+        // Hankel's asymptotic expansion: e^x K ~ sqrt(pi / (2x)) sum a_k / x^k,
+        // e^-x I ~ 1 / sqrt(2 pi x) sum (-1)^k a_k / x^k, a_k = prod (4 nu^2 - (2j - 1)^2) / (k!
+        // 8^k).
+        double mu4 = 4.0 * nu * nu;
+        double term = 1.0;
+        double sum_k = 1.0;
+        double sum_i = 1.0;
+        for (double k = 1; k < 200; ++k) {
+            term *= (mu4 - (2.0 * k - 1.0) * (2.0 * k - 1.0)) / (8.0 * k * x);
+            sum_k += term;
+            sum_i += std::fmod(k, 2.0) != 0 ? -term : term;
+            if (std::fabs(term) < 1e-18) {
+                break;
+            }
+        }
+        is = normalized(sum_i / std::sqrt(2.0 * kPiDd.hi * x), 0);
+        ks = normalized(sum_k * std::sqrt(kPiDd.hi / (2.0 * x)), 0);
+        return;
+    }
+    double n = std::nearbyint(nu);
+    double mu = nu - n;
+    // I_(nu+1) / I_nu by its continued fraction (modified Lentz, in double-double: it takes
+    // about x steps).
+    DD h{kTiny, 0.0};
+    DD c = h;
+    DD d{0.0, 0.0};
+    for (double k = 1; k < 1e6; ++k) {
+        DD b = DD{nu + k, 0.0} * 2.0 / x;
+        d = DD{1.0, 0.0} / (b + d);
+        c = b + DD{1.0, 0.0} / c;
+        DD delta = c * d;
+        h = h * delta;
+        if (std::fabs((delta - 1.0).hi) < 1e-20) {
+            break;
+        }
+    }
+    double ratio = to_double(h); // I_(nu+1) / I_nu; Lentz absorbs the leading tiny
+    // Downward recurrence I_(k-1) = (2k / x) I_k + I_(k+1) from nu to mu, starting from I_nu = 1.
+    // Both recurrences run in double-double: up to 50 steps would otherwise accumulate one
+    // rounding each.
+    DD iv_dd{1.0, 0.0};
+    DD ip_dd{ratio, 0.0};
+    double rescale = 0;
+    for (double k = n; k >= 1; --k) {
+        DD next = (DD{mu + k, 0.0} * 2.0) / x * iv_dd + ip_dd;
+        ip_dd = iv_dd;
+        iv_dd = next;
+        if (std::fabs(iv_dd.hi) > 1e250) {
+            iv_dd = iv_dd * 0x1p-830;
+            ip_dd = ip_dd * 0x1p-830;
+            rescale += 830;
+        }
+    }
+    double iv = to_double(iv_dd);
+    double f = mu / x + to_double(ip_dd / iv_dd); // I'_mu / I_mu
+    double k0 = 0;
+    double k1 = 0;
+    if (x < 1.0) {
+        temme_series(mu, x, k0, k1);
+        double ex = std::exp(x);
+        k0 *= ex;
+        k1 *= ex;
+    } else {
+        steed_fraction(mu, x, k0, k1);
+    }
+    // Wronskian I K' - I' K = -1/x with K' = mu K / x - K_(mu+1), in scaled form.
+    double kd = mu * k0 / x - k1;
+    double is_mu = (1.0 / x) / (f * k0 - kd);
+    // I_nu = I_mu (I_nu / I_mu), and I_nu / I_mu = 1 / (iv 2^rescale).
+    is = normalized(is_mu / iv, -rescale);
+    if (x * x <= 4.0 * (nu + 1.0)) {
+        // The power series (x/2)^nu / Gamma(nu + 1) sum (x^2/4)^k / (k! (nu + 1)_k) has positive,
+        // fast-falling terms here, and keeps relative accuracy where the recurrence loses some.
+        double quarter = 0.25 * x * x;
+        double term = 1.0;
+        double sum = 1.0;
+        for (double k = 1; k < 200; ++k) {
+            term *= quarter / (k * (nu + k));
+            sum += term;
+            if (term < 1e-17 * sum) {
+                break;
+            }
+        }
+        DD log_prefix = log_dd(0.5 * x) * nu - lgamma_dd(two_sum(nu, 1.0)) - x;
+        is = from_log(log_prefix + std::log(sum));
+    }
+    // Upward recurrence K_(k+1) = (2k / x) K_k + K_(k-1) from mu to nu.
+    DD km{k0, 0.0};
+    DD kp{k1, 0.0};
+    double kscale = 0;
+    if (n == 0) {
+        ks = normalized(k0, 0);
+        return;
+    }
+    for (double k = 1; k < n; ++k) {
+        DD next = (DD{mu + k, 0.0} * 2.0) / x * kp + km;
+        km = kp;
+        kp = next;
+        if (std::fabs(kp.hi) > 1e250) {
+            kp = kp * 0x1p-830;
+            km = km * 0x1p-830;
+            kscale += 830;
+        }
+    }
+    ks = normalized(to_double(kp), kscale);
+}
+
+/** The requested form of a scaled value w (e^-|x| I or e^x K): plain, scaled, or a logarithm of
+ * either. `sign` is +1 for I and -1 for K. */
+double finish(Wide w, double x, double sign, bool scaled, bool log) {
+    if (log) {
+        return w.m < 0 ? kNan : log_of(w, scaled ? 0.0 : x, sign);
+    }
+    return scaled ? expand(w, 0, 1) : expand(w, x, sign);
+}
+
+double bessel_i_impl(double nu, double x, bool scaled, bool log) {
+    if (std::isnan(nu) || std::isnan(x)) {
+        return kNan;
+    }
+    bool integer = nu == std::floor(nu);
+    if (x < 0) {
+        if (!integer) {
+            return kNan;
+        }
+        double v = bessel_i_impl(nu, -x, scaled, log);
+        bool odd = std::fmod(std::fabs(nu), 2.0) == 1.0;
+        if (!odd) {
+            return v;
+        }
+        return log ? kNan : -v;
+    }
+    if (x == 0) {
+        // I_nu(x) ~ (x/2)^nu / Gamma(1 + nu).
+        double v = nu == 0               ? 1.0
+                   : (nu > 0 || integer) ? 0.0
+                                         : std::copysign(kInf, reciprocal_gamma(1.0 + nu));
+        return log ? std::log(v) : v;
+    }
+    if (x == kInf) {
+        return scaled && !log ? 0.0 : (scaled ? -kInf : kInf);
+    }
+    double a = std::fabs(nu);
+    Wide is;
+    Wide ks;
+    scaled_ik(a, x, is, ks);
+    if (nu < 0 && !integer) {
+        // I_(-a) = I_a + (2/pi) sin(a pi) K_a; in scaled form the K term carries e^(-2x).
+        // The two Wide terms are aligned on the larger exponent; e^(-2x) is applied as a float64
+        // factor, the integer exponent difference by ldexp.
+        double s = 2.0 * sinpi(a) / kPiDd.hi;
+        double kterm = s * ks.m * std::exp(-2.0 * x);
+        Wide k_part = normalized(kterm, ks.e);
+        double top = std::fmax(k_part.e, is.e);
+        double sum = std::ldexp(is.m, static_cast<int>(std::fmax(is.e - top, -1100.0))) +
+                     std::ldexp(k_part.m, static_cast<int>(std::fmax(k_part.e - top, -1100.0)));
+        is = normalized(sum, top);
+    }
+    return finish(is, x, 1.0, scaled, log);
+}
+
+} // namespace
+
+double bessel_i(double nu, double x, bool scaled, bool log) {
+    return bessel_i_impl(nu, x, scaled, log);
+}
+
+double bessel_k(double nu, double x, bool scaled, bool log) {
+    if (std::isnan(nu) || std::isnan(x) || x < 0) {
+        return kNan;
+    }
+    if (x == 0) {
+        return kInf;
+    }
+    if (x == kInf) {
+        return log ? -kInf : 0.0;
+    }
+    Wide is;
+    Wide ks;
+    scaled_ik(std::fabs(nu), x, is, ks);
+    return finish(ks, x, -1.0, scaled, log);
+}
+
+} // namespace pyst::special
