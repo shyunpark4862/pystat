@@ -240,7 +240,9 @@ std::shared_ptr<Symbolic> analyse(const SparseMatrix& a, const std::string& orde
             s->super.push_back(j);
         }
     }
-    s->super.push_back(n);
+    if (n > 0) {
+        s->super.push_back(n); // a 0 x 0 matrix has no supernode
+    }
     std::int64_t ns = s->supernodes();
     s->col_super.resize(u(n));
     for (std::int64_t k = 0; k < ns; ++k) {
@@ -603,8 +605,8 @@ std::int64_t Factor::nnz() const {
     return total;
 }
 
-Factor factorize(const SparseMatrix& a, const std::string& kind, const std::string& ordering) {
-    const char* function = "factorize";
+Factor factorize(const SparseMatrix& a, const std::string& kind, const std::string& ordering,
+                 const char* function) {
     if (kind != "cholesky" && kind != "ldlt" && kind != "lu" && kind != "qr") {
         throw ValueError("factorize: kind must be \"cholesky\", \"ldlt\", \"lu\" or \"qr\", "
                          "got \"" +

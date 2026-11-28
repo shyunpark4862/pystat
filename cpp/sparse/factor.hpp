@@ -63,7 +63,8 @@ struct Factor {
 };
 
 /** Factor `a` (kind "cholesky" or "ldlt"; ordering "default", "amd" or "natural"). */
-Factor factorize(const SparseMatrix& a, const std::string& kind, const std::string& ordering);
+Factor factorize(const SparseMatrix& a, const std::string& kind, const std::string& ordering,
+                 const char* function = "factorize");
 
 /** ILU(0) (kind "lu") or IC(0) (kind "cholesky") on a's pattern, for preconditioning. */
 Factor incomplete_factorize(const SparseMatrix& a, const std::string& kind);

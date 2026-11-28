@@ -2,6 +2,7 @@
 """LinearOperator: matrix-free operators for the functions that need only products."""
 
 import operator
+from collections.abc import Callable
 
 from pystat import _core
 
@@ -15,7 +16,7 @@ def _check(result, length, name):
             "one-dimensional pystat.ndarray (convert with pyst.asarray)"
         )
     if result.ndim != 1 or result.shape[0] != length:
-        raise ValueError(
+        raise TypeError(
             f"LinearOperator: {name} returned shape {result.shape}; expected ({length},)"
         )
     return result
@@ -58,11 +59,34 @@ class LinearOperator:
     `matvec(x)` returns a @ x for a one-dimensional pystat array x of length shape[1]; the
     optional `rmatvec(y)` returns a^H @ y and `matmat(X)` returns a @ X for a two-dimensional X.
     The callbacks must return pystat arrays of the right length; nothing is converted.
+
+    Parameters
+    ----------
+    shape : tuple of two ints
+        (rows, columns).
+    matvec : callable
+        x -> a @ x for a one-dimensional x of length columns.
+    rmatvec : callable, optional
+        y -> a^H @ y for a one-dimensional y of length rows; needed by the functions that use the
+        adjoint (iterative_least_squares, partial_svd, one_norm_estimate).
+    matmat : callable, optional
+        X -> a @ X for a two-dimensional X; without it, blocks are applied column by column.
+    dtype : pystat dtype or name
+        A floating or complex dtype: the dtype of the products.
     """
 
     __slots__ = ("_dtype", "_matmat", "_matvec", "_rmatvec", "_shape")
+    __array_ufunc__ = None
 
-    def __init__(self, shape, matvec, *, rmatvec=None, matmat=None, dtype):
+    def __init__(
+        self,
+        shape: tuple[int, int],
+        matvec: Callable[[_core.ndarray], _core.ndarray],
+        *,
+        rmatvec: Callable[[_core.ndarray], _core.ndarray] | None = None,
+        matmat: Callable[[_core.ndarray], _core.ndarray] | None = None,
+        dtype: _DType | str,
+    ) -> None:
         if not isinstance(shape, tuple) or len(shape) != 2:
             raise TypeError("LinearOperator: shape must be a tuple (rows, columns)")
         rows, cols = (operator.index(s) for s in shape)
@@ -185,7 +209,9 @@ class LinearOperator:
         )
 
     def __bool__(self):
-        raise TypeError("a LinearOperator has no truth value")
+        raise TypeError(
+            "LinearOperator: an operator has no truth value; compare its products instead"
+        )
 
     def __repr__(self):
         return (

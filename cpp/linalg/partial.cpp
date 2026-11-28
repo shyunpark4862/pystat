@@ -373,16 +373,39 @@ PartialResult lanczos(const sparse::Operator& a, const PartialOptions& o, std::s
     bool converged = false;
     std::vector<std::int64_t> order;
     double beta = 0;
+    // A coupling at rounding level means an invariant subspace: dividing by it would amplify
+    // noise, so it is set to 0 and the basis continues with a fresh vector.
+    double anorm = 0;
+    auto breakdown = [&](double b) {
+        anorm = std::max(anorm, b);
+        return b <= 8 * std::numeric_limits<double>::epsilon() * anorm;
+    };
+    // An invariant subspace: continue with a fresh vector orthogonal to the basis.
+    auto fresh_vector = [&](std::int64_t col, std::int64_t restart, T* w) {
+        PartialOptions fresh = o;
+        fresh.v0 = NDArray();
+        fresh.draws.position += static_cast<std::uint64_t>(col + restart * m);
+        start_vector<T>(fresh, n, w);
+        orthogonalize(v, col, w, h);
+        double s = std::real(h[u(col)]);
+        for (std::int64_t t = 0; t < n; ++t) {
+            w[t] /= s;
+        }
+    };
     for (std::int64_t restart = 0; restart < max_iter; ++restart) {
         for (std::int64_t j = j0; j < m; ++j) {
             T* w = v.col(j + 1);
             op.forward(v.col(j), w);
             orthogonalize(v, j + 1, w, h);
+            anorm = std::max(anorm, std::abs(std::real(h[u(j)])));
             // Only alpha_j enters H: the other coefficients of the reorthogonalization are
             // rounding noise of size eps ||a||, and keeping them couples converged Ritz pairs
             // back in, which holds residual estimates above eps ||a|| (Wu and Simon 2000).
             H[u(j + j * m)] = T(std::real(h[u(j)]));
             beta = std::real(h[u(j + 1)]);
+            if (breakdown(beta)) {
+                beta = 0;
+            }
             if (j + 1 < m) {
                 H[u(j + 1 + j * m)] = T(beta);
                 H[u(j + (j + 1) * m)] = T(beta);
@@ -392,18 +415,7 @@ PartialResult lanczos(const sparse::Operator& a, const PartialOptions& o, std::s
                     w[t] /= beta;
                 }
             } else if (j + 1 < m) {
-                // An invariant subspace: continue with a fresh vector orthogonal to it.
-                PartialOptions fresh = o;
-                fresh.v0 = NDArray();
-                fresh.draws.position += static_cast<std::uint64_t>(j + 1 + restart * m);
-                start_vector<T>(fresh, n, w);
-                orthogonalize(v, j + 1, w, h);
-                double s = std::real(h[u(j + 1)]);
-                for (std::int64_t t = 0; t < n; ++t) {
-                    w[t] /= s;
-                }
-                H[u(j + 1 + j * m)] = T{};
-                H[u(j + (j + 1) * m)] = T{};
+                fresh_vector(j + 1, restart, w);
             }
         }
         // The projected matrix (the coupling of the last basis vector is beta).
@@ -465,7 +477,11 @@ PartialResult lanczos(const sparse::Operator& a, const PartialOptions& o, std::s
                 H[u(i + keep * m)] = cj(coupling[u(i)]);
             }
             H[u(keep + keep * m)] = h[u(keep)];
+            anorm = std::max(anorm, std::abs(std::real(h[u(keep)])));
             beta = std::real(h[u(keep + 1)]);
+            if (breakdown(beta)) {
+                beta = 0;
+            }
             if (keep + 1 < m) {
                 H[u(keep + 1 + keep * m)] = T(beta);
                 H[u(keep + (keep + 1) * m)] = T(beta);
@@ -474,6 +490,8 @@ PartialResult lanczos(const sparse::Operator& a, const PartialOptions& o, std::s
                 for (std::int64_t t = 0; t < n; ++t) {
                     w[t] /= beta;
                 }
+            } else if (keep + 1 < m) {
+                fresh_vector(keep + 1, restart + 1, w);
             }
             j0 = keep + 1;
         }
@@ -642,6 +660,7 @@ PartialResult partial_eig(const sparse::Operator& a, const PartialOptions& o) {
     auto at = [&](std::int64_t r, std::int64_t c) -> C& {
         return H[u(r + c * (m + 1))];
     };
+    double anorm = 0;
     for (std::int64_t restart = 0; restart < max_iter; ++restart) {
         for (std::int64_t j = j0; j < m; ++j) {
             C* w = v.col(j + 1);
@@ -649,8 +668,14 @@ PartialResult partial_eig(const sparse::Operator& a, const PartialOptions& o) {
             orthogonalize(v, j + 1, w, h);
             for (std::int64_t i = 0; i <= j; ++i) {
                 at(i, j) += h[u(i)];
+                anorm = std::max(anorm, std::abs(at(i, j)));
             }
             double beta = h[u(j + 1)].real();
+            anorm = std::max(anorm, beta);
+            // A coupling at rounding level means an invariant subspace (see lanczos).
+            if (beta <= 8 * std::numeric_limits<double>::epsilon() * anorm) {
+                beta = 0;
+            }
             at(j + 1, j) = beta;
             if (beta > 0) {
                 for (std::int64_t q = 0; q < n; ++q) {

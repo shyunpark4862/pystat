@@ -157,7 +157,7 @@ nb::object unary_function(Unary op, nb::handle x, nb::handle out, const char* na
     PyScalar kind = scalar_kind(x);
     if (kind == PyScalar::None) {
         throw TypeError(std::string(name) + ": expected a pystat.ndarray or a Python number, got " +
-                        nb::type_name(x.type()).c_str() + "; convert with pyst.array(x)");
+                        nb::type_name(x.type()).c_str() + array_hint(x, "x"));
     }
     if (!out.is_none()) {
         throw ValueError(std::string(name) + ": out cannot be used with a scalar argument");
@@ -181,7 +181,7 @@ nb::object binary_function(Binary op, nb::handle a, nb::handle b, nb::handle out
     NDArray x, y;
     auto fail = [&](nb::handle bad) {
         throw TypeError(std::string(name) + ": expected a pystat.ndarray or a Python number, got " +
-                        nb::type_name(bad.type()).c_str() + "; convert with pyst.array(x)");
+                        nb::type_name(bad.type()).c_str() + array_hint(bad, "x"));
     };
     if (a_array || !b_array) {
         DType partner = a_array ? nb::cast<NDArray>(a).dtype() : DType::Bool;

@@ -177,3 +177,23 @@ def test_errors(lap):
     with pytest.warns(pyst.warnings.ConvergenceWarning):
         r = L.partial_eigh(a, 3, max_iter=1, rng=pyst.random.Generator(1))
     assert r.converged is False
+
+
+def test_invariant_subspaces():
+    # Krylov spaces that close before k vectors exist (identity, few distinct values).
+    def g():
+        return pyst.random.Generator(1)
+
+    eye = to_pyst(ss.eye(100).tocsr())
+    r = L.partial_eigh(eye, 4, rng=g())
+    assert r.converged and np.allclose(r.w.to_numpy(), 1.0, atol=1e-12)
+    v = r.v.to_numpy()
+    assert np.allclose(v.T @ v, np.eye(4), atol=1e-12)
+    assert np.allclose(L.partial_eigh(eye, 3, sigma=0.5, rng=g()).w.to_numpy(), 1.0, atol=1e-12)
+    assert np.allclose(L.partial_eigh(pyst.asarray(2 * np.eye(60)), 3, rng=g()).w.to_numpy(), 2.0)
+    two = to_pyst(ss.diags(np.r_[np.ones(50), 2 * np.ones(50)]).tocsr())
+    assert np.allclose(L.partial_eig(two, 3, rng=g()).w.to_numpy(), 2.0, atol=1e-12)
+    assert np.allclose(L.partial_eig(eye, 3, rng=g()).w.to_numpy(), 1.0, atol=1e-12)
+    assert np.allclose(L.partial_svd(eye, 3, rng=g()).s.to_numpy(), 1.0, atol=1e-12)
+    low = to_pyst(ss.diags(np.r_[3.0, 2.0, np.zeros(48)]).tocsr())
+    assert np.allclose(L.partial_svd(low, 4, rng=g()).s.to_numpy(), [3, 2, 0, 0], atol=1e-12)

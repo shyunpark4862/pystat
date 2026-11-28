@@ -109,7 +109,7 @@ bool same(T a, T b) {
 NDArray array_arg(nb::handle x, const char* name, const char* parameter = "x") {
     if (!nb::isinstance<NDArray>(x)) {
         throw TypeError(std::string(name) + ": expected a pystat.ndarray for '" + parameter +
-                        "', got " + nb::type_name(x.type()).c_str() + "; convert with pyst.array");
+                        "', got " + nb::type_name(x.type()).c_str() + array_hint(x, parameter));
     }
     return nb::cast<NDArray>(x);
 }
@@ -1277,6 +1277,7 @@ void bind_sort(nb::module_& m) {
         "median",
         [](nb::handle x, nb::handle axis, nb::handle weights, nb::handle keepdims,
            const std::string& nan) {
+            array_arg(x, "median");
             nb::object quantile = nb::module_::import_("pystat._core").attr("quantile");
             nb::dict kwargs;
             kwargs["axis"] = axis;

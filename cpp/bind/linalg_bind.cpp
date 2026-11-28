@@ -39,8 +39,7 @@ namespace la = pyst::linalg;
 NDArray array_arg(nb::handle value, const char* function, const char* name) {
     if (!nb::isinstance<NDArray>(value)) {
         throw TypeError(std::string(function) + ": expected pystat.ndarray for '" + name +
-                        "', got " + nb::type_name(value.type()).c_str() +
-                        "; convert with pyst.array(" + name + ")");
+                        "', got " + nb::type_name(value.type()).c_str() + array_hint(value, name));
     }
     return nb::cast<NDArray>(value);
 }
@@ -162,7 +161,7 @@ sparse::Operator shift_invert(nb::handle a, std::complex<double> sigma, bool her
         sparse::SparseMatrix shift = sparse::from_diagonals(diag, off, m.rows, m.cols, m.csr);
         nb::object shifted = sparse_binary(Binary::Subtract, a, nb::cast(shift), function);
         sparse::Factor f = sparse::factorize(nb::cast<sparse::SparseMatrix>(shifted),
-                                             hermitian ? "ldlt" : "lu", "default");
+                                             hermitian ? "ldlt" : "lu", "default", function);
         op.rows = op.cols = m.rows;
         op.dtype = f.dtype;
         op.apply = [f](const NDArray& x) {

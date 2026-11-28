@@ -26,7 +26,7 @@ namespace {
 NDArray array_arg(nb::handle x, const char* name) {
     if (!nb::isinstance<NDArray>(x)) {
         throw TypeError(std::string(name) + ": expected a pystat.ndarray for 'x', got " +
-                        nb::type_name(x.type()).c_str() + "; convert with pyst.array(x)");
+                        nb::type_name(x.type()).c_str() + array_hint(x, "x"));
     }
     return nb::cast<NDArray>(x);
 }
@@ -137,22 +137,32 @@ void bind_reduce(nb::module_& m) {
     };
     static const Entry entries[] = {
         {"sum", Reduce::Sum, true, false, false,
-         "Sum over the given axes (all by default); integers accumulate in int64."},
+         "Sum over the given axes (all by default); integers accumulate in int64. A SparseMatrix "
+         "counts its implicit zeros."},
         {"prod", Reduce::Prod, true, false, false,
          "Product over the given axes; integers accumulate in int64 and wrap."},
-        {"min", Reduce::Min, true, false, false, "Smallest element over the given axes."},
-        {"max", Reduce::Max, true, false, false, "Largest element over the given axes."},
+        {"min", Reduce::Min, true, false, false,
+         "Smallest element over the given axes. A SparseMatrix counts its implicit zeros."},
+        {"max", Reduce::Max, true, false, false,
+         "Largest element over the given axes. A SparseMatrix counts its implicit zeros."},
         {"argmin", Reduce::ArgMin, true, false, false,
-         "Index of the first smallest element (a flat index when axis is None)."},
+         "Index of the first smallest element (a flat index when axis is None). A SparseMatrix "
+         "counts its implicit zeros."},
         {"argmax", Reduce::ArgMax, true, false, false,
-         "Index of the first largest element (a flat index when axis is None)."},
-        {"any", Reduce::Any, false, false, false, "True when some element is nonzero."},
-        {"all", Reduce::All, false, false, false, "True when every element is nonzero."},
+         "Index of the first largest element (a flat index when axis is None). A SparseMatrix "
+         "counts its implicit zeros."},
+        {"any", Reduce::Any, false, false, false,
+         "True when some element is nonzero. A SparseMatrix counts its implicit zeros."},
+        {"all", Reduce::All, false, false, false,
+         "True when every element is nonzero. A SparseMatrix counts its implicit zeros."},
         {"mean", Reduce::Mean, true, true, false,
-         "Arithmetic mean, optionally weighted; integers give float64."},
+         "Arithmetic mean, optionally weighted; integers give float64. A SparseMatrix counts its "
+         "implicit zeros."},
         {"var", Reduce::Var, true, true, true,
-         "Variance with divisor (n - ddof), or (sum of weights - ddof) with weights."},
-        {"std", Reduce::Std, true, true, true, "Standard deviation: the square root of var."},
+         "Variance with divisor (n - ddof), or (sum of weights - ddof) with weights. A "
+         "SparseMatrix counts its implicit zeros."},
+        {"std", Reduce::Std, true, true, true,
+         "Standard deviation: the square root of var. A SparseMatrix counts its implicit zeros."},
         {"log_sum_exp", Reduce::LogSumExp, true, true, false,
          "log(sum(weights * exp(x))) without overflow, over the given axes."},
     };

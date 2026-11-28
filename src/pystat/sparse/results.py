@@ -15,4 +15,8 @@ class IterativeResult(NamedTuple):
     residual_norm: float
 
 
-__all__ = ["IterativeResult"]
+# The reusable state of a factorization (conventions section 7): read-only attributes, no
+# methods; returned by factorize and incomplete_factorize.
+Factor = _core.sparse.Factor
+
+__all__ = ["Factor", "IterativeResult"]

@@ -283,3 +283,40 @@ def test_qr_complex_and_errors():
         S.factor_logdet(f)
     with pytest.raises(ValueError, match="rows"):
         S.factor_solve(f, pyst.asarray(np.ones(40)))
+
+
+@pytest.mark.parametrize("kind", ["cholesky", "ldlt", "lu", "qr"])
+def test_empty_matrix(kind):
+    e = S.from_dense(pyst.zeros((0, 0)))
+    f = S.factorize(e, kind=kind)
+    assert S.factor_solve(f, pyst.zeros((0,))).shape == (0,)
+    assert tuple(S.factor_logdet(f)) == (1.0, 0.0)
+    for structure in ("positive_definite", "hermitian", "symmetric", "general"):
+        assert pyst.linalg.solve(e, pyst.zeros((0,)), structure=structure).shape == (0,)
+
+
+def test_factor_lives_in_results(spd):
+    f = S.factorize(to_pyst(spd), kind="cholesky")
+    assert isinstance(f, S.results.Factor)
+    assert not hasattr(S, "Factor")
+
+
+def test_one_shot_errors_name_the_function():
+    singular = to_pyst(ss.csc_matrix(np.array([[1.0, 2.0], [2.0, 4.0]])))
+    with pytest.raises(pyst.LinAlgError, match="^solve:"):
+        pyst.linalg.solve(singular, pyst.asarray(np.ones(2)))
+
+
+def test_dense_only_functions_point_to_to_dense(spd):
+    a = to_pyst(spd)
+    for f in (pyst.median, pyst.sort, pyst.cumsum, pyst.linalg.det):
+        with pytest.raises(TypeError, match="to_dense"):
+            f(a)
+    with pytest.raises(TypeError, match="^median:"):
+        pyst.median(a)
+
+
+def test_no_mixing_with_numpy(spd):
+    a = to_pyst(spd)
+    with pytest.raises(TypeError):
+        np.ones(spd.shape) * a

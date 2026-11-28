@@ -22,7 +22,6 @@ coordinates = _impl.coordinates
 from_diagonals = _impl.from_diagonals
 random = _impl.random
 drop_zeros = _impl.drop_zeros
-Factor = _impl.Factor
 factorize = _impl.factorize
 incomplete_factorize = _impl.incomplete_factorize
 refactorize = _impl.refactorize
@@ -32,7 +31,6 @@ iterative_solve = _impl.iterative_solve
 iterative_least_squares = _impl.iterative_least_squares
 
 __all__ = [
-    "Factor",
     "LinearOperator",
     "SparseMatrix",
     "coordinates",

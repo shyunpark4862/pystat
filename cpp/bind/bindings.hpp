@@ -68,6 +68,12 @@ sparse::Operator operator_arg(nb::handle h, const char* function, const char* na
 /** True for a pystat.sparse.SparseMatrix. */
 bool is_sparse(nb::handle value);
 
+/**
+ * The "; how to fix it" part of a TypeError for `value` where an array was expected: to_dense for
+ * a sparse matrix, products for a LinearOperator, pyst.array or pyst.asarray otherwise.
+ */
+std::string array_hint(nb::handle value, const std::string& name);
+
 /** An element-wise function of a sparse matrix (docs/design/sparse.md section 3). */
 nb::object sparse_unary(Unary op, nb::handle x, const char* name);
 

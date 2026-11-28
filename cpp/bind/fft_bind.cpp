@@ -26,7 +26,7 @@ namespace ff = pyst::fft;
 NDArray array_arg(nb::handle value, const char* function) {
     if (!nb::isinstance<NDArray>(value)) {
         throw TypeError(std::string(function) + ": expected pystat.ndarray for 'x', got " +
-                        nb::type_name(value.type()).c_str() + "; convert with pyst.array(x)");
+                        nb::type_name(value.type()).c_str() + array_hint(value, "x"));
     }
     NDArray a = nb::cast<NDArray>(value);
     if (a.dtype() == DType::String) {

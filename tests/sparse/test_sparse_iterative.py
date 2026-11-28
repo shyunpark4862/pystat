@@ -225,3 +225,26 @@ def test_errors(lap):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         S.iterative_solve(a, pyst.asarray(np.zeros(400)), method="cg")
+
+
+def test_nan_right_hand_side_does_not_converge():
+    a = S.from_dense(pyst.asarray(np.diag(np.arange(1.0, 6.0))))
+    for method in ("cg", "minres", "gmres", "bicgstab"):
+        with pytest.warns(pyst.warnings.ConvergenceWarning):
+            r = S.iterative_solve(a, pyst.full(5, float("nan")), method=method)
+        assert r.converged is False
+
+
+def test_review_errors():
+    a = S.from_dense(pyst.asarray(np.diag(np.arange(1.0, 6.0))))
+    with pytest.raises(TypeError, match="expected an int for 't'"):
+        S.one_norm_estimate(a, t=2.0)
+    with pytest.raises(ValueError, match="finite"):
+        S.expm_multiply(a, pyst.full(5, 1.0), t=float("nan"))
+    op = S.LinearOperator((5, 5), lambda x: x[:2], dtype="float64")
+    with pytest.raises(TypeError, match="matvec returned shape"):
+        op @ pyst.full(5, 1.0)
+    with pytest.raises(TypeError):
+        np.ones(5) * op
+    with pytest.raises(TypeError, match="x @ v"):
+        pyst.sum(op)

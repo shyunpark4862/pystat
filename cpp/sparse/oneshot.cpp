@@ -135,13 +135,13 @@ NDArray solve(const SparseMatrix& a, const NDArray& b, linalg::Structure structu
                (structure == Structure::Symmetric && !complex)) {
         kind = "ldlt";
     }
-    Factor f = factorize(a, kind, "default");
+    Factor f = factorize(a, kind, "default", "solve");
     return factor_solve(f, b, transpose);
 }
 
 NDArray least_squares(const SparseMatrix& a, const NDArray& b) {
     check_b(a, b, a.rows, "least_squares");
-    Factor f = factorize(a, "qr", "default");
+    Factor f = factorize(a, "qr", "default", "least_squares");
     return factor_solve(f, b, false);
 }
 
@@ -151,7 +151,7 @@ void logdet(const SparseMatrix& a, NDArray& sign, NDArray& logabsdet) {
                          std::to_string(a.cols) + ")");
     }
     try {
-        Factor f = factorize(a, "lu", "default");
+        Factor f = factorize(a, "lu", "default", "logdet");
         factor_logdet(f, sign, logabsdet);
     } catch (const LinAlgError&) {
         // A singular matrix has determinant 0: sign 0 and log|det| = -inf, as for dense input.

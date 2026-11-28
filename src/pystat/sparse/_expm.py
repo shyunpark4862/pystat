@@ -40,12 +40,15 @@ def _column_sums(y):
 
 def one_norm_estimate(a, *, t=2):
     """Estimate ||a||_1 from a few products with a and a^H (block estimator of Higham and
-    Tisseur 2000, with a fixed starting block, so the estimate is reproducible).
+    Tisseur 2000). The starting block is deterministic: ones, then square waves of +-1 with periods
+    2, 4, 8, ... (Rademacher functions), so the estimate draws no random numbers.
 
     Exact for t >= n; never larger than the true norm. A LinearOperator needs its rmatvec."""
     rows, n = _shape(a, "one_norm_estimate")
-    if isinstance(t, bool) or not isinstance(t, int) or t < 1:
-        raise ValueError("one_norm_estimate: t must be a positive int")
+    if isinstance(t, bool) or not isinstance(t, int):
+        raise TypeError(f"one_norm_estimate: expected an int for 't', got {type(t).__name__}")
+    if t < 1:
+        raise ValueError(f"one_norm_estimate: t must be at least 1, got {t}")
     if isinstance(a, LinearOperator) and a.rmatvec is None:
         raise TypeError("one_norm_estimate: the LinearOperator needs its rmatvec")
     if n == 0:
@@ -54,11 +57,14 @@ def one_norm_estimate(a, *, t=2):
     if t >= n:
         eye = _core.eye(n, dtype=_core.complex128 if complex_ else _core.float64)
         return float(_core.max(_column_sums(_block(a, eye))))
-    # Starting block: ones, then columns of +-1 from a fixed generator, normalized.
-    rng = _core.random.Generator(20000)
-    signs = _core.random.integers(0, 2, (n, t), rng=rng).astype(_core.float64) * 2.0 - 1.0
-    signs[:, 0] = 1.0
-    x = signs / n
+    # Starting block: ones, then Rademacher columns (+-1 with period 2^c), normalized.
+    index = _core.arange(n).astype(_core.float64)
+    bits = max(1, (n - 1).bit_length())
+    columns = [_core.full(n, 1.0)]
+    for c in range(1, t):
+        period = 2.0 ** ((c - 1) % bits)
+        columns.append(1.0 - 2.0 * (_core.floor(index / period) % 2.0))
+    x = _core.stack(columns, axis=1) / n
     history = set()
     est_old = 0.0
     best_index = 0
@@ -88,7 +94,8 @@ def one_norm_estimate(a, *, t=2):
         h = _core.max(abs(z), axis=1)
         if k >= 2 and float(_core.max(h)) == float(h[best_index]):
             break
-        order = [int(i) for i in _core.argsort(-h).to_numpy()]
+        ranked = _core.argsort(-h)
+        order = [int(ranked[i]) for i in range(ranked.shape[0])]
         fresh = [i for i in order if i not in history][:t]
         if not fresh:
             break
@@ -249,11 +256,13 @@ def expm_multiply(a, b, *, t=1.0):
     if isinstance(t, (int, float)):
         times = None
     elif isinstance(t, _core.ndarray) and t.ndim == 1:
-        times = [float(v) for v in t.to_numpy()]
+        times = [float(t[i]) for i in range(t.shape[0])]
     else:
         raise TypeError(
             "expm_multiply: t must be a real number or a one-dimensional pystat.ndarray"
         )
+    if not all(math.isfinite(v) for v in ([float(t)] if times is None else times)):
+        raise ValueError("expm_multiply: t must be finite")
     work = _core.complex128 if complex_ else _core.float64
     out_dtype = (
         (_core.complex64 if complex_ else _core.float32)

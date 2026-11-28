@@ -79,7 +79,11 @@ R<T> norm2(const std::vector<T>& x) {
     // the ratios.
     R<T> scale = 0;
     for (const T& v : x) {
-        scale = std::max(scale, static_cast<R<T>>(std::abs(v)));
+        auto m = static_cast<R<T>>(std::abs(v));
+        if (std::isnan(m)) {
+            return m; // NaN propagates: a NaN residual never counts as converged
+        }
+        scale = std::max(scale, m);
     }
     if (scale == 0 || !std::isfinite(scale)) {
         return scale;

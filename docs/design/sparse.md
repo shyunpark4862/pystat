@@ -160,7 +160,7 @@ Sections are written when their group lands.
 
 ## 7. Direct factorizations
 
-- **API.** `factorize(a, *, kind, ordering="default")` returns a `pyst.sparse.Factor` with the
+- **API.** `factorize(a, *, kind, ordering="default")` returns a `pyst.sparse.results.Factor` with the
   read-only attributes `kind` ("cholesky", "ldlt", "lu", "qr"), `shape`, `dtype`, `ordering` and
   `nnz` (stored entries of the factors) and no methods; `factor_solve(factor, b, *,
   transpose=False)`, `factor_logdet(factor)` (a `LogDet(sign, logabsdet)`) and
@@ -217,7 +217,7 @@ Sections are written when their group lands.
   blocks are applied column by column. `@`, `+`, `-`, scalar `*` and `.T` (with `rmatvec`)
   build new operators without forming them. Operators follow the state protocol when their
   callbacks pickle.
-- **iterative_solve(a, b, *, method, x0=None, rtol=None, atol=0.0, max_iter=None,
+- **iterative_solve(a, b, *, method, x0=None, rtol=None, atol=0.0, max_iter=None, restart=None,
   preconditioner=None)**: method "cg" (Hermitian positive definite), "minres" (Hermitian),
   "gmres" (with `restart=`, default min(n, 50)) or "bicgstab". The test is ‖b − a x‖ ≤
   max(rtol ‖b‖, atol) with rtol = √ε of the dtype and max_iter = max(1000, 10 n) by default;
@@ -235,6 +235,7 @@ Sections are written when their group lands.
   pattern as a `Factor` of kind "incomplete_lu" or "incomplete_cholesky", accepted by
   `factor_solve` and as a preconditioner.
 - **one_norm_estimate(a, *, t=2)** is the block 1-norm estimator of Higham and Tisseur (2000)
-  with a fixed, deterministic starting block; **expm_multiply(a, b, *, t=1.0)** the truncated
+  with a deterministic starting block (ones, then Rademacher columns of +-1), so it takes no
+  `rng`; **expm_multiply(a, b, *, t=1.0)** the truncated
   Taylor method of Al-Mohy and Higham (2011) with its choice of degree and scaling from
   1-norm estimates; an array `t` is computed by steps between sorted times.

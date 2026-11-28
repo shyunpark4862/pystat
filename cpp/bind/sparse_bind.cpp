@@ -37,8 +37,7 @@ const char* kStateName = "pystat.sparse.SparseMatrix";
 NDArray array_arg(nb::handle value, const char* function, const char* name) {
     if (!nb::isinstance<NDArray>(value)) {
         throw TypeError(std::string(function) + ": expected pystat.ndarray for '" + name +
-                        "', got " + nb::type_name(value.type()).c_str() +
-                        "; convert with pyst.array(x)");
+                        "', got " + nb::type_name(value.type()).c_str() + array_hint(value, name));
     }
     NDArray a = nb::cast<NDArray>(value);
     if (a.dtype() == DType::String) {
@@ -234,7 +233,7 @@ std::vector<V> from_array(nb::handle h) {
     return v;
 }
 
-const char* kFactorState = "pystat.sparse.Factor";
+const char* kFactorState = "pystat.sparse.results.Factor";
 
 nb::tuple factor_state(const sp::Factor& f) {
     const sp::Symbolic& s = *f.symbolic;
@@ -310,7 +309,7 @@ sp::Factor factor_from_state(const nb::tuple& t) {
 
 const sp::Factor& factor_arg(nb::handle h, const char* function) {
     if (!nb::isinstance<sp::Factor>(h)) {
-        throw TypeError(std::string(function) + ": expected a pystat.sparse.Factor, got " +
+        throw TypeError(std::string(function) + ": expected a pystat.sparse.results.Factor, got " +
                         nb::type_name(h.type()).c_str() +
                         "; create one with factorize(a, kind=...)");
     }
@@ -338,8 +337,10 @@ nb::object iterative_result(const sp::IterativeResult& r, const char* function) 
         nb::object warning = nb::module_::import_("pystat.warnings").attr("ConvergenceWarning");
         std::string message = std::string(function) + ": no convergence in " +
                               std::to_string(r.iterations) + " iterations (residual norm " +
-                              std::to_string(r.residual_norm) +
-                              "); raise max_iter, loosen rtol or add a preconditioner";
+                              std::to_string(r.residual_norm) + ")" +
+                              (std::string(function) == "iterative_least_squares"
+                                   ? "; raise max_iter or loosen atol and btol"
+                                   : "; raise max_iter, loosen rtol or add a preconditioner");
         if (PyErr_WarnEx(warning.ptr(), message.c_str(), 1) != 0) {
             throw nb::python_error();
         }
@@ -462,6 +463,19 @@ bool is_sparse(nb::handle value) {
     return nb::isinstance<SparseMatrix>(value);
 }
 
+std::string array_hint(nb::handle value, const std::string& name) {
+    if (is_sparse(value)) {
+        return "; the function is not defined for sparse matrices: convert with "
+               "pyst.sparse.to_dense(" +
+               name + ")";
+    }
+    nb::object cls = nb::module_::import_("pystat.sparse").attr("LinearOperator");
+    if (nb::isinstance(value, cls)) {
+        return "; a LinearOperator gives only products: apply it as " + name + " @ v";
+    }
+    return "; convert with pyst.array(" + name + ") or pyst.asarray(" + name + ")";
+}
+
 nb::object sparse_unary(Unary op, nb::handle x, const char* name) {
     SparseMatrix a = nb::cast<SparseMatrix>(x);
     if (!sp::all_zero(unary(op, zero_of(a.dtype()), nullptr, name))) {
@@ -539,6 +553,8 @@ void bind_sparse(nb::module_& parent) {
                                  "A two-dimensional sparse matrix in CSR or CSC storage. Build "
                                  "one with from_coordinates, from_components, from_dense, "
                                  "from_diagonals or random.");
+    // Operators of other array libraries return NotImplemented, so mixing raises TypeError.
+    cls.attr("__array_ufunc__") = nb::none();
     cls.def_prop_ro("shape", &shape_of, "(rows, columns).")
         .def_prop_ro(
             "dtype", [](const SparseMatrix& a) { return dtype_object(a.dtype()); },
@@ -699,7 +715,9 @@ void bind_sparse(nb::module_& parent) {
                            "A sparse factorization from factorize: use it with factor_solve, "
                            "factor_logdet and refactorize.")
         .def_prop_ro(
-            "kind", [](const sp::Factor& f) { return f.kind; }, "\"cholesky\" or \"ldlt\".")
+            "kind", [](const sp::Factor& f) { return f.kind; },
+            "\"cholesky\", \"ldlt\", \"lu\", \"qr\", \"incomplete_lu\" or "
+            "\"incomplete_cholesky\".")
         .def_prop_ro(
             "shape", [](const sp::Factor& f) { return nb::make_tuple(f.rows, f.cols); },
             "Shape of the factored matrix.")
@@ -719,7 +737,7 @@ void bind_sparse(nb::module_& parent) {
         .def(
             "__deepcopy__", [](const sp::Factor& f, nb::handle) { return f; }, nb::arg("memo"))
         .def("__repr__", [](const sp::Factor& f) {
-            return "<pyst.sparse.Factor " + f.kind + ", " + std::to_string(f.rows) + " x " +
+            return "<pyst.sparse.results.Factor " + f.kind + ", " + std::to_string(f.rows) + " x " +
                    std::to_string(f.cols) + ", " + std::string(info(f.dtype).name) + ", " +
                    f.ordering + " ordering, " + std::to_string(f.nnz()) + " stored>";
         });
@@ -732,7 +750,9 @@ void bind_sparse(nb::module_& parent) {
         nb::arg("a"), nb::kw_only(), nb::arg("kind"), nb::arg("ordering") = "default",
         "Factor a sparse matrix for repeated solves: kind=\"cholesky\" for Hermitian positive "
         "definite and kind=\"ldlt\" for Hermitian indefinite matrices (both read the lower "
-        "triangle).");
+        "triangle), kind=\"lu\" for general square and kind=\"qr\" for rectangular matrices "
+        "(least squares, or the minimum-norm solution of a wide system). ordering is "
+        "\"default\", \"amd\", \"colamd\" (lu and qr) or \"natural\".");
     m.def(
         "incomplete_factorize",
         [](nb::handle a, const std::string& kind) {
@@ -797,7 +817,10 @@ void bind_sparse(nb::module_& parent) {
         nb::arg("restart") = nb::none(), nb::arg("preconditioner") = nb::none(),
         "Solve a x = b by a Krylov method: \"cg\" (Hermitian positive definite), \"minres\" "
         "(Hermitian), \"gmres\" or \"bicgstab\" (general); stops when ||b - a x|| <= max(rtol "
-        "||b||, atol), rtol = sqrt(eps) by default.");
+        "||b||, atol), rtol = sqrt(eps) by default. restart (gmres only, default min(n, 50)) is "
+        "the "
+        "Krylov dimension between restarts; preconditioner is a Factor, a matrix or a "
+        "LinearOperator applying an approximation of a^-1.");
     m.def(
         "iterative_least_squares",
         [](nb::handle a, nb::handle b, double damp, nb::handle atol, nb::handle btol,

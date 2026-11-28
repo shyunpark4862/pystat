@@ -23,7 +23,7 @@ list records what was decided.
 - One function serves dense and sparse input alike where the operation is defined.
 - Sparse direct factorizations are pystat's own deterministic kernels; Accelerate's Sparse Solvers
   are not reproducible run to run. Dense blocks use Accelerate's BLAS and LAPACK.
-- `factorize` returns `pyst.sparse.Factor`, a result object without methods (new general rule in
+- `factorize` returns `pyst.sparse.results.Factor`, a result object without methods (new general rule in
   conventions section 7); orderings "default", "amd", "colamd", "natural" (no nested dissection in
   v1); LDLᵀ uses delayed Bunch–Kaufman pivoting; speed comparators are scipy's SuperLU for LU
   and single-threaded Accelerate Sparse Solvers for Cholesky, LDLᵀ and QR.
