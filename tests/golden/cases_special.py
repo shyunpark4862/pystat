@@ -66,4 +66,8 @@ def cases():
     yield "bessel_i large order", lambda: S.bessel_i(120.0, a * 10.0, log=True)
     yield "bessel_k", lambda: S.bessel_k(0.75, a)
     yield "bessel_k scaled", lambda: S.bessel_k(7.5, a * 100.0, scaled=True)
+    yield "bessel_j", lambda: S.bessel_j(2.25, a * 30.0)
+    yield "bessel_j large argument", lambda: S.bessel_j(15.5, a * 300.0)
+    yield "bessel_y", lambda: S.bessel_y(0.1, a * 30.0)
+    yield "bessel_y negative order", lambda: S.bessel_y(-3.7, a * 5.0)
     yield "gcd", lambda: S.gcd(pyst.arange(100_000), 360)

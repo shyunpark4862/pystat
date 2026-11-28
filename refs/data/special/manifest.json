@@ -46,6 +46,35 @@
     "count": 1000,
     "key": "eb98378276ef9451"
   },
+  "bessel_j": {
+    "columns": [
+      "nu",
+      "x",
+      "reference",
+      "envelope"
+    ],
+    "count": 2000,
+    "key": "41b2353753cd6457"
+  },
+  "bessel_j_negative_x": {
+    "columns": [
+      "nu",
+      "x",
+      "reference",
+      "envelope"
+    ],
+    "count": 300,
+    "key": "0be391ec75eb39a6"
+  },
+  "bessel_j_zero": {
+    "columns": [
+      "nu",
+      "x",
+      "reference"
+    ],
+    "count": 100,
+    "key": "d8bb76e62c0df9b5"
+  },
   "bessel_k": {
     "columns": [
       "nu",
@@ -73,6 +102,16 @@
     ],
     "count": 1300,
     "key": "101f9b2699e7edcd"
+  },
+  "bessel_y": {
+    "columns": [
+      "nu",
+      "x",
+      "reference",
+      "envelope"
+    ],
+    "count": 2000,
+    "key": "aad100c185b2a719"
   },
   "beta": {
     "columns": [

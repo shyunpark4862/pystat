@@ -158,7 +158,7 @@ void steed_fraction(double mu, double x, double& k0, double& k1) {
     DD root = sqrt_dd(DD{kPiDd.hi, kPiDd.lo} / (2.0 * x));
     DD kk0 = root / s;
     k0 = to_double(kk0);
-    k1 = to_double(kk0 * (DD{mu + 0.5, 0.0} + x - a1 * h) / x);
+    k1 = to_double(kk0 * (two_sum(mu, 0.5) + x - a1 * h) / x);
 }
 
 /** e^-x I_nu and e^x K_nu, nu >= 0, x > 0, as Wide values. */
@@ -219,7 +219,7 @@ void scaled_ik(double nu, double x, Wide& is, Wide& ks) {
     DD c = h;
     DD d{0.0, 0.0};
     for (double k = 1; k < 1e6; ++k) {
-        DD b = DD{nu + k, 0.0} * 2.0 / x;
+        DD b = two_sum(nu, k) * 2.0 / x;
         d = DD{1.0, 0.0} / (b + d);
         c = b + DD{1.0, 0.0} / c;
         DD delta = c * d;
@@ -236,7 +236,7 @@ void scaled_ik(double nu, double x, Wide& is, Wide& ks) {
     DD ip_dd{ratio, 0.0};
     double rescale = 0;
     for (double k = n; k >= 1; --k) {
-        DD next = (DD{mu + k, 0.0} * 2.0) / x * iv_dd + ip_dd;
+        DD next = (two_sum(mu, k) * 2.0) / x * iv_dd + ip_dd;
         ip_dd = iv_dd;
         iv_dd = next;
         if (std::fabs(iv_dd.hi) > 1e250) {
@@ -287,7 +287,7 @@ void scaled_ik(double nu, double x, Wide& is, Wide& ks) {
         return;
     }
     for (double k = 1; k < n; ++k) {
-        DD next = (DD{mu + k, 0.0} * 2.0) / x * kp + km;
+        DD next = (two_sum(mu, k) * 2.0) / x * kp + km;
         km = kp;
         kp = next;
         if (std::fabs(kp.hi) > 1e250) {

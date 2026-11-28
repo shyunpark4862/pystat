@@ -238,3 +238,22 @@ function. Functions are added in dependency order; each section is written when 
   negative x is `nan`.
 - Contracts: logarithms are measured against `1 + |log|`, and negative non-integer orders, which
   have zeros, against `|I_ν| + I_|ν|`.
+
+## 12. Bessel functions J and Y
+
+- x ≥ max(25, ν²): Hankel's asymptotic expansions P and Q. The phase `x − νπ/2 − π/4` is never
+  formed: `cos x` and `sin x` are combined with `cospi(ν/2)` and `sinpi(ν/2)`, whose argument is
+  exact, and the quarter turn with the factor `1/√2` folded into the amplitude.
+- x ≥ 25 and ν ≤ x: Hankel's expansions at μ and μ + 1 (ν = n + μ, |μ| ≤ 1/2), then the upward
+  recurrence of J and Y in double-double, stable in the oscillatory region.
+- Otherwise: `J_(ν+1)/J_ν` from its continued fraction by the modified Lentz method in
+  double-double, with the sign of J_ν as the product of the signs of the partial ratios
+  (Barnett), and the downward recurrence to μ. For x < 2, Y_μ and Y_(μ+1) from Temme's series and
+  J_μ from the Wronskian `J Y′ − J′ Y = 2/(πx)`; for x ≥ 2, Steed's complex continued fraction
+  for `p + iq = (J′ + iY′)/(J + iY)` in double-double, which gives J_μ, Y_μ and Y_(μ+1). Y then
+  recurs upward to ν in double-double. Every `ν + k` in the fractions and recurrences is an exact
+  double-double sum.
+- Negative orders: `J_(−ν) = cos(νπ) J_ν − sin(νπ) Y_ν` and `Y_(−ν) = sin(νπ) J_ν + cos(νπ) Y_ν`.
+  Negative x for integer ν by parity; Y of negative x and J of negative x with non-integer order
+  are `nan`.
+- Contracts: J and Y have zeros, so both are measured against the modulus `√(J² + Y²)`.

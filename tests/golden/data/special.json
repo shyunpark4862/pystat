@@ -65,6 +65,72 @@
    200000
   ]
  },
+ "bessel_j": {
+  "head": [
+   {
+    "float": "0x1.657d2776902e5p-8"
+   },
+   {
+    "float": "0x1.7195fdc5fea89p-8"
+   },
+   {
+    "float": "0x1.7de7498c08ecbp-8"
+   },
+   {
+    "float": "0x1.8a713068e1e19p-8"
+   },
+   {
+    "float": "0x1.9733d713c4f1ap-8"
+   },
+   {
+    "float": "0x1.a42f615e92093p-8"
+   },
+   {
+    "float": "0x1.b163f23944f6ep-8"
+   },
+   {
+    "float": "0x1.bed1abb54a1aap-8"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "87cf0bee624c30d520a6041f03f8f7a4470ebc99d3004f6553270c998c3340a3",
+  "shape": [
+   200000
+  ]
+ },
+ "bessel_j large argument": {
+  "head": [
+   {
+    "float": "0x1.8c5358caf321fp-34"
+   },
+   {
+    "float": "0x1.f1184ccf5518ep-34"
+   },
+   {
+    "float": "0x1.36aba0308da4dp-33"
+   },
+   {
+    "float": "0x1.8305c49e9c2fdp-33"
+   },
+   {
+    "float": "0x1.e09298074338ap-33"
+   },
+   {
+    "float": "0x1.296cbfe6d25c4p-32"
+   },
+   {
+    "float": "0x1.6f04be6c8220ep-32"
+   },
+   {
+    "float": "0x1.c38a82a55bee0p-32"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "0f40027224f1279188c3b484c156dd39688a307e00bd10dcee801ffae728eb46",
+  "shape": [
+   200000
+  ]
+ },
  "bessel_k": {
   "head": [
    {
@@ -127,6 +193,72 @@
   ],
   "ndarray": "float64",
   "sha256": "372e25d1fc457849bade81419bb916bac753d4ad0008bb140b2932b2ffc95380",
+  "shape": [
+   200000
+  ]
+ },
+ "bessel_y": {
+  "head": [
+   {
+    "float": "-0x1.e58406dbb0c2bp-1"
+   },
+   {
+    "float": "-0x1.e03d78d198399p-1"
+   },
+   {
+    "float": "-0x1.db08854ac521ep-1"
+   },
+   {
+    "float": "-0x1.d5e4a5f4eb9c8p-1"
+   },
+   {
+    "float": "-0x1.d0d15a660e796p-1"
+   },
+   {
+    "float": "-0x1.cbce27c68ba58p-1"
+   },
+   {
+    "float": "-0x1.c6da98812917fp-1"
+   },
+   {
+    "float": "-0x1.c1f63bf8a3779p-1"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "b3dce9b74e0b319f492ba8625a60eb392335c57f5ed99057edd74fa485bf4c8d",
+  "shape": [
+   200000
+  ]
+ },
+ "bessel_y negative order": {
+  "head": [
+   {
+    "float": "-0x1.4299c715fe2e2p+19"
+   },
+   {
+    "float": "-0x1.31514b4b883c1p+19"
+   },
+   {
+    "float": "-0x1.2131a0346a251p+19"
+   },
+   {
+    "float": "-0x1.1222f6f96dc35p+19"
+   },
+   {
+    "float": "-0x1.040fb769bfa5bp+19"
+   },
+   {
+    "float": "-0x1.edc88887e591ap+18"
+   },
+   {
+    "float": "-0x1.d51d8d0521a59p+18"
+   },
+   {
+    "float": "-0x1.bdfdfd886e9f8p+18"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "2c0cfe5d3a697b8a400ec3f5cbbc231fa860f88a085cf1d02460a2f5a80cf4fc",
   "shape": [
    200000
   ]

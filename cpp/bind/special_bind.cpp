@@ -448,6 +448,30 @@ void bind_special(nb::module_& parent) {
         nb::arg("log") = false, out,
         "Return the modified Bessel function of the second kind K_nu(x) of real order, x > 0; "
         "`scaled=True` gives exp(x) K_nu(x), `log=True` its logarithm.");
+    m.def(
+        "bessel_j",
+        [](nb::handle nu, nb::handle x, nb::handle o) {
+            return real_call<2>("bessel_j", {nu, x}, o, sp::kDomainBesselJ, [](double a, double b) {
+                double j = 0;
+                double y = 0;
+                sp::bessel_jy(a, b, j, y);
+                return j;
+            });
+        },
+        nb::arg("nu"), nb::arg("x"), nb::kw_only(), out,
+        "Return the Bessel function of the first kind J_nu(x) of real order.");
+    m.def(
+        "bessel_y",
+        [](nb::handle nu, nb::handle x, nb::handle o) {
+            return real_call<2>("bessel_y", {nu, x}, o, sp::kDomainBesselY, [](double a, double b) {
+                double j = 0;
+                double y = 0;
+                sp::bessel_jy(a, b, j, y);
+                return y;
+            });
+        },
+        nb::arg("nu"), nb::arg("x"), nb::kw_only(), out,
+        "Return the Bessel function of the second kind Y_nu(x) of real order, x > 0.");
     PYST_UNARY(ei, kDomainEi, "Return the exponential integral Ei(x).");
     PYST_BINARY(en, "n", "x", kDomainEn,
                 "Return the generalized exponential integral E_n(x) for integer n >= 0 and "

@@ -1601,3 +1601,83 @@ x = [0.01, 1e5]
 sampling = "log"
 points = 1000
 sweep_points = 30000
+
+# --- Bessel functions J and Y ----------------------------------------------------------------------
+
+# J and Y oscillate through zero: their error is measured against the modulus sqrt(J^2 + Y^2).
+[bessel_j]
+function = "pystat.special.bessel_j"
+reference = "arb"
+expression = "bessel_j(x, nu)"
+envelope = "sqrt(bessel_j(x, nu) ** 2 + bessel_y(x, nu) ** 2)"
+inputs = ["nu", "x"]
+tolerance_ulp = 5
+
+[[bessel_j.domain]]
+nu = [-50.0, 50.0]
+x = [0.01, 1e4]
+sampling = "log"
+points = 1000
+sweep_points = 30000
+
+[[bessel_j.domain]]
+nu = [0.0, 10.0]
+x = [0.01, 60.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 30000
+
+# Integer orders are defined for negative x (J_n(-x) = (-1)^n J_n(x)), and J is finite at x = 0.
+[bessel_j_negative_x]
+function = "pystat.special.bessel_j"
+extends = "bessel_j"
+reference = "arb"
+expression = "bessel_j(x, nu)"
+envelope = "sqrt(bessel_j(abs(x), nu) ** 2 + bessel_y(abs(x), nu) ** 2)"
+inputs = ["nu", "x"]
+tolerance_ulp = 3
+
+[[bessel_j_negative_x.domain]]
+nu = [-50.0, 50.0]
+x = [-1e4, -0.01]
+sampling = "log"
+integers = ["nu"]
+points = 300
+sweep_points = 10000
+
+[bessel_j_zero]
+function = "pystat.special.bessel_j"
+extends = "bessel_j"
+reference = "arb"
+expression = "bessel_j(x, nu)"
+inputs = ["nu", "x"]
+tolerance_ulp = 0
+
+[[bessel_j_zero.domain]]
+nu = [0.0, 50.0]
+x = [0.0, 0.0]
+sampling = "uniform"
+points = 100
+sweep_points = 1000
+
+[bessel_y]
+function = "pystat.special.bessel_y"
+reference = "arb"
+expression = "bessel_y(x, nu)"
+envelope = "sqrt(bessel_j(x, nu) ** 2 + bessel_y(x, nu) ** 2)"
+inputs = ["nu", "x"]
+tolerance_ulp = 5
+
+[[bessel_y.domain]]
+nu = [-50.0, 50.0]
+x = [0.01, 1e4]
+sampling = "log"
+points = 1000
+sweep_points = 30000
+
+[[bessel_y.domain]]
+nu = [0.0, 10.0]
+x = [0.01, 60.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 30000

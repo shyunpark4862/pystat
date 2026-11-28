@@ -12,7 +12,9 @@ from pystat import _core
 _impl = _core.special
 
 bessel_i = _impl.bessel_i
+bessel_j = _impl.bessel_j
 bessel_k = _impl.bessel_k
+bessel_y = _impl.bessel_y
 beta = _impl.beta
 beta_inc = _impl.beta_inc
 beta_inc_inv = _impl.beta_inc_inv
@@ -58,7 +60,9 @@ zeta = _impl.zeta
 
 __all__ = [
     "bessel_i",
+    "bessel_j",
     "bessel_k",
+    "bessel_y",
     "beta",
     "beta_inc",
     "beta_inc_inv",

@@ -128,6 +128,9 @@ void jacobi_elliptic(double u, double m, double& sn, double& cn, double& dn);
 double bessel_i(double nu, double x, bool scaled, bool log);
 double bessel_k(double nu, double x, bool scaled, bool log);
 
+/** Bessel functions J_nu(x) and Y_nu(x) of real order (Y is nan for x < 0). */
+void bessel_jy(double nu, double x, double& j, double& y);
+
 /** Owen's T function T(h, a). */
 double owens_t(double h, double a);
 
