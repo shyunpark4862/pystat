@@ -472,6 +472,30 @@ void bind_special(nb::module_& parent) {
         },
         nb::arg("nu"), nb::arg("x"), nb::kw_only(), out,
         "Return the Bessel function of the second kind Y_nu(x) of real order, x > 0.");
+    m.def(
+        "airy_ai",
+        [](nb::handle x, nb::handle derivative, nb::handle o) {
+            if (flag_arg(derivative, "airy_ai", "derivative")) {
+                return real_call<1>("airy_ai", {x}, o, sp::kDomainAiryAiDerivative,
+                                    [](double a) { return sp::airy(a, false, true); });
+            }
+            return real_call<1>("airy_ai", {x}, o, sp::kDomainAiryAi,
+                                [](double a) { return sp::airy(a, false, false); });
+        },
+        nb::arg("x"), nb::kw_only(), nb::arg("derivative") = false, out,
+        "Return the Airy function Ai(x); `derivative=True` gives Ai'(x).");
+    m.def(
+        "airy_bi",
+        [](nb::handle x, nb::handle derivative, nb::handle o) {
+            if (flag_arg(derivative, "airy_bi", "derivative")) {
+                return real_call<1>("airy_bi", {x}, o, sp::kDomainAiryBiDerivative,
+                                    [](double a) { return sp::airy(a, true, true); });
+            }
+            return real_call<1>("airy_bi", {x}, o, sp::kDomainAiryBi,
+                                [](double a) { return sp::airy(a, true, false); });
+        },
+        nb::arg("x"), nb::kw_only(), nb::arg("derivative") = false, out,
+        "Return the Airy function Bi(x); `derivative=True` gives Bi'(x).");
     PYST_UNARY(ei, kDomainEi, "Return the exponential integral Ei(x).");
     PYST_BINARY(en, "n", "x", kDomainEn,
                 "Return the generalized exponential integral E_n(x) for integer n >= 0 and "

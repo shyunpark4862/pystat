@@ -11,6 +11,8 @@ from pystat import _core
 
 _impl = _core.special
 
+airy_ai = _impl.airy_ai
+airy_bi = _impl.airy_bi
 bessel_i = _impl.bessel_i
 bessel_j = _impl.bessel_j
 bessel_k = _impl.bessel_k
@@ -59,6 +61,8 @@ xlogy = _impl.xlogy
 zeta = _impl.zeta
 
 __all__ = [
+    "airy_ai",
+    "airy_bi",
     "bessel_i",
     "bessel_j",
     "bessel_k",

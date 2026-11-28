@@ -1,4 +1,72 @@
 {
+  "airy_ai": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1500,
+    "key": "561e8cf5d2f50742"
+  },
+  "airy_ai_derivative": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1500,
+    "key": "29728064594b5376"
+  },
+  "airy_ai_derivative_negative": {
+    "columns": [
+      "x",
+      "reference",
+      "envelope"
+    ],
+    "count": 1500,
+    "key": "bf1e8fe00a455384"
+  },
+  "airy_ai_negative": {
+    "columns": [
+      "x",
+      "reference",
+      "envelope"
+    ],
+    "count": 1500,
+    "key": "b74b5d6eb98eaea1"
+  },
+  "airy_bi": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1500,
+    "key": "973b1a7e91d88638"
+  },
+  "airy_bi_derivative": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1500,
+    "key": "5c520a0db30fe7b4"
+  },
+  "airy_bi_derivative_negative": {
+    "columns": [
+      "x",
+      "reference",
+      "envelope"
+    ],
+    "count": 1500,
+    "key": "929c93d3c92477ac"
+  },
+  "airy_bi_negative": {
+    "columns": [
+      "x",
+      "reference",
+      "envelope"
+    ],
+    "count": 1500,
+    "key": "fdeb6026f5684114"
+  },
   "bessel_i": {
     "columns": [
       "nu",

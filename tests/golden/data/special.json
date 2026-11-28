@@ -1,4 +1,136 @@
 {
+ "airy_ai": {
+  "head": [
+   {
+    "float": "0x1.3a4aabf328cd4p-3"
+   },
+   {
+    "float": "0x1.3c2d00cb09819p-3"
+   },
+   {
+    "float": "0x1.3e0b68499b769p-3"
+   },
+   {
+    "float": "0x1.3fe5dc81910d3p-3"
+   },
+   {
+    "float": "0x1.41bc579237cfcp-3"
+   },
+   {
+    "float": "0x1.438ed3a78afdfp-3"
+   },
+   {
+    "float": "0x1.455d4afa45eeep-3"
+   },
+   {
+    "float": "0x1.4727b7cff64aep-3"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "d1bc48d7ba9deb8b628ca5a83e52583a9045b792ba8f305496da9a1c78e52f8c",
+  "shape": [
+   200000
+  ]
+ },
+ "airy_ai derivative": {
+  "head": [
+   {
+    "float": "-0x1.08deaefbe988fp-2"
+   },
+   {
+    "float": "-0x1.08dd722bc0a4ep-2"
+   },
+   {
+    "float": "-0x1.08dc30c01071ep-2"
+   },
+   {
+    "float": "-0x1.08daeab9a7ed0p-2"
+   },
+   {
+    "float": "-0x1.08d9a01956114p-2"
+   },
+   {
+    "float": "-0x1.08d850dfe9d7bp-2"
+   },
+   {
+    "float": "-0x1.08d6fd0e32376p-2"
+   },
+   {
+    "float": "-0x1.08d5a4a4fe254p-2"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "824b1a63f291f54e3d42a12c2da7528f093a0febf6aae5a458f8ab5b45d57c3a",
+  "shape": [
+   200000
+  ]
+ },
+ "airy_bi": {
+  "head": [
+   {
+    "float": "-0x1.c6aef7e0a2241p-3"
+   },
+   {
+    "float": "-0x1.c74b806113f09p-3"
+   },
+   {
+    "float": "-0x1.c7e7904ca8cd9p-3"
+   },
+   {
+    "float": "-0x1.c883277abe041p-3"
+   },
+   {
+    "float": "-0x1.c91e45c2d1507p-3"
+   },
+   {
+    "float": "-0x1.c9b8eafc80edfp-3"
+   },
+   {
+    "float": "-0x1.ca5316ff8b9f2p-3"
+   },
+   {
+    "float": "-0x1.caecc9a3d0b8fp-3"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "a7397553b128fc00fd67d0c2c917d1a98c0f6d6555e47694ad8f6d7a8c05ed66",
+  "shape": [
+   200000
+  ]
+ },
+ "airy_bi derivative": {
+  "head": [
+   {
+    "float": "0x1.8cb02b89f5eacp+85"
+   },
+   {
+    "float": "0x1.8a0939daecca9p+85"
+   },
+   {
+    "float": "0x1.8766d8a1fe270p+85"
+   },
+   {
+    "float": "0x1.84c8fff95dc51p+85"
+   },
+   {
+    "float": "0x1.822fa808fc3c7p+85"
+   },
+   {
+    "float": "0x1.7f9ac9066ef9cp+85"
+   },
+   {
+    "float": "0x1.7d0a5b34d8643p+85"
+   },
+   {
+    "float": "0x1.7a7e56e4d0324p+85"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "be1f86179d1d056cb955e05e9d374553bf2f554bcf1f85da09025a9093e95903",
+  "shape": [
+   200000
+  ]
+ },
  "bessel_i": {
   "head": [
    {

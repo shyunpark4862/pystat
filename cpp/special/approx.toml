@@ -282,3 +282,22 @@ tolerance = 1e-18
 [debye_u]
 kind = "debye"
 terms = 13
+
+# --- Airy functions -----------------------------------------------------------------------------
+
+# Ai(0) = 1 / (3^(2/3) Gamma(2/3)) and -Ai'(0) = 1 / (3^(1/3) Gamma(1/3)).
+[airy_ai0]
+value = "1 / (arb(3) ** (arb(2) / 3) * gamma(arb(2) / 3))"
+split = true
+
+[airy_ai0_slope]
+value = "1 / (arb(3) ** (arb(1) / 3) * gamma(arb(1) / 3))"
+split = true
+
+[sqrt3]
+value = "sqrt(3)"
+split = true
+
+[inv_pi_dd]
+value = "1 / pi"
+split = true

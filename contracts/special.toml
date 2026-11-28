@@ -1681,3 +1681,171 @@ x = [0.01, 60.0]
 sampling = "uniform"
 points = 1000
 sweep_points = 30000
+
+# --- Airy functions ------------------------------------------------------------------------------
+
+# For x < 0 Ai and Bi oscillate through zero: their error is measured against the modulus
+# sqrt(Ai^2 + Bi^2), and that of the derivatives against sqrt(Ai'^2 + Bi'^2).
+[airy_ai]
+function = "pystat.special.airy_ai"
+reference = "arb"
+expression = "airy_ai(x)"
+inputs = ["x"]
+tolerance_ulp = 4
+
+[[airy_ai.domain]]
+x = [0.0, 100.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[airy_ai.domain]]
+x = [1e-8, 100.0]
+sampling = "log"
+points = 500
+sweep_points = 10000
+
+[airy_ai_negative]
+function = "pystat.special.airy_ai"
+extends = "airy_ai"
+reference = "arb"
+expression = "airy_ai(x)"
+envelope = "sqrt(airy_ai(x) ** 2 + airy_bi(x) ** 2)"
+inputs = ["x"]
+tolerance_ulp = 4
+
+[[airy_ai_negative.domain]]
+x = [-500.0, 0.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[airy_ai_negative.domain]]
+x = [-500.0, -1e-8]
+sampling = "log"
+points = 500
+sweep_points = 10000
+
+[airy_ai_derivative]
+function = "pystat.special.airy_ai"
+options = { derivative = true }
+reference = "arb"
+expression = "airy_ai(x, 1)"
+inputs = ["x"]
+tolerance_ulp = 6
+
+[[airy_ai_derivative.domain]]
+x = [0.0, 100.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[airy_ai_derivative.domain]]
+x = [1e-8, 100.0]
+sampling = "log"
+points = 500
+sweep_points = 10000
+
+[airy_ai_derivative_negative]
+function = "pystat.special.airy_ai"
+extends = "airy_ai_derivative"
+options = { derivative = true }
+reference = "arb"
+expression = "airy_ai(x, 1)"
+envelope = "sqrt(airy_ai(x, 1) ** 2 + airy_bi(x, 1) ** 2)"
+inputs = ["x"]
+tolerance_ulp = 4
+
+[[airy_ai_derivative_negative.domain]]
+x = [-500.0, 0.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[airy_ai_derivative_negative.domain]]
+x = [-500.0, -1e-8]
+sampling = "log"
+points = 500
+sweep_points = 10000
+
+[airy_bi]
+function = "pystat.special.airy_bi"
+reference = "arb"
+expression = "airy_bi(x)"
+inputs = ["x"]
+tolerance_ulp = 6
+
+[[airy_bi.domain]]
+x = [0.0, 100.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[airy_bi.domain]]
+x = [1e-8, 100.0]
+sampling = "log"
+points = 500
+sweep_points = 10000
+
+[airy_bi_negative]
+function = "pystat.special.airy_bi"
+extends = "airy_bi"
+reference = "arb"
+expression = "airy_bi(x)"
+envelope = "sqrt(airy_ai(x) ** 2 + airy_bi(x) ** 2)"
+inputs = ["x"]
+tolerance_ulp = 4
+
+[[airy_bi_negative.domain]]
+x = [-500.0, 0.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[airy_bi_negative.domain]]
+x = [-500.0, -1e-8]
+sampling = "log"
+points = 500
+sweep_points = 10000
+
+[airy_bi_derivative]
+function = "pystat.special.airy_bi"
+options = { derivative = true }
+reference = "arb"
+expression = "airy_bi(x, 1)"
+inputs = ["x"]
+tolerance_ulp = 4
+
+[[airy_bi_derivative.domain]]
+x = [0.0, 100.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[airy_bi_derivative.domain]]
+x = [1e-8, 100.0]
+sampling = "log"
+points = 500
+sweep_points = 10000
+
+[airy_bi_derivative_negative]
+function = "pystat.special.airy_bi"
+extends = "airy_bi_derivative"
+options = { derivative = true }
+reference = "arb"
+expression = "airy_bi(x, 1)"
+envelope = "sqrt(airy_ai(x, 1) ** 2 + airy_bi(x, 1) ** 2)"
+inputs = ["x"]
+tolerance_ulp = 4
+
+[[airy_bi_derivative_negative.domain]]
+x = [-500.0, 0.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[airy_bi_derivative_negative.domain]]
+x = [-500.0, -1e-8]
+sampling = "log"
+points = 500
+sweep_points = 10000

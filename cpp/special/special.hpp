@@ -131,6 +131,9 @@ double bessel_k(double nu, double x, bool scaled, bool log);
 /** Bessel functions J_nu(x) and Y_nu(x) of real order (Y is nan for x < 0). */
 void bessel_jy(double nu, double x, double& j, double& y);
 
+/** Airy functions of real x: Ai (or Bi when `second`), or their derivative when `derivative`. */
+double airy(double x, bool second, bool derivative);
+
 /** Owen's T function T(h, a). */
 double owens_t(double h, double a);
 

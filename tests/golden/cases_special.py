@@ -70,4 +70,8 @@ def cases():
     yield "bessel_j large argument", lambda: S.bessel_j(15.5, a * 300.0)
     yield "bessel_y", lambda: S.bessel_y(0.1, a * 30.0)
     yield "bessel_y negative order", lambda: S.bessel_y(-3.7, a * 5.0)
+    yield "airy_ai", lambda: S.airy_ai(a * 6.0 - 60.0)
+    yield "airy_ai derivative", lambda: S.airy_ai(a * 3.0, derivative=True)
+    yield "airy_bi", lambda: S.airy_bi(a * 3.0 - 20.0)
+    yield "airy_bi derivative", lambda: S.airy_bi(20.0 - a * 10.0, derivative=True)
     yield "gcd", lambda: S.gcd(pyst.arange(100_000), 360)

@@ -611,3 +611,15 @@ inline constexpr std::array<std::array<double, 38>, 13> kDebyeU{{
     {0x0.0p+0, 0x0.0p+0, 0x0.0p+0, 0x0.0p+0, 0x0.0p+0, 0x0.0p+0, 0x0.0p+0, 0x0.0p+0, 0x0.0p+0, 0x0.0p+0, 0x0.0p+0, 0x1.13aafea4e5774p+9, 0x0.0p+0, -0x1.48256f009b97ep+16, 0x0.0p+0, 0x1.11e5c16c629afp+21, 0x0.0p+0, -0x1.7571ceb9ca037p+24, 0x0.0p+0, 0x1.0ef6a77985642p+27, 0x0.0p+0, -0x1.d8ead78466863p+28, 0x0.0p+0, 0x1.07e453034ac45p+30, 0x0.0p+0, -0x1.827ee7a06eeffp+30, 0x0.0p+0, 0x1.7268078e48462p+30, 0x0.0p+0, -0x1.bff876bd73df6p+29, 0x0.0p+0, 0x1.367d9d22f8e58p+28, 0x0.0p+0, -0x1.785a32d50ea99p+25, 0x0.0p+0, 0x0.0p+0, 0x0.0p+0, 0x0.0p+0},
     {0x0.0p+0, 0x0.0p+0, 0x0.0p+0, 0x0.0p+0, 0x0.0p+0, 0x0.0p+0, 0x0.0p+0, 0x0.0p+0, 0x0.0p+0, 0x0.0p+0, 0x0.0p+0, 0x0.0p+0, 0x1.7bc2e57729724p+11, 0x0.0p+0, -0x1.0c7a4a7b78e16p+19, 0x0.0p+0, 0x1.096da38dd1835p+24, 0x0.0p+0, -0x1.ad5adfbc76170p+27, 0x0.0p+0, 0x1.73c2e3e3845c1p+30, 0x0.0p+0, -0x1.8733ea609e897p+32, 0x0.0p+0, 0x1.0b89e3d8c9f56p+34, 0x0.0p+0, -0x1.ec227ad1733f1p+34, 0x0.0p+0, 0x1.338fb49d78209p+35, 0x0.0p+0, -0x1.0207616f8514bp+35, 0x0.0p+0, 0x1.1679daa552eedp+34, 0x0.0p+0, -0x1.5dab67540d45ep+32, 0x0.0p+0, 0x1.84858f40f24dap+29, 0x0.0p+0},
 }};
+
+// airy_ai0: 1 / (arb(3) ** (arb(2) / 3) * gamma(arb(2) / 3))
+inline constexpr DoubleDouble kAiryAi0{0x1.6b8c7962715b8p-2, 0x1.7a96d7bb04e65p-56};
+
+// airy_ai0_slope: 1 / (arb(3) ** (arb(1) / 3) * gamma(arb(1) / 3))
+inline constexpr DoubleDouble kAiryAi0Slope{0x1.0907f42b70f8bp-2, -0x1.d1459035afde2p-56};
+
+// sqrt3: sqrt(3)
+inline constexpr DoubleDouble kSqrt3{0x1.bb67ae8584caap+0, 0x1.cec95d0b5c1e3p-54};
+
+// inv_pi_dd: 1 / pi
+inline constexpr DoubleDouble kInvPiDd{0x1.45f306dc9c883p-2, -0x1.6b01ec5417056p-56};
