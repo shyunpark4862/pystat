@@ -156,6 +156,9 @@ def test_domain_errors_give_nan_without_warning():
 def test_complex_sqrt_is_exact_on_axes():
     out = values(pyst.sqrt(pyst.array([-1 + 0j, -4 - 0j, 4 + 0j, 3 + 4j])))
     assert out == [1j, -2j, 2 + 0j, 2 + 1j]
+    # Subnormal arguments.
+    tiny = values(pyst.sqrt(pyst.array([5e-324 + 0j, -5e-324 + 0j, 3e-320 + 4e-320j])))
+    assert tiny == [cmath.sqrt(5e-324 + 0j), cmath.sqrt(-5e-324 + 0j), cmath.sqrt(3e-320 + 4e-320j)]
 
 
 @given(st.complex_numbers(allow_nan=False, allow_infinity=False, max_magnitude=1e150))

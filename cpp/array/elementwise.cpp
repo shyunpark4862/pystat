@@ -250,7 +250,16 @@ std::complex<P> complex_sqrt(std::complex<P> z) {
         return x > P(0) ? std::complex<P>{x, std::copysign(P(0), y)}
                         : std::complex<P>{P(0), std::copysign(-x, y)};
     }
-    // Scale to keep |x| + hypot(x, y) from overflowing.
+    // Tiny arguments are scaled up by an even power of two first, so that |x| / 2 and
+    // hypot(x, y) / 2 do not underflow (sqrt(z 4^k) = sqrt(z) 2^k).
+    constexpr int kScale = std::numeric_limits<P>::max_exponent - 24;
+    if (std::fmax(std::fabs(x), std::fabs(y)) <
+        std::ldexp(P(1), std::numeric_limits<P>::min_exponent + 4)) {
+        std::complex<P> r = complex_sqrt(
+            std::complex<P>{std::ldexp(x, 2 * (kScale / 2)), std::ldexp(y, 2 * (kScale / 2))});
+        return {std::ldexp(r.real(), -(kScale / 2)), std::ldexp(r.imag(), -(kScale / 2))};
+    }
+    // Halves keep |x| + hypot(x, y) from overflowing.
     P t = std::sqrt((std::fabs(x) / P(2)) + std::hypot(x, y) / P(2));
     if (x >= P(0)) {
         return {t, y / (P(2) * t)};

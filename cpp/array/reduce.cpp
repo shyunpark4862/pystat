@@ -656,9 +656,14 @@ NDArray reduce(Reduce op, const NDArray& x_in, const ReduceOptions& o, const std
                     double wsum = combine_pairwise<double>(
                         ws.data(), n, 0.0, [](double u, double v) { return u + v; });
                     M mean = total / wsum;
+                    // Corrected two-pass algorithm (Chan, Golub and LeVeque): the sum of the
+                    // weighted deviations c is zero in exact arithmetic, and subtracting
+                    // |c|^2 / sum(w) removes the first-order effect of the rounded mean.
                     std::vector<double> squares(values.size());
+                    std::vector<M> deviations(values.size());
                     for (std::size_t i = 0; i < values.size(); ++i) {
                         M d = values[i] - mean;
+                        deviations[i] = ws[i] * d;
                         if constexpr (is_complex_v<T>) {
                             squares[i] = ws[i] * std::norm(d);
                         } else {
@@ -667,6 +672,13 @@ NDArray reduce(Reduce op, const NDArray& x_in, const ReduceOptions& o, const std
                     }
                     double ss = combine_pairwise<double>(squares.data(), n, 0.0,
                                                          [](double u, double v) { return u + v; });
+                    M correction = combine_pairwise<M>(deviations.data(), n, M{},
+                                                       [](M u, M v) { return u + v; });
+                    if constexpr (is_complex_v<T>) {
+                        ss -= std::norm(correction) / wsum;
+                    } else {
+                        ss -= correction * correction / wsum;
+                    }
                     double denominator = wsum - static_cast<double>(o.ddof);
                     double var = denominator > 0 ? ss / denominator
                                                  : std::numeric_limits<double>::quiet_NaN();
