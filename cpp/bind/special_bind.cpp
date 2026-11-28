@@ -496,6 +496,14 @@ void bind_special(nb::module_& parent) {
         },
         nb::arg("x"), nb::kw_only(), nb::arg("derivative") = false, out,
         "Return the Airy function Bi(x); `derivative=True` gives Bi'(x).");
+    m.def(
+        "hyp1f1",
+        [](nb::handle a, nb::handle b, nb::handle x, nb::handle o) {
+            return real_call<3>("hyp1f1", {a, b, x}, o, sp::kDomainHyp1f1,
+                                [](double p, double q, double z) { return sp::hyp1f1(p, q, z); });
+        },
+        nb::arg("a"), nb::arg("b"), nb::arg("x"), nb::kw_only(), out,
+        "Return Kummer's confluent hypergeometric function 1F1(a; b; x).");
     PYST_UNARY(ei, kDomainEi, "Return the exponential integral Ei(x).");
     PYST_BINARY(en, "n", "x", kDomainEn,
                 "Return the generalized exponential integral E_n(x) for integer n >= 0 and "

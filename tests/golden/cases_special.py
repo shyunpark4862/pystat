@@ -74,4 +74,6 @@ def cases():
     yield "airy_ai derivative", lambda: S.airy_ai(a * 3.0, derivative=True)
     yield "airy_bi", lambda: S.airy_bi(a * 3.0 - 20.0)
     yield "airy_bi derivative", lambda: S.airy_bi(20.0 - a * 10.0, derivative=True)
+    yield "hyp1f1", lambda: S.hyp1f1(2.5, 7.25, a * 10.0)
+    yield "hyp1f1 kummer", lambda: S.hyp1f1(-0.5, 1.5, -a * 20.0)
     yield "gcd", lambda: S.gcd(pyst.arange(100_000), 360)

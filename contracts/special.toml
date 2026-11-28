@@ -1849,3 +1849,142 @@ x = [-500.0, -1e-8]
 sampling = "log"
 points = 500
 sweep_points = 10000
+
+# --- Hypergeometric functions --------------------------------------------------------------------
+
+# 1F1 is guaranteed where it has no zeros: x >= 0 with a >= 0, and x <= 0 with a <= b (covered by
+# a <= 0 and a staircase of boxes under the diagonal), b > 0.
+[hyp1f1]
+function = "pystat.special.hyp1f1"
+reference = "arb"
+expression = "hypgeom_1f1(x, a, b)"
+inputs = ["a", "b", "x"]
+tolerance_ulp = 1
+
+[[hyp1f1.domain]]
+a = [0.0, 50.0]
+b = [0.01, 50.0]
+x = [0.0, 500.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[hyp1f1.domain]]
+a = [0.0, 50.0]
+b = [0.01, 50.0]
+x = [1e-06, 500.0]
+sampling = "log"
+points = 500
+sweep_points = 10000
+
+[[hyp1f1.domain]]
+a = [-50.0, 0.0]
+b = [0.01, 50.0]
+x = [-500.0, 0.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[hyp1f1.domain]]
+a = [-50.0, -1e-06]
+b = [0.01, 50.0]
+x = [-1e8, -1e-06]
+sampling = "log"
+points = 500
+sweep_points = 10000
+
+[[hyp1f1.domain]]
+a = [0.0, 1.0]
+b = [1.0, 50.0]
+x = [-500.0, 0.0]
+sampling = "uniform"
+points = 100
+sweep_points = 2000
+
+[[hyp1f1.domain]]
+a = [0.0, 2.0]
+b = [2.0, 50.0]
+x = [-500.0, 0.0]
+sampling = "uniform"
+points = 100
+sweep_points = 2000
+
+[[hyp1f1.domain]]
+a = [0.0, 3.0]
+b = [3.0, 50.0]
+x = [-500.0, 0.0]
+sampling = "uniform"
+points = 100
+sweep_points = 2000
+
+[[hyp1f1.domain]]
+a = [0.0, 5.0]
+b = [5.0, 50.0]
+x = [-500.0, 0.0]
+sampling = "uniform"
+points = 100
+sweep_points = 2000
+
+[[hyp1f1.domain]]
+a = [0.0, 7.0]
+b = [7.0, 50.0]
+x = [-500.0, 0.0]
+sampling = "uniform"
+points = 100
+sweep_points = 2000
+
+[[hyp1f1.domain]]
+a = [0.0, 10.0]
+b = [10.0, 50.0]
+x = [-500.0, 0.0]
+sampling = "uniform"
+points = 100
+sweep_points = 2000
+
+[[hyp1f1.domain]]
+a = [0.0, 15.0]
+b = [15.0, 50.0]
+x = [-500.0, 0.0]
+sampling = "uniform"
+points = 100
+sweep_points = 2000
+
+[[hyp1f1.domain]]
+a = [0.0, 20.0]
+b = [20.0, 50.0]
+x = [-500.0, 0.0]
+sampling = "uniform"
+points = 100
+sweep_points = 2000
+
+[[hyp1f1.domain]]
+a = [0.0, 30.0]
+b = [30.0, 50.0]
+x = [-500.0, 0.0]
+sampling = "uniform"
+points = 100
+sweep_points = 2000
+
+[[hyp1f1.domain]]
+a = [0.0, 40.0]
+b = [40.0, 50.0]
+x = [-500.0, 0.0]
+sampling = "uniform"
+points = 100
+sweep_points = 2000
+
+[[hyp1f1.domain]]
+a = [0.0, 50.0]
+b = [50.0, 50.0]
+x = [-500.0, 0.0]
+sampling = "uniform"
+points = 100
+sweep_points = 2000
+
+[[hyp1f1.domain]]
+a = [1e-06, 10.0]
+b = [10.0, 50.0]
+x = [-1e8, -1e-06]
+sampling = "log"
+points = 300
+sweep_points = 6000

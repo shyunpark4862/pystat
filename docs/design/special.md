@@ -275,3 +275,18 @@ function. Functions are added in dependency order; each section is written when 
 - At −∞ Ai and Bi are 0 and their derivatives `nan`; at +∞ Ai, Ai′ are 0 and Bi, Bi′ are ∞.
 - Contracts: relative for x ≥ 0; for x < 0 against `√(Ai² + Bi²)`, and `√(Ai′² + Bi′²)` for the
   derivatives.
+
+## 14. Hypergeometric functions
+
+- `hyp1f1(a, b, x)`: the series `Σ (a)ₖ/(b)ₖ xᵏ/k!` in double-double, carried as `m · 2ᵉ`, with
+  every `a + k` and `b + k` exact. For x < 0 Kummer's transformation
+  `1F1(a; b; x) = eˣ 1F1(b − a; b; −x)` with `b − a` exact in double-double makes the terms of
+  one sign for a ≤ b; `eˣ` comes from the double-double exponential as `m · 2ᵉ`. For |x| > 750
+  Kummer's asymptotic expansion `Γ(b)/Γ(b − a) |x|^(−a) Σ (a)ₛ(1 + a − b)ₛ/s! |x|^(−s)` (x < 0)
+  or `Γ(b)/Γ(a) eˣ x^(a−b) Σ (b − a)ₛ(1 − a)ₛ/s! x^(−s)` (x > 0) replaces the series when its
+  terms fall below the rounding level before they grow; the other half of each expansion is
+  below e^(−750) relative. The logarithms of the gamma ratios are formed with `lgamma_dd`.
+- At a pole b = −n the value is `nan` unless a = −m with m ≤ n, where the series stops first.
+- Contracts: the guaranteed domain is where 1F1 has no real zeros: x ≥ 0 with a ≥ 0, and x ≤ 0
+  with a ≤ b (a ≤ 0 and a staircase of boxes under the diagonal), b > 0. There the series has
+  terms of one sign and the results are correctly rounded in every sample.

@@ -134,6 +134,9 @@ void bessel_jy(double nu, double x, double& j, double& y);
 /** Airy functions of real x: Ai (or Bi when `second`), or their derivative when `derivative`. */
 double airy(double x, bool second, bool derivative);
 
+/** Kummer's confluent hypergeometric function 1F1(a; b; x). */
+double hyp1f1(double a, double b, double x);
+
 /** Owen's T function T(h, a). */
 double owens_t(double h, double a);
 
