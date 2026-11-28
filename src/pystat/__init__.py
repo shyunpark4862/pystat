@@ -8,6 +8,7 @@ _core = _load_core()
 import math as _math  # noqa: E402
 
 from pystat import (  # noqa: E402  (submodules after the core is loaded)
+    fft,
     linalg,
     random,
     special,
@@ -196,6 +197,7 @@ __all__ = [
     "exp",
     "expm1",
     "eye",
+    "fft",
     "flip",
     "float32",
     "float64",

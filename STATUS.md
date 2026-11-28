@@ -16,7 +16,7 @@
 | `pyst.random` | implemented: Generator, seed, spawn, uniform, integers, permutation, choice, sobol, halton, latin_hypercube, discrepancy; internal normal, exponential and gamma kernels |
 | `pyst.special` | in progress: call path, AccuracyWarning from the contract, coefficient generator; logistic, logit, softplus, log_add_exp, log_sub_exp, xlogy, xlog1py, gcd, lcm, erf, erfc, dawson, erfinv, erfcinv, gamma, log_gamma, reciprocal_gamma, polygamma, zeta, pochhammer, beta, log_beta, binomial (real arguments), gamma_inc, gamma_inc_inv, beta_inc, beta_inc_inv, ei, en, si, ci, fresnel, lambert_w, carlson_rf, carlson_rd, carlson_rj, carlson_rg, elliptic_k, elliptic_e, elliptic_pi, jacobi_elliptic, owens_t, bessel_i, bessel_k, bessel_j, bessel_y, airy_ai, airy_bi, hyp1f1, hyp2f1; complex gamma, log_gamma, erf, erfc. Next: the rest of L0 (linalg, fft, sparse) |
 | `pyst.linalg` | in progress: call path (batches, column-major buffers, LinAlgError naming the matrix, ConditioningWarning from probe columns), named-tuple results; solve, inv, det, logdet, lu, lu_solve, cholesky (also pivoted), cholesky_solve, trace, qr, svd, eig (Hermitian, general, generalized), least_squares, rank, pinv, matrix_norm, vector_norm, cond, cross, kron, block_diag, toeplitz, circulant, hankel, matrix_power, ldl, cholesky_update, solve_banded, solve_toeplitz, qr_update, qr_insert, qr_delete, hessenberg, schur, qz, polar, null_space, column_space, subspace_angles, eig_tridiagonal, expm, sqrtm, logm, solve_sylvester, solve_lyapunov, solve_riccati. Left: partial_svd, partial_eigh, partial_eig, after pyst.sparse (design section 9) |
-| `pyst.fft` | in progress |
+| `pyst.fft` | implemented: call path (axes and lengths, rows read in place, blocks by thread count), plan cache; fft, ifft, rfft, irfft, dct, idct, dst, idst (types 1 to 4), fftfreq, rfftfreq, fftshift, ifftshift, next_fast_len |
 | `pyst.sparse` | not started |
 
 ## Findings to carry into later steps
@@ -76,5 +76,13 @@
   the real Schur form); logm 1.8 to 2 times slower for n >= 100 (complex Schur form for real
   input, and a square root per halving; a real Schur variant and the 2012 algorithm's choice of
   degree are the step-6 remedy), much faster for small n.
+- `pyst.fft` against numpy and scipy (best of 50, one transform): complex, real and trigonometric
+  transforms 1.3 to 3 times faster for lengths from 64 to 2^20 (2^20 complex points: 4.3 ms
+  against scipy's 7.1), Bluestein lengths 1.7 to 2.4 times faster, complex64 1.4 to 2.6 times.
+  Level or slower: DCT-IV and DST-IV of odd length (complex FFT of length 2n; 1.4 times scipy at
+  n = 1001, level at 1009) and batches against scipy with `workers=10` (1000 x 1024: complex 290
+  against 375 microseconds, rfft level, dct float32 1.3 times slower: the O(n) pre- and
+  post-twiddle loops run one row at a time while scipy vectorizes across rows). A single long
+  transform runs on one thread; the four-step split of the scope is a step-6 option.
 - `bessel_j`, `bessel_y` and the Airy functions on the negative axis call J and Y twice where
   one continued fraction would give both orders.

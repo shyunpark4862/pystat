@@ -1,0 +1,45 @@
+# Accuracy contracts of pystat.fft: normwise error ||y - y_ref||_2 / ||y_ref||_2 in units of
+# ε log2(2n) of the computation dtype (process section 5.2), over the inputs of
+# tests/fft/test_fft_accuracy.py (lengths 1 to 33, powers of small primes, mixed radices and
+# primes above 61; float32 to complex128). The reference is the defining sum in double-double
+# arithmetic. A tolerance is the measured largest value rounded up.
+
+[fft]
+function = "pystat.fft.fft"
+measure = "||y - y_ref|| / (||y_ref|| log2(2n) eps)"
+tolerance = 1.0
+
+[ifft]
+function = "pystat.fft.ifft"
+measure = "||y - y_ref|| / (||y_ref|| log2(2n) eps)"
+tolerance = 1.0
+
+[rfft]
+function = "pystat.fft.rfft"
+measure = "||y - y_ref|| / (||y_ref|| log2(2n) eps)"
+tolerance = 1.0
+
+[irfft]
+function = "pystat.fft.irfft"
+measure = "||y - y_ref|| / (||y_ref|| log2(2n) eps)"
+tolerance = 1.0
+
+[dct]
+function = "pystat.fft.dct"
+measure = "||y - y_ref|| / (||y_ref|| log2(2n) eps), types 1 to 4"
+tolerance = 1.0
+
+[idct]
+function = "pystat.fft.idct"
+measure = "||y - y_ref|| / (||y_ref|| log2(2n) eps), types 1 to 4"
+tolerance = 1.0
+
+[dst]
+function = "pystat.fft.dst"
+measure = "||y - y_ref|| / (||y_ref|| log2(2n) eps), types 1 to 4"
+tolerance = 1.0
+
+[idst]
+function = "pystat.fft.idst"
+measure = "||y - y_ref|| / (||y_ref|| log2(2n) eps), types 1 to 4"
+tolerance = 1.0
