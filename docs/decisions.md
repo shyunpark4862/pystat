@@ -32,6 +32,12 @@ list records what was decided.
   ConvergenceWarning; results are the NamedTuple pyst.sparse.results.IterativeResult(x,
   converged, iterations, residual_norm); LinearOperator callbacks take and return 1-D pystat
   arrays only (TypeError otherwise), matmat optional, dtype required.
+- Review 1 of sparse: `partial_eigh` merges into `partial_eig(a, k, *, hermitian=False)` like
+  dense `eig`; new rules in conventions sections 1 and 7 (data arguments, `rtol`/`atol`, options
+  of one mode, sparse-only TypeError); sparse structure reworked before optimization (one
+  operator kernel below linalg and sparse, width-aware scatter blocks, parallel `asformat`, typed
+  factor parts, a deterministic tree order for Cholesky, `expm_multiply` in C++); LDLᵀ solves
+  refine iteratively when the backward error exceeds n eps.
 - Top-level element-wise functions, reductions and cumulative operations accept frames and keep
   column names.
 - The result dtype depends only on the input dtypes; real input gives real output, `nan` where no

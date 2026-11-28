@@ -24,7 +24,10 @@ not a one-off choice for a single function.
   differs in substance (`zeros` uses memory the operating system already cleared).
 - Compound names separate words with underscores (`log_sum_exp`, `set_union`).
 - Data arguments are positional; options are keyword-only: `pyst.sum(x, axis=0)`, never
-  `pyst.sum(x, 0)`. A reader can then tell data from settings at every call site.
+  `pyst.sum(x, 0)`. A reader can then tell data from settings at every call site. Data arguments
+  are the inputs operated on and the required values without a default that fix the size or
+  content of the result (`k` of a partial decomposition, `shape`, `density`); an argument with a
+  default, or one that chooses a method, is an option.
 - One function serves every container on which its operation is defined. A function that exists
   for dense arrays accepts a sparse matrix under the same name when the operation is defined for
   sparse input; there is no sparse-only copy of it. Functions that need only matrix products also
@@ -200,6 +203,9 @@ result type never depends on input shape: scalars give scalars, arrays give arra
 | Names | Standard mathematical abbreviations stay (`mean`, `var`, `std`, `det`, `inv`, `svd`, `fft`); everything else is spelled out (`t_test(a, b, paired=True)`) |
 | Errors | Standard exceptions (`TypeError`, `ValueError`, `ZeroDivisionError`, `MemoryError`). Linear-algebra failures raise `pyst.LinAlgError`, a subclass of `ValueError`. Message format: `<function>: <what is wrong and why>; <how to fix it>` |
 | GIL | Kernels above a size threshold release the GIL. Calls from several Python threads at once are safe |
+| Tolerances | `rtol` is always a tolerance relative to a stated reference and `atol` always an absolute one; a second relative tolerance names its reference (`normal_rtol`). One name per concept across modules |
+| Options of one mode | An option that applies only to some values of another option (a method, a shift) defaults to `None`; giving it where it does not apply is a `ValueError` |
+| Sparse input | An option value that is valid for dense input but not supported for sparse input is a `TypeError` naming `pyst.sparse.to_dense` |
 
 ## 8. Reproducibility
 
