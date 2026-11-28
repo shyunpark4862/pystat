@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdlib>
 #include <exception>
@@ -91,6 +92,10 @@ struct Job {
     }
 };
 
+/**
+ * The workers. After a loop a worker spins for a short while before it sleeps, so loops that
+ * follow each other closely (one Python call after another) do not pay a wake-up each.
+ */
 class Pool {
 public:
     explicit Pool(int workers) {
@@ -103,7 +108,7 @@ public:
     ~Pool() {
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            stopping_ = true;
+            stopping_.store(true);
         }
         wake_.notify_all();
         for (std::thread& t : threads_) {
@@ -117,51 +122,71 @@ public:
     void run(Job& job) {
         // Jobs from different Python threads queue here; one loop uses the pool at a time.
         std::lock_guard<std::mutex> submit(submit_mutex_);
-        {
+        job_.store(&job);
+        remaining_.store(job.workers);
+        generation_.fetch_add(1);
+        if (sleepers_.load() > 0) {
             std::lock_guard<std::mutex> lock(mutex_);
-            job_ = &job;
-            remaining_ = job.workers;
-            ++generation_;
+            wake_.notify_all();
         }
-        wake_.notify_all();
         {
             ParallelScope scope;
             job.run();
         }
-        std::unique_lock<std::mutex> lock(mutex_);
-        done_.wait(lock, [this] { return remaining_ == 0; });
-        job_ = nullptr;
+        if (!spin_until([this] { return remaining_.load() == 0; })) {
+            std::unique_lock<std::mutex> lock(mutex_);
+            done_.wait(lock, [this] { return remaining_.load() == 0; });
+        }
+        job_.store(nullptr);
     }
 
 private:
+    /** Spin until `ready()` or the spin time runs out; true when ready. */
+    template <class F>
+    static bool spin_until(F ready) {
+        constexpr auto kSpin = std::chrono::microseconds(50);
+        auto start = std::chrono::steady_clock::now();
+        for (int i = 0;; ++i) {
+            if (ready()) {
+                return true;
+            }
+            if ((i & 63) == 63 && std::chrono::steady_clock::now() - start > kSpin) {
+                return ready();
+            }
+        }
+    }
+
     void work(int index) {
         pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
         std::uint64_t seen = 0;
         while (true) {
-            Job* job = nullptr;
-            {
+            auto fresh = [&] {
+                return stopping_.load() || generation_.load() != seen;
+            };
+            if (!spin_until(fresh)) {
                 std::unique_lock<std::mutex> lock(mutex_);
-                wake_.wait(lock, [&] { return stopping_ || generation_ != seen; });
-                if (stopping_) {
-                    return;
-                }
-                seen = generation_;
-                // A worker that does not take part in a loop may wake after the loop finished and
-                // its job was cleared; it only records the generation.
-                if (job_ == nullptr || index >= job_->workers) {
-                    continue;
-                }
-                job = job_;
+                sleepers_.fetch_add(1);
+                wake_.wait(lock, fresh);
+                sleepers_.fetch_sub(1);
+            }
+            if (stopping_.load()) {
+                return;
+            }
+            seen = generation_.load();
+            // A worker that does not take part in a loop may look after the loop finished and
+            // its job was cleared; it only records the generation.
+            Job* job = job_.load();
+            if (job == nullptr || index >= job->workers) {
+                continue;
             }
             {
                 ParallelScope scope;
                 job->run();
             }
-            {
+            if (remaining_.fetch_sub(1) == 1) {
                 std::lock_guard<std::mutex> lock(mutex_);
-                --remaining_;
+                done_.notify_one();
             }
-            done_.notify_one();
         }
     }
 
@@ -170,10 +195,13 @@ private:
     std::mutex mutex_;
     std::condition_variable wake_;
     std::condition_variable done_;
-    Job* job_ = nullptr;
-    int remaining_ = 0;
-    std::uint64_t generation_ = 0;
-    bool stopping_ = false;
+    // Sequentially consistent atomics: a worker that is about to sleep and a caller that
+    // publishes a job see each other (sleepers_ against generation_).
+    std::atomic<Job*> job_{nullptr};
+    std::atomic<int> remaining_{0};
+    std::atomic<int> sleepers_{0};
+    std::atomic<std::uint64_t> generation_{0};
+    std::atomic<bool> stopping_{false};
 };
 
 Pool& pool() {
