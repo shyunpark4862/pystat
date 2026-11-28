@@ -21,6 +21,8 @@ list records what was decided.
 - One feature has one name. Computation is done by functions, not methods. Special cases of a
   general function get no second name; `abs` and `round` are the Python built-ins.
 - One function serves dense and sparse input alike where the operation is defined.
+- Sparse direct factorizations are pystat's own deterministic kernels; Accelerate's Sparse Solvers
+  are not reproducible run to run. Dense blocks use Accelerate's BLAS and LAPACK.
 - Top-level element-wise functions, reductions and cumulative operations accept frames and keep
   column names.
 - The result dtype depends only on the input dtypes; real input gives real output, `nan` where no

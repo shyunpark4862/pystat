@@ -15,9 +15,10 @@ sparse input keeps its single name and accepts `SparseMatrix` (owner rule B; row
 as `pyst.<f>` or `pyst.linalg.<f>` below use the names defined in the [array](array.md) and
 [linalg](linalg.md) scope files). An element-wise operation is defined on sparse input only when it
 maps 0 to 0, so the result stays sparse; anything else is a `TypeError` that names the explicit
-conversion. Direct factorizations call the Sparse Solvers library of Accelerate (LU, Cholesky, LDLᵀ
-and QR, real and complex, single and double precision, AMD, COLAMD and nested-dissection orderings);
-storage, products, reductions and iterative methods are pystat's own kernels. Graph algorithms on
+conversion. Direct factorizations (LU, Cholesky, LDLᵀ and QR, real and complex, single and double
+precision, with fill-reducing orderings) are pystat's own supernodal and multifrontal kernels, whose
+dense blocks use Accelerate's BLAS and LAPACK; storage, products, reductions and iterative methods
+are pystat's own kernels as well. Graph algorithms on
 sparse adjacency matrices belong to `pyst.graph` (L2); reading and writing Matrix Market files
 belongs to `pyst.io` (L1); dense banded and structured matrices belong to `pyst.linalg`.
 
@@ -81,7 +82,7 @@ belongs to `pyst.io` (L1); dense banded and structured matrices belong to `pyst.
 | `drop_zeros(a, *, tol=0.0)` | include | Removes stored entries with magnitude at most `tol`: cancellation after arithmetic and pruning of weak similarities; explicit zeros are otherwise kept so a fixed pattern (Jacobian, factorization reuse) is preserved | S | `SparseMatrix` | no |
 | `kronsum(a, b)` | exclude | Covered by `pyst.linalg.kron(a, I) + pyst.linalg.kron(I, b)` | S | — | no |
 | Public fill-reducing and bandwidth orderings (AMD, COLAMD, nested dissection, reverse Cuthill–McKee) | exclude | Orderings serve the factorizations and are chosen there through `ordering=`; reverse Cuthill–McKee is a graph algorithm and belongs to `pyst.graph` | M | — | no |
-| `factorize(a, *, kind, ordering="default")` | include | A sparse factorization is a different object from a dense one: permuted, with sparse factors, reused for many right-hand sides; returns a factor object; computed by Accelerate | M | Accelerate | no |
+| `factorize(a, *, kind, ordering="default")` | include | A sparse factorization is a different object from a dense one: permuted, with sparse factors, reused for many right-hand sides; returns a factor object | L | own supernodal and multifrontal kernels | no |
 | `factorize(kind="lu")` | include | General square systems: implicit ODE steps, Newton iterations, unsymmetric models | S | `factorize` | no |
 | `factorize(kind="cholesky")` | include | Symmetric positive definite systems: normal equations, precision matrices and the mixed-model equations; the fastest and most stable direct path | S | `factorize` | no |
 | `factorize(kind="ldlt")` | include | Symmetric indefinite systems: saddle-point (KKT) systems of interior-point optimization and shift-invert with a shift inside the spectrum | S | `factorize` | no |
@@ -95,7 +96,7 @@ belongs to `pyst.io` (L1); dense banded and structured matrices belong to `pyst.
 | `pyst.linalg.solve(a, b, structure="lower" \| "upper")` for a sparse triangular `a` | include | Forward and back substitution with given sparse triangular matrices (Gauss–Seidel sweeps, user-supplied factors) | S | `SparseMatrix` | no |
 | `pyst.linalg.inv(a)`, `pyst.linalg.det(a)` for a sparse `a` | exclude | The inverse of a sparse matrix is dense, and the determinant overflows; both are covered by `factor_solve` and `factor_logdet` | S | — | no |
 | Sparse right-hand sides in `factor_solve` | exclude | The solution of a sparse system is generally dense; sparse right-hand sides have no common use outside elimination internals | M | — | no |
-| Own supernodal or multifrontal factorization kernels | exclude | Accelerate provides tuned sparse LU, Cholesky, LDLᵀ and QR for every float and complex dtype on this machine; writing them again costs far more than the rest of the module | L | — | no |
+| Own supernodal or multifrontal factorization kernels | include | Accelerate's Sparse Solvers give different bits from run to run at a fixed thread count (measured on a 90 000-row Laplacian, LU and Cholesky), and only a process-wide single-thread setting makes them reproducible, which would also serialize dense BLAS and LAPACK; own kernels keep results bit-identical, with dense blocks in Accelerate's BLAS and LAPACK, which are reproducible | L | Accelerate BLAS and LAPACK | no |
 | `iterative_solve(a, b, *, method, x0, rtol, atol, max_iter, preconditioner)` | include | Krylov methods solve systems too large to factorize or available only as operator products; one function with a `method` option, accepting `SparseMatrix`, `LinearOperator` or dense arrays, returning a result with `x`, `converged`, `iterations` and the residual norm | M | `LinearOperator` | no |
 | `iterative_solve(method="cg")` | include | Conjugate gradients for symmetric positive definite systems: normal equations, Laplacians, Gaussian process and ridge systems | S | `iterative_solve` | no |
 | `iterative_solve(method="minres")` | include | Symmetric indefinite systems (saddle points, shifted operators) where conjugate gradients breaks down | S | `iterative_solve` | no |
@@ -194,10 +195,9 @@ belongs to `pyst.io` (L1); dense banded and structured matrices belong to `pyst.
 - ILU(0) and IC(0): included.
 - Generalized symmetric eigenproblems: excluded.
 - Truncated decompositions: in `pyst.linalg` (`partial_svd`, `partial_eigh`, `partial_eig`).
-- Accelerate for direct factorizations: included; its risks stay open for the design step: bit
-  results across thread counts are not measured and may change with OS updates (a documented
-  exception to reproducibility level 2 may be needed), calls must run outside pystat's parallel
-  regions, row indices are 32-bit, and incomplete factorizations are pystat's own code.
+- Direct factorizations: pystat's own kernels. Accelerate's Sparse Solvers were measured and are
+  not reproducible run to run at a fixed thread count; the owner chose own deterministic
+  supernodal and multifrontal kernels over registering an exception.
 
 **Decided with the owner**
 - Rule B is accepted, including `LinearOperator` for functions that need only products.
