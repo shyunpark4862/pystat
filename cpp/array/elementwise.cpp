@@ -401,7 +401,9 @@ void unary_dtypes(Unary op, DType x, const std::string& name, DType& compute, DT
     case Unary::Real:
     case Unary::Imag:
     case Unary::Angle:
-        compute = x;
+        // angle of bool or integer input works on its float64 value, like the other real
+        // functions of integers.
+        compute = op == Unary::Angle && !is_complex_dtype(x) ? floating : x;
         result = is_complex_dtype(x) ? real_of : (op == Unary::Angle ? floating : x);
         return;
     case Unary::Conj:

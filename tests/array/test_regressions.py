@@ -164,3 +164,13 @@ def test_python_scalars_in_elementwise_functions():
     assert pyst.clip(2.0, low=0, high=1) == 1.0
     assert pyst.where(True, 1.0, 2.0) == 1.0
     assert pyst.where(pyst.array([True, False]), 1.0, 2.0).to_numpy().tolist() == [1.0, 2.0]
+
+
+def test_angle_of_integers_and_inplace_warnings():
+    assert pyst.angle(pyst.array([1, -2])).to_numpy().tolist() == [0.0, math.pi]
+    u = pyst.arange(0, 4).astype("uint8")
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        u += 300
+    assert len(w) == 1 and "1 of 1 values" in str(w[0].message)
+    assert u.to_numpy().tolist() == [44, 45, 46, 47]

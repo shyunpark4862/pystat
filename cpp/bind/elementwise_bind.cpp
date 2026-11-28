@@ -134,12 +134,11 @@ nb::object inplace_operator(Binary op, nb::handle self, nb::handle other, const 
     if (!operand(other, a.dtype(), b, flags, name)) {
         return nb::borrow(Py_NotImplemented);
     }
-    NDArray r = binary(op, a, b, nullptr, name);
-    if (r.shape() != a.shape()) {
-        throw ValueError(std::string(name) + ": the result does not fit the array's shape");
-    }
-    cast_into(r, a, flags);
-    emit_cast_warning(name, flags);
+    // The operand's own conversion and the write into a are warned about separately, so each
+    // message counts the values of its own step; at most one warning per call.
+    WarningFlags written;
+    maybe_without_gil(a.size(), [&] { binary_assign(op, a, b, name, written); });
+    emit_cast_warning(name, flags.count(Warning::Cast) > 0 ? flags : written);
     return nb::borrow(self);
 }
 
