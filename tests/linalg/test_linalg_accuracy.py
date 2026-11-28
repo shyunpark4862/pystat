@@ -439,6 +439,105 @@ def measure(name: str) -> float:
                         factor_error(target, q2 @ r2.to_numpy(), size, dtype),
                         orthogonality(q2, size, dtype),
                     )
+        elif name == "hessenberg":
+            for dtype, n, a in cases():
+                h, q = L.hessenberg(pyst.asarray(a))
+                q = q.to_numpy().astype(complex)
+                worst = max(
+                    worst,
+                    factor_error(a, q @ h.to_numpy() @ q.conj().T, n, dtype),
+                    orthogonality(q, n, dtype),
+                )
+        elif name in ("schur", "schur_sorted"):
+            for dtype, n, a in cases():
+                outputs = ("real", "complex") if np.dtype(dtype).kind == "f" else ("complex",)
+                for output in outputs:
+                    sort = "left_half_plane" if name == "schur_sorted" else None
+                    t, z, _ = L.schur(pyst.asarray(a), output=output, sort=sort)
+                    z = z.to_numpy().astype(complex)
+                    worst = max(
+                        worst,
+                        factor_error(a, z @ t.to_numpy() @ z.conj().T, n, dtype),
+                        orthogonality(z, n, dtype),
+                    )
+        elif name == "qz":
+            for dtype, n, a in cases():
+                b = matrix(rng, n, 10.0, dtype)
+                aa, bb, q, z = list(
+                    L.qz(
+                        pyst.asarray(a),
+                        pyst.asarray(b),
+                        output="complex",
+                        sort="inside_unit_circle",
+                    )
+                )[:4]
+                q, z = q.to_numpy().astype(complex), z.to_numpy().astype(complex)
+                worst = max(
+                    worst,
+                    factor_error(a, q @ aa.to_numpy() @ z.conj().T, n, dtype),
+                    factor_error(b, q @ bb.to_numpy() @ z.conj().T, n, dtype),
+                    orthogonality(q, n, dtype),
+                    orthogonality(z, n, dtype),
+                )
+        elif name == "polar":
+            for dtype, a in rectangular_cases():
+                n = max(a.shape)
+                for side in ("right", "left"):
+                    u, pp = L.polar(pyst.asarray(a), side=side)
+                    u, pp = u.to_numpy().astype(complex), pp.to_numpy()
+                    rec = u @ pp if side == "right" else pp @ u
+                    basis = u if u.shape[0] >= u.shape[1] else u.conj().T
+                    worst = max(
+                        worst, factor_error(a, rec, n, dtype), orthogonality(basis, n, dtype)
+                    )
+        elif name in ("null_space", "column_space"):
+            for dtype in DTYPES:
+                for k in (1, 3):
+                    left = rng.standard_normal((9, k)).astype(dtype)
+                    right = rng.standard_normal((k, 6)).astype(dtype)
+                    a = left @ right
+                    basis = getattr(L, name)(pyst.asarray(a)).to_numpy().astype(complex)
+                    if name == "null_space":
+                        residual = norm(a.astype(complex) @ basis) / (norm(a) * 9 * eps(dtype))
+                        worst = max(worst, residual, abs(basis.shape[1] - (6 - k)))
+                    else:
+                        proj = basis @ basis.conj().T @ a.astype(complex) - a
+                        worst = max(
+                            worst, norm(proj) / (norm(a) * 9 * eps(dtype)), abs(basis.shape[1] - k)
+                        )
+                    worst = max(worst, orthogonality(basis, 9, dtype))
+        elif name == "subspace_angles":
+            for dtype in DTYPES:
+                for delta in (1e-3, 1e-9, 1.0):
+                    x = rng.standard_normal((20, 3)).astype(dtype)
+                    y = (x + delta * rng.standard_normal((20, 3))).astype(dtype)
+                    got = L.subspace_angles(pyst.asarray(x), pyst.asarray(y)).to_numpy()
+                    import scipy.linalg
+
+                    ref = np.sort(
+                        scipy.linalg.subspace_angles(
+                            x.astype(np.complex128), y.astype(np.complex128)
+                        )
+                    )
+                    # Absolute error in units of eps: angles are known to absolute accuracy.
+                    worst = max(worst, float(np.max(np.abs(got - ref))) / (20 * eps(dtype)))
+        elif name == "eig_tridiagonal":
+            for dtype in (np.float32, np.float64):
+                for n in SIZES:
+                    d = rng.standard_normal(n).astype(dtype)
+                    e = rng.standard_normal(max(n - 1, 0)).astype(dtype)
+                    t = (
+                        np.diag(d.astype(float))
+                        + np.diag(e.astype(float), 1)
+                        + np.diag(e.astype(float), -1)
+                    )
+                    for rng_kw in ({}, {"index_range": (n // 4, max(n // 4 + 1, n // 2))}):
+                        w, v = L.eig_tridiagonal(pyst.asarray(d), pyst.asarray(e), **rng_kw)
+                        v = v.to_numpy().astype(float)
+                        residual = norm(t @ v - v * w.to_numpy()) / (
+                            max(norm(t), 1e-300) * n * eps(dtype)
+                        )
+                        worst = max(worst, residual, orthogonality(v, n, dtype))
         else:
             raise KeyError(name)
     return worst

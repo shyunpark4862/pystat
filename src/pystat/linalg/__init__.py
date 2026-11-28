@@ -18,11 +18,14 @@ cholesky = _impl.cholesky
 cholesky_solve = _impl.cholesky_solve
 cholesky_update = _impl.cholesky_update
 circulant = _impl.circulant
+column_space = _impl.column_space
 cond = _impl.cond
 cross = _impl.cross
 det = _impl.det
 eig = _impl.eig
+eig_tridiagonal = _impl.eig_tridiagonal
 hankel = _impl.hankel
+hessenberg = _impl.hessenberg
 inv = _impl.inv
 kron = _impl.kron
 ldl = _impl.ldl
@@ -32,15 +35,20 @@ lu = _impl.lu
 lu_solve = _impl.lu_solve
 matrix_norm = _impl.matrix_norm
 matrix_power = _impl.matrix_power
+null_space = _impl.null_space
 pinv = _impl.pinv
+polar = _impl.polar
 qr = _impl.qr
 qr_delete = _impl.qr_delete
 qr_insert = _impl.qr_insert
 qr_update = _impl.qr_update
+qz = _impl.qz
 rank = _impl.rank
+schur = _impl.schur
 solve = _impl.solve
 solve_banded = _impl.solve_banded
 solve_toeplitz = _impl.solve_toeplitz
+subspace_angles = _impl.subspace_angles
 svd = _impl.svd
 toeplitz = _impl.toeplitz
 trace = _impl.trace
@@ -52,11 +60,14 @@ __all__ = [
     "cholesky_solve",
     "cholesky_update",
     "circulant",
+    "column_space",
     "cond",
     "cross",
     "det",
     "eig",
+    "eig_tridiagonal",
     "hankel",
+    "hessenberg",
     "inv",
     "kron",
     "ldl",
@@ -66,16 +77,21 @@ __all__ = [
     "lu_solve",
     "matrix_norm",
     "matrix_power",
+    "null_space",
     "pinv",
+    "polar",
     "qr",
     "qr_delete",
     "qr_insert",
     "qr_update",
+    "qz",
     "rank",
     "results",
+    "schur",
     "solve",
     "solve_banded",
     "solve_toeplitz",
+    "subspace_angles",
     "svd",
     "toeplitz",
     "trace",

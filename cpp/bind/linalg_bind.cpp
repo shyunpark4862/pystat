@@ -524,6 +524,128 @@ void bind_linalg(nb::module_& parent) {
         nb::arg("axis"),
         "QR factors after deleting `count` rows (axis=0) or columns (axis=1) "
         "from index k on.");
+    auto sort_arg = [](nb::handle sort, const char* function) {
+        if (sort.is_none()) {
+            return la::SchurSort::None;
+        }
+        if (!nb::isinstance<nb::str>(sort)) {
+            throw TypeError(std::string(function) + ": sort must be a string or None");
+        }
+        return la::parse_sort(nb::cast<std::string>(sort), function);
+    };
+    auto output_arg = [](const std::string& output, const char* function) {
+        if (output != "real" && output != "complex") {
+            throw ValueError(std::string(function) + ": output must be \"real\" or \"complex\"");
+        }
+        return output == "complex";
+    };
+    m.def(
+        "hessenberg",
+        [](nb::handle a) {
+            NDArray h;
+            NDArray q;
+            la::hessenberg(array_arg(a, "hessenberg", "a"), h, q);
+            return named("Hessenberg", nb::cast(h), nb::cast(q));
+        },
+        nb::arg("a"), "Hessenberg form a = q @ h @ q^H.");
+    m.def(
+        "schur",
+        [sort_arg, output_arg](nb::handle a, const std::string& output, nb::handle sort) {
+            NDArray t;
+            NDArray z;
+            NDArray c;
+            la::schur(array_arg(a, "schur", "a"), output_arg(output, "schur"),
+                      sort_arg(sort, "schur"), t, z, c);
+            return named("Schur", nb::cast(t), nb::cast(z), result(c));
+        },
+        nb::arg("a"), nb::kw_only(), nb::arg("output") = "real", nb::arg("sort") = nb::none(),
+        "Schur form a = z @ t @ z^H; with `sort` the `count` selected eigenvalues come first, so "
+        "that z[:, :count] spans their invariant subspace.");
+    m.def(
+        "qz",
+        [sort_arg, output_arg](nb::handle a, nb::handle b, const std::string& output,
+                               nb::handle sort) {
+            NDArray aa;
+            NDArray bb;
+            NDArray q;
+            NDArray z;
+            NDArray c;
+            la::qz(array_arg(a, "qz", "a"), array_arg(b, "qz", "b"), output_arg(output, "qz"),
+                   sort_arg(sort, "qz"), aa, bb, q, z, c);
+            return named("QZ", nb::cast(aa), nb::cast(bb), nb::cast(q), nb::cast(z), result(c));
+        },
+        nb::arg("a"), nb::arg("b"), nb::kw_only(), nb::arg("output") = "real",
+        nb::arg("sort") = nb::none(),
+        "Generalized Schur form a = q @ aa @ z^H, b = q @ bb @ z^H; with `sort` the `count` "
+        "selected eigenvalues come first.");
+    m.def(
+        "polar",
+        [](nb::handle a, const std::string& side) {
+            if (side != "right" && side != "left") {
+                throw ValueError("polar: side must be \"right\" or \"left\"");
+            }
+            NDArray u;
+            NDArray p;
+            la::polar(array_arg(a, "polar", "a"), side == "left", u, p);
+            return named("Polar", nb::cast(u), nb::cast(p));
+        },
+        nb::arg("a"), nb::kw_only(), nb::arg("side") = "right",
+        "Polar decomposition a = u @ p (side=\"right\") or p @ u (\"left\").");
+    m.def(
+        "null_space",
+        [](nb::handle a, nb::handle rtol) {
+            return nb::cast(
+                la::null_space(array_arg(a, "null_space", "a"), rtol_arg(rtol, "null_space")));
+        },
+        nb::arg("a"), nb::kw_only(), nb::arg("rtol") = nb::none(),
+        "Orthonormal basis (columns) of the null space of a matrix.");
+    m.def(
+        "column_space",
+        [](nb::handle a, nb::handle rtol) {
+            return nb::cast(la::column_space(array_arg(a, "column_space", "a"),
+                                             rtol_arg(rtol, "column_space")));
+        },
+        nb::arg("a"), nb::kw_only(), nb::arg("rtol") = nb::none(),
+        "Orthonormal basis (columns) of the range of a matrix.");
+    m.def(
+        "subspace_angles",
+        [](nb::handle a, nb::handle b) {
+            return nb::cast(la::subspace_angles(array_arg(a, "subspace_angles", "a"),
+                                                array_arg(b, "subspace_angles", "b")));
+        },
+        nb::arg("a"), nb::arg("b"),
+        "Principal angles between the column spaces of a and b, ascending.");
+    m.def(
+        "eig_tridiagonal",
+        [](nb::handle d, nb::handle e, nb::handle vectors, nb::handle index_range,
+           nb::handle value_range) {
+            bool v = flag(vectors, "eig_tridiagonal", "vectors");
+            la::EigRange range;
+            double x = 0;
+            double y = 0;
+            if (pair_arg(index_range, "eig_tridiagonal", "index_range", x, y)) {
+                range.by_index = true;
+                range.first = static_cast<std::int64_t>(x);
+                range.last = static_cast<std::int64_t>(y);
+            }
+            if (pair_arg(value_range, "eig_tridiagonal", "value_range", x, y)) {
+                if (range.by_index) {
+                    throw ValueError("eig_tridiagonal: give index_range or value_range, not both");
+                }
+                range.by_value = true;
+                range.low = x;
+                range.high = y;
+            }
+            NDArray w;
+            NDArray vec;
+            la::eig_tridiagonal(array_arg(d, "eig_tridiagonal", "d"),
+                                array_arg(e, "eig_tridiagonal", "e"), v, range, w, vec);
+            return v ? named("Eig", nb::cast(w), nb::cast(vec)) : nb::cast(w);
+        },
+        nb::arg("d"), nb::arg("e"), nb::kw_only(), nb::arg("vectors") = true,
+        nb::arg("index_range") = nb::none(), nb::arg("value_range") = nb::none(),
+        "Eigenvalues (ascending) and vectors of the symmetric tridiagonal matrix with diagonal d "
+        "and off-diagonal e.");
 }
 
 } // namespace pyst::bind

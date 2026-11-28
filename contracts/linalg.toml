@@ -212,3 +212,48 @@ tolerance = 3.0
 function = "pystat.linalg.qr_delete"
 measure = "the same after deleting a row"
 tolerance = 2.0
+
+[hessenberg]
+function = "pystat.linalg.hessenberg"
+measure = "max(||a - q h q^H|| / (||a|| n eps), orthogonality of q)"
+tolerance = 2.0
+
+[schur]
+function = "pystat.linalg.schur"
+measure = "max(||a - z t z^H|| / (||a|| n eps), orthogonality of z), real and complex output"
+tolerance = 3.0
+
+[schur_sorted]
+function = "pystat.linalg.schur"
+measure = "the same with sort=left_half_plane"
+tolerance = 3.0
+
+[qz]
+function = "pystat.linalg.qz"
+measure = "the same for a = q aa z^H, b = q bb z^H, sorted"
+tolerance = 4.0
+
+[polar]
+function = "pystat.linalg.polar"
+measure = "max(||a - u p|| / (||a|| n eps), orthogonality of u), both sides"
+tolerance = 3.0
+
+[null_space]
+function = "pystat.linalg.null_space"
+measure = "max(||a n|| / (||a|| m eps), orthogonality, dimension error) on rank-k products"
+tolerance = 2.0
+
+[column_space]
+function = "pystat.linalg.column_space"
+measure = "the same for the projection of a onto the basis"
+tolerance = 1.0
+
+[subspace_angles]
+function = "pystat.linalg.subspace_angles"
+measure = "absolute error against scipy in units of m eps, angles from 1e-9 to 1"
+tolerance = 1.0
+
+[eig_tridiagonal]
+function = "pystat.linalg.eig_tridiagonal"
+measure = "max(||t v - v w|| / (||t|| n eps), orthogonality), whole spectrum and an index range"
+tolerance = 2.0

@@ -166,3 +166,27 @@ lands.
   last, which leaves r upper triangular in its other rows; then row k and the last column of q
   and the last row of r go. A thin factor is first grown by `(e_k − q qᴴ e_k)` normalized, which
   makes row k of the grown q a unit vector.
+
+## 6. Hessenberg, Schur and QZ forms, polar decomposition, subspaces, tridiagonal eigenproblems
+
+- `hessenberg(a)`: `gehrd` and `orghr`/`unghr`, `Hessenberg(h, q)` with `a = q h qᴴ`.
+- `schur(a, *, output, sort)` (`gees`) and `qz(a, b, *, output, sort)` (`gges`) return
+  `Schur(t, z, count)` and `QZ(aa, bb, q, z, count)`: `a = z t zᴴ`, `a = q aa zᴴ`,
+  `b = q bb zᴴ`. `sort` is one of `"left_half_plane"` (Re λ < 0), `"right_half_plane"`,
+  `"inside_unit_circle"` (|λ| < 1) and `"outside_unit_circle"`; the selected eigenvalues come
+  first and `count` says how many (0 without sorting), so `z[:, :count]` spans their invariant or
+  deflating subspace. For a pencil the tests are made on α and β without division (an infinite
+  eigenvalue lies outside the unit circle and in neither half plane). The selection reaches
+  LAPACK's callbacks through a thread-local value. `output="real"` gives the quasi-triangular
+  real form and is refused for complex input.
+- `polar(a, *, side)`: from the thin SVD, `u = U Vh` and `p = Vhᴴ S Vh` (right, `a = u p`) or
+  `p = U S Uᴴ` (left, `a = p u`), each one `gemm`.
+- `null_space(a, *, rtol)`, `column_space(a, *, rtol)`: the rows of vh beyond the rank,
+  conjugated, and the leading columns of u, with the rank rule of section 3. The number of
+  columns depends on the values, so these take one matrix, not a batch.
+- `subspace_angles(a, b)`: orthonormal bases from `column_space`, cosines as the singular values
+  of `qaᴴ qb`, and for angles below π/4 (cos² ≥ 1/2) the sines from the singular values of the
+  part of the smaller basis outside the larger one (Björck and Golub), ascending.
+- `eig_tridiagonal(d, e, *, vectors, index_range, value_range)`: real symmetric tridiagonal
+  matrices; the whole spectrum by `stevd` (Accelerate's `stevr` takes 15 times as long and keeps
+  orthogonality less well), subsets by `stevr`; ranges and the sign rule as in `eig`.

@@ -156,4 +156,36 @@ void qr_insert(const NDArray& q, const NDArray& r, const NDArray& x, std::int64_
 void qr_delete(const NDArray& q, const NDArray& r, std::int64_t k, std::int64_t count, int axis,
                NDArray& q_out, NDArray& r_out);
 
+/** The eigenvalue selection of schur and qz. */
+enum class SchurSort { None, LeftHalfPlane, RightHalfPlane, InsideUnitCircle, OutsideUnitCircle };
+
+SchurSort parse_sort(const std::string& name, const char* function);
+
+/** a = q h qᴴ with h upper Hessenberg. */
+void hessenberg(const NDArray& a, NDArray& h, NDArray& q);
+
+/** a = z t zᴴ: t quasi-triangular (real) or triangular (complex); the `count` selected
+ * eigenvalues lead. */
+void schur(const NDArray& a, bool complex_output, SchurSort sort, NDArray& t, NDArray& z,
+           NDArray& count);
+
+/** a = q aa zᴴ and b = q bb zᴴ, the `count` selected eigenvalues alpha / beta leading. */
+void qz(const NDArray& a, const NDArray& b, bool complex_output, SchurSort sort, NDArray& aa,
+        NDArray& bb, NDArray& q, NDArray& z, NDArray& count);
+
+/** a = u p (right) or p u (left) with u of orthonormal rows or columns and p positive
+ * semidefinite. */
+void polar(const NDArray& a, bool left, NDArray& u, NDArray& p);
+
+/** Orthonormal bases of the null space and the range of one matrix. */
+NDArray null_space(const NDArray& a, double rtol);
+NDArray column_space(const NDArray& a, double rtol);
+
+/** Principal angles between the column spaces of a and b, ascending. */
+NDArray subspace_angles(const NDArray& a, const NDArray& b);
+
+/** The symmetric tridiagonal eigenproblem from its diagonal d and off-diagonal e. */
+void eig_tridiagonal(const NDArray& d, const NDArray& e, bool vectors, const EigRange& range,
+                     NDArray& w, NDArray& v);
+
 } // namespace pyst::linalg

@@ -73,6 +73,38 @@ class Eig(NamedTuple):
     v: _core.ndarray
 
 
+class Hessenberg(NamedTuple):
+    """a = q @ h @ q^H with h upper Hessenberg."""
+
+    h: _core.ndarray
+    q: _core.ndarray
+
+
+class Schur(NamedTuple):
+    """a = z @ t @ z^H; the first `count` eigenvalues are the selected ones."""
+
+    t: _core.ndarray
+    z: _core.ndarray
+    count: object
+
+
+class QZ(NamedTuple):
+    """a = q @ aa @ z^H and b = q @ bb @ z^H; the first `count` eigenvalues are selected."""
+
+    aa: _core.ndarray
+    bb: _core.ndarray
+    q: _core.ndarray
+    z: _core.ndarray
+    count: object
+
+
+class Polar(NamedTuple):
+    """a = u @ p (right) or p @ u (left), u with orthonormal columns or rows, p semidefinite."""
+
+    u: _core.ndarray
+    p: _core.ndarray
+
+
 class LDL(NamedTuple):
     """a[perm][:, perm] = l @ d @ l^H: l unit lower triangular, d with 1 x 1 and 2 x 2 blocks."""
 
@@ -89,15 +121,19 @@ class LeastSquares(NamedTuple):
 
 
 __all__ = [
+    "QZ",
     "LU",
     "QR",
     "SVD",
     "CholeskyPivoted",
     "Eig",
+    "Hessenberg",
     "LDL",
     "LUPacked",
     "LeastSquares",
     "LogDet",
+    "Polar",
     "QRPivoted",
     "RPivoted",
+    "Schur",
 ]
