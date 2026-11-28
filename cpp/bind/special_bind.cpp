@@ -255,6 +255,10 @@ nb::object integer_call(const char* name, nb::handle a, nb::handle b, nb::handle
     return target != nullptr ? nb::borrow(out) : nb::cast(r);
 }
 
+/** A domain that holds every point (for results that carry no accuracy claim of their own). */
+constexpr std::array<special::Box<1>, 1> kEverywhere{
+    {special::Box<1>{{{{-special::kInf, special::kInf}}}}}};
+
 bool flag_arg(nb::handle value, const char* name, const char* parameter) {
     if (!PyBool_Check(value.ptr())) {
         throw TypeError(std::string(name) + ": '" + parameter + "' must be True or False");
@@ -300,9 +304,45 @@ void bind_special(nb::module_& parent) {
                "from 0 to x.");
     PYST_UNARY(erfinv, kDomainErfinv, "Return the inverse of erf; nan outside [-1, 1].");
     PYST_UNARY(erfcinv, kDomainErfcinv, "Return the inverse of erfc; nan outside [0, 2].");
-#undef PYST_UNARY
-#undef PYST_BINARY
 
+    PYST_UNARY(gamma, kDomainGamma, "Return the gamma function; nan at the poles 0, -1, -2, ...");
+    PYST_UNARY(reciprocal_gamma, kDomainReciprocalGamma,
+               "Return 1 / gamma(x), an entire function that is 0 at the poles of gamma.");
+    PYST_BINARY(polygamma, "n", "x", kDomainPolygamma,
+                "Return the n-th derivative of the digamma function (n = 0 is digamma itself); "
+                "n must be a non-negative integer.");
+    PYST_BINARY(pochhammer, "x", "m", kDomainPochhammer,
+                "Return the rising factorial gamma(x + m) / gamma(x).");
+    PYST_BINARY(beta, "a", "b", kDomainBeta,
+                "Return the beta function gamma(a) gamma(b) / "
+                "gamma(a + b).");
+    PYST_BINARY(log_beta, "a", "b", kDomainLogBeta, "Return log |beta(a, b)|.");
+    PYST_BINARY(binomial, "n", "k", kDomainBinomial,
+                "Return the binomial coefficient for real n and k; exact for integer results "
+                "below 2**53.");
+    m.def(
+        "log_gamma",
+        [](nb::handle x, nb::handle return_sign, nb::handle o) -> nb::object {
+            nb::object value = real_call<1>("log_gamma", {x}, o, sp::kDomainLogGamma,
+                                            [](double a) { return sp::log_gamma(a); });
+            if (!flag_arg(return_sign, "log_gamma", "return_sign")) {
+                return value;
+            }
+            nb::object sign = real_call<1>("log_gamma", {x}, nb::none(), kEverywhere,
+                                           [](double a) { return sp::gamma_sign(a); });
+            return nb::make_tuple(value, sign);
+        },
+        nb::arg("x"), nb::kw_only(), nb::arg("return_sign") = false, out,
+        "Return log |gamma(x)|; `return_sign=True` gives (log |gamma(x)|, sign of gamma(x)).");
+    m.def(
+        "zeta",
+        [](nb::handle s, nb::handle q, nb::handle o) {
+            return real_call<2>("zeta", {s, q}, o, sp::kDomainZeta,
+                                [](double a, double b) { return sp::zeta(a, b); });
+        },
+        nb::arg("s"), nb::arg("q") = 1.0, nb::kw_only(), out,
+        "Return the Riemann zeta function (q = 1, s != 1) or the Hurwitz zeta function "
+        "(s > 1, q > 0).");
     m.def(
         "erfc",
         [](nb::handle x, nb::handle scaled, nb::handle o) {
@@ -332,6 +372,8 @@ void bind_special(nb::module_& parent) {
         },
         nb::arg("a"), nb::arg("b"), nb::kw_only(), out,
         "Return the least common multiple of integers (non-negative, 0 when either is 0).");
+#undef PYST_UNARY
+#undef PYST_BINARY
 }
 
 } // namespace pyst::bind

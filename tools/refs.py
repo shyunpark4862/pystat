@@ -33,6 +33,8 @@ CACHE = _cli.ROOT / "refs" / "cache"
 
 START_BITS = 96
 MAX_BITS = 8192
+# Precision at which a result that is still not finite is taken to be nan.
+NONFINITE_BITS = 1536
 RELATIVE_RADIUS = 2.0**-60
 ABSOLUTE_FLOOR = 2.0**-1074
 SMALLEST_MAGNITUDE = 1e-300
@@ -63,7 +65,7 @@ def load_contracts(modules: list[str]) -> list[Entry]:
 
 # Bump when sampling or evaluation changes in a way that changes stored values. Formatting or
 # refactoring this file must not invalidate the stored sets, so the file contents are not hashed.
-GENERATOR_VERSION = 1
+GENERATOR_VERSION = 2
 # Only these contract fields influence the stored values; tolerances and paths do not.
 VALUE_FIELDS = ("reference", "expression", "inputs", "domain")
 
@@ -82,6 +84,8 @@ def _seed(entry: Entry, index: int, sweep: bool) -> int:
 def _sample_interval(rng: random.Random, low: float, high: float, rule: str) -> float:
     if rule == "uniform":
         return rng.uniform(low, high)
+    if low == high:
+        return low
     if rule in ("log", "log-symmetric") and high <= 0.0:
         # A negative interval: magnitudes log-uniform in [|high|, |low|].
         return -_sample_interval(rng, -high, -low, rule)
@@ -142,7 +146,12 @@ def evaluate(expression: str, inputs: list[str], point: tuple[float, ...]) -> fl
             namespace[name] = flint.arb(value)
         result = eval(expression, {"__builtins__": {}}, namespace)
         if not result.is_finite():
-            return math.nan
+            # A ball may be unbounded only because the precision is too low; nan and poles stay
+            # unbounded at every precision.
+            if bits >= NONFINITE_BITS:
+                return math.nan
+            bits *= 2
+            continue
         mid, rad = float(result.mid()), float(result.rad())
         if rad <= ABSOLUTE_FLOOR or (mid != 0.0 and rad <= RELATIVE_RADIUS * abs(mid)):
             return mid

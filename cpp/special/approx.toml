@@ -40,3 +40,91 @@ f = "erfcinv(x)"
 x = "exp(-t * t) / (1 + sqrt(-expm1(-t * t)))"
 breaks = [1.25, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 20.0, 28.0]
 tolerance = 1e-18
+
+# --- constants ----------------------------------------------------------------------------------
+
+[pi_dd]
+value = "pi"
+split = true
+
+[half_log_two_pi]
+value = "log(2 * pi) / 2"
+split = true
+
+[log_pi]
+value = "log(pi)"
+split = true
+
+# The positive zero of the digamma function.
+[digamma_root]
+value = "arb('1.4616321449683623412626595423257213284681962040064463512959884085987864403538018102430749927337255927519962')"
+split = true
+
+# Stirling series of log Gamma: B_2k / (2k (2k - 1)).
+[stirling]
+values = "bernoulli(2 * k) / (2 * k * (2 * k - 1))"
+k = [1, 20]
+
+# Asymptotic series of digamma: B_2k / (2k).
+[digamma_series]
+values = "bernoulli(2 * k) / (2 * k)"
+k = [1, 20]
+
+# Euler-Maclaurin tail of the Hurwitz zeta function: B_2k / (2k)!.
+[zeta_series]
+values = "bernoulli(2 * k) / gamma(2 * k + 1)"
+k = [1, 30]
+
+# Factorials 0! .. 22!, exact in float64.
+[factorials]
+values = "gamma(k + 1)"
+k = [0, 22]
+
+# --- gamma family -------------------------------------------------------------------------------
+
+# sin(pi r) = r * P(r^2) and cos(pi r) = P(r^2) for |r| <= 1/4.
+[sinpi]
+f = "sin(pi * x) / x"
+x = "sqrt(t)"
+breaks = [0.0, 0.0625]
+tolerance = 1e-18
+
+[cospi]
+f = "cos(pi * x)"
+x = "sqrt(t)"
+breaks = [0.0, 0.0625]
+tolerance = 1e-18
+
+# Gamma(x) for 1 <= x < 8.
+[gamma_mid]
+f = "gamma(x)"
+breaks = [1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 7.0, 8.0]
+tolerance = 1e-18
+
+# log Gamma(x) = (x - 1) P(x) near the zero at 1, and (x - 2) P(x) near the zero at 2.
+[lgamma_one]
+f = "lgamma(x) / (x - 1)"
+breaks = [0.5, 1.0, 1.5]
+tolerance = 1e-18
+
+[lgamma_two]
+f = "lgamma(x) / (x - 2)"
+breaks = [1.5, 2.0, 2.5, 3.0]
+tolerance = 1e-18
+
+# digamma(x) = (x - x0) P(x) around its positive zero x0, and digamma itself up to 10.
+[digamma_near_root]
+f = "digamma(x) / (x - arb('1.4616321449683623412626595423257213284681962040064463512959884085987864403538018102430749927337255927519962'))"
+breaks = [1.0, 1.25, 1.5, 1.75, 2.0]
+tolerance = 1e-18
+
+[digamma_mid]
+f = "digamma(x)"
+breaks = [2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0]
+tolerance = 1e-18
+
+# (s - 1) zeta(s), entire, for -1 <= s <= 1.5.
+[zeta_near_pole]
+f = "(x - 1) * zeta(x)"
+breaks = [-1.0, -0.5, 0.0, 0.5, 1.0, 1.5]
+tolerance = 1e-18

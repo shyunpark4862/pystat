@@ -78,3 +78,212 @@ inline constexpr Piecewise<10, 18> kErfcinvTail{
         {24.0, 0.25, {0x1.7efaeb3379b11p+4, 0x1.00755293954a0p+2, -0x1.dadd8a63cd250p-11, 0x1.f362b52174970p-14, -0x1.0a2bd25f0ea6dp-16, 0x1.1bcebc52a1deap-19, -0x1.2b89c170d23a2p-22, 0x1.35605e10bc7dap-25, -0x1.33ab7161fcabfp-28, 0x1.1e3e378ffb7e4p-31, -0x1.d2932d7edbcebp-35, 0x1.07b1d78cc1612p-38, 0x1.53917e4062a54p-43, -0x1.436826c5900e5p-43, 0x1.748e1a775ed11p-45, -0x1.5cf600928f987p-47, 0x1.62da9256f3a3bp-49, -0x1.17cc62236c612p-51}},
     }},
 };
+
+// pi_dd: pi
+inline constexpr DoubleDouble kPiDd{0x1.921fb54442d18p+1, 0x1.1a62633145c07p-53};
+
+// half_log_two_pi: log(2 * pi) / 2
+inline constexpr DoubleDouble kHalfLogTwoPi{0x1.d67f1c864beb5p-1, -0x1.65b5a1b7ff5dfp-55};
+
+// log_pi: log(pi)
+inline constexpr DoubleDouble kLogPi{0x1.250d048e7a1bdp+0, 0x1.7abf2ad8d5088p-57};
+
+// digamma_root: arb('1.4616321449683623412626595423257213284681962040064463512959884085987864403538018102430749927337255927519962')
+inline constexpr DoubleDouble kDigammaRoot{0x1.762d86356be3fp+0, 0x1.b86a722197829p-54};
+
+// stirling: bernoulli(2 * k) / (2 * k * (2 * k - 1))
+inline constexpr std::array<double, 20> kStirling{
+    0x1.5555555555555p-4,
+    -0x1.6c16c16c16c17p-9,
+    0x1.a01a01a01a01ap-11,
+    -0x1.3813813813814p-11,
+    0x1.b951e2b18ff23p-11,
+    -0x1.f6ab0d9993c7dp-10,
+    0x1.a41a41a41a41ap-8,
+    -0x1.e4286cb0f5398p-6,
+    0x1.6fe96381e0680p-3,
+    -0x1.6476701181f3ap+0,
+    0x1.ace44322ce006p+3,
+    -0x1.39b2525cccc1bp+7,
+    0x1.12234e81b4e82p+11,
+    -0x1.1a198ae1c4ab8p+15,
+    0x1.51a2089a6e11ap+19,
+    -0x1.d1089b142d357p+23,
+    0x1.6d29a0f6433b8p+28,
+    -0x1.445119d9e466fp+33,
+    0x1.43779bc9d4025p+38,
+    -0x1.6800b7bc07a8dp+43,
+};
+
+// digamma_series: bernoulli(2 * k) / (2 * k)
+inline constexpr std::array<double, 20> kDigammaSeries{
+    0x1.5555555555555p-4,
+    -0x1.1111111111111p-7,
+    0x1.0410410410410p-8,
+    -0x1.1111111111111p-8,
+    0x1.f07c1f07c1f08p-8,
+    -0x1.5995995995996p-6,
+    0x1.5555555555555p-4,
+    -0x1.c5e5e5e5e5e5ep-2,
+    0x1.86e7f9b9fe6e8p+1,
+    -0x1.a74ca514ca515p+4,
+    0x1.1975cc0ed7304p+8,
+    -0x1.c2f0566566566p+11,
+    0x1.ac572aaaaaaabp+15,
+    -0x1.dc0b1a5cfbe16p+19,
+    0x1.31fad7cbf3c00p+24,
+    -0x1.c280563b8bcbdp+28,
+    0x1.7892edfdf5555p+33,
+    -0x1.62b8b44651d09p+38,
+    0x1.76024c215d22bp+43,
+    -0x1.b6c0dfed2955bp+48,
+};
+
+// zeta_series: bernoulli(2 * k) / gamma(2 * k + 1)
+inline constexpr std::array<double, 30> kZetaSeries{
+    0x1.5555555555555p-4,
+    -0x1.6c16c16c16c17p-10,
+    0x1.1566abc011567p-15,
+    -0x1.bbd779334ef0bp-21,
+    0x1.66a8f2bf70ebep-26,
+    -0x1.22805d644267fp-31,
+    0x1.d6db2c4e09162p-37,
+    -0x1.7da4e1f79955cp-42,
+    0x1.355871d652e9ep-47,
+    -0x1.f57d968caacf1p-53,
+    0x1.967e1f09c376fp-58,
+    -0x1.497d9033a2b5cp-63,
+    0x1.0b132d7c6ad06p-68,
+    -0x1.b0f72d59f1c16p-74,
+    0x1.5ef2da4cca26dp-79,
+    -0x1.1c77df96de38bp-84,
+    0x1.cd299de521b62p-90,
+    -0x1.75cde656574a7p-95,
+    0x1.2efe8db3b4adfp-100,
+    -0x1.eb322904761ffp-106,
+    0x1.8e25ff9328464p-111,
+    -0x1.42ba1a349b5d3p-116,
+    0x1.0597b61cb30d4p-121,
+    -0x1.a813f6eaa7073p-127,
+    0x1.57bea2950f124p-132,
+    -0x1.16a101c5fde97p-137,
+    0x1.c3b23b05e39f9p-143,
+    -0x1.6e2193ae496d5p-148,
+    0x1.28c65557ea2a6p-153,
+    -0x1.e11cf33c632a8p-159,
+};
+
+// factorials: gamma(k + 1)
+inline constexpr std::array<double, 23> kFactorials{
+    0x1.0000000000000p+0,
+    0x1.0000000000000p+0,
+    0x1.0000000000000p+1,
+    0x1.8000000000000p+2,
+    0x1.8000000000000p+4,
+    0x1.e000000000000p+6,
+    0x1.6800000000000p+9,
+    0x1.3b00000000000p+12,
+    0x1.3b00000000000p+15,
+    0x1.6260000000000p+18,
+    0x1.baf8000000000p+21,
+    0x1.308a800000000p+25,
+    0x1.c8cfc00000000p+28,
+    0x1.7328cc0000000p+32,
+    0x1.44c3b28000000p+36,
+    0x1.3077775800000p+40,
+    0x1.3077775800000p+44,
+    0x1.437eeecd80000p+48,
+    0x1.6beecca730000p+52,
+    0x1.b02b930689000p+56,
+    0x1.0e1b3be415a00p+61,
+    0x1.6283be9b5c620p+65,
+    0x1.e77526159f06cp+69,
+};
+
+// sinpi: sin(pi * x) / x with x = sqrt(t); degree 7, relative error 1.98e-21 (1.08e-17 with float64 coefficients).
+inline constexpr Piecewise<1, 8> kSinpi{
+    {0.0, 0.0625},
+    {{
+        {0.03125, 32.0, {0x1.7dc4fa8e180c4p+1, -0x1.40a50a0875c3bp-3, 0x1.3f4a887c6e87bp-9, -0x1.2d9a51b21c1d1p-16, 0x1.4bc7c58f03f83p-24, -0x1.dd53f7bced0f4p-33, 0x1.e3f390d51977ap-42, -0x1.6c5b875d4e739p-51}},
+    }},
+};
+
+// cospi: cos(pi * x) with x = sqrt(t); degree 7, relative error 4.28e-20 (6.76e-17 with float64 coefficients).
+inline constexpr Piecewise<1, 8> kCospi{
+    {0.0, 0.0625},
+    {{
+        {0.03125, 32.0, {0x1.b30d40ec27890p-1, -0x1.2bd74d4fc50b3p-3, 0x1.f7aae0c7af935p-9, -0x1.4e5c6449d6d8dp-15, 0x1.d9c1af87ef79ap-23, -0x1.a0ed70469b8ddp-31, 0x1.f3dbe088c1b9ep-40, -0x1.b264ba152378ap-49}},
+    }},
+};
+
+// gamma_mid: gamma(x) with x = t; degree 18, relative error 2.43e-19 (1.89e-16 with float64 coefficients).
+inline constexpr Piecewise<10, 19> kGammaMid{
+    {1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 7.0, 8.0},
+    {{
+        {1.25, 4.0, {0x1.d013fc47eeeeap-1, -0x1.a6398b8ba7ab9p-5, 0x1.21d4e80718127p-5, -0x1.4d98f557aa347p-8, 0x1.4f1d1274007d7p-10, -0x1.0073e4afc66f0p-12, 0x1.a8fe0bd464e15p-15, -0x1.540b7ee5e9465p-17, 0x1.119fc5048f1c6p-19, -0x1.b68bf2bde39f1p-22, 0x1.5f4f0027122f6p-24, -0x1.1939dd545a618p-26, 0x1.c222bcac25ed2p-29, -0x1.6879a647c4004p-31, 0x1.206a0c9f58cc2p-33, -0x1.c4fde9c30bb53p-36, 0x1.6a682d01af5bfp-38, -0x1.65f10319700f0p-40, 0x1.1e5b221da7cacp-42}},
+        {1.75, 4.0, {0x1.d68f5d0f97142p-1, 0x1.d1cd74df2c579p-5, 0x1.845fc5d28f665p-6, 0x1.9c8117858d32cp-15, 0x1.65a8e078005e8p-12, -0x1.7bf5bc4a74346p-16, 0x1.6197961e24016p-18, -0x1.57a777a9f75a0p-21, 0x1.aafcb1b8dba5cp-24, -0x1.de0b1175fe0fdp-27, 0x1.14c08ec1ed554p-29, -0x1.3c25e2cfea4f8p-32, 0x1.6a336a14eda78p-35, -0x1.9e4cc20603593p-38, 0x1.d9d2761ea150cp-41, -0x1.0dae0a3276f80p-43, 0x1.3449ad919a350p-46, -0x1.8638aafa3bf67p-49, 0x1.be0315dbcc343p-52}},
+        {2.25, 4.0, {0x1.220c7dacf5552p+0, 0x1.4c2200ac4a891p-3, 0x1.00bbbf25f42c2p-5, 0x1.45553ac1369edp-9, 0x1.552d86e559a16p-12, 0x1.d186930bcbafdp-17, 0x1.255c569f13bb8p-19, -0x1.052e0e9803a6dp-29, 0x1.fc375fc99d26dp-27, -0x1.deb30a2229f3ep-31, 0x1.2d9ae5e638586p-33, -0x1.d9c01df9285c4p-37, 0x1.bd8973d52b77ap-40, -0x1.857d61b3214e5p-43, 0x1.5d2fed5fdda62p-46, -0x1.359726d885840p-49, 0x1.139fc3df6f409p-52, -0x1.045ea773531dbp-55, 0x1.cf17435cd8a68p-59}},
+        {2.75, 4.0, {0x1.9bbd716da431ap+0, 0x1.512ca0189d3d3p-2, 0x1.c8472a50088f6p-5, 0x1.8a0389a4e2d47p-8, 0x1.3f65c8c716877p-11, 0x1.7edabc2edb537p-15, 0x1.dda714d4959c2p-19, 0x1.a7286b493a643p-23, 0x1.df5a3d7c8d700p-27, 0x1.166057727e5c3p-31, 0x1.917a1758515a5p-35, 0x1.f50c35aa275ddp-43, 0x1.8e3404cb46370p-43, -0x1.1aca1136da47ep-47, 0x1.2d95532735f08p-50, -0x1.7dfb1d1f1e4a4p-54, 0x1.26daceff65e90p-57, -0x1.b5ad414358643p-61, 0x1.4104c2d6e650ep-64}},
+        {3.25, 4.0, {0x1.464e0d6293ffdp+1, 0x1.4bd95f376497bp-1, 0x1.c6e43760d7f63p-4, 0x1.b7bbb032a2e58p-7, 0x1.629439419dba3p-10, 0x1.d81b6040aaeb2p-14, 0x1.1965957c6e057p-17, 0x1.2310aefe3c97cp-21, 0x1.19ca6da708574p-25, 0x1.dde5543664905p-30, 0x1.8fd2f647a9a61p-34, 0x1.18f68fe134e80p-38, 0x1.b7a8456a88a52p-43, 0x1.d7afd9573f677p-48, 0x1.ac44ac5c064c1p-52, 0x1.719b111f85594p-58, 0x1.f2560b5e927efp-61, -0x1.b5b825c36a565p-66, 0x1.e6e70e6bfff04p-69}},
+        {3.75, 4.0, {0x1.1b123dfb60e22p+2, 0x1.4ebe0a6c55268p+0, 0x1.e2473d2354813p-3, 0x1.f30603c96039cp-6, 0x1.a097bedb50e76p-9, 0x1.234e1513a6a87p-12, 0x1.639ecd4081176p-16, 0x1.80496f4b76dd7p-20, 0x1.785b3ac76dd0ap-24, 0x1.4f5e3ccdaf76cp-28, 0x1.153223bf9b252p-32, 0x1.a7019d62e0022p-37, 0x1.311486a662bbbp-41, 0x1.9793026477d33p-46, 0x1.07c6823e1fc58p-50, 0x1.3648436729b9ep-55, 0x1.771bf800dd622p-60, 0x1.7757d704ac0a5p-65, 0x1.dca5521225837p-70}},
+        {4.5, 2.0, {0x1.74371e7866c65p+3, 0x1.027ac12fc1e1ep+3, 0x1.9548c95a76f39p+1, 0x1.c5576617b6c1fp-1, 0x1.919734073b1e1p-3, 0x1.28fa2eb44d230p-5, 0x1.7bab82a609179p-8, 0x1.ad2dbf1b06e04p-11, 0x1.b471c73826ea5p-14, 0x1.944636de35407p-17, 0x1.58a8314ee9e17p-20, 0x1.10884c2f108f1p-23, 0x1.9295203f9a9a5p-27, 0x1.17286cfed898dp-30, 0x1.6d668cc4b61e1p-34, 0x1.c4cc0d1d5d5d9p-38, 0x1.0af6d14819133p-41, 0x1.3228079080fc1p-45, 0x1.48e32ec790717p-49}},
+        {5.5, 2.0, {0x1.a2be0247739f2p+5, 0x1.5150fd24c6f6fp+5, 0x1.2497a18ed3617p+4, 0x1.64535bc3f48a0p+2, 0x1.533ae6c9fef17p+0, 0x1.0b7287473a2b5p-2, 0x1.6a0d90d78baecp-5, 0x1.af3f7cd238379p-8, 0x1.cc16df9d1953fp-11, 0x1.bda0627947f3bp-14, 0x1.8c01b72b7e2f0p-17, 0x1.45a0c35f3927bp-20, 0x1.f2fc2e52d785ep-24, 0x1.66516821d8474p-27, 0x1.e4b21c2d7f09bp-31, 0x1.360075a460e98p-34, 0x1.7890dc473cc99p-38, 0x1.bd478ca7958f1p-42, 0x1.eb27d1e0c23bdp-46}},
+        {6.5, 2.0, {0x1.1fe2a1911f7d6p+8, 0x1.02138e2dc003bp+8, 0x1.e6a4bd6d9463cp+6, 0x1.3e1f377a6cf74p+5, 0x1.424d559bdc687p+3, 0x1.0cad76b377ba4p+1, 0x1.7ea29737cd1ddp-2, 0x1.dd826e3c4c326p-5, 0x1.09f7bc128ec2cp-7, 0x1.0c34d9c11fca5p-10, 0x1.ef115f2a8aba3p-14, 0x1.a5df61b361831p-17, 0x1.4e57119c16a9ep-20, 0x1.efd6369f83f57p-24, 0x1.59c5edc08fcefp-27, 0x1.c76724fd784e3p-31, 0x1.1c72068aad5a1p-34, 0x1.59e7850faf9b4p-38, 0x1.877976790d8c1p-42}},
+        {7.5, 2.0, {0x1.d3d0468bd32bdp+10, 0x1.c75c1b3c7bf5bp+10, 0x1.cbeabd747891fp+9, 0x1.3f4df4c12b155p+8, 0x1.5566a36d3e52bp+6, 0x1.2ae045d8c861bp+4, 0x1.bd3ad63712855p+1, 0x1.21a5a29672000p-1, 0x1.4f79e45e270adp-4, 0x1.5ee6cef672211p-7, 0x1.4f397b89d840dp-10, 0x1.27271752325e6p-13, 0x1.e2966f28832b9p-17, 0x1.709aaec62d16bp-20, 0x1.086df63e1b697p-23, 0x1.65d656e55b494p-27, 0x1.cad037cf69004p-31, 0x1.1e60d1cd15844p-34, 0x1.4bfd1aa9054e9p-38}},
+    }},
+};
+
+// lgamma_one: lgamma(x) / (x - 1) with x = t; degree 22, relative error 2.59e-19 (7.50e-17 with float64 coefficients).
+inline constexpr Piecewise<2, 23> kLgammaOne{
+    {0.5, 1.0, 1.5},
+    {{
+        {0.75, 4.0, {-0x1.a051c372609eep-1, 0x1.17486335fff90p-2, -0x1.709f65e478978p-5, 0x1.4f79918c96391p-7, -0x1.5891e03a4147fp-9, 0x1.782f3256266cfp-11, -0x1.a9f0507abc2f8p-13, 0x1.ee2877d7af5bap-15, -0x1.23bd04c88fe49p-16, 0x1.5d2013bbe60d1p-18, -0x1.a646568c9568dp-20, 0x1.019a83c4fadb4p-21, -0x1.3c95b30956a2ep-23, 0x1.878b7802457d9p-25, -0x1.e6b9dbc7733d0p-27, 0x1.2edf421925ebfp-28, -0x1.7bb96149a1e52p-30, 0x1.f06575cb64c83p-32, -0x1.3976c6b500673p-33, 0x1.2477f179ad4e4p-35, -0x1.7211690bcc5e7p-37, 0x1.1c9d85a508abdp-37, -0x1.6ba1ad7816c38p-39}},
+        {1.25, 4.0, {-0x1.92857d38caf41p-2, 0x1.5337d1f7e6626p-3, -0x1.059d40f5f4dfbp-6, 0x1.181b4928a4bb0p-9, -0x1.5593614f35e59p-12, 0x1.bd90f098634cap-15, -0x1.2e86e8e4f2dbdp-17, 0x1.a5c990ae1d4d2p-20, -0x1.2b8895c50c1e9p-22, 0x1.af5408b9d1d54p-25, -0x1.39e38fa7ddeaap-27, 0x1.ccc6bb11d70f4p-30, -0x1.5497596025119p-32, 0x1.fa7fd5a90c225p-35, -0x1.7a85fb44b113ap-37, 0x1.1c1d8ce2dfc94p-39, -0x1.ac2ab1137e311p-42, 0x1.441f3d06ad4ddp-44, -0x1.eb9dc1801b1c7p-47, 0x1.6cf3b1cb51b9cp-49, -0x1.16265ef7de82fp-51, 0x1.0d6600f7f705bp-53, -0x1.9ccad63d83e4cp-56}},
+    }},
+};
+
+// lgamma_two: lgamma(x) / (x - 2) with x = t; degree 15, relative error 1.40e-19 (6.14e-17 with float64 coefficients).
+inline constexpr Piecewise<3, 16> kLgammaTwo{
+    {1.5, 2.0, 2.5, 3.0},
+    {{
+        {1.75, 4.0, {0x1.59b4fd6875a6ep-2, 0x1.712e48b786214p-4, -0x1.60a13847d2b11p-8, 0x1.ef49b89a9a9c9p-12, -0x1.98ac08e3284c1p-15, 0x1.6f713bc935bc2p-18, -0x1.5befb4e94c6c4p-21, 0x1.54d0dc211ca35p-24, -0x1.55c79f1028d8ep-27, 0x1.5ca7d81b47e1fp-30, -0x1.684ef27ad7f99p-33, 0x1.781e3020aaa8cp-36, -0x1.8af0c91f4d712p-39, 0x1.a2640abb720f6p-42, -0x1.e04c673d5993ap-45, 0x1.0136c4957214ap-47}},
+        {2.25, 4.0, {0x1.ff797bba88502p-2, 0x1.2b408cef4c80cp-4, -0x1.bcc9b6fbc7725p-9, 0x1.e14e96ffdd8e5p-13, -0x1.3191e510f9e67p-16, 0x1.a7552044fc8e2p-20, -0x1.356ab22ad562bp-23, 0x1.d4c16e96ac767p-27, -0x1.6c170ca3fb8ecp-30, 0x1.200861ffe5f93p-33, -0x1.ce1b7e4a4905bp-37, 0x1.76b9999c84ad9p-40, -0x1.324333c5f2b31p-43, 0x1.f88c831922c15p-47, -0x1.b515c5559470ep-50, 0x1.6c15020a25fa5p-53}},
+        {2.75, 4.0, {0x1.4469c84d47203p-1, 0x1.f9f1226dc6813p-5, -0x1.34a26cd901415p-9, 0x1.0fdf5c64c286cp-13, -0x1.186a6dca621dcp-17, 0x1.3b94568c8eec4p-21, -0x1.770e210432d80p-25, 0x1.ce6eed6130f86p-29, -0x1.24a09e5c8c64dp-32, 0x1.798faa456d862p-36, -0x1.ee5b864c445efp-40, 0x1.4760f9edb4109p-43, -0x1.b571a7daea812p-47, 0x1.268c3c2be68b2p-50, -0x1.9b192382a77e8p-54, 0x1.180c417107a40p-57}},
+    }},
+};
+
+// digamma_near_root: digamma(x) / (x - arb('1.4616321449683623412626595423257213284681962040064463512959884085987864403538018102430749927337255927519962')) with x = t; degree 14, relative error 1.70e-19 (1.00e-16 with float64 coefficients).
+inline constexpr Piecewise<4, 15> kDigammaNearRoot{
+    {1.0, 1.25, 1.5, 1.75, 2.0},
+    {{
+        {1.125, 8.0, {0x1.277046912a697p+0, -0x1.6404a8c08f730p-4, 0x1.13c7a370c685ap-7, -0x1.ce2d78c1b07eap-11, 0x1.8fa5b0559b359p-14, -0x1.5e79c79cd8021p-17, 0x1.356c2edc82a9fp-20, -0x1.1215fef10b930p-23, 0x1.e662b72c31bb9p-27, -0x1.aff09074d35b8p-30, 0x1.7fc1cc712d51ap-33, -0x1.54b8ff8c062f9p-36, 0x1.2ed2b8b9e78cep-39, -0x1.1a38c5413eda7p-42, 0x1.f5b585d96cba2p-46}},
+        {1.375, 8.0, {0x1.0211b8470c9d0p+0, -0x1.f757b21d47f16p-5, 0x1.39d54637b1dcbp-8, -0x1.a8d240c3cbadcp-12, 0x1.29dfe1281c854p-15, -0x1.a8ec3c70d882cp-19, 0x1.31c262a015885p-22, -0x1.ba1b54e37a6e4p-26, 0x1.4074e10b27c51p-29, -0x1.d13b84bdaa61ap-33, 0x1.51fb8643112bfp-36, -0x1.eb1bef500e98fp-40, 0x1.650ab12ddc5c8p-43, -0x1.0bea1b6160dd4p-46, 0x1.85a5ea6896074p-50}},
+        {1.625, 8.0, {0x1.cd9d88c399e19p-1, -0x1.7aa649cce5859p-5, 0x1.8ab0d9438dfafp-9, -0x1.bf4556b33b4afp-13, 0x1.0738222bc61f0p-16, -0x1.3bdd9fa30413dp-20, 0x1.7f10ac393a708p-24, -0x1.d35ab349cc438p-28, 0x1.1e17d392437b5p-31, -0x1.5efe5598b8fe9p-35, 0x1.af271168403eap-39, -0x1.08f4a26a4d6f7p-42, 0x1.45dc5817423f2p-46, -0x1.99f8c58660c04p-50, 0x1.f871485f6ec9dp-54}},
+        {1.875, 8.0, {0x1.a3b07e045f71ep-1, -0x1.297b63c4fae23p-5, 0x1.0a49baa9da9a8p-9, -0x1.033b816289bccp-13, 0x1.068a9e9762fa8p-17, -0x1.0f8b7d7c8d543p-21, 0x1.1c3d625443692p-25, -0x1.2ba643888515dp-29, 0x1.3d4426a48b522p-33, -0x1.50d30a0875a3cp-37, 0x1.6631d5bf0f553p-41, -0x1.7d49d40a4c13fp-45, 0x1.963250dc34371p-49, -0x1.b8414346ce054p-53, 0x1.d55c14142a4ccp-57}},
+    }},
+};
+
+// digamma_mid: digamma(x) with x = t; degree 18, relative error 2.87e-19 (1.08e-16 with float64 coefficients).
+inline constexpr Piecewise<6, 19> kDigammaMid{
+    {2.0, 3.0, 4.0, 5.0, 6.0, 8.0, 10.0},
+    {{
+        {2.5, 2.0, {0x1.680425af12b5ep-1, 0x1.f62057f7296c9p-3, -0x1.e3bef327df0e8p-6, 0x1.31b4c4359df65p-8, -0x1.ac61ab99a0a79p-11, 0x1.3bf9d580f6b0fp-13, -0x1.dfdf12b5f2d67p-16, 0x1.72e008364b66ep-18, -0x1.21de18d90001dp-20, 0x1.c872e51c22fc0p-23, -0x1.6926f96d1127dp-25, 0x1.1eb3ecd687863p-27, -0x1.c84255402acf3p-30, 0x1.6bea93979c6cfp-32, -0x1.225ad7370d760p-34, 0x1.c72d7cf1aca96p-37, -0x1.6ba56198a71a5p-39, 0x1.66b84e4b82836p-41, -0x1.1ecc7c8955561p-43}},
+        {3.5, 2.0, {0x1.1a68793defc15p+0, 0x1.52494db9b8c8cp-3, -0x1.bb342bf188dd7p-7, 0x1.7ff6b372ef93ap-10, -0x1.73594c2da8950p-13, 0x1.7c52dbac32ccep-16, -0x1.92ff48505f228p-19, 0x1.b471a24b4ee47p-22, -0x1.dfab4c90f42a8p-25, 0x1.0a4de159ceb8dp-27, -0x1.29de79c7f0230p-30, 0x1.4ef4633fd8dc1p-33, -0x1.7a23ff6dd91b3p-36, 0x1.ac2fd68eaeb44p-39, -0x1.e5e0e1db0333ap-42, 0x1.12f0c02c2bee8p-44, -0x1.38e53dfd3f7c0p-47, 0x1.8a842fc8793b9p-50, -0x1.c1cb19c142aa8p-53}},
+        {4.5, 2.0, {0x1.638d0b871453ap+0, 0x1.fd639639f967bp-4, -0x1.f84602cd6cc91p-8, 0x1.4b33e11647379p-11, -0x1.e72ada49d954cp-15, 0x1.7c7679a22e05ep-18, -0x1.342e52555b313p-21, 0x1.ff6b3965bfd0ep-25, -0x1.af7cda4b621a4p-28, 0x1.70732bd848815p-31, -0x1.3d6d6cc2da223p-34, 0x1.134e8745b1e68p-37, -0x1.e000ac16e3bc1p-41, 0x1.a41e4d135f8d4p-44, -0x1.70d7115d9555dp-47, 0x1.442059f61d8cbp-50, -0x1.1dcfd9812a554p-53, 0x1.0bfc7b66d0ef8p-56, -0x1.d9fbd14710d03p-60}},
+        {5.5, 2.0, {0x1.9c7099bff7e1ep+0, 0x1.9840d2469dc03p-4, -0x1.4479fbc77482dp-8, 0x1.56c4277746d5ep-12, -0x1.961668a6c198fp-16, 0x1.ffa2431c60d9dp-20, -0x1.4ec0b81190ffbp-23, 0x1.c148551e6be23p-27, -0x1.32ef5a89772eep-30, 0x1.a8e77d7c6ddf4p-34, -0x1.29062c11a0eb2p-37, 0x1.a26d8e0531889p-41, -0x1.287bb06abd19ep-44, 0x1.a623ed0cac23ap-48, -0x1.2da92e982da46p-51, 0x1.b02abd883b352p-55, -0x1.3688f62953345p-58, 0x1.d129c0f91f8afp-62, -0x1.4f83da02e4642p-65}},
+        {7.0, 1.0, {0x1.df6ecb4fb5827p+0, 0x1.3a75e4ee59d09p-3, -0x1.8185f4fbc114bp-7, 0x1.3a7e7cf2219bbp-10, -0x1.20138835acbcap-13, 0x1.18f28feeb9ff3p-16, -0x1.1ce450e77cba5p-19, 0x1.289d7d4971388p-22, -0x1.3ab435d064d6fp-25, 0x1.529de0712dccep-28, -0x1.70494d5b77cd8p-31, 0x1.93f1cddef9c43p-34, -0x1.be0ad58d068c2p-37, 0x1.ef40f9c1d7d30p-40, -0x1.1425e2cfa39fep-42, 0x1.33d0a77a4bf5fp-45, -0x1.599263b712a9cp-48, 0x1.ada017015d3bep-51, -0x1.e4c5f7b6eca56p-54}},
+        {9.0, 1.0, {0x1.12008a3a23e5dp+1, 0x1.e154473ff78c3p-4, -0x1.c3fabf6cafb07p-8, 0x1.1aa036fc773f8p-11, -0x1.8d30f5a04e72ep-15, 0x1.295fc5339960ap-18, -0x1.cf53b84fc46efp-22, 0x1.72dafdd1432d3p-25, -0x1.2eb2e9651c2d1p-28, 0x1.f5731d20a5779p-32, -0x1.a41aa5cdc07fep-35, 0x1.63254e2644121p-38, -0x1.2e6dd4eccc963p-41, 0x1.0316447a2ca8bp-44, -0x1.be1d5f61ecc4ep-48, 0x1.81224513e0e40p-51, -0x1.4e215f8bb743ep-54, 0x1.34361df820666p-57, -0x1.0cf53a66567dep-60}},
+    }},
+};
+
+// zeta_near_pole: (x - 1) * zeta(x) with x = t; degree 10, relative error 3.14e-19 (8.04e-17 with float64 coefficients).
+inline constexpr Piecewise<5, 11> kZetaNearPole{
+    {-1.0, -0.5, 0.0, 0.5, 1.0, 1.5},
+    {{
+        {-0.75, 4.0, {0x1.def9c7b5b9c75p-3, 0x1.293a89129b9e9p-4, 0x1.607a95bdabd00p-8, 0x1.067975e4f4e46p-16, -0x1.60b9625985914p-18, 0x1.b3e26a826d88cp-24, 0x1.4c604638f8cccp-29, -0x1.5539dacf40ad8p-33, 0x1.686888ccb1203p-39, 0x1.30ac8ebe1ab9dp-45, -0x1.706f699cc06e7p-49}},
+        {-0.25, 4.0, {0x1.9a2d78631e335p-2, 0x1.81769b08f91ffp-4, 0x1.5eed5e2c1035ep-8, -0x1.71c0efe7a0018p-16, -0x1.15988fccba8cbp-18, 0x1.fdae2bda9b708p-24, 0x1.2d0a52d79c1a6p-31, -0x1.ea7f4853416adp-34, 0x1.869b0d618c2b8p-39, -0x1.b5617b9cabc62p-48, -0x1.a6a64c431a4f6p-50}},
+        {0.25, 4.0, {0x1.384c8535b6dbap-1, 0x1.d79bd99059310p-4, 0x1.5061935756ca8p-8, -0x1.a666d4132862cp-15, -0x1.8b496bcf3528bp-19, 0x1.f6e87fc700c82p-24, -0x1.8716bacca7a9ep-31, -0x1.30543b83e4a5dp-34, 0x1.597673c76fc1fp-39, -0x1.dedd22dd21e9ap-46, -0x1.6cd4ecccc59a4p-51}},
+        {0.75, 4.0, {0x1.b87c0a2090f3bp-1, 0x1.1470bc01bf0a0p-3, 0x1.388c7b1f653f7p-8, -0x1.22fff3371671fp-14, -0x1.ec351883f931dp-20, 0x1.bdc0d3cf83e53p-24, -0x1.87a743394b6dap-30, -0x1.2cfa78b123523p-35, 0x1.0b197f69d4f8ap-39, -0x1.2c3ba191ea1f7p-45, -0x1.92ff7982ef54dp-54}},
+        {1.25, 4.0, {0x1.26164fe95d54ap+0, 0x1.39b33c031d939p-3, 0x1.1ae7676bf8247p-8, -0x1.5022f44df8ba2p-14, -0x1.dd31f48116dbap-21, 0x1.6b55d72aa8ce2p-24, -0x1.d714a1d8024c3p-30, -0x1.307c1b14b045bp-37, 0x1.6eaa7dce7e3f7p-40, -0x1.1dc986349d988p-45, 0x1.ea8aeb0cd0d75p-53}},
+    }},
+};

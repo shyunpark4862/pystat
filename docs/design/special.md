@@ -68,3 +68,44 @@ function. Functions are added in dependency order; each section is written when 
   derivative `√π/2 · exp(x²)`. `0` and `2` give `±inf`; outside [0, 2] `nan`.
 - `erfc(x)` for x ≥ 0.5 fuses the factor `1 − l` into `erfcx(x) · (1 − l)` with one fused
   multiply-add.
+
+## 5. Gamma family
+
+- **Double-double kernels.** `exp_dd` reduces by `k log 2` and evaluates `expm1` of `r / 2¹⁰` by
+  Taylor's series followed by ten squarings in double-double; `log_dd` takes one Newton step on
+  `exp_dd`. They give about 100 bits wherever a float64 result depends on an intermediate of large
+  magnitude.
+- **log Γ in double-double** (`lgamma_dd`, z > 0): for z ≥ 8, Stirling's series
+  `(z − ½) log z − z + ½ log 2π + μ(z)` with the leading remainder term `1/(12z)` in
+  double-double and the next 19 terms in float64; below 8, the upward shift
+  `log Γ(z + k) − log(z (z + 1) ⋯ (z + k − 1))` with the product in double-double.
+- `sinpi`, `cospi`: exact reduction to |r| ≤ 1/4 and a quadrant, then `r · P(r²)` and `P(r²)`.
+- `gamma(x)`: exact factorials at integers up to 23; a piecewise polynomial on [1, 8);
+  `Γ(x + 1)/x` below 1; `exp_dd(lgamma_dd(x))` from 8 to the overflow at 171.62. For x < 0 the
+  reflection `π / (sin(πx) Γ(1 − x))` with `1 − x` split exactly and its low part applied through
+  `digamma`, or the same formula in logarithms below −170. Poles give `nan`, `±0` give `±inf`.
+- `log_gamma(x)`: dedicated factors `(x − 1) P(x)` and `(x − 2) P(x)` around the zeros at 1 and 2,
+  `log Γ(x + 1) − log x` below 1/2, `log` of the polynomial up to 8, `lgamma_dd` beyond, and the
+  reflection in double-double for x < 0. `return_sign=True` adds the sign of Γ.
+- `reciprocal_gamma(x)`: `1/Γ(x)` for x > 0 (double-double beyond 171), `sin(πx) Γ(1 − x) / π`
+  for x < 0, exactly 0 at the poles.
+- `polygamma(0, x)` (digamma): `(x − x₀) P(x)` around the positive zero `x₀` (stored as a
+  double-double, so `x − x₀` keeps its relative accuracy), polynomials on [2, 10), the asymptotic
+  series beyond, `ψ(x + 1) − 1/x` below 1 and the reflection `ψ(1 − x) − π cot(πx)` for x < 0.
+  For n ≥ 1, `(−1)ⁿ⁺¹ n! ζ(n + 1, x)`, shifted to positive x by the recurrence.
+- `zeta(s, q)`: Euler–Maclaurin summation with direct terms up to `a ≥ max(12, (s + 60)/π)`, where the 30 tail terms decrease by at least 4 each, (each power
+  corrected to first order for the rounding of its base) and the Bernoulli tail; for q = 1, the
+  entire function `(s − 1) ζ(s)` as a piecewise polynomial on [−1, 1.5], and the functional
+  equation in double-double logarithms below −1.
+- `pochhammer(x, m)`: the product in double-double for integer 1 ≤ m ≤ 64; for x and x + m ≥ 8
+  the difference of the Stirling series written without cancellation,
+  `(x − ½) log1p(m/x) + m log(x + m) − m + μ(x + m) − μ(x)`, in double-double; otherwise a
+  difference of `log |Γ|` in double-double with signs. Both arguments at poles give the ratio of
+  residues; only x at a pole gives 0; only x + m at a pole gives `nan`.
+- `beta`, `log_beta`: `log Γ(min) − log poch(max, min)` (the formula above) when the larger
+  argument is at least 8, else a sum of `log |Γ|` in double-double; the result is the
+  double-double exponential.
+- `binomial(n, k)`: exact multiplicative evaluation in 128-bit integers for integer arguments
+  while the value fits 64 bits, `(−1)ᵏ C(k − n − 1, k)` for negative integers n, otherwise
+  `Γ(n + 1) / (Γ(k + 1) Γ(n − k + 1))` in double-double logarithms (0 where a denominator Γ has a
+  pole).

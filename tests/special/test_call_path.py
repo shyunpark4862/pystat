@@ -11,8 +11,30 @@ import pystat as pyst
 from pystat.warnings import AccuracyWarning
 
 S = pyst.special
-REAL = [S.logistic, S.logit, S.softplus, S.erf, S.erfc, S.dawson, S.erfinv, S.erfcinv]
-REAL2 = [S.log_add_exp, S.log_sub_exp, S.xlogy, S.xlog1py]
+REAL = [
+    S.logistic,
+    S.logit,
+    S.softplus,
+    S.erf,
+    S.erfc,
+    S.dawson,
+    S.erfinv,
+    S.erfcinv,
+    S.gamma,
+    S.log_gamma,
+    S.reciprocal_gamma,
+    S.zeta,
+]
+REAL2 = [
+    S.log_add_exp,
+    S.log_sub_exp,
+    S.xlogy,
+    S.xlog1py,
+    S.beta,
+    S.log_beta,
+    S.binomial,
+    S.pochhammer,
+]
 
 
 @pytest.mark.parametrize("f", REAL)

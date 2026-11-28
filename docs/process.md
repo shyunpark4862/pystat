@@ -90,6 +90,8 @@ Commits are small, go to `main`, and have English messages.
 - Targets: elementary functions ≤ 2 ULP; special functions and distributions ≤ 1e-14 relative error
   inside the guaranteed domain, with relative accuracy in distribution tails down to 1e-300; linear
   algebra backward stable (≤ c·n·ε); iterative methods meet the requested tolerance.
+- A contract's tolerance is the measured largest error over the sweep, rounded up to a whole ULP.
+  The owner is asked only when a function misses its target above or needs more than 8 ULP.
 
 ### 5.3 Tests
 - pytest, hypothesis and pytest-xdist. Tiers: `quick` (every commit), `deep` (end of a layer),

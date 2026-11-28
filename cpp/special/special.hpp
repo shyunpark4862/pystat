@@ -9,6 +9,8 @@
 
 #include <cstdint>
 
+#include "special/double_double.hpp"
+
 namespace pyst::special {
 
 double logistic(double x);
@@ -34,5 +36,39 @@ double erfcx(double x);
 double dawson(double x);
 double erfinv(double y);
 double erfcinv(double q);
+
+/** sin(pi x) and cos(pi x) with exact argument reduction; nan for infinite x. */
+double sinpi(double x);
+double cospi(double x);
+
+/** log Gamma(z) for z > 0 in double-double. */
+DD lgamma_dd(DD z);
+
+double gamma(double x);
+
+/** log |Gamma(x)|. */
+double log_gamma(double x);
+
+/** The sign of Gamma(x): +-1, or nan at the poles. */
+double gamma_sign(double x);
+
+double reciprocal_gamma(double x);
+double digamma(double x);
+
+/** psi^(n)(x) for integer n >= 0 (nan for other n). */
+double polygamma(double n, double x);
+
+/** Riemann zeta(s) for q = 1 (s != 1), Hurwitz zeta(s, q) for s > 1, q > 0. */
+double zeta(double s, double q);
+
+/** Gamma(x + m) / Gamma(x). */
+double pochhammer(double x, double m);
+
+double beta(double a, double b);
+
+/** log |B(a, b)|. */
+double log_beta(double a, double b);
+
+double binomial(double n, double k);
 
 } // namespace pyst::special

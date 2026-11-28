@@ -10,6 +10,8 @@
 #include <cmath>
 #include <cstddef>
 
+#include "special/double_double.hpp"
+
 namespace pyst::special {
 
 /** A polynomial in s = (t - mid) * scale, coefficients from the constant term up. */

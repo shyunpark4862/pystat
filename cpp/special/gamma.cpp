@@ -1,0 +1,580 @@
+// SPDX-License-Identifier: MIT
+/**
+ * @file
+ * The gamma family: Gamma, log Gamma, 1/Gamma, polygamma, zeta, Pochhammer, beta and binomial
+ * coefficients (docs/design/special.md section 5).
+ */
+
+#include <cmath>
+#include <cstdint>
+#include <limits>
+
+#include "special/approx.hpp"
+#include "special/double_double.hpp"
+#include "special/special.hpp"
+
+namespace pyst::special {
+
+namespace {
+
+constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
+constexpr double kInf = std::numeric_limits<double>::infinity();
+constexpr double kInvPi = 0x1.45f306dc9c883p-2;
+/** Above this argument Gamma overflows. */
+constexpr double kGammaOverflow = 171.62437695630272;
+
+bool is_integer(double x) {
+    return std::isfinite(x) && x == std::floor(x);
+}
+
+/** A pole of Gamma: zero or a negative integer. */
+bool is_pole(double x) {
+    return x <= 0 && is_integer(x);
+}
+
+bool is_pole(DD z) {
+    return z.lo == 0 && is_pole(z.hi);
+}
+
+double sinpi_reduced(double r) {
+    return r * kSinpi(r * r);
+}
+
+double cospi_reduced(double r) {
+    return kCospi(r * r);
+}
+
+/** sin(pi z) and cos(pi z) of z = hi + lo, reduced exactly to |r| <= 1/4 and a quadrant. */
+double trig_pi(DD z, bool cosine) {
+    if (std::fabs(z.hi) >= 0x1p52) {
+        // hi is an integer; lo carries the fraction if any.
+        z = {z.lo, 0};
+    }
+    double n = std::nearbyint(2 * z.hi);
+    double r = (z.hi - 0.5 * n) + z.lo;
+    auto q = static_cast<std::int64_t>(std::fmod(n, 4.0));
+    q = (q + (cosine ? 1 : 0) + 4) % 4;
+    double v = (q & 1) != 0 ? cospi_reduced(r) : sinpi_reduced(r);
+    return (q & 2) != 0 ? -v : v;
+}
+
+/** Gamma(x) for 0 < x, without the double-double path where a polynomial suffices. */
+double gamma_positive(double x) {
+    if (x < 1.0) {
+        return kGammaMid(x + 1.0) / x;
+    }
+    if (x <= 23.0 && is_integer(x)) {
+        return kFactorials[static_cast<std::size_t>(x) - 1];
+    }
+    if (x < 8.0) {
+        return kGammaMid(x);
+    }
+    if (x > kGammaOverflow) {
+        return kInf;
+    }
+    return to_double(exp_dd(lgamma_dd({x, 0})));
+}
+
+/**
+ * The Stirling remainder mu(z) = log Gamma(z) - (z - 1/2) log z + z - log(2 pi) / 2 for z >= 8: the
+ * two leading terms in double-double, the rest in float64.
+ */
+DD stirling_remainder_dd(DD z) {
+    double w = 1.0 / z.hi;
+    double w2 = w * w;
+    double rest = kStirling[kStirling.size() - 1];
+    for (std::size_t k = kStirling.size() - 1; k-- > 2;) {
+        rest = std::fma(rest, w2, kStirling[k]);
+    }
+    // 1 / (12 z) - 1 / (360 z^3) in double-double; the low part of z enters to first order
+    // through mu'(z) = -1 / (12 z^2).
+    DD lead = (DD{1.0, 0.0} / 12.0) / z.hi - ((DD{1.0, 0.0} / 360.0) / z.hi) * (w2);
+    return lead + (rest * w2 * w2 * w - z.lo * w2 / 12.0);
+}
+
+/** Gamma(z) for z = hi + lo > 0: the low part enters to first order through digamma. */
+double gamma_positive_dd(DD z) {
+    if (z.hi >= 8.0) {
+        return z.hi > kGammaOverflow ? kInf : to_double(exp_dd(lgamma_dd(z)));
+    }
+    double g = gamma_positive(z.hi);
+    return z.lo == 0 ? g : g * (1.0 + digamma(z.hi) * z.lo);
+}
+
+/**
+ * log Gamma(x + m) - log Gamma(x) for x >= 8 and x + m >= 8, from the Stirling series without
+ * the cancellation of the two logarithms: (x - 1/2) log1p(m / x) + m log(x + m) - m + mu(x + m) -
+ * mu(x).
+ */
+DD log_pochhammer_dd(double x, DD m) {
+    DD z = m + x;
+    DD ratio = m / x;
+    DD l = (DD{x, 0} - 0.5) * log_dd(ratio + 1.0) + m * log_dd(z) - m;
+    return l + (stirling_remainder_dd(z) - stirling_remainder_dd({x, 0}));
+}
+
+/** log |Gamma(z)| and the sign of Gamma(z); poles give (inf, nan). */
+DD log_abs_gamma_dd(DD z, double& sign) {
+    if (z.hi > 0) {
+        sign = 1;
+        return lgamma_dd(z);
+    }
+    if (is_pole(z)) {
+        sign = kNan;
+        return {kInf, 0};
+    }
+    double s = trig_pi(z, false);
+    sign = s < 0 ? -1.0 : 1.0;
+    // Gamma(z) = pi / (sin(pi z) Gamma(1 - z)).
+    return kLogPi - log_dd(std::fabs(s)) - lgamma_dd(-z + 1.0);
+}
+
+/** Hurwitz zeta(s, q) for s > 1 (or q = 1 and s < 1, s != 1), q > 0, by Euler-Maclaurin. */
+double euler_maclaurin_zeta(double s, double q) {
+    // Direct terms up to a >= max(12, (s + 60) / pi): the ratio of successive remainder terms,
+    // about (s + 2j)^2 / (2 pi a)^2, then stays below 1/4 for all 30 terms.
+    double target = std::fmax(12.0, (s + 60.0) * 0.3183098861837907);
+    double sum = 0;
+    double carry = 0;
+    double k = 0;
+    for (; q + k < target; ++k) {
+        DD a = two_sum(q, k);
+        // pow of the rounded base, corrected to first order for the rounding.
+        double t = std::pow(a.hi, -s) * (1.0 - s * a.lo / a.hi);
+        double u = sum + t;
+        carry += std::fabs(sum) >= std::fabs(t) ? (sum - u) + t : (t - u) + sum;
+        sum = u;
+        if (s > 1 && std::fabs(t) <= 1e-18 * std::fabs(sum)) {
+            return sum + carry;
+        }
+    }
+    DD a = two_sum(q, k);
+    // The two leading tail terms a^(1 - s) / (s - 1) + a^-s / 2 in double-double.
+    DD power = exp_dd(log_dd(a) * (-s));
+    double as = to_double(power);
+    DD lead = (power * a) / (s - 1.0) + power * 0.5;
+    double tail = 0;
+    // B_2j / (2j)! s (s + 1) ... (s + 2j - 2) a^(-s - 2j + 1).
+    double f = s * as / a.hi;
+    double inv2 = 1.0 / (a.hi * a.hi);
+    for (std::size_t j = 0; j < kZetaSeries.size(); ++j) {
+        double term = kZetaSeries[j] * f;
+        tail += term;
+        if (std::fabs(term) <= 1e-18 * std::fabs(sum + lead.hi)) {
+            break;
+        }
+        auto m = static_cast<double>(2 * j + 2);
+        f *= (s + m - 1.0) * (s + m) * inv2;
+    }
+    return to_double(lead + tail + sum + carry);
+}
+
+/** Riemann zeta(s) for s < -1 by the functional equation, in logarithms. */
+double zeta_reflected(double s) {
+    double h = trig_pi({0.5 * s, 0}, false);
+    if (h == 0) {
+        return 0.0;
+    }
+    // zeta(s) = 2^s pi^(s - 1) sin(pi s / 2) Gamma(1 - s) zeta(1 - s).
+    DD one_minus = two_sum(1.0, -s);
+    DD l = kLn2 * s - kLogPi * one_minus + log_dd(std::fabs(h)) + lgamma_dd(one_minus) +
+           log_dd(euler_maclaurin_zeta(one_minus.hi, 1.0));
+    return std::copysign(to_double(exp_dd(l)), h);
+}
+
+/** C(n, k) for integers 0 <= k <= n < 2^53, exactly while the value fits 64 bits; else -1. */
+double exact_binomial(double n, double k) {
+    double kk = std::fmin(k, n - k);
+    unsigned __int128 c = 1;
+    for (double i = 1; i <= kk; ++i) {
+        c = c * static_cast<unsigned __int128>(n - kk + i) / static_cast<unsigned __int128>(i);
+        if (c >> 64U != 0) {
+            return -1;
+        }
+    }
+    return static_cast<double>(c);
+}
+
+} // namespace
+
+double sinpi(double x) {
+    return std::isfinite(x) ? trig_pi({x, 0}, false) : kNan;
+}
+
+double cospi(double x) {
+    return std::isfinite(x) ? trig_pi({x, 0}, true) : kNan;
+}
+
+DD lgamma_dd(DD z) {
+    if (!(z.hi > 0) || std::isinf(z.hi)) {
+        return {z.hi > 0 ? kInf : kNan, 0};
+    }
+    if (z.hi >= 8.0) {
+        DD t = (z - 0.5) * log_dd(z) - z + kHalfLogTwoPi;
+        return t + stirling_remainder_dd(z);
+    }
+    // log Gamma(z) = log Gamma(z + k) - log(z (z + 1) ... (z + k - 1)).
+    auto k = static_cast<int>(std::ceil(8.0 - z.hi));
+    DD product = z;
+    DD factor = z;
+    for (int j = 1; j < k; ++j) {
+        factor = factor + 1.0;
+        product = product * factor;
+    }
+    return lgamma_dd(z + static_cast<double>(k)) - log_dd(product);
+}
+
+double gamma(double x) {
+    if (std::isnan(x) || x == kInf) {
+        return x;
+    }
+    if (x == 0) {
+        return std::copysign(kInf, x);
+    }
+    if (x > 0) {
+        return gamma_positive(x);
+    }
+    if (is_pole(x)) {
+        return kNan;
+    }
+    double s = sinpi(x);
+    DD y = two_sum(1.0, -x);
+    if (y.hi < 171.0) {
+        // Gamma(x) = pi / (sin(pi x) Gamma(1 - x)), with 1 - x = y.hi + y.lo.
+        double g = gamma_positive_dd(y);
+        return to_double(kPiDd / (s * g));
+    }
+    double sign = 0;
+    return std::copysign(to_double(exp_dd(log_abs_gamma_dd({x, 0}, sign))), s);
+}
+
+double log_gamma(double x) {
+    if (std::isnan(x)) {
+        return x;
+    }
+    if (std::isinf(x) || x == 0) {
+        return kInf;
+    }
+    if (x < 0) {
+        double sign = 0;
+        return to_double(log_abs_gamma_dd({x, 0}, sign));
+    }
+    if (x < 0.5) {
+        // log Gamma(x) = log Gamma(1 + x) - log x, with log Gamma(1 + x) = x P(1 + x).
+        return x * kLgammaOne(1.0 + x) - std::log(x);
+    }
+    if (x < 1.5) {
+        return (x - 1.0) * kLgammaOne(x);
+    }
+    if (x < 3.0) {
+        return (x - 2.0) * kLgammaTwo(x);
+    }
+    if (x < 8.0) {
+        return std::log(kGammaMid(x));
+    }
+    return to_double(lgamma_dd({x, 0}));
+}
+
+double gamma_sign(double x) {
+    if (std::isnan(x) || x == -kInf || (x < 0 && is_pole(x))) {
+        return kNan;
+    }
+    if (x == 0) {
+        return std::copysign(1.0, x);
+    }
+    if (x > 0) {
+        return 1.0;
+    }
+    return sinpi(x) < 0 ? -1.0 : 1.0;
+}
+
+double reciprocal_gamma(double x) {
+    if (std::isnan(x) || x == -kInf) {
+        return x == -kInf ? kNan : x;
+    }
+    if (x == kInf) {
+        return 0.0;
+    }
+    if (x == 0 || is_pole(x)) {
+        return x == 0 ? x : 0.0;
+    }
+    if (x > 0) {
+        if (x < 171.0) {
+            return 1.0 / gamma_positive(x);
+        }
+        return to_double(exp_dd(-lgamma_dd({x, 0})));
+    }
+    // 1 / Gamma(x) = sin(pi x) Gamma(1 - x) / pi.
+    double s = sinpi(x);
+    DD y = two_sum(1.0, -x);
+    if (y.hi < 171.0) {
+        return to_double(two_prod(s, gamma_positive_dd(y)) * kInvPi);
+    }
+    return std::copysign(kInf, s);
+}
+
+double digamma(double x) {
+    if (std::isnan(x) || x == kInf) {
+        return x;
+    }
+    if (x == -kInf) {
+        return kNan;
+    }
+    if (x == 0) {
+        return -std::copysign(kInf, x);
+    }
+    if (x < 0) {
+        if (is_pole(x)) {
+            return kNan;
+        }
+        // Reflection: psi(x) = psi(1 - x) - pi cot(pi x).
+        return digamma(1.0 - x) - kPiDd.hi * cospi(x) / sinpi(x);
+    }
+    if (x < 1.0) {
+        return digamma(x + 1.0) - 1.0 / x;
+    }
+    if (x < 2.0) {
+        double d = (x - kDigammaRoot.hi) - kDigammaRoot.lo;
+        return d * kDigammaNearRoot(x);
+    }
+    if (x < 10.0) {
+        return kDigammaMid(x);
+    }
+    double w2 = 1.0 / (x * x);
+    double series = kDigammaSeries[kDigammaSeries.size() - 1];
+    for (std::size_t k = kDigammaSeries.size() - 1; k-- > 0;) {
+        series = std::fma(series, w2, kDigammaSeries[k]);
+    }
+    return std::log(x) - 0.5 / x - series * w2;
+}
+
+double polygamma(double n, double x) {
+    if (std::isnan(n) || std::isnan(x) || !is_integer(n) || n < 0) {
+        return kNan;
+    }
+    if (n == 0) {
+        return digamma(x);
+    }
+    if (x == -kInf) {
+        return kNan;
+    }
+    // psi^(n)(x) = (-1)^(n + 1) n! zeta(n + 1, x).
+    double sign = std::fmod(n, 2.0) == 1.0 ? 1.0 : -1.0;
+    double factorial = gamma_positive(n + 1.0);
+    if (x == kInf) {
+        return sign * 0.0;
+    }
+    if (x == 0) {
+        return sign * factorial / std::pow(x, n + 1.0);
+    }
+    if (x > 0) {
+        return sign * factorial * euler_maclaurin_zeta(n + 1.0, x);
+    }
+    if (is_pole(x)) {
+        return sign > 0 ? kInf : kNan;
+    }
+    // Shift to x + m > 0: psi^(n)(x) = psi^(n)(x + m) + (-1)^(n + 1) n! sum (x + j)^-(n + 1).
+    double m = std::ceil(-x);
+    double sum = 0;
+    for (double j = 0; j < m; ++j) {
+        sum += std::pow(x + j, -(n + 1.0));
+    }
+    return sign * factorial * (euler_maclaurin_zeta(n + 1.0, x + m) + sum);
+}
+
+double zeta(double s, double q) {
+    if (std::isnan(s) || std::isnan(q)) {
+        return kNan;
+    }
+    if (q != 1.0) {
+        if (!(s > 1.0) || !(q > 0.0)) {
+            return kNan;
+        }
+        if (s == kInf) {
+            return q < 1.0 ? kInf : 0.0;
+        }
+        return euler_maclaurin_zeta(s, q);
+    }
+    if (s == 1.0 || s == -kInf) {
+        return kNan;
+    }
+    if (s == kInf) {
+        return 1.0;
+    }
+    if (s >= -1.0 && s <= 1.5) {
+        // (s - 1) zeta(s) is entire; near s = 1 the difference s - 1 is exact.
+        return kZetaNearPole(s) / (s - 1.0);
+    }
+    if (s < 0) {
+        return zeta_reflected(s);
+    }
+    return euler_maclaurin_zeta(s, 1.0);
+}
+
+double pochhammer(double x, double m) {
+    if (std::isnan(x) || std::isnan(m)) {
+        return kNan;
+    }
+    if (m == 0) {
+        return 1.0;
+    }
+    if (is_integer(m) && m > 0 && m <= 64) {
+        // The product x (x + 1) ... (x + m - 1) in double-double.
+        DD product{x, 0};
+        DD factor{x, 0};
+        for (double j = 1; j < m; ++j) {
+            factor = factor + 1.0;
+            product = product * factor;
+        }
+        return to_double(product);
+    }
+    if (std::isinf(x) || std::isinf(m)) {
+        if (x == kInf && std::isfinite(m)) {
+            return m > 0 ? kInf : 0.0;
+        }
+        if (std::isfinite(x) && m == kInf) {
+            return kInf;
+        }
+        return kNan;
+    }
+    DD z = two_sum(x, m);
+    if (is_pole(x)) {
+        if (!is_pole(z)) {
+            return 0.0;
+        }
+        // Both are poles: the ratio of residues, (-1)^m Gamma(1 - x) / Gamma(1 - x - m).
+        double sign = std::fmod(std::fabs(m), 2.0) == 1.0 ? -1.0 : 1.0;
+        return sign * to_double(exp_dd(lgamma_dd({1.0 - x, 0}) - lgamma_dd(-z + 1.0)));
+    }
+    if (is_pole(z)) {
+        return kNan;
+    }
+    if (x >= 8.0 && z.hi >= 8.0) {
+        return to_double(exp_dd(log_pochhammer_dd(x, {m, 0})));
+    }
+    double sx = 0;
+    double sz = 0;
+    DD lx = log_abs_gamma_dd({x, 0}, sx);
+    DD lz = log_abs_gamma_dd(z, sz);
+    return sx * sz * to_double(exp_dd(lz - lx));
+}
+
+namespace {
+
+/** log |B(a, b)| and the sign of B(a, b) away from poles of Gamma(a), Gamma(b). */
+DD log_abs_beta_dd(double a, double b, double& sign) {
+    if (a > 0 && b > 0 && std::fmax(a, b) >= 8.0) {
+        // log B(a, b) = log Gamma(small) - [log Gamma(large + small) - log Gamma(large)].
+        sign = 1;
+        double large = std::fmax(a, b);
+        double small = std::fmin(a, b);
+        return lgamma_dd({small, 0}) - log_pochhammer_dd(large, {small, 0});
+    }
+    double sa = 0;
+    double sb = 0;
+    double sz = 0;
+    DD l = log_abs_gamma_dd({a, 0}, sa) + log_abs_gamma_dd({b, 0}, sb) -
+           log_abs_gamma_dd(two_sum(a, b), sz);
+    sign = sa * sb * (std::isnan(sz) ? 1.0 : sz);
+    return l;
+}
+
+} // namespace
+
+double beta(double a, double b) {
+    if (std::isnan(a) || std::isnan(b)) {
+        return kNan;
+    }
+    // B(1, b) = 1 / b exactly.
+    if (a == 1.0 || b == 1.0) {
+        return 1.0 / (a == 1.0 ? b : a);
+    }
+    if (a > 0 && b > 0 && (std::isinf(a) || std::isinf(b))) {
+        return 0.0;
+    }
+    bool pa = is_pole(a);
+    bool pb = is_pole(b);
+    bool pz = is_pole(two_sum(a, b));
+    if (pa || pb) {
+        if (pa && pb) {
+            return kNan;
+        }
+        // B(a, b) = Gamma(b) / pochhammer(a, b): finite when a + b is a pole too.
+        return pz ? (pa ? gamma(b) / pochhammer(a, b) : gamma(a) / pochhammer(b, a)) : kNan;
+    }
+    if (pz) {
+        return 0.0;
+    }
+    double sign = 0;
+    DD l = log_abs_beta_dd(a, b, sign);
+    return sign * to_double(exp_dd(l));
+}
+
+double log_beta(double a, double b) {
+    if (std::isnan(a) || std::isnan(b)) {
+        return kNan;
+    }
+    // B(1, b) = 1 / b exactly.
+    if (a == 1.0 || b == 1.0) {
+        return -std::log(a == 1.0 ? b : a);
+    }
+    if (a > 0 && b > 0 && (std::isinf(a) || std::isinf(b))) {
+        return -kInf;
+    }
+    bool pa = is_pole(a);
+    bool pb = is_pole(b);
+    bool pz = is_pole(two_sum(a, b));
+    if (pa || pb) {
+        return pz && !(pa && pb) ? std::log(std::fabs(beta(a, b))) : kInf;
+    }
+    if (pz) {
+        return -kInf;
+    }
+    double sign = 0;
+    return to_double(log_abs_beta_dd(a, b, sign));
+}
+
+double binomial(double n, double k) {
+    if (std::isnan(n) || std::isnan(k)) {
+        return kNan;
+    }
+    if (is_integer(n) && is_integer(k) && std::fabs(n) < 0x1p53) {
+        if (k < 0) {
+            return 0.0;
+        }
+        if (n >= 0) {
+            if (k > n) {
+                return 0.0;
+            }
+            double c = exact_binomial(n, k);
+            if (c >= 0) {
+                return c;
+            }
+        } else if (k - n - 1 < 0x1p53) {
+            // C(n, k) = (-1)^k C(k - n - 1, k) for negative integers n.
+            double sign = std::fmod(k, 2.0) == 1.0 ? -1.0 : 1.0;
+            return sign * binomial(k - n - 1, k);
+        }
+    }
+    if (std::isinf(n) || std::isinf(k)) {
+        return kNan;
+    }
+    // C(n, k) = Gamma(n + 1) / (Gamma(k + 1) Gamma(n - k + 1)).
+    DD n1 = two_sum(n, 1.0);
+    DD k1 = two_sum(k, 1.0);
+    DD nk1 = two_sum(n, -k) + 1.0;
+    bool p1 = is_pole(n1);
+    if (!p1 && (is_pole(k1) || is_pole(nk1))) {
+        return 0.0;
+    }
+    if (p1) {
+        return kNan;
+    }
+    double s1 = 0;
+    double s2 = 0;
+    double s3 = 0;
+    DD l = log_abs_gamma_dd(n1, s1) - log_abs_gamma_dd(k1, s2) - log_abs_gamma_dd(nk1, s3);
+    return s1 * s2 * s3 * to_double(exp_dd(l));
+}
+
+} // namespace pyst::special

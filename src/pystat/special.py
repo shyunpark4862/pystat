@@ -11,34 +11,52 @@ from pystat import _core
 
 _impl = _core.special
 
+beta = _impl.beta
+binomial = _impl.binomial
 dawson = _impl.dawson
 erf = _impl.erf
 erfc = _impl.erfc
 erfcinv = _impl.erfcinv
 erfinv = _impl.erfinv
+gamma = _impl.gamma
 gcd = _impl.gcd
 lcm = _impl.lcm
 log_add_exp = _impl.log_add_exp
+log_beta = _impl.log_beta
+log_gamma = _impl.log_gamma
 log_sub_exp = _impl.log_sub_exp
 logistic = _impl.logistic
 logit = _impl.logit
+pochhammer = _impl.pochhammer
+polygamma = _impl.polygamma
+reciprocal_gamma = _impl.reciprocal_gamma
 softplus = _impl.softplus
 xlog1py = _impl.xlog1py
 xlogy = _impl.xlogy
+zeta = _impl.zeta
 
 __all__ = [
+    "beta",
+    "binomial",
     "dawson",
     "erf",
     "erfc",
     "erfcinv",
     "erfinv",
+    "gamma",
     "gcd",
     "lcm",
     "log_add_exp",
+    "log_beta",
+    "log_gamma",
     "log_sub_exp",
     "logistic",
     "logit",
+    "pochhammer",
+    "polygamma",
+    "reciprocal_gamma",
     "softplus",
     "xlog1py",
     "xlogy",
+    "zeta",
 ]
