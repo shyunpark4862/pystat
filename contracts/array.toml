@@ -20,9 +20,11 @@
 # finite for every |z| (that of asin does not beyond |z| ~ 1e150): acos z = -+i acosh z for
 # Im z > 0 and < 0, asin z = pi/2 - acos z, and asinh z = -i asin(iz).
 #
-# asin, acos, asinh and acosh share one kernel and one tolerance. Its largest errors, about 2.6
-# ULP before the reference is rounded, occur in the imaginary part of asin for |z| < 2 at roughly
-# one point in 10^5 there; most of the domain stays within 1 ULP.
+# asin, acos, asinh and acosh share one kernel and one tolerance. Where A = (|z + 1| + |z - 1|) / 2
+# <= 10 the kernel works in double-double, and its errors stay below 1.4 ULP before the reference
+# is rounded (10^6 points of [-1.2, 1.2] x [-1.6, 1.6]). The largest, 2 ULP after rounding, occur
+# close to the branch points at less than 2^-500 from the axis of the cut, where the kernel stays
+# in float64. Most of the domain stays within 1 ULP.
 
 [asin]
 function = "pystat.asin"
@@ -32,7 +34,7 @@ reference = "arb"
 expression = "re(pi / 2 - (cx(0, -1) if y > 0 else cx(0, 1)) * acosh(cx(x, y)))"
 envelope = "abs(pi / 2 - (cx(0, -1) if y > 0 else cx(0, 1)) * acosh(cx(x, y)))"
 inputs = ["x", "y"]
-tolerance_ulp = 3
+tolerance_ulp = 2
 tolerance_ulp_complex64 = 2
 
 [[asin.domain]]
@@ -100,7 +102,7 @@ reference = "arb"
 expression = "im(pi / 2 - (cx(0, -1) if y > 0 else cx(0, 1)) * acosh(cx(x, y)))"
 envelope = "abs(pi / 2 - (cx(0, -1) if y > 0 else cx(0, 1)) * acosh(cx(x, y)))"
 inputs = ["x", "y"]
-tolerance_ulp = 3
+tolerance_ulp = 2
 tolerance_ulp_complex64 = 2
 
 [[asin_imag.domain]]
@@ -167,7 +169,7 @@ reference = "arb"
 expression = "re((cx(0, -1) if y > 0 else cx(0, 1)) * acosh(cx(x, y)))"
 envelope = "abs((cx(0, -1) if y > 0 else cx(0, 1)) * acosh(cx(x, y)))"
 inputs = ["x", "y"]
-tolerance_ulp = 3
+tolerance_ulp = 2
 tolerance_ulp_complex64 = 2
 
 [[acos.domain]]
@@ -235,7 +237,7 @@ reference = "arb"
 expression = "im((cx(0, -1) if y > 0 else cx(0, 1)) * acosh(cx(x, y)))"
 envelope = "abs((cx(0, -1) if y > 0 else cx(0, 1)) * acosh(cx(x, y)))"
 inputs = ["x", "y"]
-tolerance_ulp = 3
+tolerance_ulp = 2
 tolerance_ulp_complex64 = 2
 
 [[acos_imag.domain]]
@@ -302,7 +304,7 @@ reference = "arb"
 expression = "re(cx(0, -1) * (pi / 2 - (cx(0, -1) if x > 0 else cx(0, 1)) * acosh(cx(-y, x))))"
 envelope = "abs(cx(0, -1) * (pi / 2 - (cx(0, -1) if x > 0 else cx(0, 1)) * acosh(cx(-y, x))))"
 inputs = ["x", "y"]
-tolerance_ulp = 3
+tolerance_ulp = 2
 tolerance_ulp_complex64 = 2
 
 [[asinh.domain]]
@@ -370,7 +372,7 @@ reference = "arb"
 expression = "im(cx(0, -1) * (pi / 2 - (cx(0, -1) if x > 0 else cx(0, 1)) * acosh(cx(-y, x))))"
 envelope = "abs(cx(0, -1) * (pi / 2 - (cx(0, -1) if x > 0 else cx(0, 1)) * acosh(cx(-y, x))))"
 inputs = ["x", "y"]
-tolerance_ulp = 3
+tolerance_ulp = 2
 tolerance_ulp_complex64 = 2
 
 [[asinh_imag.domain]]
@@ -437,7 +439,7 @@ reference = "arb"
 expression = "re(acosh(cx(x, y)))"
 envelope = "abs(acosh(cx(x, y)))"
 inputs = ["x", "y"]
-tolerance_ulp = 3
+tolerance_ulp = 2
 tolerance_ulp_complex64 = 2
 
 [[acosh.domain]]
@@ -505,7 +507,7 @@ reference = "arb"
 expression = "im(acosh(cx(x, y)))"
 envelope = "abs(acosh(cx(x, y)))"
 inputs = ["x", "y"]
-tolerance_ulp = 3
+tolerance_ulp = 2
 tolerance_ulp_complex64 = 2
 
 [[acosh_imag.domain]]

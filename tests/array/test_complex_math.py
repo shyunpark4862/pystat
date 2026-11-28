@@ -101,6 +101,36 @@ def test_complex128_against_mpmath(name):
     assert worst <= tolerance
 
 
+def dense_worst(name: str, count: int) -> float:
+    """Largest normwise error over `count` uniform points of [-1.2, 1.2] x [-1.6, 1.6], the box
+    around the branch points that holds the largest errors of asin, acos, asinh and acosh."""
+    rng = random.Random(NAMES.index(name))
+    points = [complex(rng.uniform(-1.2, 1.2), rng.uniform(-1.6, 1.6)) for _ in range(count)]
+    values = getattr(pyst, name)(pyst.array(points)).to_numpy()
+    function = getattr(mpmath, name)
+    worst = 0.0
+    # 200 bits settle every rounding here: the box keeps |z|, |z +- 1| and |z +- i| away from
+    # the cancellation that mp_reference guards against, apart from sets of measure zero.
+    with mpmath.workprec(200):
+        for z, v in zip(points, values, strict=True):
+            w = function(mpmath.mpc(z.real, z.imag))
+            reference = complex(float(w.real), float(w.imag))
+            worst = max(worst, normwise_ulp(complex(v), reference, np.float64))
+    return worst
+
+
+@pytest.mark.parametrize("name", NAMES[:4])
+def test_complex128_dense_box(name):
+    assert dense_worst(name, 4000) <= CONTRACT[name].table["tolerance_ulp"]
+
+
+@pytest.mark.deep
+@pytest.mark.parametrize("name", NAMES[:4])
+def test_complex128_dense_box_deep(name):
+    # The largest errors of the float64 kernel were about one point in 10^5 of the box.
+    assert dense_worst(name, 300000) <= CONTRACT[name].table["tolerance_ulp"]
+
+
 @pytest.mark.parametrize("name", NAMES)
 def test_complex64_against_mpmath(name):
     tolerance = CONTRACT[name].table["tolerance_ulp_complex64"]

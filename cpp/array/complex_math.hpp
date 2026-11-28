@@ -15,7 +15,9 @@
  * The arithmetic is done in double for both element types. For complex<float> only the final
  * elementary function of each part (asin, acos, atan, log or log1p) is evaluated in float, on an
  * argument that double arithmetic has already made accurate: that costs at most one rounding of
- * the argument, and the float functions are up to three times faster.
+ * the argument, and the float functions are up to three times faster. For complex<double>, asin
+ * and its relatives carry their intermediate quantities in double-double where A <= 10, the
+ * region of their largest float64 errors (asin_core_dd).
  */
 
 #pragma once
@@ -25,6 +27,8 @@
 #include <limits>
 #include <numbers>
 #include <type_traits>
+
+#include <arm_neon.h>
 
 namespace pyst::detail {
 
@@ -109,11 +113,166 @@ double angle(double num, double den) {
     return kHalfPi - fin_atan<P>(den / num);
 }
 
+// Double-double values for the complex<double> kernel: hi + lo, where hi follows the float64
+// computation and lo collects the rounding error of each step, found by an error-free
+// transformation (Knuth's two_sum, Dekker's fast_two_sum, the fma product), plus the lo parts of
+// the operands to first order. lo is not renormalized: it stays within a few ulps of hi. Since lo
+// is a correction of a few ulps, a reciprocal good to 2^-16 suffices to divide it, and the sum
+// hi + lo carries a relative error near 2^-66. Keeping hi a plain float64 chain, and the lo chains
+// free of divisions, leaves the latency of the kernel almost unchanged.
+
+struct Dd {
+    double hi;
+    double lo;
+};
+
+/** Rounding error of s = a + b (Knuth). */
+inline double sum_error(double a, double b, double s) {
+    double v = s - a;
+    return (a - (s - v)) + (b - v);
+}
+
+/** Rounding error of s = a + b when |a| >= |b| or a = 0 (Dekker). */
+inline double fast_sum_error(double a, double b, double s) {
+    return b - (s - a);
+}
+
+/** 1 / d to a relative 2^-16 (more than enough for a lo part): the NEON estimate and one Newton
+ * step, pipelined where a division is not. 0 when 1 / d is below the normal range. */
+inline double rcp(double d) {
+    float64x1_t v = vdup_n_f64(d);
+    float64x1_t e = vrecpe_f64(v);
+    e = vmul_f64(e, vrecps_f64(v, e));
+    return vget_lane_f64(e, 0);
+}
+
+inline Dd dd_add(Dd a, Dd b) {
+    double s = a.hi + b.hi;
+    return {s, sum_error(a.hi, b.hi, s) + (a.lo + b.lo)};
+}
+
+inline Dd dd_mul(Dd a, Dd b) {
+    double p = a.hi * b.hi;
+    return {p, std::fma(a.hi, b.hi, -p) + std::fma(a.hi, b.lo, a.lo * b.hi)};
+}
+
+inline Dd dd_mul(Dd a, double b) {
+    double p = a.hi * b;
+    return {p, std::fma(a.hi, b, -p) + a.lo * b};
+}
+
+/** a / b; the remainder a - q b of the float64 quotient q is exact by fma (Boldo). */
+inline Dd dd_div(Dd a, Dd b) {
+    double q = a.hi / b.hi;
+    return {q, ((std::fma(-q, b.hi, a.hi) + a.lo) - q * b.lo) * rcp(b.hi)};
+}
+
+/** sqrt(a) by one Newton step from h, sqrt(a.hi) to an ulp or two. */
+inline Dd dd_sqrt(Dd a, double h) {
+    return {h, (std::fma(-h, h, a.hi) + a.lo) * rcp(2 * h)};
+}
+
+/** The low part of pi: kPi + kPiLo = pi to a relative 2^-107. */
+inline constexpr double kPiLo = 0x1.1a62633145c07p-53;
+
+/** atan(v.hi + v.lo) to first order in v.lo; a quotient v.hi that overflows v.hi^2 drops it. */
+inline Dd dd_atan(Dd v) {
+    return {std::atan(v.hi), v.lo * rcp(1 + v.hi * v.hi)};
+}
+
 /** Real and imaginary part of a result, before the signs of the argument are applied. */
 struct Parts {
     double re;
     double im;
 };
+
+/**
+ * The complex<double> asin_core for A <= 10, in double-double up to the final elementary
+ * functions, given the float64 r and s as starting points of their square roots. Requires x < 1
+ * or y > 2^-500.
+ *
+ * In float64 the quantities r, s, Am1, sqrt(A^2 - 1) and B carry several roundings each, which
+ * reach the result through log1p and asin almost undamped (up to about 3 ULP of |asin z| near
+ * |z| = 0.25). Carried in double-double they are exact to a relative 2^-66, and each part costs
+ * only the error of its final function plus one rounding: f(v.hi + v.lo) = f(v.hi) + f'(v.hi) v.lo.
+ * The arguments v are not renormalized first: that would put the lo chains on the critical path
+ * (about 30 % slower), for a largest error lower by only about 0.2 ULP.
+ *
+ * k = 1 / sqrt(1 - B^2) = sqrt(A^2 - 1) / y, which follows from x = A B and y = sqrt(A^2 - 1)
+ * sqrt(1 - B^2), is the derivative of asin at B and gives tan(asin B) = B k without the
+ * cancellation in 1 - B^2. For x < 1 it is sqrt(c (A + 1)) with Am1 = y^2 c, which also holds
+ * for tiny y; for x >= 1 it is the quotient, hence the bound on y.
+ */
+template <bool Acos>
+Parts asin_core_dd(double x, double y, double r_approx, double s_approx, bool negative) {
+    double y2h = y * y;
+    Dd y2{y2h, std::fma(y, y, -y2h)};
+    Dd am1, a, root, k;
+    if (x < 1) {
+        double xp1h = 1 + x;
+        double omxh = 1 - x;
+        Dd xp1{xp1h, fast_sum_error(1, x, xp1h)};
+        Dd omx{omxh, fast_sum_error(1, -x, omxh)};
+        Dd r = dd_sqrt(dd_add(dd_mul(xp1, xp1), y2), r_approx);
+        Dd s = dd_sqrt(dd_add(dd_mul(omx, omx), y2), s_approx);
+        // Am1 = (y^2 / (r + x + 1) + y^2 / (s + 1 - x)) / 2 = y^2 c with c = (p + q) / (2 p q).
+        Dd p = dd_add(r, xp1);
+        Dd q = dd_add(s, omx);
+        Dd c = dd_div(dd_add(p, q), dd_mul(p, q));
+        c = {0.5 * c.hi, 0.5 * c.lo};
+        am1 = dd_mul(c, y2);
+        double ah = 1 + am1.hi;
+        double ap1h = 2 + am1.hi;
+        a = {ah, sum_error(1, am1.hi, ah) + am1.lo};
+        Dd ap1{ap1h, sum_error(2, am1.hi, ap1h) + am1.lo};
+        Dd w = dd_mul(c, ap1);
+        k = dd_sqrt(w, std::sqrt(w.hi));
+        root = dd_mul(k, y);
+    } else {
+        // x - 1 is exact for x >= 1.
+        double xm1 = x - 1;
+        double xp1h = x + 1;
+        Dd xp1{xp1h, fast_sum_error(x, 1, xp1h)};
+        Dd r = dd_sqrt(dd_add(dd_mul(xp1, xp1), y2), r_approx);
+        Dd s = dd_sqrt(dd_add(dd_mul(Dd{xm1, 0}, xm1), y2), s_approx);
+        // Am1 = (y^2 / (r + x + 1) + s + x - 1) / 2 and A = (r + s) / 2.
+        am1 = dd_add(dd_div(y2, dd_add(r, xp1)), dd_add(s, Dd{xm1, 0}));
+        am1 = {0.5 * am1.hi, 0.5 * am1.lo};
+        a = dd_add(r, s);
+        a = {0.5 * a.hi, 0.5 * a.lo};
+        double ap1h = a.hi + 1;
+        Dd ap1{ap1h, fast_sum_error(a.hi, 1, ap1h) + a.lo};
+        Dd w = dd_mul(am1, ap1);
+        root = dd_sqrt(w, std::sqrt(w.hi));
+        k = dd_div(root, Dd{y, 0});
+    }
+    Dd b = dd_div(Dd{x, 0}, a);
+
+    double re;
+    if (b.hi <= kBCross) {
+        // asin'(B) = k and acos'(B) = -k.
+        double corr = b.lo * k.hi;
+        if constexpr (Acos) {
+            re = negative ? std::acos(-b.hi) + corr : std::acos(b.hi) - corr;
+        } else {
+            re = std::asin(b.hi) + corr;
+        }
+    } else {
+        Dd u = dd_mul(b, k);
+        if constexpr (Acos) {
+            // acos B = atan(1 / (B k)); acos(-B) = pi - acos B with pi in double-double.
+            Dd t = dd_atan(dd_div(Dd{1, 0}, u));
+            re = negative ? (kPi - t.hi) + (kPiLo - t.lo) : t.hi + t.lo;
+        } else {
+            Dd t = dd_atan(u);
+            re = t.hi + t.lo;
+        }
+    }
+
+    Dd t = dd_add(am1, root);
+    double im = std::log1p(t.hi) + t.lo * rcp(1 + t.hi);
+    return {re, im};
+}
 
 /**
  * asin(x + iy) for finite x >= 0 and y >= 0 (Hull, Fairgrieve and Tang, section 2), or acos when
@@ -142,6 +301,13 @@ Parts asin_core(double x, double y, bool negative = false) {
     // s, (x - 1)^2 >= 2^-106 unless x = 1, so an underflowing y^2 is negligible there.
     double r = std::sqrt(std::fma(xp1, xp1, y2));
     double s = xm1 == 0 ? y : std::sqrt(std::fma(xm1, xm1, y2));
+    if constexpr (std::is_same_v<P, double>) {
+        // r + s = 2A to a few ulps; which path takes the points within them of A = 10 does not
+        // matter, as both are accurate there.
+        if (r + s <= 2 * kACross && (x < 1 || y > 0x1p-500)) {
+            return asin_core_dd<Acos>(x, y, r, s, negative);
+        }
+    }
 
     // Am1 = A - 1 without cancellation, and sqrt(A^2 - 1) = sqrt(Am1 (A + 1)).
     double a, am1, root;
