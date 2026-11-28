@@ -306,7 +306,7 @@ def test_triangular_factors():
     lower = L.cholesky_update(c, v).to_numpy()
     upper = L.cholesky_update(u, v, structure="upper").to_numpy()
     assert np.allclose(upper, lower.T)
-    with pytest.raises(ValueError, match="output must be"):
+    with pytest.raises(ValueError, match="unknown output"):
         L.cholesky(arr(a), output="symmetric")
     with pytest.raises(ValueError, match="not accepted"):
         L.cholesky_solve(c, b, structure="general")

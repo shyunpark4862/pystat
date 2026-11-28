@@ -42,8 +42,12 @@ nb::object limit(DType d, const char* which) {
     const DTypeInfo& i = info(d);
     std::string w = which;
     auto unavailable = [&]() -> nb::object {
+        std::string fix =
+            w == "eps" || w == "tiny"
+                ? "; eps and tiny exist for float32, float64, complex64 and complex128"
+                : "; min and max exist for integer, real and complex dtypes";
         throw nb::attribute_error(
-            (std::string(w) + " is not defined for dtype " + std::string(i.name)).c_str());
+            ("DType: " + w + " is not defined for dtype " + std::string(i.name) + fix).c_str());
     };
     switch (d) {
     case DType::UInt8:
@@ -109,10 +113,13 @@ DType dtype_arg(nb::handle value, const char* function, const char* parameter) {
             return *d;
         }
         throw ValueError(std::string(function) + ": unknown dtype name '" + name + "' for '" +
-                         parameter + "'");
+                         parameter +
+                         "'; use one of bool, uint8, int32, int64, float32, float64, complex64, "
+                         "complex128 or string");
     }
     throw TypeError(std::string(function) + ": expected a dtype or its name for '" + parameter +
-                    "', got " + nb::type_name(value.type()).c_str());
+                    "', got " + nb::type_name(value.type()).c_str() +
+                    "; pass a dtype such as pyst.float64 or its name \"float64\"");
 }
 
 void emit_warnings(const char* function, const WarningFlags& flags,

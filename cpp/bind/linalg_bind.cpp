@@ -46,7 +46,9 @@ NDArray array_arg(nb::handle value, const char* function, const char* name) {
 
 bool flag(nb::handle value, const char* function, const char* parameter) {
     if (!PyBool_Check(value.ptr())) {
-        throw TypeError(std::string(function) + ": '" + parameter + "' must be True or False");
+        throw TypeError(std::string(function) + ": '" + parameter +
+                        "' must be True or False; pass " + parameter + "=True or " + parameter +
+                        "=False");
     }
     return value.ptr() == Py_True;
 }
@@ -86,11 +88,14 @@ double rtol_arg(nb::handle value, const char* function) {
         return -1.0;
     }
     if (!PyFloat_Check(value.ptr()) && !PyLong_Check(value.ptr())) {
-        throw TypeError(std::string(function) + ": 'rtol' must be a number or None");
+        throw TypeError(std::string(function) +
+                        ": 'rtol' must be a number or None; pass a float such as "
+                        "rtol=1e-10, or None for the default");
     }
     double r = nb::cast<double>(value);
     if (!(r >= 0)) {
-        throw ValueError(std::string(function) + ": 'rtol' must be non-negative");
+        throw ValueError(std::string(function) + ": 'rtol' must be non-negative; pass rtol=0 or "
+                                                 "a positive tolerance, or None for the default");
     }
     return r;
 }
@@ -227,7 +232,9 @@ bool pair_arg(nb::handle value, const char* function, const char* parameter, dou
         return false;
     }
     if (!nb::isinstance<nb::tuple>(value) || nb::len(value) != 2) {
-        throw TypeError(std::string(function) + ": '" + parameter + "' must be a pair or None");
+        throw TypeError(std::string(function) + ": '" + parameter +
+                        "' must be a pair or None; pass a tuple of two numbers, for example " +
+                        parameter + "=(0, 1)");
     }
     nb::tuple t = nb::borrow<nb::tuple>(value);
     first = nb::cast<double>(t[0]);
@@ -245,7 +252,9 @@ la::Operator shift_invert(nb::handle a, std::complex<double> sigma, bool hermiti
     if (is_sparse(a)) {
         sparse::SparseMatrix m = nb::cast<sparse::SparseMatrix>(a);
         if (m.rows != m.cols) {
-            throw ValueError(std::string(function) + ": a must be square");
+            throw ValueError(std::string(function) + ": a must be square, got (" +
+                             std::to_string(m.rows) + ", " + std::to_string(m.cols) +
+                             "); shift-invert needs a square matrix, so pass one of shape (n, n)");
         }
         DType d = m.dtype() == DType::Complex64 || m.dtype() == DType::Complex128 || complex_shift
                       ? DType::Complex128
@@ -272,7 +281,8 @@ la::Operator shift_invert(nb::handle a, std::complex<double> sigma, bool hermiti
     if (nb::isinstance<NDArray>(a)) {
         NDArray m = nb::cast<NDArray>(a);
         if (m.ndim() != 2 || m.shape()[0] != m.shape()[1]) {
-            throw ValueError(std::string(function) + ": a must be a square matrix");
+            throw ValueError(std::string(function) + ": a must be a square matrix; pass a "
+                                                     "two-dimensional array of shape (n, n)");
         }
         std::int64_t n = m.shape()[0];
         bool cx = m.dtype() == DType::Complex64 || m.dtype() == DType::Complex128 || complex_shift;
@@ -390,13 +400,15 @@ la::PartialOptions partial_options(std::int64_t k, const std::string& which, nb:
     if (!rtol.is_none()) {
         o.tol = nb::cast<double>(rtol);
         if (!(*o.tol > 0)) {
-            throw ValueError(std::string(function) + ": rtol must be positive");
+            throw ValueError(std::string(function) + ": rtol must be positive; pass a tolerance "
+                                                     "such as rtol=1e-10, or None for the default");
         }
     }
     if (!max_iter.is_none()) {
         o.max_iter = index_arg(max_iter, function, "max_iter");
         if (*o.max_iter < 1) {
-            throw ValueError(std::string(function) + ": max_iter must be positive");
+            throw ValueError(std::string(function) + ": max_iter must be positive; pass "
+                                                     "max_iter=1 or more, or None for the default");
         }
     }
     if (!v0.is_none()) {
@@ -500,8 +512,8 @@ void bind_linalg(nb::module_& parent) {
         "cholesky",
         [](nb::handle a, const std::string& output, nb::handle pivoting) {
             if (output != "lower" && output != "upper") {
-                throw ValueError("cholesky: output must be \"lower\" or \"upper\", got \"" +
-                                 output + "\"");
+                throw ValueError("cholesky: unknown output \"" + output +
+                                 "\"; use output=\"lower\" or \"upper\"");
             }
             bool u = output == "upper";
             NDArray x = array_arg(a, "cholesky", "a");
@@ -555,8 +567,8 @@ void bind_linalg(nb::module_& parent) {
             } else if (mode == "r") {
                 md = la::QrMode::R;
             } else if (mode != "reduced") {
-                throw ValueError("qr: mode must be \"reduced\", \"complete\" or \"r\", got \"" +
-                                 mode + "\"");
+                throw ValueError("qr: unknown mode \"" + mode +
+                                 "\"; use mode=\"reduced\", \"complete\" or \"r\"");
             }
             bool piv = flag(pivoting, "qr", "pivoting");
             NDArray x = array_arg(a, "qr", "a");
@@ -602,7 +614,8 @@ void bind_linalg(nb::module_& parent) {
             }
             if (pair_arg(value_range, "eig", "value_range", x, y)) {
                 if (range.by_index) {
-                    throw ValueError("eig: give index_range or value_range, not both");
+                    throw ValueError("eig: index_range and value_range were both given; pass "
+                                     "only one of them");
                 }
                 range.by_value = true;
                 range.low = x;
@@ -629,8 +642,8 @@ void bind_linalg(nb::module_& parent) {
         "least_squares",
         [](nb::handle a, nb::handle b, nb::handle rtol, const std::string& method) {
             if (method != "qr" && method != "svd") {
-                throw ValueError("least_squares: method must be \"qr\" or \"svd\", got \"" +
-                                 method + "\"");
+                throw ValueError("least_squares: unknown method \"" + method +
+                                 "\"; use method=\"qr\" or \"svd\"");
             }
             NDArray x;
             NDArray rank;
@@ -856,7 +869,8 @@ void bind_linalg(nb::module_& parent) {
             }
             if (!which_.is_none() && !nb::isinstance<nb::str>(which_)) {
                 throw TypeError(std::string("partial_eig: expected a str for 'which', got ") +
-                                nb::type_name(which_.type()).c_str());
+                                nb::type_name(which_.type()).c_str() +
+                                "; pass a name such as which=\"largest_magnitude\", or None");
             }
             std::string which = which_.is_none() ? (hermitian ? "largest" : "largest_magnitude")
                                                  : nb::cast<std::string>(which_);
@@ -868,7 +882,8 @@ void bind_linalg(nb::module_& parent) {
                     std::complex<double> s = nb::cast<std::complex<double>>(sigma);
                     if (hermitian && s.imag() != 0) {
                         throw ValueError("partial_eig: sigma must be real for a symmetric or "
-                                         "Hermitian structure");
+                                         "Hermitian structure; pass a real sigma, or "
+                                         "structure=\"general\" for a complex shift");
                     }
                     o.shift_invert = true;
                     o.sigma = s;
@@ -911,18 +926,19 @@ void bind_linalg(nb::module_& parent) {
             const char* name = "partial_svd";
             std::int64_t kk = index_arg(k, name, "k");
             if (method != "lanczos" && method != "randomized") {
-                throw ValueError(
-                    "partial_svd: method must be \"lanczos\" or \"randomized\", got \"" + method +
-                    "\"");
+                throw ValueError("partial_svd: unknown method \"" + method +
+                                 "\"; use method=\"lanczos\" or \"randomized\"");
             }
             bool randomized = method == "randomized";
             if (!randomized && (!oversamples.is_none() || !power_iterations.is_none())) {
                 throw ValueError("partial_svd: oversamples and power_iterations apply to "
-                                 "method=\"randomized\" only");
+                                 "method=\"randomized\" only; omit them or pass "
+                                 "method=\"randomized\"");
             }
             if (randomized && (!v0.is_none() || !rtol.is_none() || !max_iter.is_none())) {
                 throw ValueError("partial_svd: v0, rtol and max_iter apply to "
-                                 "method=\"lanczos\" only");
+                                 "method=\"lanczos\" only; omit them or pass "
+                                 "method=\"lanczos\"");
             }
             std::int64_t over =
                 oversamples.is_none() ? 10 : index_arg(oversamples, name, "oversamples");
@@ -1046,7 +1062,8 @@ void bind_linalg(nb::module_& parent) {
             if (!pd) {
                 if (upper_bandwidth.is_none()) {
                     throw ValueError("solve_banded: structure=\"general\" needs upper_bandwidth, "
-                                     "the number of bands above the diagonal");
+                                     "the number of bands above the diagonal; pass "
+                                     "upper_bandwidth=0 or more");
                 }
                 upper = index_arg(upper_bandwidth, "solve_banded", "upper_bandwidth");
             }
@@ -1128,7 +1145,9 @@ void bind_linalg(nb::module_& parent) {
         if (!nb::isinstance<nb::str>(sort)) {
             throw ValueError(std::string(function) +
                              ": sort must be None, \"left_half_plane\", \"right_half_plane\", "
-                             "\"inside_unit_circle\" or \"outside_unit_circle\"");
+                             "\"inside_unit_circle\" or \"outside_unit_circle\", got " +
+                             nb::type_name(sort.type()).c_str() +
+                             "; pass one of these strings or None");
         }
         return la::parse_sort(nb::cast<std::string>(sort), function);
     };
@@ -1142,7 +1161,8 @@ void bind_linalg(nb::module_& parent) {
         if (value != "real" && value != "complex") {
             throw ValueError(std::string(function) +
                              ": output must be None, \"real\" or \"complex\", got " +
-                             nb::cast<std::string>(nb::repr(output)));
+                             nb::cast<std::string>(nb::repr(output)) +
+                             "; use output=None, \"real\" or \"complex\"");
         }
         if (value == "real" && complex_input) {
             throw TypeError(std::string(function) +
@@ -1200,7 +1220,8 @@ void bind_linalg(nb::module_& parent) {
         "polar",
         [](nb::handle a, const std::string& side) {
             if (side != "right" && side != "left") {
-                throw ValueError("polar: side must be \"right\" or \"left\", got \"" + side + "\"");
+                throw ValueError("polar: unknown side \"" + side +
+                                 "\"; use side=\"right\" or \"left\"");
             }
             NDArray x = array_arg(a, "polar", "a");
             NDArray u;
@@ -1253,7 +1274,8 @@ void bind_linalg(nb::module_& parent) {
             }
             if (pair_arg(value_range, "eig_tridiagonal", "value_range", x, y)) {
                 if (range.by_index) {
-                    throw ValueError("eig_tridiagonal: give index_range or value_range, not both");
+                    throw ValueError("eig_tridiagonal: index_range and value_range were both "
+                                     "given; pass only one of them");
                 }
                 range.by_value = true;
                 range.low = x;

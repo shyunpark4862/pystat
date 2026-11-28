@@ -43,7 +43,7 @@ NDArray text_arg(nb::handle value, const char* name, const char* parameter) {
     }
     throw TypeError(std::string(name) + ": '" + parameter +
                     "' must be a str or a string array, got " +
-                    nb::type_name(value.type()).c_str());
+                    nb::type_name(value.type()).c_str() + array_hint(value, parameter));
 }
 
 std::vector<utf8proc_int32_t> code_points(std::string_view s) {
@@ -209,7 +209,8 @@ void bind_strings(nb::module_& parent) {
         "length",
         [](nb::handle x, const std::string& unit) {
             if (unit != "code_points" && unit != "bytes") {
-                throw ValueError("length: unit must be \"code_points\" or \"bytes\"");
+                throw ValueError("length: unit must be \"code_points\" or \"bytes\", got \"" +
+                                 unit + "\"; pass unit=\"code_points\" or unit=\"bytes\"");
             }
             bool bytes = unit == "bytes";
             return values_out<std::int64_t>(
@@ -225,7 +226,8 @@ void bind_strings(nb::module_& parent) {
         "lower",
         [](nb::handle x, nb::handle fold) {
             if (!PyBool_Check(fold.ptr())) {
-                throw TypeError("lower: 'fold' must be True or False");
+                throw TypeError("lower: 'fold' must be True or False; pass fold=True or "
+                                "fold=False");
             }
             bool full_fold = fold.ptr() == Py_True;
             return strings_out({text_arg(x, "lower", "x")}, "lower", [full_fold](const auto& v) {
@@ -269,7 +271,9 @@ void bind_strings(nb::module_& parent) {
             } else if (form == "NFKD") {
                 options |= UTF8PROC_DECOMPOSE | UTF8PROC_COMPAT;
             } else {
-                throw ValueError("normalize: form must be \"NFC\", \"NFD\", \"NFKC\" or \"NFKD\"");
+                throw ValueError("normalize: form must be \"NFC\", \"NFD\", \"NFKC\" or \"NFKD\", "
+                                 "got \"" +
+                                 form + "\"; pass one of these, for example form=\"NFC\"");
             }
             return strings_out({text_arg(x, "normalize", "x")}, "normalize",
                                [options](const auto& v) {
@@ -282,12 +286,14 @@ void bind_strings(nb::module_& parent) {
         "strip",
         [](nb::handle x, nb::handle chars, const std::string& side) {
             if (side != "both" && side != "left" && side != "right") {
-                throw ValueError("strip: side must be \"both\", \"left\" or \"right\"");
+                throw ValueError("strip: side must be \"both\", \"left\" or \"right\", got \"" +
+                                 side + "\"; pass one of these, for example side=\"left\"");
             }
             std::optional<std::vector<utf8proc_int32_t>> set;
             if (!chars.is_none()) {
                 if (scalar_kind(chars) != PyScalar::Str) {
-                    throw TypeError("strip: 'chars' must be a str");
+                    throw TypeError("strip: 'chars' must be a str; pass the characters to "
+                                    "remove as one str, for example chars=\" .\"");
                 }
                 set = code_points(nb::cast<std::string>(chars));
             }
@@ -315,11 +321,13 @@ void bind_strings(nb::module_& parent) {
         [](nb::handle x, nb::handle width_value, const std::string& side, const std::string& fill) {
             std::int64_t width = index_arg(width_value, "pad", "length");
             if (side != "both" && side != "left" && side != "right") {
-                throw ValueError("pad: side must be \"left\", \"right\" or \"both\"");
+                throw ValueError("pad: side must be \"left\", \"right\" or \"both\", got \"" +
+                                 side + "\"; pass one of these, for example side=\"right\"");
             }
             std::vector<utf8proc_int32_t> f = code_points(fill);
             if (f.size() != 1) {
-                throw ValueError("pad: value must be one character");
+                throw ValueError("pad: value must be one character; pass a str of length 1, "
+                                 "for example value=\" \"");
             }
             std::string unit = encode(f, 0, 1);
             return strings_out({text_arg(x, "pad", "x")}, "pad", [&](const auto& v) {
@@ -382,7 +390,8 @@ void bind_strings(nb::module_& parent) {
         "find",
         [](nb::handle x, nb::handle pattern, nb::handle from_end) {
             if (!PyBool_Check(from_end.ptr())) {
-                throw TypeError("find: 'from_end' must be True or False");
+                throw TypeError("find: 'from_end' must be True or False; pass from_end=True or "
+                                "from_end=False");
             }
             bool last = from_end.ptr() == Py_True;
             return values_out<std::int64_t>(
@@ -463,7 +472,8 @@ void bind_strings(nb::module_& parent) {
                 args.push_back(text_arg(h, "concat", "xs"));
             }
             if (args.empty()) {
-                throw ValueError("concat: needs at least one argument");
+                throw ValueError("concat: needs at least one array; pass a non-empty list of "
+                                 "arrays");
             }
             return strings_out(args, "concat", [&sep](const auto& v) {
                 std::string out;
@@ -485,7 +495,8 @@ void bind_strings(nb::module_& parent) {
         [](nb::handle x, nb::handle sep_value, nb::handle max_value) {
             NDArray a = text_arg(x, "split", "x");
             if (a.ndim() != 1) {
-                throw ValueError("split: x must be one-dimensional");
+                throw ValueError("split: x must be one-dimensional; flatten it with "
+                                 "x.reshape(-1)");
             }
             std::optional<std::string> sep;
             if (!sep_value.is_none()) {
@@ -565,13 +576,14 @@ void bind_strings(nb::module_& parent) {
         [](nb::handle values_value, nb::handle offsets_value, const std::string& sep) {
             NDArray values = text_arg(values_value, "join", "values");
             if (!nb::isinstance<NDArray>(offsets_value)) {
-                throw TypeError("join: offsets must be an int64 array");
+                throw TypeError("join: offsets must be an int64 array; pass the offsets "
+                                "returned by pyst.strings.split");
             }
             NDArray offsets = nb::cast<NDArray>(offsets_value);
             if (offsets.dtype() != DType::Int64 || offsets.ndim() != 1 || offsets.size() < 1) {
                 throw ValueError(
-                    "join: offsets must be a one-dimensional int64 array with at least "
-                    "one entry");
+                    "join: offsets must be a one-dimensional int64 array with at "
+                    "least one entry; pass the offsets returned by pyst.strings.split");
             }
             NDArray flat_values = values.reshaped({values.size()}).copy();
             NDArray off = offsets.copy();
@@ -582,7 +594,8 @@ void bind_strings(nb::module_& parent) {
             auto* w = reinterpret_cast<StringElement*>(out.data());
             for (std::int64_t i = 0; i < n; ++i) {
                 if (o[i] < 0 || o[i + 1] < o[i] || o[i + 1] > flat_values.size()) {
-                    throw ValueError("join: offsets must be increasing and within values");
+                    throw ValueError("join: offsets must be increasing and within values; pass "
+                                     "offsets from 0 to the length of values in increasing order");
                 }
                 std::string joined;
                 for (std::int64_t k = o[i]; k < o[i + 1]; ++k) {
@@ -603,7 +616,8 @@ void bind_strings(nb::module_& parent) {
         "_layout",
         [](const NDArray& x) {
             if (x.dtype() != DType::String) {
-                throw TypeError("_layout: x must be a string array");
+                throw TypeError("_layout: x must be a string array; pass an array of dtype "
+                                "string");
             }
             // Elements in C order, then the written bytes of every heap block.
             NDArray c = x.copy();

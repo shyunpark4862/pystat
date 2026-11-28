@@ -43,7 +43,9 @@ std::vector<int> axes_arg(nb::handle axis, int ndim, const char* name) {
             raw.push_back(index_arg(h, name, "axis"));
         }
         if (raw.empty()) {
-            throw ValueError(std::string(name) + ": axis must name at least one axis");
+            throw ValueError(std::string(name) +
+                             ": axis must name at least one axis; pass axis=None to reduce over "
+                             "all axes");
         }
     } else {
         raw.push_back(index_arg(axis, name, "axis"));
@@ -54,7 +56,8 @@ std::vector<int> axes_arg(nb::handle axis, int ndim, const char* name) {
 bool bool_arg(nb::handle value, const char* name, const char* parameter) {
     if (!PyBool_Check(value.ptr())) {
         throw TypeError(std::string(name) + ": '" + parameter + "' must be True or False, got " +
-                        nb::type_name(value.type()).c_str());
+                        nb::type_name(value.type()).c_str() + "; pass " + parameter + "=True or " +
+                        parameter + "=False");
     }
     return value.ptr() == Py_True;
 }
@@ -70,7 +73,8 @@ NanPolicy nan_arg(const std::string& value, const char* name) {
         return NanPolicy::Raise;
     }
     throw ValueError(std::string(name) +
-                     ": nan must be \"propagate\", \"omit\" or \"raise\", got \"" + value + "\"");
+                     ": nan must be \"propagate\", \"omit\" or \"raise\", got \"" + value +
+                     "\"; pass one of these, for example nan=\"omit\"");
 }
 
 const NDArray* optional_array(nb::handle value, const char* name, const char* parameter) {
@@ -80,7 +84,7 @@ const NDArray* optional_array(nb::handle value, const char* name, const char* pa
     const NDArray* a = array_ptr(value);
     if (a == nullptr) {
         throw TypeError(std::string(name) + ": '" + parameter + "' must be a pystat.ndarray, got " +
-                        nb::type_name(value.type()).c_str());
+                        nb::type_name(value.type()).c_str() + array_hint(value, parameter));
     }
     return a;
 }
@@ -94,7 +98,9 @@ nb::object run(Reduce op, nb::handle x, nb::handle axis, nb::handle keepdims,
                const char* name) {
     if (is_sparse(x)) {
         if (!weights.is_none()) {
-            throw TypeError(std::string(name) + ": weights are not accepted for sparse matrices");
+            throw TypeError(std::string(name) +
+                            ": weights are not accepted for sparse matrices; convert with "
+                            "pyst.sparse.to_dense(x) to use weights");
         }
         if (!out.is_none()) {
             throw TypeError(std::string(name) +
@@ -262,7 +268,9 @@ void bind_reduce(nb::module_& m) {
         "concat",
         [](nb::handle arrays, nb::handle axis) {
             if (!PyTuple_Check(arrays.ptr()) && !PyList_Check(arrays.ptr())) {
-                throw TypeError("concat: expected a list or tuple of arrays");
+                throw TypeError("concat: expected a list or tuple of arrays, got " +
+                                std::string(nb::type_name(arrays.type()).c_str()) +
+                                "; pass the arrays as one list or tuple, e.g. (a, b)");
             }
             nb::sequence items = nb::borrow<nb::sequence>(arrays);
             bool any_sparse = false;
@@ -281,7 +289,7 @@ void bind_reduce(nb::module_& m) {
                 std::int64_t ax = index_arg(axis, "concat", "axis");
                 if (ax < -2 || ax > 1) {
                     throw ValueError("concat: axis " + std::to_string(ax) +
-                                     " is out of range for sparse matrices");
+                                     " is out of range for sparse matrices; use axis=0 or axis=1");
                 }
                 return nb::cast(sparse::concat(parts, static_cast<int>(ax < 0 ? ax + 2 : ax)));
             }
@@ -301,7 +309,8 @@ void bind_reduce(nb::module_& m) {
             NDArray a = array_arg(x, "diff");
             std::int64_t n = index_arg(n_value, "diff", "n");
             if (n < 0) {
-                throw ValueError("diff: n must be non-negative, got " + std::to_string(n));
+                throw ValueError("diff: n must be non-negative, got " + std::to_string(n) +
+                                 "; pass n=1 or larger (n=0 returns x)");
             }
             int ax = normalize_axes({index_arg(axis, "diff", "axis")}, a.ndim(), "diff")[0];
             auto edge = [&](nb::handle value) {

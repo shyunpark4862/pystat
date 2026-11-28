@@ -119,14 +119,17 @@ int axis_of(nb::handle axis, int ndim, const char* name) {
     std::int64_t b = a < 0 ? a + ndim : a;
     if (b < 0 || b >= ndim) {
         throw ValueError(std::string(name) + ": axis " + std::to_string(a) +
-                         " is out of range for " + std::to_string(ndim) + " dimensions");
+                         " is out of range for " + std::to_string(ndim) +
+                         " dimensions; pass an axis from " + std::to_string(-ndim) + " to " +
+                         std::to_string(ndim - 1));
     }
     return static_cast<int>(b);
 }
 
 bool bool_arg(nb::handle value, const char* name, const char* parameter) {
     if (!PyBool_Check(value.ptr())) {
-        throw TypeError(std::string(name) + ": '" + parameter + "' must be True or False");
+        throw TypeError(std::string(name) + ": '" + parameter + "' must be True or False; pass " +
+                        parameter + "=True or " + parameter + "=False");
     }
     return value.ptr() == Py_True;
 }
@@ -310,9 +313,11 @@ NDArray argsort(const std::vector<NDArray>& keys, int axis, bool descending, boo
 NDArray partition(const NDArray& x, std::int64_t k, int axis, bool indices) {
     Rows r = rows_of(x, axis);
     if (k < -r.cols || k >= r.cols) {
-        throw ValueError(std::string(indices ? "argpartition" : "partition") +
-                         ": k=" + std::to_string(k) + " is out of range for an axis of " +
-                         std::to_string(r.cols));
+        const char* name = indices ? "argpartition" : "partition";
+        throw ValueError(std::string(name) + ": k=" + std::to_string(k) +
+                         " is out of range for an axis of " + std::to_string(r.cols) +
+                         "; pass k from " + std::to_string(-r.cols) + " to " +
+                         std::to_string(r.cols - 1));
     }
     if (k < 0) {
         k += r.cols;
@@ -354,11 +359,13 @@ NDArray partition(const NDArray& x, std::int64_t k, int axis, bool indices) {
 
 NDArray searchsorted(const NDArray& sorted, const NDArray& values, bool right) {
     if (sorted.ndim() != 1) {
-        throw ValueError("searchsorted: sorted must be one-dimensional");
+        throw ValueError("searchsorted: x must be one-dimensional; search each row "
+                         "separately, or flatten with x.reshape(-1) first");
     }
     auto joint = promote(sorted.dtype(), values.dtype());
     if (!joint) {
-        throw TypeError("searchsorted: strings and numbers cannot be compared");
+        throw TypeError("searchsorted: strings and numbers cannot be compared; convert "
+                        "one with astype so that both hold strings or both numbers");
     }
     WarningFlags ignored;
     NDArray s = cast(sorted, *joint, ignored);
@@ -447,7 +454,9 @@ Unique unique_flat(const NDArray& x, bool first_order) {
 std::pair<NDArray, NDArray> promoted_pair(const NDArray& a, const NDArray& b, const char* name) {
     auto joint = promote(a.dtype(), b.dtype());
     if (!joint) {
-        throw TypeError(std::string(name) + ": strings and numbers cannot be combined");
+        throw TypeError(std::string(name) +
+                        ": strings and numbers cannot be combined; convert "
+                        "one with astype so that both hold strings or both numbers");
     }
     WarningFlags ignored;
     return {cast(flat(a), *joint, ignored), cast(flat(b), *joint, ignored)};
@@ -539,7 +548,11 @@ int method_type(const std::string& method) {
             return m.type;
         }
     }
-    throw ValueError("quantile: unknown method \"" + method + "\"");
+    std::string names;
+    for (const QuantileMethod& m : kMethods) {
+        names += std::string(names.empty() ? "" : ", ") + "\"" + m.name + "\"";
+    }
+    throw ValueError("quantile: unknown method \"" + method + "\"; use one of " + names);
 }
 
 /** Quantile p of the sorted sample x[0..n) by Hyndman-Fan definition `type`. */
@@ -607,7 +620,10 @@ nb::object quantile_impl(nb::handle x, nb::handle q, nb::handle axis, const std:
                          const char* name) {
     NDArray a = array_arg(x, name);
     if (info(a.dtype()).kind == 'c' || a.dtype() == DType::String) {
-        throw TypeError(std::string(name) + ": x must be real");
+        throw TypeError(std::string(name) + ": x must be real, got dtype " +
+                        std::string(info(a.dtype()).name) +
+                        "; pass pyst.real(x) for complex input or convert text with "
+                        "x.astype(pyst.float64)");
     }
     int type = method_type(method);
     std::vector<double> ps;
@@ -625,7 +641,8 @@ nb::object quantile_impl(nb::handle x, nb::handle q, nb::handle axis, const std:
     }
     for (double p : ps) {
         if (!(p >= 0.0 && p <= 1.0)) {
-            throw ValueError(std::string(name) + ": q must be in [0, 1]");
+            throw ValueError(std::string(name) + ": q must be in [0, 1]; give probabilities, for "
+                                                 "example q=0.25 for the first quartile");
         }
     }
     bool keep = bool_arg(keepdims, name, "keepdims");
@@ -663,18 +680,21 @@ nb::object quantile_impl(nb::handle x, nb::handle q, nb::handle axis, const std:
     std::int64_t rows = shape_size(kept, name);
     std::int64_t cols = rows == 0 ? 0 : moved.size() / std::max<std::int64_t>(rows, 1);
     if (rows > 0 && cols == 0) {
-        throw ValueError(std::string(name) + ": the input is empty along the reduced axes");
+        throw ValueError(std::string(name) + ": the input is empty along the reduced axes; "
+                                             "reduce over axes of nonzero length");
     }
     const double* wp = nullptr;
     NDArray wm;
     if (!weights.is_none()) {
         if (type != 1) {
             throw ValueError(std::string(name) +
-                             ": weights are supported with method=\"inverted_cdf\"");
+                             ": weights are supported with method=\"inverted_cdf\" "
+                             "only; pass method=\"inverted_cdf\" or omit weights");
         }
         NDArray wa = array_arg(weights, name, "weights");
         if (wa.shape() != a.shape()) {
-            throw ValueError(std::string(name) + ": weights need the shape of x");
+            throw ValueError(std::string(name) + ": weights need the shape of x; pass one "
+                                                 "weight per element of x");
         }
         wm = cast(wa.transposed(order), DType::Float64, ignored);
         wp = reinterpret_cast<const double*>(wm.data());
@@ -694,7 +714,8 @@ nb::object quantile_impl(nb::handle x, nb::handle q, nb::handle axis, const std:
             v.push_back({value, wp ? wp[row * cols + c] : 1.0});
         }
         if (has_nan && nan == "raise") {
-            throw ValueError(std::string(name) + ": the input contains nan and nan=\"raise\"");
+            throw ValueError(std::string(name) + ": the input contains nan and nan=\"raise\"; "
+                                                 "use nan=\"omit\" to skip nan values");
         }
         for (std::size_t k = 0; k < nq; ++k) {
             double r;
@@ -727,7 +748,8 @@ nb::object quantile_impl(nb::handle x, nb::handle q, nb::handle axis, const std:
         }
     });
     if (nan != "propagate" && nan != "omit" && nan != "raise") {
-        throw ValueError(std::string(name) + ": nan must be \"propagate\", \"omit\" or \"raise\"");
+        throw ValueError(std::string(name) + ": unknown nan \"" + nan +
+                         "\"; use nan=\"propagate\", \"omit\" or \"raise\"");
     }
     // Layout: q's shape first, then the kept (or kept-with-ones) shape.
     Shape tail = keep ? out_shape : kept;
@@ -828,7 +850,8 @@ void bind_sort(nb::module_& m) {
         "searchsorted",
         [](nb::handle sorted, nb::handle values, const std::string& side) {
             if (side != "left" && side != "right") {
-                throw ValueError("searchsorted: side must be \"left\" or \"right\"");
+                throw ValueError("searchsorted: unknown side \"" + side +
+                                 "\"; use side=\"left\" or \"right\"");
             }
             NDArray sa = array_arg(sorted, "searchsorted", "x");
             NDArray va = array_arg(values, "searchsorted", "values");
@@ -852,7 +875,8 @@ void bind_sort(nb::module_& m) {
                 throw ValueError("unique: axis is not available yet; use axis=None");
             }
             if (order != "sorted" && order != "first") {
-                throw ValueError("unique: order must be \"sorted\" or \"first\"");
+                throw ValueError("unique: unknown order \"" + order +
+                                 "\"; use order=\"sorted\" or \"first\"");
             }
             Unique u;
             if (a.dtype() == DType::String) {
@@ -1031,15 +1055,18 @@ void bind_sort(nb::module_& m) {
             for (nb::handle h : arrays) {
                 NDArray a = array_arg(h, "hash_values", "arrays");
                 if (a.ndim() != 1) {
-                    throw ValueError("hash_values: every array must be one-dimensional");
+                    throw ValueError("hash_values: every array must be one-dimensional; "
+                                     "pass the columns as separate one-dimensional arrays");
                 }
                 if (!columns.empty() && a.size() != columns.front().size()) {
-                    throw ValueError("hash_values: every array needs the same length");
+                    throw ValueError("hash_values: every array needs the same length; pass "
+                                     "columns of equal length, one value per row");
                 }
                 columns.push_back(a.copy());
             }
             if (columns.empty()) {
-                throw ValueError("hash_values: needs at least one array");
+                throw ValueError("hash_values: needs at least one array; pass a list "
+                                 "such as [x]");
             }
             std::int64_t n = columns.front().size();
             NDArray out = NDArray::allocate(DType::Int64, {n});
@@ -1078,7 +1105,8 @@ void bind_sort(nb::module_& m) {
         [](nb::handle x, nb::handle weights, nb::handle length) {
             NDArray a = array_arg(x, "bincount");
             if (a.ndim() != 1 || (info(a.dtype()).kind != 'i' && info(a.dtype()).kind != 'u')) {
-                throw TypeError("bincount: x must be a one-dimensional integer array");
+                throw TypeError("bincount: x must be a one-dimensional integer array; "
+                                "convert with x.astype(pyst.int64) or x.reshape(-1)");
             }
             WarningFlags ignored;
             NDArray idx = cast(a, DType::Int64, ignored);
@@ -1086,12 +1114,15 @@ void bind_sort(nb::module_& m) {
             std::int64_t bins = length.is_none() ? 0 : index_arg(length, "bincount", "length");
             for (std::int64_t i = 0; i < idx.size(); ++i) {
                 if (p[i] < 0) {
-                    throw ValueError("bincount: x must be non-negative");
+                    throw ValueError("bincount: x must be non-negative; shift the values, "
+                                     "for example x - pyst.min(x)");
                 }
                 if (length.is_none()) {
                     bins = std::max(bins, p[i] + 1);
                 } else if (p[i] >= bins) {
-                    throw ValueError("bincount: a value is not below length");
+                    throw ValueError("bincount: the value " + std::to_string(p[i]) +
+                                     " is not below length; pass length=" +
+                                     std::to_string(p[i] + 1) + " or more, or None for max(x) + 1");
                 }
             }
             if (weights.is_none()) {
@@ -1104,7 +1135,8 @@ void bind_sort(nb::module_& m) {
             }
             NDArray w = array_arg(weights, "bincount", "weights");
             if (w.shape()[0] != idx.size() || w.ndim() > 2) {
-                throw ValueError("bincount: weights need shape (n,) or (n, k) for n values of x");
+                throw ValueError("bincount: weights need shape (n,) or (n, k) for n values of "
+                                 "x; pass one weight (or row of weights) per value of x");
             }
             NDArray wf = cast(w, DType::Float64, ignored);
             std::int64_t k = w.ndim() == 2 ? w.shape()[1] : 1;
@@ -1133,7 +1165,10 @@ void bind_sort(nb::module_& m) {
             // histogram over the d columns).
             NDArray a = array_arg(x, "histogram", "x");
             if (info(a.dtype()).kind == 'c' || a.dtype() == DType::String) {
-                throw TypeError("histogram: x must be real");
+                throw TypeError("histogram: x must be real, got dtype " +
+                                std::string(info(a.dtype()).name) +
+                                "; pass pyst.real(x) for complex input or convert text with "
+                                "x.astype(pyst.float64)");
             }
             if (a.ndim() != 1 && a.ndim() != 2) {
                 throw ValueError("histogram: x must have shape (n,) or (n, d) for d coordinates, "
@@ -1153,12 +1188,14 @@ void bind_sort(nb::module_& m) {
                 }
             }
             if (data.empty()) {
-                throw ValueError("histogram: x needs at least one column");
+                throw ValueError("histogram: x needs at least one column; pass x of "
+                                 "shape (n, d) with d >= 1");
             }
             std::int64_t n = data.front().size();
             for (const NDArray& d : data) {
                 if (d.size() != n) {
-                    throw ValueError("histogram: every sample needs the same number of values");
+                    throw ValueError("histogram: every sample needs the same number of "
+                                     "values; pass the coordinates as one array of shape (n, d)");
                 }
             }
             bool density = bool_arg(density_value, "histogram", "density");
@@ -1190,7 +1227,8 @@ void bind_sort(nb::module_& m) {
                 }
                 std::int64_t count = index_arg(b, "histogram", "bins");
                 if (count < 1) {
-                    throw ValueError("histogram: bins must be positive");
+                    throw ValueError("histogram: bins must be positive; pass bins=1 or "
+                                     "more");
                 }
                 double lo = 0, hi = 0;
                 if (!range.is_none()) {
@@ -1200,7 +1238,7 @@ void bind_sort(nb::module_& m) {
                     hi = float_arg(rr[1], "histogram", "range");
                     if (!std::isfinite(lo) || !std::isfinite(hi) || !(lo < hi)) {
                         throw ValueError("histogram: range must be two finite numbers with low < "
-                                         "high");
+                                         "high; pass range=(low, high), for example (0, 1)");
                     }
                 } else {
                     bool first = true;
@@ -1239,7 +1277,9 @@ void bind_sort(nb::module_& m) {
                 NDArray wa =
                     cast(flat(array_arg(weights, "histogram", "weights")), DType::Float64, ignored);
                 if (wa.size() != n) {
-                    throw ValueError("histogram: weights need one value per observation");
+                    throw ValueError("histogram: weights need one value per observation; "
+                                     "pass weights of length " +
+                                     std::to_string(n));
                 }
                 const double* q = reinterpret_cast<const double*>(wa.data());
                 w.assign(q, q + n);
@@ -1352,15 +1392,21 @@ void bind_sort(nb::module_& m) {
                 NDArray x = elementwise_arg(a, name, "a", scalar_a);
                 NDArray y = elementwise_arg(b, name, "b", scalar_b);
                 if (all && x.shape() != y.shape()) {
-                    throw ValueError("allclose: a and b need the same shape");
+                    throw ValueError("allclose: a and b need the same shape; compare "
+                                     "broadcast shapes element-wise with isclose");
                 }
                 if (rtol < 0 || atol < 0) {
-                    throw ValueError(std::string(name) + ": rtol and atol must be non-negative");
+                    throw ValueError(std::string(name) +
+                                     ": rtol and atol must be non-negative; pass "
+                                     "tolerances of 0 or more");
                 }
                 bool nan_equal = bool_arg(equal_nan, name, "equal_nan");
                 auto joint = promote(x.dtype(), y.dtype());
                 if (!joint) {
-                    throw TypeError(std::string(name) + ": strings and numbers cannot be compared");
+                    throw TypeError(std::string(name) +
+                                    ": strings and numbers cannot be "
+                                    "compared; convert one with astype so that both "
+                                    "hold strings or both numbers");
                 }
                 DType c = (info(*joint).kind == 'c') ? DType::Complex128 : DType::Float64;
                 WarningFlags ignored;

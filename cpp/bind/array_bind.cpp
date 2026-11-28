@@ -66,11 +66,13 @@ nb::tuple shape_tuple(const Shape& shape) {
 // Basic indexing
 
 /** The position `h` selects on an axis of extent `n` (an int; negative counts from the end). */
-std::int64_t axis_index(nb::handle h, std::int64_t n, std::size_t axis) {
-    std::int64_t i = index_arg(h, "index", "index");
+std::int64_t axis_index(nb::handle h, std::int64_t n, std::size_t axis, const char* function) {
+    std::int64_t i = index_arg(h, function, "index");
     if (i < -n || i >= n) {
-        throw nb::index_error(("index " + std::to_string(i) + " is out of bounds for axis " +
-                               std::to_string(axis) + " with extent " + std::to_string(n))
+        throw nb::index_error((std::string(function) + ": index " + std::to_string(i) +
+                               " is out of bounds for axis " + std::to_string(axis) +
+                               " with extent " + std::to_string(n) + "; use an index from " +
+                               std::to_string(-n) + " to " + std::to_string(n - 1))
                                   .c_str());
     }
     return i < 0 ? i + n : i;
@@ -82,7 +84,7 @@ bool int_key(PyObject* key) {
 }
 
 /** A view selected by integers, slices, None and Ellipsis. Shape () means one element. */
-NDArray basic_index(const NDArray& a, nb::handle key) {
+NDArray basic_index(const NDArray& a, nb::handle key, const char* function) {
     // The parts are borrowed from `key`, which the caller keeps alive.
     SmallVector<nb::handle, 8> parts;
     if (PyTuple_Check(key.ptr())) {
@@ -97,7 +99,10 @@ NDArray basic_index(const NDArray& a, nb::handle key) {
     for (nb::handle h : parts) {
         if (h.ptr() == Py_Ellipsis) {
             if (ellipsis) {
-                throw nb::index_error("an index can only have one ellipsis ('...')");
+                throw nb::index_error((std::string(function) +
+                                       ": an index can only have one ellipsis ('...'); "
+                                       "keep one '...'")
+                                          .c_str());
             }
             ellipsis = true;
         } else if (!h.is_none()) {
@@ -105,8 +110,10 @@ NDArray basic_index(const NDArray& a, nb::handle key) {
         }
     }
     if (consumed > a.ndim()) {
-        throw nb::index_error(("too many indices: the array has " + std::to_string(a.ndim()) +
-                               " dimensions, the index has " + std::to_string(consumed))
+        throw nb::index_error((std::string(function) + ": too many indices: the array has " +
+                               std::to_string(a.ndim()) + " dimensions, the index has " +
+                               std::to_string(consumed) + "; give at most " +
+                               std::to_string(a.ndim()) + " indices")
                                   .c_str());
     }
     std::int64_t offset = a.offset();
@@ -135,10 +142,11 @@ NDArray basic_index(const NDArray& a, nb::handle key) {
             strides.push_back(step * a.strides()[axis]);
             ++axis;
         } else if (PyIndex_Check(o) && !PyBool_Check(o)) {
-            offset += axis_index(h, a.shape()[axis], axis) * a.strides()[axis];
+            offset += axis_index(h, a.shape()[axis], axis, function) * a.strides()[axis];
             ++axis;
         } else {
-            throw TypeError("index: expected int, slice, None, ..., an integer array or a bool "
+            throw TypeError(std::string(function) +
+                            ": expected int, slice, None, ..., an integer array or a bool "
                             "mask, got " +
                             python_type_name(h) + "; convert lists with pyst.array");
         }
@@ -152,14 +160,16 @@ NDArray basic_index(const NDArray& a, nb::handle key) {
 
 void assign(const NDArray& target, nb::handle value) {
     if (!target.writeable()) {
-        throw ValueError("assignment: the array is read-only");
+        throw ValueError("assignment: the array is read-only; assign into a writeable copy made "
+                         "with x.copy()");
     }
     WarningFlags flags;
     if (const NDArray* from = array_ptr(value)) {
         NDArray source = *from;
         Shape joint = broadcast_shapes(source.shape(), target.shape(), "assignment");
         if (joint != target.shape()) {
-            throw ValueError("assignment: a value of this shape cannot fill the selection");
+            throw ValueError("assignment: a value of this shape cannot fill the selection; give "
+                             "a value whose shape broadcasts to the selected shape");
         }
         // A source that shares memory with the target is copied first, so overlapping views
         // (x[1:] = x[:-1]) assign the original values.
@@ -220,17 +230,21 @@ int get_buffer(PyObject* self, Py_buffer* view, int flags) {
     const NDArray& a = *nb::inst_ptr<NDArray>(self);
     const char* format = buffer_format(a.dtype());
     if (format == nullptr) {
-        PyErr_SetString(PyExc_BufferError, "string arrays do not support the buffer protocol");
+        PyErr_SetString(PyExc_BufferError,
+                        "__buffer__: string arrays do not support the buffer protocol; read the "
+                        "elements with x.item() or index them one by one");
         return -1;
     }
     if ((flags & PyBUF_WRITABLE) == PyBUF_WRITABLE && !a.writeable()) {
-        PyErr_SetString(PyExc_BufferError, "the array is read-only");
+        PyErr_SetString(PyExc_BufferError, "__buffer__: the array is read-only; request a "
+                                           "read-only buffer or export a copy made with x.copy()");
         return -1;
     }
     bool wants_strides = (flags & PyBUF_STRIDES) == PyBUF_STRIDES;
     if ((!wants_strides || (flags & PyBUF_C_CONTIGUOUS) == PyBUF_C_CONTIGUOUS) &&
         !a.c_contiguous()) {
-        PyErr_SetString(PyExc_BufferError, "the array is not contiguous");
+        PyErr_SetString(PyExc_BufferError, "__buffer__: the array is not contiguous; request a "
+                                           "strided buffer or export a copy made with x.copy()");
         return -1;
     }
     auto* geometry = new Py_ssize_t[2 * static_cast<std::size_t>(a.ndim()) + 1];
@@ -270,7 +284,7 @@ PyObject* subscript_slot(PyObject* self, PyObject* key) noexcept {
         const NDArray& a = self_array(self);
         if (a.ndim() == 1 && int_key(key)) {
             // One element of a vector: the element itself, without a view.
-            std::int64_t i = axis_index(key, a.shape()[0], 0);
+            std::int64_t i = axis_index(key, a.shape()[0], 0, "__getitem__");
             return element_to_python(a.data() + i * a.strides()[0], a.dtype(), a.strings().get())
                 .release()
                 .ptr();
@@ -278,7 +292,7 @@ PyObject* subscript_slot(PyObject* self, PyObject* key) noexcept {
         if (has_array_index(key)) {
             return to_python(gather(a, key)).release().ptr();
         }
-        return result_object(basic_index(a, key)).release().ptr();
+        return result_object(basic_index(a, key, "__getitem__")).release().ptr();
     } catch (...) {
         set_python_error();
         return nullptr;
@@ -289,15 +303,17 @@ int assign_subscript_slot(PyObject* self, PyObject* key, PyObject* value) noexce
     try {
         const NDArray& a = self_array(self);
         if (value == nullptr) {
-            throw nb::type_error("array elements cannot be deleted; select the elements to keep");
+            throw nb::type_error(
+                "__delitem__: array elements cannot be deleted; select the elements to keep");
         }
         if (a.ndim() == 1 && int_key(key) && a.dtype() != DType::String &&
             scalar_kind(value) != PyScalar::None) {
             // A number into one element of a vector: written directly, as assign does for the
             // zero-dimensional view.
-            std::int64_t i = axis_index(key, a.shape()[0], 0);
+            std::int64_t i = axis_index(key, a.shape()[0], 0, "assignment");
             if (!a.writeable()) {
-                throw ValueError("assignment: the array is read-only");
+                throw ValueError("assignment: the array is read-only; assign into a writeable "
+                                 "copy made with x.copy()");
             }
             WarningFlags flags;
             ScalarElement e;
@@ -314,7 +330,7 @@ int assign_subscript_slot(PyObject* self, PyObject* key, PyObject* value) noexce
             scatter(a, key, value);
             return 0;
         }
-        assign(basic_index(a, key), value);
+        assign(basic_index(a, key, "assignment"), value);
         return 0;
     } catch (...) {
         set_python_error();
@@ -463,7 +479,9 @@ NDArray convert_foreign(const Py_buffer& view, const Shape& shape, const Shape& 
     } else if (f == "e" && size == 2) {
         target = DType::Float32;
     } else {
-        throw TypeError("asarray: buffer format '" + f + "' has no pystat dtype");
+        throw TypeError("asarray: buffer format '" + f +
+                        "' has no pystat dtype; convert the object to bool, uint8, int32, int64, "
+                        "float32, float64, complex64 or complex128 first");
     }
     NDArray out = NDArray::allocate(target, shape);
     std::int64_t n = out.size();
@@ -583,8 +601,8 @@ void discover(nb::handle obj, std::size_t depth, Discovery& d) {
         if (depth == d.shape.size()) {
             d.shape.push_back(n);
         } else if (depth > d.shape.size() || d.shape[depth] != n) {
-            throw ValueError(
-                "array: the nested sequences are ragged (different lengths or depths)");
+            throw ValueError("array: the nested sequences are ragged (different lengths or "
+                             "depths); give sequences of equal length at each depth");
         }
         for (nb::handle item : nb::borrow<nb::sequence>(obj)) {
             discover(item, depth + 1, d);
@@ -592,7 +610,8 @@ void discover(nb::handle obj, std::size_t depth, Discovery& d) {
         return;
     }
     if (depth != d.shape.size()) {
-        throw ValueError("array: the nested sequences are ragged (different lengths or depths)");
+        throw ValueError("array: the nested sequences are ragged (different lengths or depths); "
+                         "give sequences of equal length at each depth");
     }
     switch (scalar_kind(obj)) {
     case PyScalar::Bool:
@@ -616,7 +635,7 @@ void discover(nb::handle obj, std::size_t depth, Discovery& d) {
         break;
     case PyScalar::None:
         throw TypeError("array: elements must be Python bool, int, float, complex or str, got " +
-                        python_type_name(obj));
+                        python_type_name(obj) + "; convert the elements to one of these first");
     }
 }
 
@@ -695,7 +714,8 @@ NDArray array_from_python(nb::handle obj, nb::handle dtype_value) {
         return out;
     }
     if (!d.any_str && dtype == DType::String) {
-        throw TypeError("array: numbers become strings only through astype");
+        throw TypeError("array: numbers become strings only through astype; create the numeric "
+                        "array first and convert it with .astype(pyst.string)");
     }
     fill(obj, p, dtype, flags, out.strings().get());
     flags.total = out.size();
@@ -754,7 +774,7 @@ NDArray arange(nb::handle start, nb::handle stop, nb::handle step, nb::handle dt
         PyScalar k = scalar_kind(h);
         if (k != PyScalar::Int && k != PyScalar::Float) {
             throw TypeError("arange: expected int or float for start, stop and step, got " +
-                            python_type_name(h));
+                            python_type_name(h) + "; pass Python int or float values");
         }
     }
     NDArray out;
@@ -763,7 +783,8 @@ NDArray arange(nb::handle start, nb::handle stop, nb::handle step, nb::handle dt
         std::int64_t b = index_arg(stop, "arange", "stop");
         std::int64_t s = index_arg(step, "arange", "step");
         if (s == 0) {
-            throw ValueError("arange: step must not be zero");
+            throw ValueError("arange: step must not be zero; pass a nonzero step, for example "
+                             "step=1");
         }
         // In unsigned arithmetic: the span b - a of two int64 values always fits.
         using U = std::uint64_t;
@@ -784,7 +805,8 @@ NDArray arange(nb::handle start, nb::handle stop, nb::handle step, nb::handle dt
     } else {
         double a = nb::cast<double>(start), b = nb::cast<double>(stop), s = nb::cast<double>(step);
         if (s == 0.0) {
-            throw ValueError("arange: step must not be zero");
+            throw ValueError("arange: step must not be zero; pass a nonzero step, for example "
+                             "step=0.5");
         }
         double count = std::ceil((b - a) / s);
         std::int64_t n = count > 0 ? static_cast<std::int64_t>(count) : 0;
@@ -915,18 +937,19 @@ void bind_array(nb::module_& m) {
         .def("__str__", &format_array_values)
         .def("__bool__",
              [](const NDArray&) -> bool {
-                 throw TypeError("an array has no truth value; use pyst.any(x) or pyst.all(x)");
+                 throw TypeError(
+                     "__bool__: an array has no truth value; use pyst.any(x) or pyst.all(x)");
              })
         .def("__float__",
              [](const NDArray&) -> double {
-                 throw TypeError("an array does not convert to float; use x.item()");
+                 throw TypeError("__float__: an array does not convert to float; use x.item()");
              })
         .def("__int__",
              [](const NDArray&) -> std::int64_t {
-                 throw TypeError("an array does not convert to int; use x.item()");
+                 throw TypeError("__int__: an array does not convert to int; use x.item()");
              })
         .def("__complex__", [](const NDArray&) -> nb::object {
-            throw TypeError("an array does not convert to complex; use x.item()");
+            throw TypeError("__complex__: an array does not convert to complex; use x.item()");
         });
     cls.attr("__hash__") = nb::none();
 
@@ -967,7 +990,8 @@ void bind_array(nb::module_& m) {
         [](nb::handle payload, const std::string& dtype_name, nb::handle shape_value) {
             auto d = dtype_from_name(dtype_name);
             if (!d || *d == DType::String) {
-                throw ValueError("ndarray: unrecognized saved dtype \"" + dtype_name + "\"");
+                throw ValueError("ndarray: unrecognized saved dtype \"" + dtype_name +
+                                 "\"; restore only data saved by pickle from a pystat.ndarray");
             }
             Shape shape = shape_arg(shape_value, "ndarray");
             NDArray out = NDArray::allocate(*d, shape);
@@ -978,7 +1002,9 @@ void bind_array(nb::module_& m) {
             auto want = static_cast<Py_ssize_t>(out.size() * out.itemsize());
             if (view.len != want) {
                 PyBuffer_Release(&view);
-                throw ValueError("ndarray: the saved data has the wrong size");
+                throw ValueError(
+                    "ndarray: the saved data has the wrong size; restore only data saved by "
+                    "pickle from a pystat.ndarray");
             }
             std::memcpy(out.data(), view.buf, static_cast<std::size_t>(want));
             PyBuffer_Release(&view);

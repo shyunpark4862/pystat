@@ -120,7 +120,8 @@ const NDArray* out_arg(nb::handle out, const char* name) {
     const NDArray* o = array_ptr(out);
     if (o == nullptr) {
         throw TypeError(std::string(name) + ": out must be a pystat.ndarray, got " +
-                        nb::type_name(out.type()).c_str());
+                        nb::type_name(out.type()).c_str() +
+                        "; pass an array of the result's shape and dtype, or None");
     }
     return o;
 }
@@ -156,7 +157,9 @@ nb::object binary_operator(Binary op, const NDArray& a, nb::handle other, bool r
 nb::object inplace_operator(Binary op, nb::handle self, const NDArray& a, nb::handle other,
                             const char* name) {
     if (!a.writeable()) {
-        throw ValueError(std::string(name) + ": the array is read-only");
+        throw ValueError(std::string(name) +
+                         ": the array is read-only; use the operator without assignment "
+                         "(x = x + y), which returns a new array");
     }
     ScalarOperand scalar;
     WarningFlags flags;
@@ -198,7 +201,9 @@ nb::object unary_function(Unary op, nb::handle x, nb::handle out, const char* na
         not_a_number(x, name);
     }
     if (!out.is_none()) {
-        throw ValueError(std::string(name) + ": out cannot be used with a scalar argument");
+        throw ValueError(std::string(name) +
+                         ": out cannot be used with a scalar argument; leave out out, or pass "
+                         "the argument as a pystat.ndarray");
     }
     WarningFlags flags;
     if (kind == PyScalar::Str) {
@@ -286,7 +291,8 @@ NanPolicy nan_arg(const std::string& value, const char* name) {
         return NanPolicy::Raise;
     }
     throw ValueError(std::string(name) +
-                     ": nan must be \"propagate\", \"omit\" or \"raise\", got \"" + value + "\"");
+                     ": nan must be \"propagate\", \"omit\" or \"raise\", got \"" + value +
+                     "\"; pass one of these, for example nan=\"omit\"");
 }
 
 struct UnaryEntry {
@@ -614,7 +620,8 @@ void bind_elementwise(nb::module_& m) {
                 if (digits >= 0) {
                     return a.copy();
                 }
-                throw TypeError("round: negative ndigits needs a float dtype");
+                throw TypeError("round: negative ndigits needs a float dtype; convert with "
+                                "x.astype(pyst.float64) first");
             }
             // Round the exact binary value to `digits` decimals, ties to even, as Python's
             // round() does: the correctly rounded decimal text read back as a float.

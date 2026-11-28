@@ -724,7 +724,7 @@
  },
  "array ragged": {
   "error": "ValueError",
-  "message": "array: the nested sequences are ragged (different lengths or depths)"
+  "message": "array: the nested sequences are ragged (different lengths or depths); give sequences of equal length at each depth"
  },
  "asin complex128": {
   "ndarray": "complex128",
@@ -3743,7 +3743,7 @@
  },
  "zero division": {
   "error": "ZeroDivisionError",
-  "message": "__floordiv__: integer division by zero"
+  "message": "__floordiv__: integer division by zero; convert to a float dtype for inf and nan results"
  },
  "zeros int32": {
   "ndarray": "int32",

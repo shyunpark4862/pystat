@@ -54,10 +54,11 @@ std::vector<std::uint64_t> int_words(nb::handle value, const char* name) {
     if (PyBool_Check(o) || !PyLong_Check(o)) {
         throw TypeError(std::string(name) +
                         ": a seed must be a non-negative int or a sequence of them, got " +
-                        nb::type_name(value.type()).c_str());
+                        nb::type_name(value.type()).c_str() + "; pass an int such as 12345");
     }
     if (PyObject_RichCompareBool(o, nb::int_(0).ptr(), Py_LT) == 1) {
-        throw ValueError(std::string(name) + ": a seed must not be negative");
+        throw ValueError(std::string(name) +
+                         ": a seed must not be negative; pass an int of 0 or more");
     }
     Py_ssize_t bytes = PyLong_AsNativeBytes(
         o, nullptr, 0, Py_ASNATIVEBYTES_LITTLE_ENDIAN | Py_ASNATIVEBYTES_UNSIGNED_BUFFER);
@@ -129,7 +130,8 @@ NDArray array_arg(nb::handle x, const char* name, const char* parameter) {
 
 bool bool_arg(nb::handle value, const char* name, const char* parameter) {
     if (!PyBool_Check(value.ptr())) {
-        throw TypeError(std::string(name) + ": '" + parameter + "' must be True or False");
+        throw TypeError(std::string(name) + ": '" + parameter + "' must be True or False; pass " +
+                        parameter + "=True or " + parameter + "=False");
     }
     return value.ptr() == Py_True;
 }
@@ -139,7 +141,9 @@ int axis_arg(nb::handle axis, int ndim, const char* name) {
     std::int64_t b = a < 0 ? a + ndim : a;
     if (b < 0 || b >= ndim) {
         throw ValueError(std::string(name) + ": axis " + std::to_string(a) +
-                         " is out of range for " + std::to_string(ndim) + " dimensions");
+                         " is out of range for " + std::to_string(ndim) +
+                         " dimensions; pass an axis from " + std::to_string(-ndim) + " to " +
+                         std::to_string(ndim - 1));
     }
     return static_cast<int>(b);
 }
@@ -152,7 +156,8 @@ NDArray int64_operand(nb::handle v, const char* name, const char* parameter) {
         if (d != DType::UInt8 && d != DType::Int32 && d != DType::Int64) {
             throw TypeError(std::string(name) + ": '" + parameter +
                             "' must be an int or an integer array, got dtype " +
-                            std::string(info(d).name));
+                            std::string(info(d).name) + "; convert with " + parameter +
+                            ".astype(pyst.int64)");
         }
         NDArray out = NDArray::allocate(DType::Int64, a.shape());
         if (d == DType::Int64) {
@@ -222,7 +227,7 @@ nb::object uniform(nb::handle shape, nb::handle dtype, nb::handle rng) {
     DType d = dtype.is_none() ? DType::Float64 : dtype_arg(dtype, name, "dtype");
     if (d != DType::Float64 && d != DType::Float32) {
         throw ValueError(std::string(name) + ": 'dtype' must be float32 or float64, got " +
-                         std::string(info(d).name));
+                         std::string(info(d).name) + "; pass dtype=\"float64\" or \"float32\"");
     }
     std::optional<Shape> s = out_shape(shape, name);
     Draws draws = rng_arg(rng, name).reserve();
@@ -248,7 +253,8 @@ nb::object integers(nb::handle low, nb::handle high, nb::handle shape, nb::handl
     DType d = dtype.is_none() ? DType::Int64 : dtype_arg(dtype, name, "dtype");
     if (d != DType::UInt8 && d != DType::Int32 && d != DType::Int64) {
         throw ValueError(std::string(name) + ": 'dtype' must be uint8, int32 or int64, got " +
-                         std::string(info(d).name));
+                         std::string(info(d).name) +
+                         "; pass dtype=\"int64\", \"int32\" or \"uint8\"");
     }
     NDArray lo = int64_operand(low, name, "low");
     NDArray hi = int64_operand(high, name, "high");
@@ -260,7 +266,8 @@ nb::object integers(nb::handle low, nb::handle high, nb::handle shape, nb::handl
     Shape target = s.value_or(Shape{});
     if (s && broadcast_shapes(bounds, target, name) != target) {
         throw ValueError(std::string(name) + ": 'low' and 'high' do not broadcast to the shape " +
-                         "given by 'shape'");
+                         "given by 'shape'; pass a shape whose trailing extents match "
+                         "theirs, or shape=None for their broadcast shape");
     }
     NDArray lb = broadcast_to(lo, target);
     NDArray hb = broadcast_to(hi, target);
@@ -276,11 +283,13 @@ nb::object integers(nb::handle low, nb::handle high, nb::handle shape, nb::handl
         std::int64_t b = hp[i * hs];
         if (a >= b) {
             throw ValueError(std::string(name) + ": 'low' must be less than 'high', got " +
-                             std::to_string(a) + " and " + std::to_string(b));
+                             std::to_string(a) + " and " + std::to_string(b) +
+                             "; the range is [low, high), so pass high=low+1 or more");
         }
         if (a < min || b - 1 > max) {
             throw ValueError(std::string(name) + ": the range [" + std::to_string(a) + ", " +
-                             std::to_string(b) + ") does not fit in " + std::string(info(d).name));
+                             std::to_string(b) + ") does not fit in " + std::string(info(d).name) +
+                             "; pass a wider dtype, for example dtype=\"int64\"");
         }
     }
     Draws draws = rng_arg(rng, name).reserve();
@@ -311,7 +320,8 @@ NDArray permutation(nb::handle x, nb::handle axis, nb::handle independent, nb::h
     }
     NDArray a = nb::cast<NDArray>(x);
     if (a.ndim() == 0) {
-        throw ValueError(std::string(name) + ": 'x' must have at least one dimension");
+        throw ValueError(std::string(name) + ": 'x' must have at least one dimension; "
+                                             "reshape it, for example x.reshape((1,))");
     }
     int ax = axis_arg(axis, a.ndim(), name);
     std::vector<int> order;
@@ -372,13 +382,15 @@ std::vector<double> probabilities(nb::handle p, std::int64_t n, const char* name
     NDArray a = array_arg(p, name, "p");
     if (a.dtype() != DType::Float64 && a.dtype() != DType::Float32) {
         throw TypeError(std::string(name) + ": 'p' must be a float array, got dtype " +
-                        std::string(info(a.dtype()).name));
+                        std::string(info(a.dtype()).name) +
+                        "; convert with p.astype(pyst.float64)");
     }
     if (a.ndim() != 1 || a.shape()[0] != n) {
         throw ValueError(std::string(name) +
                          ": 'p' must be one-dimensional with one entry per "
                          "outcome (" +
-                         std::to_string(n) + ")");
+                         std::to_string(n) + "); pass an array of shape (" + std::to_string(n) +
+                         ",)");
     }
     NDArray c = a.copy();
     std::vector<double> q(static_cast<std::size_t>(n));
@@ -394,7 +406,8 @@ std::vector<double> probabilities(nb::handle p, std::int64_t n, const char* name
     for (double v : q) {
         if (!(v >= 0) || !std::isfinite(v)) {
             throw ValueError(std::string(name) +
-                             ": 'p' must hold finite non-negative probabilities");
+                             ": 'p' must hold finite non-negative probabilities; replace "
+                             "negative, nan and inf entries before the call");
         }
         double t = sum + v;
         carry += std::fabs(sum) >= v ? (sum - t) + v : (v - t) + sum;
@@ -423,7 +436,8 @@ nb::object choice(nb::handle a, nb::handle shape, nb::handle replace, nb::handle
     bool from_array = true;
     NDArray source = nb::cast<NDArray>(a);
     if (source.ndim() == 0) {
-        throw ValueError(std::string(name) + ": 'x' must have at least one dimension");
+        throw ValueError(std::string(name) + ": 'x' must have at least one dimension; "
+                                             "reshape it, for example x.reshape((1,))");
     }
     std::int64_t n = source.shape()[0];
     std::optional<Shape> s = out_shape(shape, name);
@@ -437,12 +451,16 @@ nb::object choice(nb::handle a, nb::handle shape, nb::handle replace, nb::handle
         possible = std::count_if(q.begin(), q.end(), [](double v) { return v > 0; });
     }
     if (count > 0 && n == 0) {
-        throw ValueError(std::string(name) + ": cannot choose from an empty population");
+        throw ValueError(std::string(name) +
+                         ": cannot choose from an empty population; pass an array "
+                         "with at least one element along axis 0");
     }
     if (!with_replacement && count > possible) {
         throw ValueError(std::string(name) + ": cannot take " + std::to_string(count) +
                          " samples without replacement from " + std::to_string(possible) +
-                         (q.empty() ? " items" : " items with positive probability"));
+                         (q.empty() ? " items" : " items with positive probability") +
+                         "; pass replace=True or draw at most " + std::to_string(possible) +
+                         " samples");
     }
     Draws draws = rng_arg(rng, name).reserve();
     NDArray idx = NDArray::allocate(DType::Int64, s.value_or(Shape{1}));
@@ -473,7 +491,7 @@ nb::object choice(nb::handle a, nb::handle shape, nb::handle replace, nb::handle
 nb::list spawn(nb::handle n, nb::handle rng) {
     std::int64_t count = index_arg(n, "spawn", "n");
     if (count < 0) {
-        throw ValueError("spawn: 'n' must not be negative");
+        throw ValueError("spawn: 'n' must not be negative; pass n=0 or more");
     }
     nb::list out;
     for (Generator& g : rng_arg(rng, "spawn").spawn(static_cast<std::uint64_t>(count))) {
@@ -506,10 +524,12 @@ std::pair<std::int64_t, std::int64_t> points_shape(nb::handle n, nb::handle dim,
     std::int64_t rows = index_arg(n, name, "n");
     std::int64_t cols = index_arg(dim, name, "dimensions");
     if (rows < 0) {
-        throw ValueError(std::string(name) + ": 'n' must not be negative");
+        throw ValueError(std::string(name) + ": 'n' must not be negative; pass n=0 or more");
     }
     if (cols < 1) {
-        throw ValueError(std::string(name) + ": 'dimensions' must be at least 1");
+        throw ValueError(std::string(name) +
+                         ": 'dimensions' must be at least 1; pass dimensions=1 or "
+                         "more");
     }
     return {rows, cols};
 }
@@ -521,7 +541,8 @@ NDArray halton(nb::handle n, nb::handle dim, nb::handle scramble, nb::handle sta
     bool scrambled = bool_arg(scramble, name, "scramble");
     std::int64_t first = index_arg(start, name, "start");
     if (first < 0) {
-        throw ValueError(std::string(name) + ": 'start' must not be negative");
+        throw ValueError(std::string(name) + ": 'start' must not be negative; pass start=0 or "
+                                             "more");
     }
     if (!scrambled && !rng.is_none()) {
         throw ValueError(std::string(name) +
@@ -546,12 +567,14 @@ NDArray sobol(nb::handle n, nb::handle dim, nb::handle scramble, nb::handle star
     if (cols > random::sobol_max_dim()) {
         throw ValueError(std::string(name) + ": 'dimensions' must be at most " +
                          std::to_string(random::sobol_max_dim()) +
-                         ", the dimensions with published direction numbers");
+                         ", the dimensions with published direction numbers; use "
+                         "halton for more dimensions");
     }
     bool scrambled = bool_arg(scramble, name, "scramble");
     std::int64_t first = index_arg(start, name, "start");
     if (first < 0) {
-        throw ValueError(std::string(name) + ": 'start' must not be negative");
+        throw ValueError(std::string(name) + ": 'start' must not be negative; pass start=0 or "
+                                             "more");
     }
     if (!scrambled && !rng.is_none()) {
         throw ValueError(std::string(name) +
@@ -587,11 +610,13 @@ double discrepancy(nb::handle x, const std::string& method) {
     NDArray a = array_arg(x, name, "x");
     if (a.dtype() != DType::Float64 && a.dtype() != DType::Float32) {
         throw TypeError(std::string(name) + ": 'x' must be a float array, got dtype " +
-                        std::string(info(a.dtype()).name));
+                        std::string(info(a.dtype()).name) +
+                        "; convert with x.astype(pyst.float64)");
     }
     if (a.ndim() != 2 || a.shape()[0] == 0 || a.shape()[1] == 0) {
         throw ValueError(std::string(name) +
-                         ": 'x' must be a non-empty two-dimensional array of points (n, d)");
+                         ": 'x' must be a non-empty two-dimensional array of points (n, d); "
+                         "pass one row per point, for example x.reshape((n, d))");
     }
     random::Discrepancy m{};
     if (method == "centered") {
@@ -619,7 +644,8 @@ double discrepancy(nb::handle x, const std::string& method) {
     const auto* v = reinterpret_cast<const double*>(c.data());
     for (std::int64_t i = 0; i < c.size(); ++i) {
         if (!(v[i] >= 0.0 && v[i] <= 1.0)) {
-            throw ValueError(std::string(name) + ": points must lie in the unit cube [0, 1]^d");
+            throw ValueError(std::string(name) + ": points must lie in the unit cube [0, 1]^d; "
+                                                 "scale each column to [0, 1] first");
         }
     }
     double result = 0;
@@ -662,7 +688,8 @@ void bind_random(nb::module_& parent) {
                  if (state.size() != 5 ||
                      nb::cast<std::string>(state[0]) != "pystat.random.Generator" ||
                      nb::cast<int>(state[1]) != 1) {
-                     throw ValueError("Generator: unrecognized saved state");
+                     throw ValueError("Generator: unrecognized saved state; restore only states "
+                                      "saved by pickle from a pystat Generator");
                  }
                  new (g) Generator(
                      {nb::cast<std::uint64_t>(state[2]), nb::cast<std::uint64_t>(state[3])},
@@ -737,7 +764,8 @@ void bind_random(nb::module_& parent) {
         "_standard_gamma",
         [](double a, nb::handle shape, nb::handle rng) {
             if (!(a > 0) || !std::isfinite(a)) {
-                throw ValueError("_standard_gamma: the shape parameter must be positive");
+                throw ValueError("_standard_gamma: the shape parameter must be positive and "
+                                 "finite; pass a > 0");
             }
             return internal_sample(2, a, shape, rng, "_standard_gamma");
         },
@@ -747,7 +775,8 @@ void bind_random(nb::module_& parent) {
         "_philox",
         [](std::vector<std::uint64_t> counter, std::vector<std::uint64_t> key) {
             if (counter.size() != 4 || key.size() != 2) {
-                throw ValueError("_philox: expected four counter words and two key words");
+                throw ValueError("_philox: expected four counter words and two key words; "
+                                 "pass lists of four and two ints");
             }
             random::Block b =
                 random::philox({counter[0], counter[1], counter[2], counter[3]}, {key[0], key[1]});

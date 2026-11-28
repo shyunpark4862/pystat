@@ -67,7 +67,7 @@ void natural_element(nb::handle value, DType target, WarningFlags& flags, const 
     PyScalar kind = scalar_kind(value);
     if (kind == PyScalar::None || kind == PyScalar::Str) {
         throw TypeError(std::string(function) + ": expected a Python number, got " +
-                        python_type_name(value));
+                        python_type_name(value) + "; pass a Python bool, int, float or complex");
     }
     out.dtype = natural_dtype(kind);
     char* p = out.bytes;
@@ -231,7 +231,8 @@ nb::object element_to_python(const char* p, DType d, const StringHeap* heap) {
 std::int64_t index_arg(nb::handle value, const char* function, const char* parameter) {
     if (PyBool_Check(value.ptr()) || !PyIndex_Check(value.ptr())) {
         throw TypeError(std::string(function) + ": expected an int for '" + parameter + "', got " +
-                        python_type_name(value));
+                        python_type_name(value) + "; pass a Python int, for example int(" +
+                        parameter + ")");
     }
     PyObject* number = PyNumber_Index(value.ptr());
     if (number == nullptr) {
@@ -241,7 +242,8 @@ std::int64_t index_arg(nb::handle value, const char* function, const char* param
     long long v = PyLong_AsLongLongAndOverflow(number, &overflow);
     Py_DECREF(number);
     if (overflow != 0) {
-        throw ValueError(std::string(function) + ": '" + parameter + "' is out of range");
+        throw ValueError(std::string(function) + ": '" + parameter +
+                         "' is out of range; pass a value between -2**63 and 2**63 - 1");
     }
     return v;
 }
@@ -305,7 +307,7 @@ Shape shape_arg(nb::handle value, const char* function) {
     }
     throw TypeError(std::string(function) +
                     ": expected an int or a tuple of ints for 'shape', got " +
-                    python_type_name(value));
+                    python_type_name(value) + "; pass a tuple such as (3, 4)");
 }
 
 void emit_cast_warning(const char* function, const WarningFlags& flags) {

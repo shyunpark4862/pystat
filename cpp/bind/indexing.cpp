@@ -36,7 +36,7 @@ NDArray as_int64(const NDArray& a) {
     return c.c_contiguous() ? c : c.copy();
 }
 
-Selection plan(const NDArray& a, nb::handle key) {
+Selection plan(const NDArray& a, nb::handle key, const char* function) {
     std::vector<nb::handle> parts;
     if (PyTuple_Check(key.ptr())) {
         for (nb::handle h : nb::borrow<nb::tuple>(key)) {
@@ -55,7 +55,12 @@ Selection plan(const NDArray& a, nb::handle key) {
         }
     }
     if (consumed > a.ndim()) {
-        throw nb::index_error("too many indices for the array");
+        throw nb::index_error((std::string(function) +
+                               ": too many indices for the array; give "
+                               "at most " +
+                               std::to_string(a.ndim()) +
+                               " indices (a bool mask counts one per axis it covers)")
+                                  .c_str());
     }
     Selection s;
     s.offset = a.offset();
@@ -85,7 +90,11 @@ Selection plan(const NDArray& a, nb::handle key) {
                 for (int d = 0; d < idx.ndim(); ++d) {
                     if (idx.shape()[static_cast<std::size_t>(d)] !=
                         a.shape()[axis + static_cast<std::size_t>(d)]) {
-                        throw nb::index_error("boolean mask shape does not match the indexed axes");
+                        throw nb::index_error(
+                            (std::string(function) +
+                             ": boolean mask shape does not match the indexed axes; give a mask "
+                             "with the extents of the axes it indexes")
+                                .c_str());
                     }
                 }
                 if (idx.ndim() == 0) {
@@ -104,7 +113,9 @@ Selection plan(const NDArray& a, nb::handle key) {
             } else {
                 char kind = info(idx.dtype()).kind;
                 if (kind != 'i' && kind != 'u') {
-                    throw TypeError("index: index arrays must have an integer or bool dtype");
+                    throw TypeError(std::string(function) +
+                                    ": index arrays must have an integer or bool dtype; convert "
+                                    "with idx.astype(pyst.int64)");
                 }
                 SelectionIndex ix;
                 ix.values = as_int64(idx);
@@ -116,15 +127,20 @@ Selection plan(const NDArray& a, nb::handle key) {
                 ++axis;
             }
         } else if (PyIndex_Check(o) && !PyBool_Check(o)) {
-            std::int64_t i = index_arg(h, "index", "index");
+            std::int64_t i = index_arg(h, function, "index");
             std::int64_t n = a.shape()[axis];
             if (i < -n || i >= n) {
-                throw nb::index_error("index is out of bounds");
+                throw nb::index_error((std::string(function) + ": index " + std::to_string(i) +
+                                       " is out of bounds for extent " + std::to_string(n) +
+                                       "; use an index from " + std::to_string(-n) + " to " +
+                                       std::to_string(n - 1))
+                                          .c_str());
             }
             s.offset += (i < 0 ? i + n : i) * a.strides()[axis];
             ++axis;
         } else {
-            throw TypeError("index: expected int, slice, None, ..., an integer array or a bool "
+            throw TypeError(std::string(function) +
+                            ": expected int, slice, None, ..., an integer array or a bool "
                             "mask; convert lists with pyst.array");
         }
     }
@@ -154,9 +170,11 @@ Selection plan(const NDArray& a, nb::handle key) {
     return s;
 }
 
-[[noreturn]] void raise_fault(const IndexFault& f) {
-    throw nb::index_error(("index " + std::to_string(f.value) + " is out of bounds for extent " +
-                           std::to_string(f.extent))
+[[noreturn]] void raise_fault(const IndexFault& f, const char* function) {
+    throw nb::index_error((std::string(function) + ": index " + std::to_string(f.value) +
+                           " is out of bounds for extent " + std::to_string(f.extent) +
+                           "; use indices from " + std::to_string(-f.extent) + " to " +
+                           std::to_string(f.extent - 1))
                               .c_str());
 }
 
@@ -180,7 +198,7 @@ bool has_array_index(nb::handle key) {
 }
 
 NDArray gather(const NDArray& a, nb::handle key) {
-    Selection s = plan(a, key);
+    Selection s = plan(a, key, "__getitem__");
     NDArray out = NDArray::allocate(a.dtype(), s.result_shape());
     out.share_strings(a);
     const char* base = static_cast<const char*>(a.buffer()->data());
@@ -192,16 +210,17 @@ NDArray gather(const NDArray& a, nb::handle key) {
         fault = s.gather(base, out.data(), a.itemsize());
     }
     if (fault.found) {
-        raise_fault(fault);
+        raise_fault(fault, "__getitem__");
     }
     return out;
 }
 
 void scatter(const NDArray& a, nb::handle key, nb::handle value) {
     if (!a.writeable()) {
-        throw ValueError("assignment: the array is read-only");
+        throw ValueError("assignment: the array is read-only; assign into a writeable copy made "
+                         "with x.copy()");
     }
-    Selection s = plan(a, key);
+    Selection s = plan(a, key, "assignment");
     WarningFlags flags;
     // The value is used where it lies when it already has the result's layout; a single element
     // is written to every selected position without a temporary of the result's size.
@@ -212,7 +231,8 @@ void scatter(const NDArray& a, nb::handle key, nb::handle value) {
         NDArray v = nb::cast<NDArray>(value);
         Shape result = s.result_shape();
         if (broadcast_shapes(v.shape(), result, "assignment") != result) {
-            throw ValueError("assignment: a value of this shape cannot fill the selection");
+            throw ValueError("assignment: a value of this shape cannot fill the selection; give "
+                             "a value whose shape broadcasts to the selected shape");
         }
         selected = shape_size(result, "assignment");
         bool same_heap = a.dtype() != DType::String || v.strings() == a.strings();
@@ -256,7 +276,7 @@ void scatter(const NDArray& a, nb::handle key, nb::handle value) {
         fault = s.scatter(base, source.data(), scalar, a.itemsize());
     }
     if (fault.found) {
-        raise_fault(fault);
+        raise_fault(fault, "assignment");
     }
     emit_cast_warning("assignment", flags);
 }

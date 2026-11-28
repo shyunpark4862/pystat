@@ -53,7 +53,10 @@ NDArray array_arg(nb::handle value, const char* function, const char* name) {
     }
     NDArray a = nb::cast<NDArray>(value);
     if (a.dtype() == DType::String) {
-        throw TypeError(std::string(function) + ": sparse matrices hold numbers, not strings");
+        throw TypeError(std::string(function) +
+                        ": sparse matrices hold numbers, not strings; convert numbers stored "
+                        "as text with " +
+                        name + ".astype(pyst.float64)");
     }
     return a;
 }
@@ -67,7 +70,7 @@ NDArray values_arg(nb::handle value, const char* function) {
     if (kind == PyScalar::None) {
         throw TypeError(std::string(function) +
                         ": expected pystat.ndarray or a Python number for 'values', got " +
-                        nb::type_name(value.type()).c_str());
+                        nb::type_name(value.type()).c_str() + array_hint(value, "values"));
     }
     WarningFlags flags;
     return scalar_array(value, natural_dtype(kind), flags, function).reshaped({1});
@@ -76,7 +79,8 @@ NDArray values_arg(nb::handle value, const char* function) {
 std::pair<std::int64_t, std::int64_t> shape2(nb::handle value, const char* function) {
     Shape s = shape_arg(value, function);
     if (s.size() != 2) {
-        throw ValueError(std::string(function) + ": shape must have two entries (rows, columns)");
+        throw ValueError(std::string(function) + ": shape must have two entries (rows, columns); "
+                                                 "pass shape=(rows, columns)");
     }
     sp::check_shape(s[0], s[1], function);
     return {s[0], s[1]};
@@ -120,7 +124,8 @@ KeyPart key_part(nb::handle h, std::int64_t n, const char* axis) {
         if (i < -n || i >= n) {
             throw nb::index_error((std::string() + "__getitem__: index " + std::to_string(i) +
                                    " is out of range for " + axis + " of length " +
-                                   std::to_string(n))
+                                   std::to_string(n) + "; pass an index from " +
+                                   std::to_string(-n) + " to " + std::to_string(n - 1))
                                       .c_str());
         }
         k.integer = true;
@@ -146,8 +151,10 @@ KeyPart key_part(nb::handle h, std::int64_t n, const char* axis) {
     if (nb::isinstance<NDArray>(h)) {
         NDArray x = nb::cast<NDArray>(h);
         if (x.ndim() != 1) {
-            throw nb::index_error(
-                (std::string() + "__getitem__: an index array must be one-dimensional").c_str());
+            throw nb::index_error((std::string() +
+                                   "__getitem__: an index array must be one-dimensional; "
+                                   "index each axis with its own one-dimensional array")
+                                      .c_str());
         }
         WarningFlags ignored;
         std::vector<std::int64_t> pos;
@@ -155,7 +162,8 @@ KeyPart key_part(nb::handle h, std::int64_t n, const char* axis) {
             if (x.size() != n) {
                 throw nb::index_error((std::string() +
                                        "__getitem__: a boolean mask must have the length of the " +
-                                       std::string(axis) + " (" + std::to_string(n) + ")")
+                                       std::string(axis) + " (" + std::to_string(n) +
+                                       "); pass a mask of " + std::to_string(n) + " values")
                                           .c_str());
             }
             NDArray b = x.copy();
@@ -168,9 +176,12 @@ KeyPart key_part(nb::handle h, std::int64_t n, const char* axis) {
         } else {
             char kind = info(x.dtype()).kind;
             if (kind != 'i' && kind != 'u') {
-                throw nb::index_error(
-                    (std::string() + "__getitem__: index arrays must hold integers or booleans")
-                        .c_str());
+                throw nb::index_error((std::string() +
+                                       "__getitem__: index arrays must hold integers or booleans, "
+                                       "got dtype " +
+                                       std::string(info(x.dtype()).name) +
+                                       "; convert with astype(pyst.int64)")
+                                          .c_str());
             }
             NDArray c = cast(x, DType::Int64, ignored);
             const std::int64_t* v = reinterpret_cast<const std::int64_t*>(c.data());
@@ -180,7 +191,9 @@ KeyPart key_part(nb::handle h, std::int64_t n, const char* axis) {
                 if (i < -n || i >= n) {
                     throw nb::index_error((std::string() + "__getitem__: index " +
                                            std::to_string(i) + " is out of range for " + axis +
-                                           " of length " + std::to_string(n))
+                                           " of length " + std::to_string(n) +
+                                           "; pass indices from " + std::to_string(-n) + " to " +
+                                           std::to_string(n - 1))
                                               .c_str());
                 }
                 pos[static_cast<std::size_t>(t)] = i < 0 ? i + n : i;
@@ -192,7 +205,8 @@ KeyPart key_part(nb::handle h, std::int64_t n, const char* axis) {
     }
     throw TypeError(std::string("__getitem__: a sparse matrix is indexed by integers, slices, "
                                 "and integer or boolean pystat arrays, got ") +
-                    nb::type_name(h.type()).c_str());
+                    nb::type_name(h.type()).c_str() +
+                    "; convert a list of indices with pyst.array(...)");
 }
 
 nb::object get_item(const SparseMatrix& a, nb::handle key) {
@@ -201,10 +215,10 @@ nb::object get_item(const SparseMatrix& a, nb::handle key) {
     if (PyTuple_Check(key.ptr())) {
         nb::tuple t = nb::borrow<nb::tuple>(key);
         if (t.size() != 2) {
-            throw nb::index_error((std::string() +
-                                   "__getitem__: a sparse matrix takes one or two indices, got " +
-                                   std::to_string(t.size()))
-                                      .c_str());
+            throw nb::index_error(
+                (std::string() + "__getitem__: a sparse matrix takes one or two indices, got " +
+                 std::to_string(t.size()) + "; index as a[rows] or a[rows, columns]")
+                    .c_str());
         }
         row_key = t[0];
         col_key = nb::borrow(t[1]);
@@ -285,14 +299,16 @@ nb::tuple factor_state(const sp::Factor& f) {
 
 sp::Factor factor_from_state(const nb::tuple& t) {
     if (t.size() != 26 || nb::cast<std::string>(t[0]) != kFactorState || nb::cast<int>(t[1]) != 1) {
-        throw ValueError("Factor: unrecognized saved state");
+        throw ValueError("Factor: unrecognized saved state; restore only states saved by "
+                         "pickle from a pystat Factor");
     }
     auto s = std::make_shared<sp::Symbolic>();
     sp::Factor f;
     std::optional<sp::FactorKind> kind = sp::factor_kind_from_name(nb::cast<std::string>(t[2]));
     std::optional<DType> dtype = dtype_from_name(nb::cast<std::string>(t[6]));
     if (!kind || !dtype) {
-        throw ValueError("Factor: unrecognized saved state");
+        throw ValueError("Factor: unrecognized saved state; restore only states saved by "
+                         "pickle from a pystat Factor");
     }
     f.kind = *kind;
     f.ordering = nb::cast<std::string>(t[3]);
@@ -314,7 +330,8 @@ sp::Factor factor_from_state(const nb::tuple& t) {
     f.values = nb::cast<NDArray>(t[19]);
     if (f.values.ndim() != 1 || f.values.dtype() != f.dtype) {
         throw ValueError("Factor: the saved values must be a 1-d " +
-                         std::string(info(f.dtype).name) + " array");
+                         std::string(info(f.dtype).name) +
+                         " array; restore only states saved by pickle from a pystat Factor");
     }
     if (!f.values.c_contiguous()) {
         f.values = f.values.copy();
@@ -419,14 +436,15 @@ NDArray vector_of(const void* x, std::int64_t n, DType d) {
 /** Copy the result r of a product into y: one-dimensional, length n, dtype d. */
 void store(const NDArray& r, void* y, std::int64_t n, DType d, const char* what) {
     if (r.ndim() != 1 || r.size() != n) {
-        throw TypeError(std::string(what) + " returned " + std::to_string(r.size()) +
+        throw TypeError(std::string(what) + ": a product returned " + std::to_string(r.size()) +
                         " values in " + std::to_string(r.ndim()) +
-                        " dimensions; expected a one-dimensional array of " + std::to_string(n));
+                        " dimensions; return a one-dimensional array of " + std::to_string(n) +
+                        " values");
     }
     if (!complex_dtype(d) && complex_dtype(r.dtype())) {
         throw TypeError(std::string(what) +
-                        " returned complex values for a real problem; give the operator a "
-                        "complex dtype");
+                        ": a product returned complex values for a real problem; give the "
+                        "operator a complex dtype");
     }
     WarningFlags ignored;
     NDArray c =
@@ -442,13 +460,14 @@ la::MapFunction python_product(std::shared_ptr<nb::object> obj, const char* meth
         nb::gil_scoped_acquire gil;
         try {
             NDArray r = nb::cast<NDArray>(obj->attr(method)(nb::cast(vector_of(x, in, d))));
-            store(r, y, out, d, "the LinearOperator");
+            store(r, y, out, d, "LinearOperator");
         } catch (nb::python_error& e) {
             e.restore();
             throw la::PythonErrorPending();
         } catch (const nb::cast_error&) {
             PyErr_SetString(PyExc_TypeError,
-                            "LinearOperator: the product must return a pystat.ndarray");
+                            "LinearOperator: the product must return a pystat.ndarray; "
+                            "convert the result with pyst.asarray");
             throw la::PythonErrorPending();
         }
     };
@@ -498,7 +517,7 @@ la::LinearMap sparse_map(const SparseMatrix& a, DType d, bool adjoint) {
 
 la::LinearMap solve_map(std::int64_t n, DType d, std::function<NDArray(const NDArray&)> solve) {
     return la::LinearMap::function(n, n, d, [n, d, solve](const void* x, void* y) {
-        store(solve(vector_of(x, n, d)), y, n, d, "the solve");
+        store(solve(vector_of(x, n, d)), y, n, d, "Factor");
     });
 }
 
@@ -544,7 +563,8 @@ la::Operator operator_arg(nb::handle h, const char* function, const char* name, 
         NDArray a = nb::cast<NDArray>(h);
         if (a.ndim() != 2) {
             throw ValueError(std::string(function) + ": a dense '" + name +
-                             "' must be two-dimensional");
+                             "' must be two-dimensional, got " + std::to_string(a.ndim()) +
+                             " dimensions; reshape it to (rows, columns)");
         }
         op.rows = a.shape()[0];
         op.cols = a.shape()[1];
@@ -591,7 +611,7 @@ la::Operator operator_arg(nb::handle h, const char* function, const char* name, 
                     "' must be a sparse matrix, a two-dimensional pystat.ndarray or a "
                     "LinearOperator" +
                     (allow_factor ? " or a Factor" : "") + ", got " +
-                    nb::type_name(h.type()).c_str());
+                    nb::type_name(h.type()).c_str() + array_hint(h, name));
 }
 
 bool is_sparse(nb::handle value) {
@@ -629,7 +649,7 @@ nb::object sparse_binary(Binary op, nb::handle left, nb::handle right, const cha
         if (a.rows != b.rows || a.cols != b.cols) {
             throw ValueError(std::string(name) + ": the shapes (" + std::to_string(a.rows) + ", " +
                              std::to_string(a.cols) + ") and (" + std::to_string(b.rows) + ", " +
-                             std::to_string(b.cols) + ") differ");
+                             std::to_string(b.cols) + ") differ; pass matrices of the same shape");
         }
         if (division(op)) {
             dense_result(name, "dividing by a sparse matrix divides by its unstored zeros");
@@ -653,7 +673,7 @@ nb::object sparse_binary(Binary op, nb::handle left, nb::handle right, const cha
             dense_result(name, "the operation with a dense array is not 0 where the matrix has no "
                                "entry");
         }
-        NDArray g = sp::gather(a, x);
+        NDArray g = sp::gather(a, x, name);
         NDArray v = left_sparse ? binary(op, a.data, g, nullptr, name, nan)
                                 : binary(op, g, a.data, nullptr, name, nan);
         return nb::cast(sp::with_values(a, v));
@@ -667,7 +687,8 @@ nb::object sparse_binary(Binary op, nb::handle left, nb::handle right, const cha
         throw TypeError(std::string(name) +
                         ": expected a pystat.ndarray, a sparse matrix or a "
                         "Python number, got " +
-                        nb::type_name(other.type()).c_str());
+                        nb::type_name(other.type()).c_str() +
+                        "; convert the operand with pyst.array or pyst.asarray");
     }
     flags.total = 1;
     emit_cast_warning(name, flags);
@@ -717,7 +738,8 @@ void bind_sparse(nb::module_& parent) {
             [](const SparseMatrix& a, nb::handle dtype_value) {
                 DType d = dtype_arg(dtype_value, "astype", "dtype");
                 if (d == DType::String) {
-                    throw TypeError("astype: sparse matrices hold numbers, not strings");
+                    throw TypeError("astype: sparse matrices hold numbers, not strings; convert "
+                                    "with pyst.sparse.to_dense(a).astype(pyst.string)");
                 }
                 WarningFlags flags;
                 SparseMatrix out = sp::astype(a, d, flags);
@@ -768,7 +790,8 @@ void bind_sparse(nb::module_& parent) {
              [](SparseMatrix* self, const nb::tuple& state) {
                  if (state.size() != 8 || nb::cast<std::string>(state[0]) != kStateName ||
                      nb::cast<int>(state[1]) != 1) {
-                     throw ValueError("SparseMatrix: unrecognized saved state");
+                     throw ValueError("SparseMatrix: unrecognized saved state; restore only "
+                                      "states saved by pickle from a pystat SparseMatrix");
                  }
                  bool csr = sp::parse_format(nb::cast<std::string>(state[4]), "SparseMatrix");
                  new (self) SparseMatrix(sp::from_components(
@@ -778,11 +801,11 @@ void bind_sparse(nb::module_& parent) {
              })
         .def("__bool__",
              [](const SparseMatrix&) -> bool {
-                 throw TypeError("a sparse matrix has no truth value; use pyst.any(a) or "
-                                 "pyst.all(a)");
+                 throw TypeError("__bool__: a sparse matrix has no truth value; use "
+                                 "pyst.any(a) or pyst.all(a)");
              })
         .def("__len__", [](const SparseMatrix&) -> std::int64_t {
-            throw TypeError("a sparse matrix has no len(); use a.shape");
+            throw TypeError("__len__: a sparse matrix has no len(); use a.shape");
         });
     cls.attr("__hash__") = nb::none();
 
@@ -948,7 +971,9 @@ void bind_sparse(nb::module_& parent) {
                 pre = operator_arg(preconditioner, f, "preconditioner", true);
                 if (pre.rows != op.rows || pre.cols != op.rows) {
                     throw ValueError("iterative_solve: the preconditioner must have the shape of "
-                                     "a");
+                                     "a, (" +
+                                     std::to_string(op.rows) + ", " + std::to_string(op.rows) +
+                                     "); pass an approximation of the inverse of a");
                 }
                 o.preconditioner = &pre;
             }
@@ -971,7 +996,8 @@ void bind_sparse(nb::module_& parent) {
             const char* f = "one_norm_estimate";
             if (!nb::isinstance<nb::int_>(blocks) || nb::isinstance<nb::bool_>(blocks)) {
                 throw TypeError(std::string(f) + ": expected an int for 'blocks', got " +
-                                nb::type_name(blocks.type()).c_str());
+                                nb::type_name(blocks.type()).c_str() +
+                                "; pass blocks=2 or another positive int");
             }
             std::int64_t t = nb::cast<std::int64_t>(blocks);
             la::Operator op = operator_arg(a, f, "a", false);
@@ -991,7 +1017,7 @@ void bind_sparse(nb::module_& parent) {
             if (!nb::isinstance<NDArray>(b)) {
                 throw TypeError(std::string(f) +
                                 ": b must be a one- or two-dimensional pystat.ndarray, got " +
-                                nb::type_name(b.type()).c_str());
+                                nb::type_name(b.type()).c_str() + array_hint(b, "b"));
             }
             NDArray bb = nb::cast<NDArray>(b);
             double t0 = 0;
@@ -999,14 +1025,17 @@ void bind_sparse(nb::module_& parent) {
             bool array_t = false;
             if (nb::isinstance<nb::bool_>(t)) {
                 throw TypeError(std::string(f) +
-                                ": t must be a number or a pystat.ndarray of times");
+                                ": t must be a number or a pystat.ndarray of times, "
+                                "got bool; pass a float, for example t=1.0");
             }
             if (nb::isinstance<nb::int_>(t) || nb::isinstance<nb::float_>(t)) {
                 t0 = nb::cast<double>(t);
             } else if (nb::isinstance<NDArray>(t) && nb::cast<NDArray>(t).ndim() == 1) {
                 NDArray ta = nb::cast<NDArray>(t);
                 if (complex_dtype(ta.dtype()) || ta.dtype() == DType::String) {
-                    throw TypeError(std::string(f) + ": the times must be real");
+                    throw TypeError(std::string(f) + ": the times must be real, got dtype " +
+                                    std::string(info(ta.dtype()).name) +
+                                    "; convert with t.astype(pyst.float64)");
                 }
                 WarningFlags ignored;
                 NDArray tc = cast(ta.c_contiguous() ? ta : ta.copy(), DType::Float64, ignored);
@@ -1015,7 +1044,8 @@ void bind_sparse(nb::module_& parent) {
                 array_t = true;
             } else {
                 throw TypeError(std::string(f) +
-                                ": t must be a real number or a one-dimensional pystat.ndarray");
+                                ": t must be a real number or a one-dimensional pystat.ndarray; "
+                                "pass a float or a one-dimensional array of times");
             }
             // The shift by the mean of the diagonal, and the 1-norm of a - mu I, when the
             // entries are known: exp(t a) = exp(t mu) exp(t (a - mu I)).
