@@ -47,6 +47,12 @@ inline constexpr std::int64_t kChunk = 8192;
 /** Rows fetched ahead by the lane kernel. */
 inline constexpr std::int64_t kAhead = 8;
 
+/** A list of axes; short lists stay inside the object. */
+using AxisList = SmallVector<int, kInlineDims>;
+
+/** The {first element, length} spans of a line that are reduced as units. */
+using Spans = SmallVector<std::array<std::int64_t, 2>, 8>;
+
 template <class T>
 bool is_nan(T v) {
     if constexpr (is_complex_v<T>) {
@@ -221,8 +227,7 @@ using Steps = std::array<std::int64_t, K>;
  * The subtrees of pairwise(lo, n) that hold at most kChunk elements, in index order: the units of
  * parallel work. Combining their results with combine_spans rebuilds pairwise(lo, n) exactly.
  */
-inline void spans_of(std::int64_t lo, std::int64_t n,
-                     std::vector<std::array<std::int64_t, 2>>& out) {
+inline void spans_of(std::int64_t lo, std::int64_t n, Spans& out) {
     if (n <= kChunk) {
         out.push_back({lo, n});
         return;
@@ -275,7 +280,7 @@ inline constexpr bool halving_v = requires { requires Policy::kHalving; };
 
 /** Byte offsets of every operand for the C-order index `index` over the axes `axes`. */
 template <int K>
-Ptrs<K> locate(const Source<K>& s, const std::vector<int>& axes, std::int64_t index) {
+Ptrs<K> locate(const Source<K>& s, const AxisList& axes, std::int64_t index) {
     Ptrs<K> p = s.base;
     for (std::size_t j = axes.size(); j-- > 0;) {
         auto d = static_cast<std::size_t>(axes[j]);
@@ -313,7 +318,7 @@ void run_pass(const Source<Policy::kOperands>& src, int axis, const Policy& poli
     for (int o = 0; o < K; ++o) {
         step[static_cast<std::size_t>(o)] = src.strides[static_cast<std::size_t>(o)][ax];
     }
-    std::vector<int> others;
+    AxisList others;
     std::int64_t lines = 1;
     for (std::size_t d = 0; d < src.shape.size(); ++d) {
         if (d != ax) {
@@ -326,7 +331,7 @@ void run_pass(const Source<Policy::kOperands>& src, int axis, const Policy& poli
     }
     const std::int64_t total = lines * n;
     constexpr bool kHalving = halving_v<Policy>;
-    std::vector<std::array<std::int64_t, 2>> spans;
+    Spans spans;
     if constexpr (kHalving) {
         spans_of(0, n, spans);
     } else {
@@ -409,7 +414,7 @@ void run_pass(const Source<Policy::kOperands>& src, int axis, const Policy& poli
     // outer_index + l * lane_index_step.
     const auto la = static_cast<std::size_t>(lane);
     const std::int64_t n_lanes = src.shape[la];
-    std::vector<int> outer;
+    AxisList outer;
     std::int64_t n_outer = 1;
     std::int64_t lane_index_step = 1;
     bool after_lane = false;
@@ -444,10 +449,10 @@ void run_pass(const Source<Policy::kOperands>& src, int axis, const Policy& poli
     const std::int64_t per_block =
         total < kSerialElements ? tasks : std::max<std::int64_t>(1, kBlockElements / per_task);
     // Index over `others` of the first lane of outer position o.
-    std::vector<std::int64_t> outer_extent, outer_index_step;
+    Shape outer_extent, outer_index_step;
     {
         std::int64_t scale = 1;
-        std::vector<std::int64_t> steps_by_axis(src.shape.size(), 0);
+        Shape steps_by_axis(src.shape.size(), 0);
         for (std::size_t j = others.size(); j-- > 0;) {
             auto d = static_cast<std::size_t>(others[j]);
             steps_by_axis[d] = scale;
@@ -619,8 +624,8 @@ inline Shape c_strides(const Shape& shape, std::int64_t itemsize) {
  * remaining axes.
  */
 template <class Policy, class Emit>
-void reduce_axes(const Source<Policy::kOperands>& src, const std::vector<int>& axes,
-                 const Policy& policy, const Emit& emit) {
+void reduce_axes(const Source<Policy::kOperands>& src, const AxisList& axes, const Policy& policy,
+                 const Emit& emit) {
     using P = typename Policy::P;
     if (axes.size() == 1) {
         run_pass(src, axes[0], policy, emit);
@@ -702,7 +707,7 @@ struct Outcome {
 /** One reduction to run: the input, the axes and where the results go. */
 struct Job {
     Source<1> x;            ///< The input.
-    std::vector<int> axes;  ///< Reduced axes, sorted; extents of 1 dropped while others remain.
+    AxisList axes;          ///< Reduced axes, sorted; extents of 1 dropped while others remain.
     std::int64_t count = 0; ///< Elements per result.
     Shape kept;             ///< Extents of the kept axes, in order.
     std::int64_t outputs = 0;
@@ -719,7 +724,7 @@ struct Job {
  */
 inline Shape result_strides(const Job& job, std::int64_t itemsize) {
     Shape s(job.x.shape.size(), 0);
-    std::vector<bool> reduced(job.x.shape.size(), false);
+    SmallVector<bool, kInlineDims> reduced(job.x.shape.size(), false);
     for (int a : job.axes) {
         reduced[static_cast<std::size_t>(a)] = true;
     }

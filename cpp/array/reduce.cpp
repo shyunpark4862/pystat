@@ -75,7 +75,7 @@ struct Arranged {
 
 /** A contiguous copy with the reduced axes innermost, for string reductions and scans only. */
 Arranged arrange(const NDArray& x, const std::vector<int>& axes) {
-    std::vector<bool> reduced(static_cast<std::size_t>(x.ndim()), axes.empty());
+    SmallVector<bool, kInlineDims> reduced(static_cast<std::size_t>(x.ndim()), axes.empty());
     for (int a : axes) {
         reduced[static_cast<std::size_t>(a)] = true;
     }
@@ -851,7 +851,8 @@ DType reduce_dtype(Reduce op, DType d) {
 }
 
 /** A target over the kept axes of `result`, an array of the result's shape. */
-Target target_of(const NDArray& result, const std::vector<bool>& reduced, bool keepdims) {
+Target target_of(const NDArray& result, const SmallVector<bool, kInlineDims>& reduced,
+                 bool keepdims) {
     Target t;
     t.base = result.data();
     t.itemsize = result.itemsize();
@@ -874,7 +875,7 @@ NDArray reduce(Reduce op, const NDArray& x_in, const ReduceOptions& o, const std
     }
     const NDArray x = x_in.ndim() == 0 ? x_in.reshaped({1}) : x_in;
     const auto nd = static_cast<std::size_t>(x.ndim());
-    std::vector<bool> reduced(nd, o.axes.empty());
+    SmallVector<bool, kInlineDims> reduced(nd, o.axes.empty());
     for (int a : o.axes) {
         reduced[static_cast<std::size_t>(a)] = true;
     }
@@ -1136,14 +1137,14 @@ NDArray softmax(const NDArray& x_in, const std::vector<int>& axes, bool log) {
     keep.axes = axes;
     keep.keepdims = true;
     NDArray m = reduce(Reduce::Max, x, keep, name);
-    NDArray shifted = binary(Binary::Subtract, x, m, nullptr, name);
-    NDArray e = unary(Unary::Exp, shifted, nullptr, name);
+    NDArray shifted = binary(Binary::Subtract, x, m, nullptr, name.c_str());
+    NDArray e = unary(Unary::Exp, shifted, nullptr, name.c_str());
     NDArray s = reduce(Reduce::Sum, e, keep, name);
     if (log) {
-        return binary(Binary::Subtract, shifted, unary(Unary::Log, s, nullptr, name), nullptr,
-                      name);
+        return binary(Binary::Subtract, shifted, unary(Unary::Log, s, nullptr, name.c_str()),
+                      nullptr, name.c_str());
     }
-    return binary(Binary::TrueDivide, e, s, nullptr, name);
+    return binary(Binary::TrueDivide, e, s, nullptr, name.c_str());
 }
 
 } // namespace pyst

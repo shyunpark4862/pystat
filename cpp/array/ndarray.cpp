@@ -124,10 +124,15 @@ bool NDArray::c_contiguous() const {
 }
 
 NDArray NDArray::with_geometry(std::int64_t offset, Shape shape, Shape strides) const {
-    NDArray a = *this;
+    NDArray a;
+    a.buffer_ = buffer_;
+    a.base_ = base_;
     a.offset_ = offset;
+    a.dtype_ = dtype_;
     a.shape_ = std::move(shape);
     a.strides_ = std::move(strides);
+    a.writeable_ = writeable_;
+    a.strings_ = strings_;
     return a;
 }
 

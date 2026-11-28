@@ -47,8 +47,10 @@ constexpr std::int64_t block_elements(std::int64_t cost) {
 template <int N>
 struct LoopGeometry {
     int nd = 0;
-    std::array<std::int64_t, kMaxDims> shape{};
-    std::array<std::array<std::int64_t, kMaxDims>, N> strides{};
+    // Only the first nd entries are set and read; leaving the rest unset saves clearing some
+    // kilobytes on every call.
+    std::array<std::int64_t, kMaxDims> shape;
+    std::array<std::array<std::int64_t, kMaxDims>, N> strides;
 };
 
 /**
@@ -83,6 +85,9 @@ LoopGeometry<N> coalesce(const Shape& shape, const std::array<Shape, N>& strides
     if (g.nd == 0) {
         g.nd = 1;
         g.shape[0] = 1;
+        for (std::size_t k = 0; k < N; ++k) {
+            g.strides[k][0] = 0;
+        }
     }
     return g;
 }
@@ -175,8 +180,8 @@ std::int64_t strided_loop(const Shape& shape, const std::array<char*, N>& base,
         const std::int64_t last = std::min(rows, first + plan.rows_per_block);
         const std::int64_t start = block % plan.segments * plan.per_block;
         const std::int64_t length = plan.segments == 1 ? n : std::min(plan.per_block, n - start);
-        // Multi-index of row `first` over the outer dimensions.
-        std::array<std::int64_t, kMaxDims> index{};
+        // Multi-index of row `first` over the outer dimensions (the first nd - 1 entries).
+        std::array<std::int64_t, kMaxDims> index;
         std::int64_t rest = first;
         for (std::size_t d = nd - 1; d-- > 0;) {
             index[d] = rest % g.shape[d];

@@ -55,13 +55,13 @@ public:
         assign(first, last);
     }
 
-    SmallVector(const SmallVector& other) { copy_from(other.data_, other.size_); }
+    SmallVector(const SmallVector& other) { copy_vector(other); }
 
     SmallVector(SmallVector&& other) noexcept { steal(other); }
 
     SmallVector& operator=(const SmallVector& other) {
         if (this != &other) {
-            copy_from(other.data_, other.size_);
+            copy_vector(other);
         }
         return *this;
     }
@@ -220,7 +220,8 @@ private:
     /** Take the elements of `other`, leaving it empty. */
     void steal(SmallVector& other) noexcept {
         if (other.inline_storage()) {
-            std::memcpy(inline_, other.inline_, other.size_ * sizeof(T));
+            // A copy of all N slots has a fixed size, which compiles to a few register moves.
+            std::memcpy(inline_, other.inline_, sizeof(inline_));
             size_ = other.size_;
         } else {
             data_ = other.data_;
@@ -230,6 +231,17 @@ private:
             other.capacity_ = N;
         }
         other.size_ = 0;
+    }
+
+    void copy_vector(const SmallVector& other) {
+        if (other.size_ <= N) {
+            // Both vectors have room for at least N elements: copy N slots, a fixed-size copy
+            // without a call into the library.
+            std::memcpy(data_, other.data_, sizeof(inline_));
+            size_ = other.size_;
+            return;
+        }
+        copy_from(other.data_, other.size_);
     }
 
     void copy_from(const T* p, size_type n) {

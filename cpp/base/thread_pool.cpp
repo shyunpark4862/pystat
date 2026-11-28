@@ -65,7 +65,7 @@ struct ParallelScope {
 
 /** State of one parallel loop, shared by its participants. */
 struct Job {
-    const std::function<void(std::int64_t)>* body = nullptr;
+    const BlockBody* body = nullptr;
     std::int64_t n_blocks = 0;
     int workers = 0; ///< Workers taking part, not counting the calling thread.
     std::atomic<std::int64_t> next{0};
@@ -236,7 +236,7 @@ void set_num_threads(int n) {
     g_num_threads.store(n, std::memory_order_relaxed);
 }
 
-void parallel_for(std::int64_t n_blocks, const std::function<void(std::int64_t)>& body) {
+void parallel_for(std::int64_t n_blocks, BlockBody body) {
     if (n_blocks <= 0) {
         return;
     }

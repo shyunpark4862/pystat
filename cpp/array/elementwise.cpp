@@ -37,13 +37,13 @@ bool is_complex_dtype(DType d) {
     return d == DType::Complex64 || d == DType::Complex128;
 }
 
-[[noreturn]] void undefined(const std::string& name, DType a) {
-    throw TypeError(name + ": not defined for dtype " + std::string(info(a).name));
+[[noreturn]] void undefined(const char* name, DType a) {
+    throw TypeError(std::string(name) + ": not defined for dtype " + std::string(info(a).name));
 }
 
-[[noreturn]] void undefined(const std::string& name, DType a, DType b) {
-    throw TypeError(name + ": not defined for dtypes " + std::string(info(a).name) + " and " +
-                    std::string(info(b).name));
+[[noreturn]] void undefined(const char* name, DType a, DType b) {
+    throw TypeError(std::string(name) + ": not defined for dtypes " + std::string(info(a).name) +
+                    " and " + std::string(info(b).name));
 }
 
 /** Byte range [lo, hi) that a view touches. */
@@ -74,16 +74,16 @@ bool unsafe_overlap(const NDArray& out, const NDArray& in) {
              broadcast_strides(in, out.shape()) == out.strides());
 }
 
-NDArray prepare_out(const Shape& shape, DType dtype, const NDArray* out, const std::string& name) {
+NDArray prepare_out(const Shape& shape, DType dtype, const NDArray* out, const char* name) {
     if (out == nullptr) {
         return NDArray::allocate(dtype, shape);
     }
     if (out->shape() != shape || out->dtype() != dtype) {
-        throw ValueError(name + ": out must have the result's shape and dtype " +
+        throw ValueError(std::string(name) + ": out must have the result's shape and dtype " +
                          std::string(info(dtype).name));
     }
     if (!out->writeable()) {
-        throw ValueError(name + ": out is read-only");
+        throw ValueError(std::string(name) + ": out is read-only");
     }
     return *out;
 }
@@ -207,12 +207,12 @@ const BinaryLoop* binary_loop(Binary op, DType compute, NanPolicy nan) {
  * The checks that precede a numeric binary kernel: integer division by zero, negative integer
  * powers and shift counts, and nan under nan="raise".
  */
-void check_operands(Binary op, DType compute, const NDArray& a, const NDArray& b,
-                    const std::string& name, NanPolicy nan) {
+void check_operands(Binary op, DType compute, const NDArray& a, const NDArray& b, const char* name,
+                    NanPolicy nan) {
     if (is_int_dtype(compute)) {
         if (op == Binary::FloorDivide || op == Binary::Remainder) {
             if (any_of(b, [](auto v) { return v == decltype(v){}; })) {
-                throw ZeroDivisionError(name + ": integer division by zero");
+                throw ZeroDivisionError(std::string(name) + ": integer division by zero");
             }
         }
         if (compute != DType::UInt8) {
@@ -224,11 +224,12 @@ void check_operands(Binary op, DType compute, const NDArray& a, const NDArray& b
                 }
             };
             if (op == Binary::Power && any_of(b, negative)) {
-                throw ValueError(name + ": integers to negative integer powers are not "
-                                        "integers; convert to a float dtype first");
+                throw ValueError(std::string(name) +
+                                 ": integers to negative integer powers are not "
+                                 "integers; convert to a float dtype first");
             }
             if ((op == Binary::LeftShift || op == Binary::RightShift) && any_of(b, negative)) {
-                throw ValueError(name + ": shift counts must be non-negative");
+                throw ValueError(std::string(name) + ": shift counts must be non-negative");
             }
         }
     }
@@ -237,7 +238,7 @@ void check_operands(Binary op, DType compute, const NDArray& a, const NDArray& b
             return is_nan(v);
         };
         if (any_of(a, has_nan) || any_of(b, has_nan)) {
-            throw ValueError(name + ": the input contains nan and nan=\"raise\"");
+            throw ValueError(std::string(name) + ": the input contains nan and nan=\"raise\"");
         }
     }
 }
@@ -247,8 +248,7 @@ void check_operands(Binary op, DType compute, const NDArray& a, const NDArray& b
 // ---------------------------------------------------------------------------------------------
 // dtype rules
 
-void binary_dtypes(Binary op, DType a, DType b, const std::string& name, DType& compute,
-                   DType& result) {
+void binary_dtypes(Binary op, DType a, DType b, const char* name, DType& compute, DType& result) {
     auto joint = promote(a, b);
     if (!joint) {
         undefined(name, a, b);
@@ -260,7 +260,8 @@ void binary_dtypes(Binary op, DType a, DType b, const std::string& name, DType& 
                           op == Binary::LessEqual || op == Binary::Greater ||
                           op == Binary::GreaterEqual;
         if (!comparison) {
-            throw TypeError(name + ": not defined for strings; pyst.strings.concat joins them");
+            throw TypeError(std::string(name) +
+                            ": not defined for strings; pyst.strings.concat joins them");
         }
         compute = DType::String;
         result = DType::Bool;
@@ -294,7 +295,8 @@ void binary_dtypes(Binary op, DType a, DType b, const std::string& name, DType& 
     case Binary::Greater:
     case Binary::GreaterEqual:
         if (is_complex_dtype(c)) {
-            throw TypeError(name + ": complex numbers have no order; compare real or imag parts");
+            throw TypeError(std::string(name) +
+                            ": complex numbers have no order; compare real or imag parts");
         }
         compute = c;
         result = DType::Bool;
@@ -330,7 +332,7 @@ void binary_dtypes(Binary op, DType a, DType b, const std::string& name, DType& 
     }
 }
 
-void unary_dtypes(Unary op, DType x, const std::string& name, DType& compute, DType& result) {
+void unary_dtypes(Unary op, DType x, const char* name, DType& compute, DType& result) {
     if (x == DType::String) {
         undefined(name, x);
     }
@@ -421,8 +423,8 @@ void unary_dtypes(Unary op, DType x, const std::string& name, DType& compute, DT
 // ---------------------------------------------------------------------------------------------
 // Binary operations
 
-NDArray binary(Binary op, const NDArray& a, const NDArray& b, const NDArray* out,
-               const std::string& name, NanPolicy nan) {
+NDArray binary(Binary op, const NDArray& a, const NDArray& b, const NDArray* out, const char* name,
+               NanPolicy nan) {
     if (out != nullptr && (unsafe_overlap(*out, a) || unsafe_overlap(*out, b))) {
         // An out that overlaps an input: compute into a separate array, then copy.
         NDArray r = binary(op, a, b, nullptr, name, nan);
@@ -433,7 +435,7 @@ NDArray binary(Binary op, const NDArray& a, const NDArray& b, const NDArray* out
     }
     DType compute, result;
     binary_dtypes(op, a.dtype(), b.dtype(), name, compute, result);
-    Shape shape = broadcast_shapes(a.shape(), b.shape(), name.c_str());
+    Shape shape = broadcast_shapes(a.shape(), b.shape(), name);
     NDArray r = prepare_out(shape, result, out, name);
     if (compute == DType::String) {
         compare_strings(op, a, b, r);
@@ -449,15 +451,15 @@ NDArray binary(Binary op, const NDArray& a, const NDArray& b, const NDArray* out
     return r;
 }
 
-void binary_assign(Binary op, const NDArray& target, const NDArray& other, const std::string& name,
+void binary_assign(Binary op, const NDArray& target, const NDArray& other, const char* name,
                    WarningFlags& flags) {
     if (!target.writeable()) {
-        throw ValueError(name + ": the array is read-only");
+        throw ValueError(std::string(name) + ": the array is read-only");
     }
     DType compute, result;
     binary_dtypes(op, target.dtype(), other.dtype(), name, compute, result);
     if (result == target.dtype() &&
-        broadcast_shapes(target.shape(), other.shape(), name.c_str()) == target.shape()) {
+        broadcast_shapes(target.shape(), other.shape(), name) == target.shape()) {
         // The result fits the target exactly: write it in place, without a temporary. binary
         // copes with an `other` that overlaps the target.
         binary(op, target, other, &target, name);
@@ -466,7 +468,7 @@ void binary_assign(Binary op, const NDArray& target, const NDArray& other, const
     }
     NDArray r = binary(op, target, other, nullptr, name);
     if (r.shape() != target.shape()) {
-        throw ValueError(name + ": the result does not fit the array's shape");
+        throw ValueError(std::string(name) + ": the result does not fit the array's shape");
     }
     cast_into(r, target, flags);
 }
@@ -493,7 +495,7 @@ const char* load_as(DType from, DType to, const void* p, Converted& buffer) {
 } // namespace
 
 DType binary_element(Binary op, DType a, const void* pa, DType b, const void* pb, void* out,
-                     const std::string& name, NanPolicy nan) {
+                     const char* name, NanPolicy nan) {
     DType compute, result;
     binary_dtypes(op, a, b, name, compute, result);
     check_operands(op, compute, NDArray::borrowed_scalar(const_cast<void*>(pa), a),
@@ -509,7 +511,7 @@ DType binary_element(Binary op, DType a, const void* pa, DType b, const void* pb
     return result;
 }
 
-DType unary_element(Unary op, DType x, const void* in, void* out, const std::string& name) {
+DType unary_element(Unary op, DType x, const void* in, void* out, const char* name) {
     DType compute, result;
     unary_dtypes(op, x, name, compute, result);
     const UnaryLoop* loop = is_complex_dtype(compute) ? detail::complex_unary_loop(op, compute)
@@ -525,7 +527,7 @@ DType unary_element(Unary op, DType x, const void* in, void* out, const std::str
 // ---------------------------------------------------------------------------------------------
 // Unary operations
 
-NDArray unary(Unary op, const NDArray& x, const NDArray* out, const std::string& name) {
+NDArray unary(Unary op, const NDArray& x, const NDArray* out, const char* name) {
     if (out != nullptr && unsafe_overlap(*out, x)) {
         NDArray r = unary(op, x, nullptr, name);
         prepare_out(r.shape(), r.dtype(), out, name);

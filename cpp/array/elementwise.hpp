@@ -91,11 +91,10 @@ enum class NanPolicy { Propagate, Omit, Raise };
  *
  * @throws TypeError naming `name` when the operation is not defined for these dtypes.
  */
-void binary_dtypes(Binary op, DType a, DType b, const std::string& name, DType& compute,
-                   DType& result);
+void binary_dtypes(Binary op, DType a, DType b, const char* name, DType& compute, DType& result);
 
 /** The compute and result dtypes of `op` for an operand of dtype `x`. */
-void unary_dtypes(Unary op, DType x, const std::string& name, DType& compute, DType& result);
+void unary_dtypes(Unary op, DType x, const char* name, DType& compute, DType& result);
 
 /**
  * Apply `op` to `a` and `b` with broadcasting.
@@ -106,8 +105,8 @@ void unary_dtypes(Unary op, DType x, const std::string& name, DType& compute, DT
  * @throws ZeroDivisionError for integer division or remainder by zero.
  * @throws ValueError for integer powers with negative exponents and negative shift counts.
  */
-NDArray binary(Binary op, const NDArray& a, const NDArray& b, const NDArray* out,
-               const std::string& name, NanPolicy nan = NanPolicy::Propagate);
+NDArray binary(Binary op, const NDArray& a, const NDArray& b, const NDArray* out, const char* name,
+               NanPolicy nan = NanPolicy::Propagate);
 
 /**
  * The augmented assignment `target op= other`: apply `op` to `target` and `other` and store the
@@ -121,11 +120,11 @@ NDArray binary(Binary op, const NDArray& a, const NDArray& b, const NDArray* out
  * @throws ValueError when `target` is read-only or the broadcast result does not have its shape;
  *         the errors of binary otherwise.
  */
-void binary_assign(Binary op, const NDArray& target, const NDArray& other, const std::string& name,
+void binary_assign(Binary op, const NDArray& target, const NDArray& other, const char* name,
                    WarningFlags& flags);
 
 /** Apply `op` to every element of `x`; `out` as for binary. */
-NDArray unary(Unary op, const NDArray& x, const NDArray* out, const std::string& name);
+NDArray unary(Unary op, const NDArray& x, const NDArray* out, const char* name);
 
 /**
  * Apply `op` to one element: the computation, the result and the errors of unary on a
@@ -135,7 +134,7 @@ NDArray unary(Unary op, const NDArray& x, const NDArray* out, const std::string&
  * @param out  Receives the result element (at most 16 bytes, aligned to 16).
  * @return The dtype of the result.
  */
-DType unary_element(Unary op, DType x, const void* in, void* out, const std::string& name);
+DType unary_element(Unary op, DType x, const void* in, void* out, const char* name);
 
 /**
  * Apply `op` to one element of dtype `a` and one of dtype `b` (numeric): the computation, the
@@ -145,6 +144,6 @@ DType unary_element(Unary op, DType x, const void* in, void* out, const std::str
  * @return The dtype of the result.
  */
 DType binary_element(Binary op, DType a, const void* pa, DType b, const void* pb, void* out,
-                     const std::string& name, NanPolicy nan = NanPolicy::Propagate);
+                     const char* name, NanPolicy nan = NanPolicy::Propagate);
 
 } // namespace pyst
