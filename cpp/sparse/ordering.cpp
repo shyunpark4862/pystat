@@ -1,0 +1,345 @@
+// SPDX-License-Identifier: MIT
+/**
+ * @file
+ * Approximate minimum degree ordering on a quotient graph (Amestoy, Davis and Duff, "An
+ * approximate minimum degree ordering algorithm", SIAM J. Matrix Anal. Appl. 17, 1996).
+ */
+
+#include "sparse/ordering.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace pyst::sparse {
+
+namespace {
+
+enum Status : char { kVariable, kElement, kAbsorbed, kMerged, kDense };
+
+/** Doubly linked lists of variables by degree. */
+struct Buckets {
+    std::vector<std::int32_t> head, next, prev;
+    std::vector<std::int64_t> where;
+    explicit Buckets(std::int64_t n)
+        : head(static_cast<std::size_t>(n + 1), -1), next(static_cast<std::size_t>(n), -1),
+          prev(static_cast<std::size_t>(n), -1), where(static_cast<std::size_t>(n), -1) {}
+    void insert(std::int32_t i, std::int64_t d) {
+        auto ui = static_cast<std::size_t>(i);
+        auto ud = static_cast<std::size_t>(d);
+        where[ui] = d;
+        prev[ui] = -1;
+        next[ui] = head[ud];
+        if (head[ud] >= 0) {
+            prev[static_cast<std::size_t>(head[ud])] = i;
+        }
+        head[ud] = i;
+    }
+    void remove(std::int32_t i) {
+        auto ui = static_cast<std::size_t>(i);
+        if (where[ui] < 0) {
+            return;
+        }
+        if (prev[ui] >= 0) {
+            next[static_cast<std::size_t>(prev[ui])] = next[ui];
+        } else {
+            head[static_cast<std::size_t>(where[ui])] = next[ui];
+        }
+        if (next[ui] >= 0) {
+            prev[static_cast<std::size_t>(next[ui])] = prev[ui];
+        }
+        where[ui] = -1;
+    }
+};
+
+/**
+ * Variable-length integer lists in one pool: each list has an offset, a length and a capacity;
+ * a full list moves to the end of the pool with twice the room, and the pool is compacted when
+ * most of it is garbage. Avoids one allocation per vertex.
+ */
+struct Lists {
+    std::vector<std::int32_t> pool;
+    std::vector<std::int64_t> off, len, cap;
+    std::int64_t live = 0;
+    explicit Lists(std::int64_t n)
+        : off(static_cast<std::size_t>(n), 0), len(static_cast<std::size_t>(n), 0),
+          cap(static_cast<std::size_t>(n), 0) {}
+    std::int32_t* begin(std::int64_t i) { return pool.data() + off[static_cast<std::size_t>(i)]; }
+    std::int32_t* end(std::int64_t i) { return begin(i) + len[static_cast<std::size_t>(i)]; }
+    std::int64_t size(std::int64_t i) const { return len[static_cast<std::size_t>(i)]; }
+    void reserve(std::int64_t i, std::int64_t want) {
+        auto ui = static_cast<std::size_t>(i);
+        if (cap[ui] >= want) {
+            return;
+        }
+        if (static_cast<std::int64_t>(pool.size()) > 4 * live + 1024) {
+            compact();
+        }
+        std::int64_t c = std::max<std::int64_t>(want, 2 * cap[ui] + 4);
+        auto start = static_cast<std::int64_t>(pool.size());
+        pool.resize(static_cast<std::size_t>(start + c));
+        std::copy(pool.begin() + off[ui], pool.begin() + off[ui] + len[ui], pool.begin() + start);
+        live += c - cap[ui];
+        off[ui] = start;
+        cap[ui] = c;
+    }
+    void push(std::int64_t i, std::int32_t v) {
+        reserve(i, size(i) + 1);
+        pool[static_cast<std::size_t>(off[static_cast<std::size_t>(i)] +
+                                      len[static_cast<std::size_t>(i)]++)] = v;
+    }
+    void assign(std::int64_t i, const std::int32_t* first, const std::int32_t* last) {
+        len[static_cast<std::size_t>(i)] = 0;
+        reserve(i, last - first);
+        std::copy(first, last, begin(i));
+        len[static_cast<std::size_t>(i)] = last - first;
+    }
+    void clear(std::int64_t i) {
+        auto ui = static_cast<std::size_t>(i);
+        live -= cap[ui];
+        len[ui] = 0;
+        cap[ui] = 0;
+    }
+    template <class Pred>
+    void remove_if(std::int64_t i, Pred pred) {
+        std::int32_t* e = std::remove_if(begin(i), end(i), pred);
+        len[static_cast<std::size_t>(i)] = e - begin(i);
+    }
+    void compact() {
+        std::vector<std::int32_t> fresh;
+        fresh.reserve(static_cast<std::size_t>(live));
+        for (std::size_t i = 0; i < off.size(); ++i) {
+            auto start = static_cast<std::int64_t>(fresh.size());
+            fresh.insert(fresh.end(), pool.begin() + off[i], pool.begin() + off[i] + len[i]);
+            fresh.resize(static_cast<std::size_t>(start + cap[i]));
+            off[i] = start;
+        }
+        pool.swap(fresh);
+    }
+};
+
+/** A range over list i of `lists`, for range-for loops. */
+struct Span {
+    const std::int32_t* first;
+    const std::int32_t* last;
+    const std::int32_t* begin() const { return first; }
+    const std::int32_t* end() const { return last; }
+};
+
+Span span(Lists& lists, std::int64_t i) {
+    return {lists.begin(i), lists.end(i)};
+}
+
+} // namespace
+
+std::vector<std::int32_t> amd(const Graph& g) {
+    const std::int64_t n = g.n;
+    std::vector<std::int32_t> order;
+    order.reserve(static_cast<std::size_t>(n));
+    if (n == 0) {
+        return order;
+    }
+    auto u = [](std::int64_t i) {
+        return static_cast<std::size_t>(i);
+    };
+    std::vector<char> status(u(n), kVariable);
+    // Rows far denser than average would make every step expensive: they are ordered last.
+    auto dense_limit =
+        static_cast<std::int64_t>(std::max(16.0, 10.0 * std::sqrt(static_cast<double>(n))));
+    for (std::int64_t i = 0; i < n; ++i) {
+        if (g.ptr[u(i + 1)] - g.ptr[u(i)] > dense_limit) {
+            status[u(i)] = kDense;
+        }
+    }
+    Lists avar(n), aelem(n), evars(n);
+    std::vector<std::int32_t> tmp;
+    std::vector<std::int64_t> weight(u(n), 1), degree(u(n), 0), elemw(u(n), 0);
+    std::vector<std::int32_t> chain_next(u(n), -1), chain_last(u(n));
+    std::int64_t remaining = 0;
+    for (std::int64_t i = 0; i < n; ++i) {
+        chain_last[u(i)] = static_cast<std::int32_t>(i);
+        if (status[u(i)] != kVariable) {
+            continue;
+        }
+        ++remaining;
+        tmp.clear();
+        for (std::int64_t t = g.ptr[u(i)]; t < g.ptr[u(i + 1)]; ++t) {
+            std::int32_t j = g.adj[u(t)];
+            if (j != i && status[u(j)] == kVariable) {
+                tmp.push_back(j);
+            }
+        }
+        std::sort(tmp.begin(), tmp.end());
+        tmp.erase(std::unique(tmp.begin(), tmp.end()), tmp.end());
+        avar.assign(i, tmp.data(), tmp.data() + tmp.size());
+        degree[u(i)] = static_cast<std::int64_t>(tmp.size());
+    }
+    Buckets buckets(n);
+    for (std::int64_t i = n - 1; i >= 0; --i) {
+        if (status[u(i)] == kVariable) {
+            buckets.insert(static_cast<std::int32_t>(i), degree[u(i)]);
+        }
+    }
+    std::vector<std::int64_t> mark(u(n), 0), wtag(u(n), 0), we(u(n), 0);
+    std::int64_t stamp = 0;
+    std::int64_t mindeg = 0;
+    std::vector<std::int32_t> lp;
+    std::vector<std::pair<std::int64_t, std::int32_t>> hashes;
+    std::vector<std::int64_t> cmark(u(n), 0);
+    while (remaining > 0) {
+        while (buckets.head[u(mindeg)] < 0) {
+            ++mindeg;
+        }
+        std::int32_t p = buckets.head[u(mindeg)];
+        buckets.remove(p);
+        // L_p: the variables adjacent to p, directly or through its elements.
+        std::int64_t lstamp = ++stamp;
+        mark[u(p)] = lstamp;
+        lp.clear();
+        for (std::int32_t j : span(avar, p)) {
+            if (status[u(j)] == kVariable && mark[u(j)] != lstamp) {
+                mark[u(j)] = lstamp;
+                lp.push_back(j);
+            }
+        }
+        for (std::int32_t e : span(aelem, p)) {
+            if (status[u(e)] != kElement) {
+                continue;
+            }
+            for (std::int32_t j : span(evars, e)) {
+                if (status[u(j)] == kVariable && mark[u(j)] != lstamp) {
+                    mark[u(j)] = lstamp;
+                    lp.push_back(j);
+                }
+            }
+            status[u(e)] = kAbsorbed;
+            evars.clear(e);
+        }
+        status[u(p)] = kElement;
+        avar.clear(p);
+        aelem.clear(p);
+        for (std::int32_t k = p; k >= 0; k = chain_next[u(k)]) {
+            order.push_back(k);
+        }
+        remaining -= weight[u(p)];
+        for (std::int32_t i : lp) {
+            buckets.remove(i);
+        }
+        // Element p replaces the absorbed elements; variables of L_p are now joined through p.
+        for (std::int32_t i : lp) {
+            aelem.remove_if(i, [&](std::int32_t e) { return status[u(e)] != kElement; });
+            aelem.push(i, p);
+            avar.remove_if(i, [&](std::int32_t j) {
+                return status[u(j)] != kVariable || mark[u(j)] == lstamp;
+            });
+        }
+        // Supervariables: variables of L_p with the same adjacency are merged.
+        hashes.clear();
+        for (std::int32_t i : lp) {
+            std::int64_t h = 0;
+            for (std::int32_t j : span(avar, i)) {
+                h += j;
+            }
+            for (std::int32_t e : span(aelem, i)) {
+                h += e;
+            }
+            hashes.emplace_back(h % n, i);
+        }
+        std::sort(hashes.begin(), hashes.end());
+        for (std::size_t s = 0; s < hashes.size(); ++s) {
+            std::int32_t i = hashes[s].second;
+            if (status[u(i)] != kVariable) {
+                continue;
+            }
+            for (std::size_t t = s + 1; t < hashes.size() && hashes[t].first == hashes[s].first;
+                 ++t) {
+                std::int32_t j = hashes[t].second;
+                if (status[u(j)] != kVariable || aelem.size(i) != aelem.size(j) ||
+                    avar.size(i) != avar.size(j)) {
+                    continue;
+                }
+                // Lists hold no repeats, so equal sizes and every entry of j marked by i mean
+                // equal sets.
+                std::int64_t cstamp = ++stamp;
+                for (std::int32_t x : span(avar, i)) {
+                    cmark[u(x)] = cstamp;
+                }
+                for (std::int32_t x : span(aelem, i)) {
+                    cmark[u(x)] = cstamp;
+                }
+                bool equal = true;
+                for (std::int32_t x : span(avar, j)) {
+                    equal = equal && cmark[u(x)] == cstamp;
+                }
+                for (std::int32_t x : span(aelem, j)) {
+                    equal = equal && cmark[u(x)] == cstamp;
+                }
+                if (!equal) {
+                    continue;
+                }
+                weight[u(i)] += weight[u(j)];
+                status[u(j)] = kMerged;
+                chain_next[u(chain_last[u(i)])] = j;
+                chain_last[u(i)] = chain_last[u(j)];
+                avar.clear(j);
+                aelem.clear(j);
+            }
+        }
+        lp.erase(std::remove_if(lp.begin(), lp.end(),
+                                [&](std::int32_t i) { return status[u(i)] != kVariable; }),
+                 lp.end());
+        std::int64_t lpw = 0;
+        for (std::int32_t i : lp) {
+            lpw += weight[u(i)];
+        }
+        evars.assign(p, lp.data(), lp.data() + lp.size());
+        elemw[u(p)] = lpw;
+        // |L_e \ L_p| for the other elements next to L_p.
+        std::int64_t wstamp = ++stamp;
+        for (std::int32_t i : lp) {
+            for (std::int32_t e : span(aelem, i)) {
+                if (e == p || status[u(e)] != kElement) {
+                    continue;
+                }
+                if (wtag[u(e)] != wstamp) {
+                    wtag[u(e)] = wstamp;
+                    we[u(e)] = elemw[u(e)];
+                }
+                we[u(e)] -= weight[u(i)];
+            }
+        }
+        // Approximate external degrees; elements covered by L_p are absorbed into p.
+        for (std::int32_t i : lp) {
+            std::int64_t d = lpw - weight[u(i)];
+            for (std::int32_t e : span(aelem, i)) {
+                if (e == p || status[u(e)] != kElement) {
+                    continue;
+                }
+                if (we[u(e)] <= 0) {
+                    status[u(e)] = kAbsorbed;
+                    evars.clear(e);
+                    continue;
+                }
+                d += we[u(e)];
+            }
+            for (std::int32_t j : span(avar, i)) {
+                d += weight[u(j)];
+            }
+            d = std::min(d, degree[u(i)] + lpw - weight[u(i)]);
+            d = std::min(d, remaining - weight[u(i)]);
+            degree[u(i)] = std::max<std::int64_t>(d, 0);
+        }
+        for (std::int32_t i : lp) {
+            aelem.remove_if(i, [&](std::int32_t e) { return status[u(e)] != kElement; });
+            buckets.insert(i, degree[u(i)]);
+            mindeg = std::min(mindeg, degree[u(i)]);
+        }
+    }
+    for (std::int64_t i = 0; i < n; ++i) {
+        if (status[u(i)] == kDense) {
+            order.push_back(static_cast<std::int32_t>(i));
+        }
+    }
+    return order;
+}
+
+} // namespace pyst::sparse

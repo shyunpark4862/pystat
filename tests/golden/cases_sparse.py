@@ -57,6 +57,7 @@ def cases():
     yield from reduce_cases()
     yield from structure_cases()
     yield from product_cases()
+    yield from factor_cases()
 
 
 def element_cases():
@@ -125,3 +126,41 @@ def product_cases():
     yield "sparse times sparse", lambda: a @ b
     yield "gram", lambda: a.T @ a
     yield "float32 times vector", lambda: a.astype(pyst.float32) @ x.astype(pyst.float32)
+
+
+def factor_cases():
+    g = 120
+    n = g * g
+    rows, cols, vals = [], [], []
+    # A 2-D Laplacian assembled from coordinates.
+    for i in range(g):
+        for j in range(g):
+            k = i * g + j
+            rows.append(k)
+            cols.append(k)
+            vals.append(4.01)
+            for di, dj in ((1, 0), (0, 1)):
+                if i + di < g and j + dj < g:
+                    q = (i + di) * g + j + dj
+                    rows += [k, q]
+                    cols += [q, k]
+                    vals += [-1.0, -1.0]
+    a = S.from_coordinates(
+        pyst.array(rows), pyst.array(cols), pyst.array(vals), (n, n), format="csc"
+    )
+    b = pyst.random.uniform((n, 3), rng=pyst.random.Generator(51))
+    f = S.factorize(a, kind="cholesky")
+    yield "cholesky solve", lambda: S.factor_solve(f, b)
+    yield "cholesky solve transpose", lambda: S.factor_solve(f, b[:, 0], transpose=True)
+    yield "cholesky logdet", lambda: tuple(S.factor_logdet(f))
+    yield (
+        "cholesky natural",
+        lambda: S.factor_solve(S.factorize(a, kind="cholesky", ordering="natural"), b),
+    )
+    yield "refactorize", lambda: S.factor_solve(S.refactorize(f, a * 2.0), b)
+    yield (
+        "cholesky float32",
+        lambda: S.factor_solve(
+            S.factorize(a.astype(pyst.float32), kind="cholesky"), b.astype(pyst.float32)
+        ),
+    )

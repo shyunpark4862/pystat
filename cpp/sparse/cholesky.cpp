@@ -1,0 +1,776 @@
+// SPDX-License-Identifier: MIT
+/**
+ * @file
+ * Symbolic analysis and supernodal left-looking Cholesky factorization of sparse Hermitian
+ * positive definite matrices (docs/design/sparse.md section 7).
+ */
+
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <cstring>
+#include <numeric>
+
+#include <Accelerate/Accelerate.h>
+
+#include "array/cast.hpp"
+#include "base/error.hpp"
+#include "linalg/lapack.hpp"
+#include "sparse/factor.hpp"
+#include "sparse/ordering.hpp"
+
+namespace pyst::sparse {
+
+namespace {
+
+namespace lp = pyst::linalg::lapack;
+
+template <class T>
+constexpr bool kIsComplex = lp::kComplex<T>;
+
+template <class T>
+T conj_of(T v) {
+    if constexpr (kIsComplex<T>) {
+        return std::conj(v);
+    } else {
+        return v;
+    }
+}
+
+auto u(std::int64_t i) {
+    return static_cast<std::size_t>(i);
+}
+
+/** Visit every stored entry (r, c, t) of a. */
+template <class F>
+void each_entry(const SparseMatrix& a, F f) {
+    const std::int64_t* p = a.ptr();
+    const std::int32_t* ix = a.idx();
+    for (std::int64_t line = 0; line < a.major(); ++line) {
+        for (std::int64_t t = p[line]; t < p[line + 1]; ++t) {
+            std::int64_t r = a.csr ? line : ix[t];
+            std::int64_t c = a.csr ? ix[t] : line;
+            f(r, c, t);
+        }
+    }
+}
+
+/** The pattern of a + a^T without the diagonal. */
+Graph symmetric_graph(const SparseMatrix& a) {
+    Graph g;
+    g.n = a.rows;
+    std::vector<std::int64_t> deg(u(g.n + 1), 0);
+    each_entry(a, [&](std::int64_t r, std::int64_t c, std::int64_t) {
+        if (r != c) {
+            ++deg[u(r + 1)];
+            ++deg[u(c + 1)];
+        }
+    });
+    std::partial_sum(deg.begin(), deg.end(), deg.begin());
+    g.ptr = deg;
+    g.adj.resize(u(deg.back()));
+    std::vector<std::int64_t> next(deg.begin(), deg.end() - 1);
+    each_entry(a, [&](std::int64_t r, std::int64_t c, std::int64_t) {
+        if (r != c) {
+            g.adj[u(next[u(r)]++)] = static_cast<std::int32_t>(c);
+            g.adj[u(next[u(c)]++)] = static_cast<std::int32_t>(r);
+        }
+    });
+    return g;
+}
+
+/** The graph relabelled by inv (old -> new); neighbours keep their order (unsorted). */
+Graph relabel(const Graph& g, const std::vector<std::int32_t>& perm,
+              const std::vector<std::int32_t>& inv) {
+    Graph h;
+    h.n = g.n;
+    h.ptr.assign(u(g.n + 1), 0);
+    for (std::int64_t k = 0; k < g.n; ++k) {
+        std::int32_t v = perm[u(k)];
+        h.ptr[u(k + 1)] = h.ptr[u(k)] + (g.ptr[u(v + 1)] - g.ptr[u(v)]);
+    }
+    h.adj.resize(g.adj.size());
+    for (std::int64_t k = 0; k < g.n; ++k) {
+        std::int32_t v = perm[u(k)];
+        std::int64_t q = h.ptr[u(k)];
+        for (std::int64_t t = g.ptr[u(v)]; t < g.ptr[u(v + 1)]; ++t) {
+            h.adj[u(q++)] = inv[u(g.adj[u(t)])];
+        }
+    }
+    return h;
+}
+
+/** Elimination tree of the symmetric pattern (Liu's algorithm with path compression). */
+std::vector<std::int64_t> etree(const Graph& g) {
+    std::vector<std::int64_t> parent(u(g.n), -1), ancestor(u(g.n), -1);
+    for (std::int64_t j = 0; j < g.n; ++j) {
+        for (std::int64_t t = g.ptr[u(j)]; t < g.ptr[u(j + 1)]; ++t) {
+            std::int64_t r = g.adj[u(t)];
+            if (r >= j) {
+                continue;
+            }
+            while (ancestor[u(r)] != -1 && ancestor[u(r)] != j) {
+                std::int64_t next = ancestor[u(r)];
+                ancestor[u(r)] = j;
+                r = next;
+            }
+            if (ancestor[u(r)] == -1) {
+                ancestor[u(r)] = j;
+                parent[u(r)] = j;
+            }
+        }
+    }
+    return parent;
+}
+
+/** A postorder of the forest (children in increasing order). */
+std::vector<std::int32_t> postorder(const std::vector<std::int64_t>& parent) {
+    auto n = static_cast<std::int64_t>(parent.size());
+    std::vector<std::int64_t> head(u(n), -1), next(u(n), -1);
+    for (std::int64_t j = n - 1; j >= 0; --j) {
+        if (parent[u(j)] >= 0) {
+            next[u(j)] = head[u(parent[u(j)])];
+            head[u(parent[u(j)])] = j;
+        }
+    }
+    std::vector<std::int32_t> post;
+    post.reserve(u(n));
+    std::vector<std::int64_t> stack;
+    for (std::int64_t root = 0; root < n; ++root) {
+        if (parent[u(root)] != -1) {
+            continue;
+        }
+        stack.push_back(root);
+        while (!stack.empty()) {
+            std::int64_t x = stack.back();
+            if (head[u(x)] >= 0) {
+                std::int64_t c = head[u(x)];
+                head[u(x)] = next[u(c)];
+                stack.push_back(c);
+            } else {
+                stack.pop_back();
+                post.push_back(static_cast<std::int32_t>(x));
+            }
+        }
+    }
+    return post;
+}
+
+std::vector<std::int32_t> inverse(const std::vector<std::int32_t>& perm) {
+    std::vector<std::int32_t> inv(perm.size());
+    for (std::size_t k = 0; k < perm.size(); ++k) {
+        inv[u(perm[k])] = static_cast<std::int32_t>(k);
+    }
+    return inv;
+}
+
+std::shared_ptr<Symbolic> analyse(const SparseMatrix& a, const std::string& ordering) {
+    auto s = std::make_shared<Symbolic>();
+    std::int64_t n = a.rows;
+    s->n = n;
+    Graph g = symmetric_graph(a);
+    std::vector<std::int32_t> perm;
+    if (ordering == "natural") {
+        perm.resize(u(n));
+        std::iota(perm.begin(), perm.end(), 0);
+    } else {
+        perm = amd(g);
+    }
+    // Postorder the elimination tree so that supernodes are contiguous.
+    std::vector<std::int32_t> inv = inverse(perm);
+    Graph h = relabel(g, perm, inv);
+    std::vector<std::int64_t> parent = etree(h);
+    std::vector<std::int32_t> post = postorder(parent);
+    std::vector<std::int32_t> final_perm(u(n));
+    for (std::int64_t k = 0; k < n; ++k) {
+        final_perm[u(k)] = perm[u(post[u(k)])];
+    }
+    std::vector<std::int32_t> postpos = inverse(post);
+    std::vector<std::int64_t> par(u(n), -1);
+    for (std::int64_t x = 0; x < n; ++x) {
+        if (parent[u(x)] >= 0) {
+            par[u(postpos[u(x)])] = postpos[u(parent[u(x)])];
+        }
+    }
+    perm = final_perm;
+    inv = inverse(perm);
+    h = relabel(g, perm, inv);
+    // Column counts of L in O(nnz(a)) (Gilbert, Ng and Peyton 1994): the columns are in
+    // postorder; each leaf of a row subtree adds one, the least common ancestor of consecutive
+    // leaves subtracts one, and the counts accumulate up the tree.
+    std::vector<std::int64_t> count(u(n), 0), children(u(n), 0);
+    {
+        std::vector<std::int64_t> first(u(n), -1), maxfirst(u(n), -1), prevleaf(u(n), -1),
+            anc(u(n));
+        for (std::int64_t k = 0; k < n; ++k) {
+            count[u(k)] = first[u(k)] == -1 ? 1 : 0;
+            for (std::int64_t j = k; j != -1 && first[u(j)] == -1; j = par[u(j)]) {
+                first[u(j)] = k;
+            }
+            anc[u(k)] = k;
+        }
+        for (std::int64_t j = 0; j < n; ++j) {
+            if (par[u(j)] != -1) {
+                --count[u(par[u(j)])];
+                ++children[u(par[u(j)])];
+            }
+            for (std::int64_t t = h.ptr[u(j)]; t < h.ptr[u(j + 1)]; ++t) {
+                std::int64_t i = h.adj[u(t)];
+                if (i <= j || first[u(j)] <= maxfirst[u(i)]) {
+                    continue; // j is not a leaf of row i's subtree
+                }
+                maxfirst[u(i)] = first[u(j)];
+                std::int64_t jprev = prevleaf[u(i)];
+                prevleaf[u(i)] = j;
+                ++count[u(j)];
+                if (jprev != -1) {
+                    std::int64_t q = jprev;
+                    while (q != anc[u(q)]) {
+                        q = anc[u(q)];
+                    }
+                    for (std::int64_t x = jprev; x != q;) {
+                        std::int64_t next = anc[u(x)];
+                        anc[u(x)] = q;
+                        x = next;
+                    }
+                    --count[u(q)];
+                }
+            }
+            if (par[u(j)] != -1) {
+                anc[u(j)] = par[u(j)];
+            }
+        }
+        for (std::int64_t j = 0; j < n; ++j) {
+            if (par[u(j)] != -1) {
+                count[u(par[u(j)])] += count[u(j)];
+            }
+        }
+    }
+    // Fundamental supernodes.
+    s->super.push_back(0);
+    for (std::int64_t j = 1; j < n; ++j) {
+        bool same = par[u(j - 1)] == j && count[u(j)] == count[u(j - 1)] - 1 && children[u(j)] == 1;
+        if (!same) {
+            s->super.push_back(j);
+        }
+    }
+    s->super.push_back(n);
+    std::int64_t ns = s->supernodes();
+    s->col_super.resize(u(n));
+    for (std::int64_t k = 0; k < ns; ++k) {
+        for (std::int64_t j = s->super[u(k)]; j < s->super[u(k + 1)]; ++j) {
+            s->col_super[u(j)] = static_cast<std::int32_t>(k);
+        }
+    }
+    // Rows of each supernode: its columns, the lower pattern of its columns, and the rows of its
+    // children below it.
+    std::vector<std::vector<std::int64_t>> kids(u(ns));
+    for (std::int64_t k = 0; k < ns; ++k) {
+        std::int64_t last = s->super[u(k + 1)] - 1;
+        if (par[u(last)] >= 0) {
+            kids[u(s->col_super[u(par[u(last)])])].push_back(k);
+        }
+    }
+    s->rows_ptr.assign(u(ns + 1), 0);
+    s->value_ptr.assign(u(ns + 1), 0);
+    std::vector<std::int64_t> seen(u(n), -1);
+    std::vector<std::int32_t> extra;
+    for (std::int64_t k = 0; k < ns; ++k) {
+        std::int64_t f = s->super[u(k)], l = s->super[u(k + 1)];
+        extra.clear();
+        for (std::int64_t j = f; j < l; ++j) {
+            for (std::int64_t t = h.ptr[u(j)]; t < h.ptr[u(j + 1)]; ++t) {
+                std::int64_t i = h.adj[u(t)];
+                if (i >= l && seen[u(i)] != k) {
+                    seen[u(i)] = k;
+                    extra.push_back(static_cast<std::int32_t>(i));
+                }
+            }
+        }
+        for (std::int64_t c : kids[u(k)]) {
+            for (std::int64_t t = s->rows_ptr[u(c)]; t < s->rows_ptr[u(c + 1)]; ++t) {
+                std::int64_t i = s->rows[u(t)];
+                if (i >= l && seen[u(i)] != k) {
+                    seen[u(i)] = k;
+                    extra.push_back(static_cast<std::int32_t>(i));
+                }
+            }
+        }
+        std::sort(extra.begin(), extra.end());
+        for (std::int64_t j = f; j < l; ++j) {
+            s->rows.push_back(static_cast<std::int32_t>(j));
+        }
+        s->rows.insert(s->rows.end(), extra.begin(), extra.end());
+        s->rows_ptr[u(k + 1)] = static_cast<std::int64_t>(s->rows.size());
+        std::int64_t nrow = s->rows_ptr[u(k + 1)] - s->rows_ptr[u(k)];
+        s->value_ptr[u(k + 1)] = s->value_ptr[u(k)] + nrow * (l - f);
+    }
+    // Where each stored entry of the lower triangle of a goes in the factor's blocks.
+    s->perm = perm;
+    s->amap.assign(u(a.nnz()), -1);
+    s->aconj.assign(u(a.nnz()), 0);
+    each_entry(a, [&](std::int64_t r, std::int64_t c, std::int64_t t) {
+        if (r < c) {
+            return;
+        }
+        std::int64_t i = inv[u(r)], j = inv[u(c)];
+        bool flip = i < j;
+        if (flip) {
+            std::swap(i, j);
+        }
+        std::int64_t k = s->col_super[u(j)];
+        const std::int32_t* first = s->rows.data() + s->rows_ptr[u(k)];
+        const std::int32_t* last = s->rows.data() + s->rows_ptr[u(k + 1)];
+        std::int64_t pos = std::lower_bound(first, last, static_cast<std::int32_t>(i)) - first;
+        std::int64_t nrow = last - first;
+        s->amap[u(t)] = s->value_ptr[u(k)] + (j - s->super[u(k)]) * nrow + pos;
+        s->aconj[u(t)] = flip ? 1 : 0;
+    });
+    s->a_csr = a.csr;
+    s->a_indptr = a.indptr.copy();
+    s->a_indices = a.indices.copy();
+    return s;
+}
+
+// Dense kernels on column-major blocks.
+
+template <class T>
+void gemm_nc(std::int64_t m, std::int64_t n, std::int64_t k, const T* a, std::int64_t lda,
+             const T* b, std::int64_t ldb, T* c, std::int64_t ldc) {
+    // c = a * b^H, a: m x k, b: n x k.
+    if (m * n * k < 4096) {
+        for (std::int64_t j = 0; j < n; ++j) {
+            for (std::int64_t i = 0; i < m; ++i) {
+                T s{};
+                for (std::int64_t p = 0; p < k; ++p) {
+                    s += a[i + p * lda] * conj_of(b[j + p * ldb]);
+                }
+                c[i + j * ldc] = s;
+            }
+        }
+        return;
+    }
+    auto M = static_cast<int>(m), N = static_cast<int>(n), K = static_cast<int>(k);
+    auto LA = static_cast<int>(lda), LB = static_cast<int>(ldb), LC = static_cast<int>(ldc);
+    if constexpr (std::is_same_v<T, double>) {
+        cblas_dgemm(CblasColMajor, CblasNoTrans, CblasTrans, M, N, K, 1.0, a, LA, b, LB, 0.0, c,
+                    LC);
+    } else if constexpr (std::is_same_v<T, float>) {
+        cblas_sgemm(CblasColMajor, CblasNoTrans, CblasTrans, M, N, K, 1.0f, a, LA, b, LB, 0.0f, c,
+                    LC);
+    } else if constexpr (std::is_same_v<T, std::complex<double>>) {
+        T one(1), zero(0);
+        cblas_zgemm(CblasColMajor, CblasNoTrans, CblasConjTrans, M, N, K, &one, a, LA, b, LB, &zero,
+                    c, LC);
+    } else {
+        T one(1), zero(0);
+        cblas_cgemm(CblasColMajor, CblasNoTrans, CblasConjTrans, M, N, K, &one, a, LA, b, LB, &zero,
+                    c, LC);
+    }
+}
+
+/** b (m x n) = b * l^{-H} for lower triangular l (n x n). */
+template <class T>
+void trsm_rlc(std::int64_t m, std::int64_t n, const T* l, std::int64_t ldl, T* b,
+              std::int64_t ldb) {
+    if (m * n * n < 4096) {
+        for (std::int64_t j = 0; j < n; ++j) {
+            for (std::int64_t p = 0; p < j; ++p) {
+                T c = conj_of(l[j + p * ldl]);
+                for (std::int64_t i = 0; i < m; ++i) {
+                    b[i + j * ldb] -= b[i + p * ldb] * c;
+                }
+            }
+            T d = conj_of(l[j + j * ldl]);
+            for (std::int64_t i = 0; i < m; ++i) {
+                b[i + j * ldb] /= d;
+            }
+        }
+        return;
+    }
+    auto M = static_cast<int>(m), N = static_cast<int>(n);
+    auto LL = static_cast<int>(ldl), LB = static_cast<int>(ldb);
+    if constexpr (std::is_same_v<T, double>) {
+        cblas_dtrsm(CblasColMajor, CblasRight, CblasLower, CblasTrans, CblasNonUnit, M, N, 1.0, l,
+                    LL, b, LB);
+    } else if constexpr (std::is_same_v<T, float>) {
+        cblas_strsm(CblasColMajor, CblasRight, CblasLower, CblasTrans, CblasNonUnit, M, N, 1.0f, l,
+                    LL, b, LB);
+    } else if constexpr (std::is_same_v<T, std::complex<double>>) {
+        T one(1);
+        cblas_ztrsm(CblasColMajor, CblasRight, CblasLower, CblasConjTrans, CblasNonUnit, M, N, &one,
+                    l, LL, b, LB);
+    } else {
+        T one(1);
+        cblas_ctrsm(CblasColMajor, CblasRight, CblasLower, CblasConjTrans, CblasNonUnit, M, N, &one,
+                    l, LL, b, LB);
+    }
+}
+
+/** Lower Cholesky of the n x n block; returns 0 or the 1-based failing column. */
+template <class T>
+std::int64_t potrf_lower(std::int64_t n, T* a, std::int64_t lda) {
+    if (n <= 16) {
+        for (std::int64_t j = 0; j < n; ++j) {
+            lp::Real<T> d = std::real(a[j + j * lda]);
+            for (std::int64_t p = 0; p < j; ++p) {
+                d -= std::norm(a[j + p * lda]);
+            }
+            if (!(d > 0)) {
+                return j + 1;
+            }
+            lp::Real<T> r = std::sqrt(d);
+            a[j + j * lda] = T(r);
+            for (std::int64_t i = j + 1; i < n; ++i) {
+                T s = a[i + j * lda];
+                for (std::int64_t p = 0; p < j; ++p) {
+                    s -= a[i + p * lda] * conj_of(a[j + p * lda]);
+                }
+                a[i + j * lda] = s / r;
+            }
+        }
+        return 0;
+    }
+    return static_cast<std::int64_t>(
+        lp::potrf('L', static_cast<lp::Int>(n), a, static_cast<lp::Int>(lda)));
+}
+
+/** The numeric factorization into values; returns -1 or the failing column (new numbering). */
+template <class T>
+std::int64_t numeric(const Symbolic& s, const T* avals, T* L) {
+    std::int64_t ns = s.supernodes();
+    std::fill(L, L + s.value_ptr.back(), T{});
+    for (std::size_t t = 0; t < s.amap.size(); ++t) {
+        if (s.amap[t] >= 0) {
+            L[s.amap[t]] = s.aconj[t] ? conj_of(avals[t]) : avals[t];
+        }
+    }
+    std::vector<std::int64_t> map(u(s.n), 0);
+    std::vector<std::int64_t> head(u(ns), -1), link(u(ns), -1), pos(u(ns), 0);
+    std::vector<std::int64_t> pending;
+    std::vector<T> work;
+    for (std::int64_t k = 0; k < ns; ++k) {
+        std::int64_t f = s.super[u(k)], l = s.super[u(k + 1)], ncol = l - f;
+        const std::int32_t* rk = s.rows.data() + s.rows_ptr[u(k)];
+        std::int64_t nrow = s.rows_ptr[u(k + 1)] - s.rows_ptr[u(k)];
+        T* Lk = L + s.value_ptr[u(k)];
+        for (std::int64_t r = 0; r < nrow; ++r) {
+            map[u(rk[r])] = r;
+        }
+        pending.clear();
+        for (std::int64_t d = head[u(k)]; d >= 0; d = link[u(d)]) {
+            pending.push_back(d);
+        }
+        head[u(k)] = -1;
+        for (std::int64_t d : pending) {
+            const std::int32_t* rd = s.rows.data() + s.rows_ptr[u(d)];
+            std::int64_t nrow_d = s.rows_ptr[u(d + 1)] - s.rows_ptr[u(d)];
+            std::int64_t ncol_d = s.super[u(d + 1)] - s.super[u(d)];
+            const T* Ld = L + s.value_ptr[u(d)];
+            std::int64_t q1 = pos[u(d)], q2 = q1;
+            while (q2 < nrow_d && rd[q2] < l) {
+                ++q2;
+            }
+            std::int64_t m1 = q2 - q1, m2 = nrow_d - q1;
+            work.resize(u(m1 * m2));
+            gemm_nc(m2, m1, ncol_d, Ld + q1, nrow_d, Ld + q1, nrow_d, work.data(), m2);
+            for (std::int64_t c = 0; c < m1; ++c) {
+                T* col = Lk + (rd[q1 + c] - f) * nrow;
+                for (std::int64_t r = c; r < m2; ++r) {
+                    col[map[u(rd[q1 + r])]] -= work[u(c * m2 + r)];
+                }
+            }
+            pos[u(d)] = q2;
+            if (q2 < nrow_d) {
+                std::int64_t target = s.col_super[u(rd[q2])];
+                link[u(d)] = head[u(target)];
+                head[u(target)] = d;
+            }
+        }
+        std::int64_t info = potrf_lower(ncol, Lk, nrow);
+        if (info > 0) {
+            return f + info - 1;
+        }
+        if (nrow > ncol) {
+            trsm_rlc(nrow - ncol, ncol, Lk, nrow, Lk + ncol, nrow);
+        }
+        pos[u(k)] = ncol;
+        if (ncol < nrow) {
+            std::int64_t target = s.col_super[u(rk[ncol])];
+            link[u(k)] = head[u(target)];
+            head[u(target)] = k;
+        }
+    }
+    return -1;
+}
+
+DType compute_of(DType d) {
+    switch (d) {
+    case DType::Float32:
+    case DType::Complex64:
+    case DType::Complex128:
+        return d;
+    default:
+        return DType::Float64;
+    }
+}
+
+template <class F>
+decltype(auto) visit_float(DType d, F&& f) {
+    switch (d) {
+    case DType::Float32:
+        return f.template operator()<float>();
+    case DType::Complex64:
+        return f.template operator()<std::complex<float>>();
+    case DType::Complex128:
+        return f.template operator()<std::complex<double>>();
+    default:
+        return f.template operator()<double>();
+    }
+}
+
+void run_numeric(Factor& out, const SparseMatrix& a, const char* function) {
+    WarningFlags ignored;
+    NDArray vals = a.data.dtype() == out.dtype ? a.data : cast(a.data, out.dtype, ignored);
+    out.values = NDArray::allocate(out.dtype, {out.symbolic->value_ptr.back()});
+    std::int64_t failed = visit_float(out.dtype, [&]<class T>() {
+        return numeric<T>(*out.symbolic, reinterpret_cast<const T*>(vals.data()),
+                          reinterpret_cast<T*>(out.values.data()));
+    });
+    if (failed >= 0) {
+        throw LinAlgError(std::string(function) +
+                          ": the matrix is not positive definite (the leading minor of order " +
+                          std::to_string(failed + 1) +
+                          " after the fill-reducing ordering is not); use kind=\"ldlt\" for "
+                          "indefinite matrices");
+    }
+}
+
+void check_square(const SparseMatrix& a, const char* function) {
+    if (a.rows != a.cols) {
+        throw ValueError(std::string(function) + ": the matrix must be square, got (" +
+                         std::to_string(a.rows) + ", " + std::to_string(a.cols) + ")");
+    }
+}
+
+} // namespace
+
+std::int64_t Factor::nnz() const {
+    const Symbolic& s = *symbolic;
+    std::int64_t total = 0;
+    for (std::int64_t k = 0; k < s.supernodes(); ++k) {
+        std::int64_t ncol = s.super[u(k + 1)] - s.super[u(k)];
+        std::int64_t nrow = s.rows_ptr[u(k + 1)] - s.rows_ptr[u(k)];
+        total += ncol * (ncol + 1) / 2 + (nrow - ncol) * ncol;
+    }
+    return total;
+}
+
+Factor factorize(const SparseMatrix& a, const std::string& kind, const std::string& ordering) {
+    const char* function = "factorize";
+    if (kind != "cholesky") {
+        throw ValueError("factorize: kind must be \"cholesky\", got \"" + kind + "\"");
+    }
+    if (ordering != "default" && ordering != "amd" && ordering != "natural") {
+        throw ValueError("factorize: ordering must be \"default\", \"amd\" or \"natural\" for "
+                         "kind=\"cholesky\", got \"" +
+                         ordering + "\"");
+    }
+    check_square(a, function);
+    Factor out;
+    out.kind = kind;
+    out.ordering = ordering == "default" ? "amd" : ordering;
+    out.rows = a.rows;
+    out.cols = a.cols;
+    out.dtype = compute_of(a.dtype());
+    out.symbolic = analyse(a, out.ordering);
+    run_numeric(out, a, function);
+    return out;
+}
+
+Factor refactorize(const Factor& f, const SparseMatrix& a) {
+    const char* function = "refactorize";
+    const Symbolic& s = *f.symbolic;
+    bool same =
+        a.rows == f.rows && a.cols == f.cols && a.csr == s.a_csr && a.nnz() == s.a_indices.size() &&
+        std::memcmp(a.indptr.data(), s.a_indptr.data(),
+                    static_cast<std::size_t>(s.a_indptr.size()) * sizeof(std::int64_t)) == 0 &&
+        std::memcmp(a.indices.data(), s.a_indices.data(),
+                    static_cast<std::size_t>(s.a_indices.size()) * sizeof(std::int32_t)) == 0;
+    if (!same) {
+        throw ValueError("refactorize: the matrix must have the pattern and format of the "
+                         "factored one; use factorize for a new pattern");
+    }
+    Factor out = f;
+    out.dtype = compute_of(promote(f.dtype, a.dtype()).value_or(f.dtype));
+    if (out.dtype != f.dtype) {
+        throw TypeError("refactorize: the values must keep the factor's dtype " +
+                        std::string(info(f.dtype).name) + ", got " +
+                        std::string(info(a.dtype()).name));
+    }
+    run_numeric(out, a, function);
+    return out;
+}
+
+namespace {
+
+/** v in the (equal or wider) type B. */
+template <class B, class T>
+B widen(T v) {
+    using R = lp::Real<B>;
+    if constexpr (kIsComplex<B> && kIsComplex<T>) {
+        return B(static_cast<R>(v.real()), static_cast<R>(v.imag()));
+    } else if constexpr (kIsComplex<B>) {
+        return B(static_cast<R>(v), R(0));
+    } else {
+        return static_cast<B>(v);
+    }
+}
+
+/** Solve L L^H x = b in place on the rows of x (n x k, row-major, new numbering). */
+template <class T, class B>
+void solve_in_place(const Symbolic& s, const T* L, B* x, std::int64_t k) {
+    std::int64_t ns = s.supernodes();
+    std::vector<B> acc(u(k));
+    // Forward: L y = b.
+    for (std::int64_t q = 0; q < ns; ++q) {
+        std::int64_t f = s.super[u(q)], l = s.super[u(q + 1)], ncol = l - f;
+        const std::int32_t* rq = s.rows.data() + s.rows_ptr[u(q)];
+        std::int64_t nrow = s.rows_ptr[u(q + 1)] - s.rows_ptr[u(q)];
+        const T* Lq = L + s.value_ptr[u(q)];
+        for (std::int64_t j = 0; j < ncol; ++j) {
+            B* xj = x + (f + j) * k;
+            B d = widen<B>(Lq[j + j * nrow]);
+            for (std::int64_t c = 0; c < k; ++c) {
+                xj[c] /= d;
+            }
+            for (std::int64_t r = j + 1; r < nrow; ++r) {
+                B v = widen<B>(Lq[r + j * nrow]);
+                B* xr = x + static_cast<std::int64_t>(rq[r]) * k;
+                for (std::int64_t c = 0; c < k; ++c) {
+                    xr[c] -= v * xj[c];
+                }
+            }
+        }
+    }
+    // Backward: L^H x = y.
+    for (std::int64_t q = ns - 1; q >= 0; --q) {
+        std::int64_t f = s.super[u(q)], l = s.super[u(q + 1)], ncol = l - f;
+        const std::int32_t* rq = s.rows.data() + s.rows_ptr[u(q)];
+        std::int64_t nrow = s.rows_ptr[u(q + 1)] - s.rows_ptr[u(q)];
+        const T* Lq = L + s.value_ptr[u(q)];
+        for (std::int64_t j = ncol - 1; j >= 0; --j) {
+            B* xj = x + (f + j) * k;
+            std::fill(acc.begin(), acc.end(), B{});
+            for (std::int64_t r = j + 1; r < nrow; ++r) {
+                B v = widen<B>(conj_of(Lq[r + j * nrow]));
+                const B* xr = x + static_cast<std::int64_t>(rq[r]) * k;
+                for (std::int64_t c = 0; c < k; ++c) {
+                    acc[u(c)] += v * xr[c];
+                }
+            }
+            B d = widen<B>(Lq[j + j * nrow]);
+            for (std::int64_t c = 0; c < k; ++c) {
+                xj[c] = (xj[c] - acc[u(c)]) / d;
+            }
+        }
+    }
+}
+
+DType solve_dtype(DType factor, DType b) {
+    DType d = promote(factor, b).value_or(DType::Float64);
+    switch (d) {
+    case DType::Float32:
+    case DType::Float64:
+    case DType::Complex64:
+    case DType::Complex128:
+        return d;
+    default:
+        return DType::Float64;
+    }
+}
+
+} // namespace
+
+NDArray factor_solve(const Factor& f, const NDArray& b, bool transpose) {
+    if (b.ndim() != 1 && b.ndim() != 2) {
+        throw ValueError("factor_solve: b must have one or two dimensions, got " +
+                         std::to_string(b.ndim()));
+    }
+    if (b.shape()[0] != f.rows) {
+        throw ValueError("factor_solve: b has " + std::to_string(b.shape()[0]) +
+                         " rows, the factored matrix " + std::to_string(f.rows));
+    }
+    if (b.dtype() == DType::String) {
+        throw TypeError("factor_solve: b must be numeric");
+    }
+    const Symbolic& s = *f.symbolic;
+    std::int64_t k = b.ndim() == 2 ? b.shape()[1] : 1;
+    DType d = solve_dtype(f.dtype, b.dtype());
+    WarningFlags ignored;
+    NDArray bc = cast(b.c_contiguous() ? b : b.copy(), d, ignored);
+    NDArray x = NDArray::allocate(d, b.shape());
+    std::int64_t item = info(d).itemsize;
+    // Permute into the factor's numbering, solve, permute back. A Hermitian a has
+    // a^T = conj(a), so the transposed solve conjugates b and the solution.
+    NDArray work = NDArray::allocate(d, {f.rows, k});
+    for (std::int64_t i = 0; i < f.rows; ++i) {
+        std::memcpy(work.data() + i * k * item, bc.data() + s.perm[u(i)] * k * item,
+                    static_cast<std::size_t>(k * item));
+    }
+    bool conjugate = transpose && (d == DType::Complex64 || d == DType::Complex128);
+    visit_float(f.dtype, [&]<class T>() {
+        const T* L = reinterpret_cast<const T*>(f.values.data());
+        visit_float(d, [&]<class B>() {
+            B* w = reinterpret_cast<B*>(work.data());
+            // b's dtype is the promotion of the factor's, so B is never narrower than T.
+            if constexpr ((kIsComplex<B> || !kIsComplex<T>) &&
+                          sizeof(lp::Real<B>) >= sizeof(lp::Real<T>)) {
+                if (conjugate) {
+                    for (std::int64_t i = 0; i < f.rows * k; ++i) {
+                        w[i] = conj_of(w[i]);
+                    }
+                }
+                solve_in_place<T, B>(s, L, w, k);
+                if (conjugate) {
+                    for (std::int64_t i = 0; i < f.rows * k; ++i) {
+                        w[i] = conj_of(w[i]);
+                    }
+                }
+            }
+        });
+    });
+    for (std::int64_t i = 0; i < f.rows; ++i) {
+        std::memcpy(x.data() + s.perm[u(i)] * k * item, work.data() + i * k * item,
+                    static_cast<std::size_t>(k * item));
+    }
+    return x;
+}
+
+void factor_logdet(const Factor& f, NDArray& sign, NDArray& logabsdet) {
+    const Symbolic& s = *f.symbolic;
+    double total = 0;
+    visit_float(f.dtype, [&]<class T>() {
+        const T* L = reinterpret_cast<const T*>(f.values.data());
+        for (std::int64_t q = 0; q < s.supernodes(); ++q) {
+            std::int64_t ncol = s.super[u(q + 1)] - s.super[u(q)];
+            std::int64_t nrow = s.rows_ptr[u(q + 1)] - s.rows_ptr[u(q)];
+            const T* Lq = L + s.value_ptr[u(q)];
+            for (std::int64_t j = 0; j < ncol; ++j) {
+                total += 2.0 * std::log(static_cast<double>(std::real(Lq[j + j * nrow])));
+            }
+        }
+    });
+    bool complex = f.dtype == DType::Complex64 || f.dtype == DType::Complex128;
+    DType real =
+        f.dtype == DType::Float32 || f.dtype == DType::Complex64 ? DType::Float32 : DType::Float64;
+    WarningFlags ignored;
+    NDArray one = NDArray::allocate(DType::Float64, {});
+    *reinterpret_cast<double*>(one.data()) = 1.0;
+    sign = cast(one, complex ? f.dtype : real, ignored);
+    NDArray value = NDArray::allocate(DType::Float64, {});
+    *reinterpret_cast<double*>(value.data()) = total;
+    logabsdet = cast(value, real, ignored);
+}
+
+} // namespace pyst::sparse

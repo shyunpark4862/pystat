@@ -1,0 +1,125 @@
+# SPDX-License-Identifier: MIT
+"""factorize, refactorize, factor_solve, factor_logdet and the Factor object."""
+
+import copy
+import pickle
+
+import numpy as np
+import pytest
+import scipy.sparse as ss
+
+import pystat as pyst
+
+S = pyst.sparse
+
+
+def to_pyst(m, format="csc"):
+    m = m.tocsc() if format == "csc" else m.tocsr()
+    m.sum_duplicates()
+    m.sort_indices()
+    return S.from_components(
+        pyst.asarray(m.data),
+        pyst.asarray(m.indices),
+        pyst.asarray(m.indptr.astype(np.int64)),
+        m.shape,
+        format=format,
+    )
+
+
+@pytest.fixture
+def spd():
+    r = ss.random(60, 60, density=0.08, random_state=3)
+    return (r @ r.T + ss.eye(60)).tocsc()
+
+
+def test_solve_and_logdet(spd):
+    rng = np.random.default_rng(1)
+    exact = float(np.sum(np.log(np.linalg.eigvalsh(spd.toarray()))))
+    for format in ("csc", "csr"):
+        for ordering in ("default", "amd", "natural"):
+            f = S.factorize(to_pyst(spd, format), kind="cholesky", ordering=ordering)
+            b = rng.standard_normal(60)
+            x = S.factor_solve(f, pyst.asarray(b)).to_numpy()
+            assert np.allclose(spd @ x, b, rtol=1e-12, atol=1e-12)
+            bb = rng.standard_normal((60, 3))
+            assert np.allclose(spd @ S.factor_solve(f, pyst.asarray(bb)).to_numpy(), bb)
+            assert np.allclose(
+                spd.T @ S.factor_solve(f, pyst.asarray(b), transpose=True).to_numpy(), b
+            )
+            ld = S.factor_logdet(f)
+            assert ld.sign == 1.0
+            assert np.isclose(ld.logabsdet, exact, rtol=1e-12)
+            assert f.ordering == ("amd" if ordering == "default" else ordering)
+
+
+def test_only_the_lower_triangle_is_read(spd):
+    upper_noise = ss.triu(ss.random(60, 60, density=0.05, random_state=4), k=1)
+    f = S.factorize(to_pyst(spd + upper_noise), kind="cholesky")
+    b = np.ones(60)
+    assert np.allclose(spd @ S.factor_solve(f, pyst.asarray(b)).to_numpy(), b)
+
+
+def test_complex_hermitian():
+    rng = np.random.default_rng(2)
+    r = ss.random(50, 50, density=0.1, random_state=5) + 1j * ss.random(
+        50, 50, density=0.1, random_state=6
+    )
+    m = (r @ r.conj().T + ss.eye(50)).tocsc()
+    f = S.factorize(to_pyst(m), kind="cholesky")
+    assert f.dtype == pyst.complex128
+    b = rng.standard_normal(50) + 1j * rng.standard_normal(50)
+    assert np.allclose(m @ S.factor_solve(f, pyst.asarray(b)).to_numpy(), b)
+    assert np.allclose(m.T @ S.factor_solve(f, pyst.asarray(b), transpose=True).to_numpy(), b)
+    assert isinstance(S.factor_logdet(f).sign, complex)
+
+
+def test_dtypes(spd):
+    a = to_pyst(spd)
+    assert S.factorize(a.astype(pyst.float32), kind="cholesky").dtype == pyst.float32
+    f = S.factorize(a, kind="cholesky")
+    assert S.factor_solve(f, pyst.asarray(np.ones(60, np.float32))).dtype == pyst.float64
+    assert S.factor_solve(f, pyst.asarray(np.ones(60) + 0j)).dtype == pyst.complex128
+    assert S.factor_solve(f, pyst.asarray(np.ones(60, np.int64))).dtype == pyst.float64
+    i = to_pyst((spd * 10).astype(np.int64) + ss.eye(60, dtype=np.int64) * 1000)
+    assert S.factorize(i, kind="cholesky").dtype == pyst.float64
+
+
+def test_refactorize(spd):
+    a = to_pyst(spd)
+    f = S.factorize(a, kind="cholesky")
+    g = S.refactorize(f, a * 3.0)
+    b = np.ones(60)
+    assert np.allclose(3 * (spd @ S.factor_solve(g, pyst.asarray(b)).to_numpy()), b)
+    assert np.allclose(spd @ S.factor_solve(f, pyst.asarray(b)).to_numpy(), b)
+    with pytest.raises(ValueError, match="pattern"):
+        S.refactorize(f, to_pyst(spd + ss.eye(60, k=5) * 0.0 + ss.eye(60, k=7) * 1e-3))
+    with pytest.raises(ValueError, match="pattern"):
+        S.refactorize(f, a.asformat("csr"))
+
+
+def test_factor_object(spd):
+    f = S.factorize(to_pyst(spd), kind="cholesky")
+    assert f.kind == "cholesky" and f.shape == (60, 60) and f.nnz > 0
+    assert "Factor cholesky, 60 x 60" in repr(f)
+    b = pyst.asarray(np.ones(60))
+    for g in (pickle.loads(pickle.dumps(f)), copy.deepcopy(f)):
+        assert np.array_equal(S.factor_solve(g, b).to_numpy(), S.factor_solve(f, b).to_numpy())
+    with pytest.raises(AttributeError):
+        _ = f.solve
+
+
+def test_errors(spd):
+    a = to_pyst(spd)
+    with pytest.raises(pyst.LinAlgError, match="not positive definite"):
+        S.factorize(to_pyst(spd - ss.eye(60) * 100), kind="cholesky")
+    with pytest.raises(ValueError, match="square"):
+        S.factorize(S.random((3, 4), 0.5), kind="cholesky")
+    with pytest.raises(ValueError, match="kind"):
+        S.factorize(a, kind="cholesky_like")
+    with pytest.raises(ValueError, match="ordering"):
+        S.factorize(a, kind="cholesky", ordering="metis")
+    f = S.factorize(a, kind="cholesky")
+    with pytest.raises(ValueError, match="rows"):
+        S.factor_solve(f, pyst.asarray(np.ones(5)))
+    with pytest.raises(TypeError, match="Factor"):
+        S.factor_solve(a, pyst.asarray(np.ones(60)))

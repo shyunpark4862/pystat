@@ -19,15 +19,25 @@ coordinates = _impl.coordinates
 from_diagonals = _impl.from_diagonals
 random = _impl.random
 drop_zeros = _impl.drop_zeros
+Factor = _impl.Factor
+factorize = _impl.factorize
+refactorize = _impl.refactorize
+factor_solve = _impl.factor_solve
+factor_logdet = _impl.factor_logdet
 
 __all__ = [
+    "Factor",
     "SparseMatrix",
     "coordinates",
     "drop_zeros",
+    "factor_logdet",
+    "factor_solve",
+    "factorize",
     "from_components",
     "from_coordinates",
     "from_dense",
     "from_diagonals",
     "random",
+    "refactorize",
     "to_dense",
 ]

@@ -17,6 +17,7 @@
 #include "bind/bindings.hpp"
 #include "bind/convert.hpp"
 #include "sparse/arith.hpp"
+#include "sparse/factor.hpp"
 #include "sparse/matrix.hpp"
 #include "sparse/product.hpp"
 #include "sparse/structure.hpp"
@@ -209,6 +210,92 @@ nb::object get_item(const SparseMatrix& a, nb::handle key) {
                         "result; select rows, then columns: a[rows, :][:, cols]");
     }
     return nb::cast(sp::select(a, r.selection, c.selection));
+}
+
+template <class V>
+NDArray to_array(const std::vector<V>& v, DType d) {
+    NDArray a = NDArray::allocate(d, {static_cast<std::int64_t>(v.size())});
+    if (!v.empty()) {
+        std::memcpy(a.data(), v.data(), v.size() * sizeof(V));
+    }
+    return a;
+}
+
+template <class V>
+std::vector<V> from_array(nb::handle h) {
+    NDArray a = nb::cast<NDArray>(h);
+    std::vector<V> v(static_cast<std::size_t>(a.size()));
+    if (!v.empty()) {
+        std::memcpy(v.data(), a.c_contiguous() ? a.data() : a.copy().data(), v.size() * sizeof(V));
+    }
+    return v;
+}
+
+const char* kFactorState = "pystat.sparse.Factor";
+
+nb::tuple factor_state(const sp::Factor& f) {
+    const sp::Symbolic& s = *f.symbolic;
+    nb::list items;
+    for (nb::object o : {nb::cast(kFactorState),
+                         nb::cast(1),
+                         nb::cast(f.kind),
+                         nb::cast(f.ordering),
+                         nb::cast(f.rows),
+                         nb::cast(f.cols),
+                         nb::cast(std::string(info(f.dtype).name)),
+                         nb::cast(s.n),
+                         nb::cast(to_array(s.perm, DType::Int32)),
+                         nb::cast(to_array(s.super, DType::Int64)),
+                         nb::cast(to_array(s.rows_ptr, DType::Int64)),
+                         nb::cast(to_array(s.rows, DType::Int32)),
+                         nb::cast(to_array(s.value_ptr, DType::Int64)),
+                         nb::cast(to_array(s.col_super, DType::Int32)),
+                         nb::cast(to_array(s.amap, DType::Int64)),
+                         nb::cast(to_array(s.aconj, DType::UInt8)),
+                         nb::cast(s.a_csr),
+                         nb::cast(s.a_indptr),
+                         nb::cast(s.a_indices),
+                         nb::cast(f.values)}) {
+        items.append(o);
+    }
+    return nb::tuple(items);
+}
+
+sp::Factor factor_from_state(const nb::tuple& t) {
+    if (t.size() != 20 || nb::cast<std::string>(t[0]) != kFactorState || nb::cast<int>(t[1]) != 1) {
+        throw ValueError("Factor: unrecognized saved state");
+    }
+    auto s = std::make_shared<sp::Symbolic>();
+    sp::Factor f;
+    f.kind = nb::cast<std::string>(t[2]);
+    f.ordering = nb::cast<std::string>(t[3]);
+    f.rows = nb::cast<std::int64_t>(t[4]);
+    f.cols = nb::cast<std::int64_t>(t[5]);
+    f.dtype = *dtype_from_name(nb::cast<std::string>(t[6]));
+    s->n = nb::cast<std::int64_t>(t[7]);
+    s->perm = from_array<std::int32_t>(t[8]);
+    s->super = from_array<std::int64_t>(t[9]);
+    s->rows_ptr = from_array<std::int64_t>(t[10]);
+    s->rows = from_array<std::int32_t>(t[11]);
+    s->value_ptr = from_array<std::int64_t>(t[12]);
+    s->col_super = from_array<std::int32_t>(t[13]);
+    s->amap = from_array<std::int64_t>(t[14]);
+    s->aconj = from_array<char>(t[15]);
+    s->a_csr = nb::cast<bool>(t[16]);
+    s->a_indptr = nb::cast<NDArray>(t[17]);
+    s->a_indices = nb::cast<NDArray>(t[18]);
+    f.values = nb::cast<NDArray>(t[19]);
+    f.symbolic = s;
+    return f;
+}
+
+const sp::Factor& factor_arg(nb::handle h, const char* function) {
+    if (!nb::isinstance<sp::Factor>(h)) {
+        throw TypeError(std::string(function) + ": expected a pystat.sparse.Factor, got " +
+                        nb::type_name(h.type()).c_str() +
+                        "; create one with factorize(a, kind=...)");
+    }
+    return nb::cast<const sp::Factor&>(h);
 }
 
 /** A zero-dimensional zero of dtype d. */
@@ -464,6 +551,68 @@ void bind_sparse(nb::module_& parent) {
             return sp::with_values(a, nb::cast<NDArray>(values));
         },
         nb::is_method(), nb::arg("ndigits") = nb::none());
+
+    nb::class_<sp::Factor>(m, "Factor",
+                           "A sparse factorization from factorize: use it with factor_solve, "
+                           "factor_logdet and refactorize.")
+        .def_prop_ro(
+            "kind", [](const sp::Factor& f) { return f.kind; }, "\"cholesky\".")
+        .def_prop_ro(
+            "shape", [](const sp::Factor& f) { return nb::make_tuple(f.rows, f.cols); },
+            "Shape of the factored matrix.")
+        .def_prop_ro(
+            "dtype", [](const sp::Factor& f) { return dtype_object(f.dtype); },
+            "The dtype in which the factors are stored.")
+        .def_prop_ro(
+            "ordering", [](const sp::Factor& f) { return f.ordering; },
+            "The fill-reducing ordering used.")
+        .def_prop_ro("nnz", &sp::Factor::nnz, "Stored entries of the factors.")
+        .def("__getstate__", &factor_state)
+        .def("__setstate__",
+             [](sp::Factor* self, const nb::tuple& t) {
+                 new (self) sp::Factor(factor_from_state(t));
+             })
+        .def("__copy__", [](const sp::Factor& f) { return f; })
+        .def(
+            "__deepcopy__", [](const sp::Factor& f, nb::handle) { return f; }, nb::arg("memo"))
+        .def("__repr__", [](const sp::Factor& f) {
+            return "<pyst.sparse.Factor " + f.kind + ", " + std::to_string(f.rows) + " x " +
+                   std::to_string(f.cols) + ", " + std::string(info(f.dtype).name) + ", " +
+                   f.ordering + " ordering, " + std::to_string(f.nnz()) + " stored>";
+        });
+
+    m.def(
+        "factorize",
+        [](nb::handle a, const std::string& kind, const std::string& ordering) {
+            return sp::factorize(matrix_arg(a, "factorize"), kind, ordering);
+        },
+        nb::arg("a"), nb::kw_only(), nb::arg("kind"), nb::arg("ordering") = "default",
+        "Factor a sparse matrix for repeated solves: kind=\"cholesky\" for Hermitian positive "
+        "definite matrices (the lower triangle is read).");
+    m.def(
+        "refactorize",
+        [](nb::handle f, nb::handle a) {
+            return sp::refactorize(factor_arg(f, "refactorize"), matrix_arg(a, "refactorize"));
+        },
+        nb::arg("factor"), nb::arg("a"),
+        "Factor new values on the pattern of the factored matrix, reusing its analysis.");
+    m.def(
+        "factor_solve",
+        [](nb::handle f, nb::handle b, bool transpose) {
+            return sp::factor_solve(factor_arg(f, "factor_solve"),
+                                    array_arg(b, "factor_solve", "b"), transpose);
+        },
+        nb::arg("factor"), nb::arg("b"), nb::kw_only(), nb::arg("transpose") = false,
+        "Solve a x = b (a^T x = b with transpose=True) with a factorization of a.");
+    m.def(
+        "factor_logdet",
+        [](nb::handle f) {
+            NDArray sign, value;
+            sp::factor_logdet(factor_arg(f, "factor_logdet"), sign, value);
+            nb::object cls = nb::module_::import_("pystat.linalg.results").attr("LogDet");
+            return cls(first_to_python(sign), first_to_python(value));
+        },
+        nb::arg("factor"), "Sign and logarithm of |det(a)| from a factorization of a.");
 
     m.def(
         "from_coordinates",
