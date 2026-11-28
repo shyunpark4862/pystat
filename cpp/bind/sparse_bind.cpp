@@ -18,6 +18,7 @@
 #include "bind/convert.hpp"
 #include "sparse/arith.hpp"
 #include "sparse/matrix.hpp"
+#include "sparse/product.hpp"
 #include "sparse/structure.hpp"
 
 namespace pyst::bind {
@@ -351,6 +352,27 @@ void bind_sparse(nb::module_& parent) {
             },
             nb::arg("format"), "Return the matrix in the given storage format (a copy).")
         .def("__getitem__", &get_item, nb::arg("key").none())
+        .def(
+            "__matmul__",
+            [](const SparseMatrix& a, nb::handle other) -> nb::object {
+                if (is_sparse(other)) {
+                    return nb::cast(sp::times_sparse(a, nb::cast<SparseMatrix>(other)));
+                }
+                if (nb::isinstance<NDArray>(other)) {
+                    return nb::cast(sp::times_dense(a, nb::cast<NDArray>(other)));
+                }
+                return nb::borrow(Py_NotImplemented);
+            },
+            nb::arg("other").none())
+        .def(
+            "__rmatmul__",
+            [](const SparseMatrix& a, nb::handle other) -> nb::object {
+                if (nb::isinstance<NDArray>(other)) {
+                    return nb::cast(sp::dense_times(nb::cast<NDArray>(other), a));
+                }
+                return nb::borrow(Py_NotImplemented);
+            },
+            nb::arg("other").none())
         .def("__repr__", &repr)
         .def("__copy__", &sp::copy)
         .def(

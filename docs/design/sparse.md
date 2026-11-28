@@ -140,3 +140,20 @@ Sections are written when their group lands.
   or columns; unstored zeros take part (an ord below 0 of a line with an unstored entry is 0).
   `pyst.linalg.matrix_norm(a, ord=)` supports "fro", 1 and inf; 2 and "nuc" need singular
   values and raise `TypeError` naming `pyst.linalg.partial_svd`.
+
+## 6. Products
+
+- `a @ x` and `x @ a` with a dense one- or two-dimensional `x` give dense arrays of the shapes of
+  the dense product; `a @ b` of two sparse matrices gives a sparse matrix in a's format. The
+  result dtype is that of the dense product; values are accumulated in double precision (complex
+  double for complex dtypes, wrapping 64-bit integers for integer and `bool` results) and
+  rounded once. Stored zeros of the operands and cancellations in the result stay stored.
+- **Sparse times dense.** Rows of a CSR matrix are independent dot products, one thread each. A
+  CSC matrix scatters its columns: the columns are cut into blocks of about 2¹⁸ stored values,
+  each block accumulates into its own dense buffer, and the buffers are added in block order
+  (when the buffers would exceed 512 MiB the matrix is first converted to CSR). `x @ a` is
+  `(aᵀ @ xᵀ)ᵀ`, where `aᵀ` is the free transpose view.
+- **Sparse times sparse** (Gustavson): each result row is formed by one thread in a dense
+  accumulator with a list of touched columns, which is sorted before the row is written; a
+  symbolic pass sizes the rows first. A CSC product is computed as the transposed CSR product
+  `(bᵀ aᵀ)ᵀ`, so the result keeps a's format without conversion.

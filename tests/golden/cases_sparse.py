@@ -56,6 +56,7 @@ def cases():
     yield from element_cases()
     yield from reduce_cases()
     yield from structure_cases()
+    yield from product_cases()
 
 
 def element_cases():
@@ -108,3 +109,19 @@ def structure_cases():
     yield "vector_norm rows", lambda: pyst.linalg.vector_norm(a, axis=1)
     yield "vector_norm columns", lambda: pyst.linalg.vector_norm(a, ord=3, axis=0)
     yield "matrix_norm", lambda: pyst.linalg.matrix_norm(a, ord=1)
+
+
+def product_cases():
+    a = S.random((20000, 8000), 0.002, rng=pyst.random.Generator(41))
+    b = S.random((8000, 6000), 0.002, rng=pyst.random.Generator(42))
+    x = pyst.random.uniform(8000, rng=pyst.random.Generator(43))
+    w = pyst.random.uniform((8000, 8), rng=pyst.random.Generator(44))
+    y = pyst.random.uniform((3, 20000), rng=pyst.random.Generator(45))
+    yield "csr times vector", lambda: a @ x
+    yield "csc times vector", lambda: a.asformat("csc") @ x
+    yield "csr times block", lambda: a @ w
+    yield "csc times block", lambda: a.asformat("csc") @ w
+    yield "dense times csr", lambda: y @ a
+    yield "sparse times sparse", lambda: a @ b
+    yield "gram", lambda: a.T @ a
+    yield "float32 times vector", lambda: a.astype(pyst.float32) @ x.astype(pyst.float32)
