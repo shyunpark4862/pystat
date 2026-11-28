@@ -123,7 +123,7 @@ def test_cumulative_operations():
     assert values(pyst.cummin(pyst.array([4.0, math.nan, 1.0]), nan="omit")) == [4.0, 4.0, 1.0]
     x = pyst.arange(0, 6).reshape((2, 3))
     assert values(pyst.cumsum(x, axis=0)) == [[0, 1, 2], [3, 5, 7]]
-    assert pyst.cumsum(x).shape == (6,)
+    assert values(pyst.cumsum(x)) == [[0, 1, 3], [3, 7, 12]]  # the last axis by default
 
 
 def test_diff():

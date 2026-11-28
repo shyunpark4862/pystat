@@ -219,7 +219,7 @@ void bind_reduce(nb::module_& m) {
         const char* doc;
     };
     static const ScanEntry scans[] = {
-        {"cumsum", Scan::CumSum, "Running sum along an axis (the flattened array by default)."},
+        {"cumsum", Scan::CumSum, "Running sum along an axis (the last by default)."},
         {"cumprod", Scan::CumProd, "Running product along an axis."},
         {"cummax", Scan::CumMax, "Running maximum along an axis."},
         {"cummin", Scan::CumMin, "Running minimum along an axis."},
@@ -231,13 +231,11 @@ void bind_reduce(nb::module_& m) {
             name,
             [op, name](nb::handle x, nb::handle axis, const std::string& nan, nb::handle out) {
                 NDArray a = array_arg(x, name);
-                std::optional<int> ax;
-                if (!axis.is_none()) {
-                    ax = normalize_axes({index_arg(axis, name, "axis")}, a.ndim(), name)[0];
-                }
+                std::optional<int> ax =
+                    normalize_axes({index_arg(axis, name, "axis")}, a.ndim(), name)[0];
                 return scan(op, a, ax, nan_arg(nan, name), optional_array(out, name, "out"), name);
             },
-            nb::arg("x"), nb::kw_only(), nb::arg("axis") = nb::none(), nb::arg("nan") = "propagate",
+            nb::arg("x"), nb::kw_only(), nb::arg("axis") = -1, nb::arg("nan") = "propagate",
             nb::arg("out") = nb::none(), e.doc);
     }
 
@@ -249,9 +247,10 @@ void bind_reduce(nb::module_& m) {
                 NDArray a = array_arg(x, name);
                 return softmax(a, axes_arg(axis, a.ndim(), name), log);
             },
-            nb::arg("x"), nb::kw_only(), nb::arg("axis") = nb::none(),
+            nb::arg("x"), nb::kw_only(), nb::arg("axis") = -1,
             log ? "log of softmax computed in one pass, accurate for tiny probabilities."
-                : "exp(x) normalized to sum to one over the given axes, without overflow.");
+                : "exp(x) normalized to sum to one over the given axes (the last by default), "
+                  "without overflow.");
     }
 
     m.def(

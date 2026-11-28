@@ -322,15 +322,16 @@ void bind_shape(nb::module_& m) {
             }
             return a;
         },
-        nb::arg("x"), nb::kw_only(), nb::arg("axis") = nb::none(),
-        "Reverse the order of elements along the given axes (all by default); returns a view.");
+        nb::arg("x"), nb::kw_only(), nb::arg("axis") = -1,
+        "Reverse the order of elements along the given axes (the last by default); returns a "
+        "view.");
 
     m.def(
         "roll",
         [](nb::handle x, nb::handle shift, nb::handle axis) {
             NDArray a = array_arg(x, "roll");
-            NDArray base = axis.is_none() ? a.reshaped({a.size()}) : a;
-            int ax = axis.is_none() ? 0 : axis_of(axis, a.ndim(), "roll");
+            NDArray base = a;
+            int ax = axis_of(axis, a.ndim(), "roll");
             std::int64_t n = base.shape()[static_cast<std::size_t>(ax)];
             if (n == 0) {
                 return a.copy();
@@ -341,10 +342,10 @@ void bind_shape(nb::module_& m) {
             }
             NDArray rolled = concat(
                 {slice_axis(base, ax, n - s, n), slice_axis(base, ax, 0, n - s)}, ax, "roll");
-            return axis.is_none() ? rolled.reshaped(a.shape()) : rolled;
+            return rolled;
         },
-        nb::arg("x"), nb::arg("shift"), nb::kw_only(), nb::arg("axis") = nb::none(),
-        "Shift elements cyclically along an axis (the flattened array by default).");
+        nb::arg("x"), nb::arg("shift"), nb::kw_only(), nb::arg("axis") = -1,
+        "Shift elements cyclically along an axis (the last by default).");
 
     m.def(
         "tile",
@@ -671,15 +672,21 @@ void bind_shape(nb::module_& m) {
 
     m.def(
         "transpose",
-        [](nb::handle x, nb::handle axes) {
+        [](nb::handle x, nb::handle order_value) {
             NDArray a = array_arg(x, "transpose");
+            if (!PyTuple_Check(order_value.ptr()) && !PyList_Check(order_value.ptr())) {
+                throw TypeError(
+                    std::string("transpose: expected a tuple of axes for 'order', got ") +
+                    nb::type_name(order_value.type()).c_str() +
+                    "; give every axis once, e.g. (1, 0)");
+            }
             std::vector<int> order;
-            for (nb::handle h : nb::borrow<nb::sequence>(axes)) {
-                order.push_back(static_cast<int>(index_arg(h, "transpose", "axes")));
+            for (nb::handle h : nb::borrow<nb::sequence>(order_value)) {
+                order.push_back(static_cast<int>(index_arg(h, "transpose", "order")));
             }
             return a.transposed(order);
         },
-        nb::arg("x"), nb::arg("axes"), "A view with the axes in the given order.");
+        nb::arg("x"), nb::arg("order"), "A view with the axes in the given order.");
 
     m.def(
         "move_axis",
@@ -752,10 +759,10 @@ void bind_shape(nb::module_& m) {
 
     m.def(
         "diagonal",
-        [](nb::handle x, nb::handle k_value, nb::handle axes) -> nb::object {
+        [](nb::handle x, nb::handle k_value, nb::handle axis) -> nb::object {
             if (is_sparse(x)) {
                 const auto& m = nb::cast<const sparse::SparseMatrix&>(x);
-                nb::sequence pair = nb::borrow<nb::sequence>(axes);
+                nb::sequence pair = nb::borrow<nb::sequence>(axis);
                 int a1 = axis_of(pair[0], 2, "diagonal"), a2 = axis_of(pair[1], 2, "diagonal");
                 if (a1 == a2) {
                     throw ValueError("diagonal: the two axes must differ");
@@ -768,7 +775,7 @@ void bind_shape(nb::module_& m) {
             if (a.ndim() < 2) {
                 throw ValueError("diagonal: x needs at least two dimensions");
             }
-            nb::sequence pair = nb::borrow<nb::sequence>(axes);
+            nb::sequence pair = nb::borrow<nb::sequence>(axis);
             int a1 = axis_of(pair[0], a.ndim(), "diagonal"),
                 a2 = axis_of(pair[1], a.ndim(), "diagonal");
             if (a1 == a2) {
@@ -798,7 +805,7 @@ void bind_shape(nb::module_& m) {
                               a.strides()[static_cast<std::size_t>(a2)]);
             return nb::cast(a.with_geometry(offset, shape, strides).read_only());
         },
-        nb::arg("x"), nb::kw_only(), nb::arg("k") = 0, nb::arg("axes") = nb::make_tuple(-2, -1),
+        nb::arg("x"), nb::kw_only(), nb::arg("k") = 0, nb::arg("axis") = nb::make_tuple(-2, -1),
         "A read-only view of diagonal k over the given pair of axes.");
 
     for (bool lower : {true, false}) {

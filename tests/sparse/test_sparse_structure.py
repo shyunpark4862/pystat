@@ -90,7 +90,7 @@ def test_triangles_and_diagonals(mats):
         same(pyst.tril(a, k=k), np.tril(x, k))
         same(pyst.triu(a.asformat("csc"), k=k), np.triu(x, k))
         assert np.array_equal(pyst.diagonal(a, k=k).to_numpy(), np.diagonal(x, k))
-        assert np.array_equal(pyst.diagonal(a, k=k, axes=(1, 0)).to_numpy(), np.diagonal(x.T, k))
+        assert np.array_equal(pyst.diagonal(a, k=k, axis=(1, 0)).to_numpy(), np.diagonal(x.T, k))
         assert np.isclose(L.trace(a, offset=k), np.trace(x, k), rtol=1e-15)
     assert isinstance(L.trace((a * 10 // 1).astype(pyst.int32)), float)
 

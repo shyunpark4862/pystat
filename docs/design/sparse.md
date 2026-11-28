@@ -137,7 +137,7 @@ Sections are written when their group lands.
 - `pyst.concat(matrices, axis=)` stacks sparse matrices only (all of them sparse), `pyst.linalg.kron(a,
   b)` and `pyst.linalg.block_diag(*matrices)` take sparse operands only; the result has the format
   of the first matrix and the promoted dtype. `pyst.tril` and `pyst.triu` keep the format.
-- `pyst.diagonal(a, k=, axes=)` returns the diagonal as a dense array (axes (1, 0) give the
+- `pyst.diagonal(a, k=, axis=)` returns the diagonal as a dense array (axis (1, 0) gives the
   transpose's), `pyst.linalg.trace(a, offset=)` its sum, `drop_zeros(a, *, tol=0.0)` the matrix
   without stored entries of magnitude at most `tol` (nan stays).
 - `pyst.linalg.vector_norm(a, ord=, axis=)` treats the matrix as a vector (axis None) or its rows

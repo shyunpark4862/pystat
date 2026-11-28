@@ -31,7 +31,7 @@ def test_flip_is_a_view_and_roll_copies():
     assert values(pyst.roll(x, -1)) == [1, 2, 3, 0]
     m = pyst.arange(0, 6).reshape((2, 3))
     assert values(pyst.roll(m, 1, axis=1)) == [[2, 0, 1], [5, 3, 4]]
-    assert values(pyst.roll(m, 1)) == [[5, 0, 1], [2, 3, 4]]
+    assert values(pyst.roll(m, 1)) == [[2, 0, 1], [5, 3, 4]]  # the last axis by default
 
 
 def test_tile_and_repeat():

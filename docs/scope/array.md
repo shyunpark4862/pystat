@@ -46,7 +46,7 @@ functions marked "nan option" take `nan="propagate" | "omit" | "raise"`
 | `meshgrid(*xs, indexing="ij")` | include | Coordinate grids for evaluating functions on tensor-product grids (plotting, gridded interpolation, image transforms); returns broadcast views | S | `broadcast_to` | no |
 | `indices(shape)`, `ix_(*xs)` | exclude | `meshgrid` of `arange`s and indexing with `None` cover them | — | — | no |
 | `diag(v, k=0)` | include | Builds a square matrix with `v` on diagonal `k`; scaling and covariance construction | S | — | no |
-| `diagonal(a, k=0, axes=(-2, -1))` | include | Writable view of a diagonal of a (batched) matrix; also replaces fill-diagonal helpers (`diagonal(a)[...] = v`); a separate name from `diag` because extracting and building are different features | S | views | no |
+| `diagonal(a, k=0, axis=(-2, -1))` | include | Writable view of a diagonal of a (batched) matrix; also replaces fill-diagonal helpers (`diagonal(a)[...] = v`); a separate name from `diag` because extracting and building are different features | S | views | no |
 | `tril(a, k=0)`, `triu(a, k=0)` | include | Triangular parts of (batched) matrices, used with factorizations and for symmetric storage | S | — | no |
 | `tri(n, m, k)` | exclude | `tril(ones((n, m)), k)` | — | — | no |
 | `triu_indices(n, k=0, m=None)` | include | Row and column indices of the upper triangle; condensed pairwise-distance vectors, vectorized covariance parameters | S | — | no |
