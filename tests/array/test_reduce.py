@@ -69,7 +69,10 @@ def test_nan_policies():
     assert pyst.argmax(x) == 1
     with pytest.raises(ValueError, match='nan="raise"'):
         pyst.mean(x, nan="raise")
-    assert math.isnan(pyst.max(pyst.array([math.nan]), nan="omit"))
+    # Nothing left after omitting nan: like an empty reduction.
+    for f in (pyst.max, pyst.argmax, pyst.mean, pyst.var):
+        with pytest.raises(ValueError, match="nothing is left"):
+            f(pyst.array([math.nan]), nan="omit")
 
 
 def test_empty_inputs():

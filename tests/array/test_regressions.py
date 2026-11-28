@@ -86,3 +86,22 @@ def test_clip_bounds_saturate():
         assert pyst.clip(u, low=5, high=300).to_numpy().tolist() == [5, 200]
         assert pyst.clip(u, low=-5, high=300).to_numpy().tolist() == [1, 200]
         assert pyst.clip(u, low=2**70).to_numpy().tolist() == [255, 255]
+
+
+def test_size_checks_before_work():
+    for f in (
+        lambda: pyst.repeat(pyst.arange(3), 2**62),
+        lambda: pyst.tile(pyst.arange(3), (2**62,)),
+        lambda: pyst.ravel_index(([2**40], [0]), (2**41, 2**30)),
+    ):
+        with pytest.raises(ValueError, match="too many elements"):
+            f()
+    assert pyst.zeros((2**62, 2**62, 0)).shape == (2**62, 2**62, 0)
+    assert pyst.repeat(pyst.zeros((2, 2)), 2).shape == (2, 4)  # the last axis by default
+
+
+def test_variance_rules():
+    with pytest.raises(ValueError, match="ddof"):
+        pyst.var(pyst.array([1.0, 2.0]), ddof=2, weights=pyst.array([0.5, 0.5]))
+    with pytest.raises(ValueError, match="non-negative"):
+        pyst.var(pyst.array([1.0, 2.0]), ddof=-1)

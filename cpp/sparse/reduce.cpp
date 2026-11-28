@@ -579,8 +579,61 @@ NDArray cross_moments(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int6
 
 } // namespace
 
+namespace {
+
+/**
+ * Under nan="omit", a result line whose every entry is a stored nan has no value left, like an
+ * empty reduction (the dense rule): an error for the reductions without an identity.
+ */
+void check_omitted(const SparseMatrix& a, std::optional<int> axis, const std::string& name) {
+    std::int64_t lines = a.major(), width = a.minor();
+    const std::int64_t* p = a.ptr();
+    const std::int32_t* ix = a.idx();
+    std::vector<std::uint8_t> nan_flag(static_cast<std::size_t>(a.nnz()));
+    visit_numeric(a.dtype(), [&]<class T>() {
+        const T* v = reinterpret_cast<const T*>(a.data.data());
+        for (std::int64_t t = 0; t < a.nnz(); ++t) {
+            nan_flag[static_cast<std::size_t>(t)] = is_nan(v[t]) ? 1 : 0;
+        }
+        return 0;
+    });
+    bool along_major = axis && ((*axis == 1) == a.csr);
+    bool empty_line = false;
+    if (!axis) {
+        // The whole matrix: every entry stored, and every one nan.
+        empty_line =
+            lines * width > 0 && a.nnz() == lines * width &&
+            std::all_of(nan_flag.begin(), nan_flag.end(), [](std::uint8_t f) { return f; });
+    } else if (along_major) {
+        for (std::int64_t i = 0; i < lines && !empty_line; ++i) {
+            std::int64_t n = p[i + 1] - p[i];
+            empty_line = width > 0 && n == width &&
+                         std::all_of(nan_flag.begin() + p[i], nan_flag.begin() + p[i + 1],
+                                     [](std::uint8_t f) { return f; });
+        }
+    } else {
+        std::vector<std::int64_t> nans(static_cast<std::size_t>(width), 0);
+        for (std::int64_t t = 0; t < a.nnz(); ++t) {
+            nans[static_cast<std::size_t>(ix[t])] += nan_flag[static_cast<std::size_t>(t)];
+        }
+        empty_line = lines > 0 && std::any_of(nans.begin(), nans.end(),
+                                              [lines](std::int64_t c) { return c == lines; });
+    }
+    if (empty_line) {
+        throw ValueError(name + ": every value along the reduced axes is nan, so nothing is left "
+                                "after nan=\"omit\"; reduce fewer values or use "
+                                "nan=\"propagate\"");
+    }
+}
+
+} // namespace
+
 NDArray reduce(const SparseMatrix& a, Reduce op, std::optional<int> axis, bool keepdims,
                NanPolicy nan, std::int64_t ddof, const std::string& name) {
+    if (nan == NanPolicy::Omit && op != Reduce::Sum && op != Reduce::Any && op != Reduce::All &&
+        op != Reduce::Prod && op != Reduce::LogSumExp) {
+        check_omitted(a, axis, name);
+    }
     switch (op) {
     case Reduce::Prod:
     case Reduce::LogSumExp:

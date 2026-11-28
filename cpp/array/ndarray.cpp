@@ -23,14 +23,24 @@ std::int64_t shape_size(const Shape& shape, const char* function) {
         throw ValueError(std::string(function) + ": at most " + std::to_string(kMaxDims) +
                          " dimensions are supported, got " + std::to_string(shape.size()));
     }
-    std::int64_t n = 1;
+    bool empty = false;
     for (std::int64_t e : shape) {
         if (e < 0) {
             throw ValueError(std::string(function) + ": shape extents must be non-negative, got " +
-                             std::to_string(e));
+                             std::to_string(e) + "; give each extent as a count");
         }
-        if (e != 0 && n > std::numeric_limits<std::int64_t>::max() / e) {
-            throw ValueError(std::string(function) + ": the shape has too many elements");
+        empty = empty || e == 0;
+    }
+    // A zero extent anywhere makes the size 0, whatever order the extents come in.
+    if (empty) {
+        return 0;
+    }
+    std::int64_t n = 1;
+    for (std::int64_t e : shape) {
+        if (n > std::numeric_limits<std::int64_t>::max() / e) {
+            throw ValueError(std::string(function) +
+                             ": the shape has too many elements (more than 2^63 - 1); use "
+                             "smaller extents");
         }
         n *= e;
     }

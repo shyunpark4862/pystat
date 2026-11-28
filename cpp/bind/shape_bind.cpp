@@ -355,11 +355,22 @@ void bind_shape(nb::module_& m) {
                 throw ValueError("tile: reps needs one count per axis of x (" +
                                  std::to_string(a.ndim()) + ")");
             }
+            Shape result = a.shape();
+            for (int d = 0; d < a.ndim(); ++d) {
+                auto q = static_cast<std::size_t>(d);
+                if (reps[q] < 0) {
+                    throw ValueError("tile: repetition counts must be non-negative; give counts "
+                                     ">= 0");
+                }
+                if (result[q] != 0 &&
+                    reps[q] > std::numeric_limits<std::int64_t>::max() / result[q]) {
+                    throw ValueError("tile: the result has too many elements; use smaller counts");
+                }
+                result[q] *= reps[q];
+            }
+            shape_size(result, "tile"); // the result must fit before any copy is made
             NDArray cur = a;
             for (int d = 0; d < a.ndim(); ++d) {
-                if (reps[static_cast<std::size_t>(d)] < 0) {
-                    throw ValueError("tile: repetition counts must be non-negative");
-                }
                 std::vector<NDArray> copies(
                     static_cast<std::size_t>(reps[static_cast<std::size_t>(d)]), cur);
                 if (copies.empty()) {
@@ -379,8 +390,8 @@ void bind_shape(nb::module_& m) {
         "repeat",
         [](nb::handle x, nb::handle repeats, nb::handle axis) {
             NDArray a = array_arg(x, "repeat");
-            NDArray base = axis.is_none() ? a.reshaped({a.size()}) : a;
-            int ax = axis.is_none() ? 0 : axis_of(axis, a.ndim(), "repeat");
+            NDArray base = a;
+            int ax = axis_of(axis, a.ndim(), "repeat");
             std::int64_t n = base.shape()[static_cast<std::size_t>(ax)];
             std::vector<std::int64_t> counts;
             if (nb::isinstance<NDArray>(repeats)) {
@@ -391,11 +402,23 @@ void bind_shape(nb::module_& m) {
             } else {
                 counts.assign(static_cast<std::size_t>(n), index_arg(repeats, "repeat", "repeats"));
             }
+            // The result's extent along the axis, checked before any view is made.
+            std::int64_t total = 0;
+            for (std::int64_t c : counts) {
+                if (c < 0) {
+                    throw ValueError("repeat: counts must be non-negative; give counts >= 0");
+                }
+                if (c > std::numeric_limits<std::int64_t>::max() - total) {
+                    throw ValueError("repeat: the result has too many elements; use smaller "
+                                     "counts");
+                }
+                total += c;
+            }
+            Shape result = base.shape();
+            result[static_cast<std::size_t>(ax)] = total;
+            shape_size(result, "repeat");
             std::vector<NDArray> parts;
             for (std::int64_t i = 0; i < n; ++i) {
-                if (counts[static_cast<std::size_t>(i)] < 0) {
-                    throw ValueError("repeat: counts must be non-negative");
-                }
                 for (std::int64_t k = 0; k < counts[static_cast<std::size_t>(i)]; ++k) {
                     parts.push_back(slice_axis(base, ax, i, i + 1));
                 }
@@ -407,8 +430,8 @@ void bind_shape(nb::module_& m) {
             }
             return concat(parts, ax, "repeat");
         },
-        nb::arg("x"), nb::arg("repeats"), nb::kw_only(), nb::arg("axis") = nb::none(),
-        "Repeat each element along an axis (the flattened array by default).");
+        nb::arg("x"), nb::arg("repeats"), nb::kw_only(), nb::arg("axis") = -1,
+        "Repeat each element along an axis (the last by default).");
 
     m.def(
         "pad",
@@ -893,6 +916,7 @@ void bind_shape(nb::module_& m) {
         "ravel_index",
         [](nb::handle indices, nb::handle shape_value) {
             Shape shape = shape_arg(shape_value, "ravel_index");
+            shape_size(shape, "ravel_index"); // flat indices must fit in int64
             std::vector<NDArray> coords;
             for (nb::handle h : nb::borrow<nb::sequence>(indices)) {
                 coords.push_back(array_arg(h, "ravel_index", "indices"));

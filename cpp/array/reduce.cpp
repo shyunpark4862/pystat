@@ -7,6 +7,7 @@
 #include "array/reduce.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <complex>
 #include <cstring>
@@ -318,11 +319,19 @@ NDArray reduce(Reduce op, const NDArray& x_in, const ReduceOptions& o, const std
     }
     Arranged a = arrange(x_in, o.axes);
     Shape shape = result_shape(x_in, o.axes, o.keepdims, a.kept);
+    // Set when nan="omit" leaves a line without values: like an empty reduction.
+    std::atomic<bool> omitted_all{false};
+    // Set when the (weighted) count of observations is not above ddof.
+    std::atomic<bool> too_few{false};
     const std::int64_t rows = a.rows, cols = a.cols;
     bool no_identity =
         op != Reduce::Sum && op != Reduce::Prod && op != Reduce::Any && op != Reduce::All;
     if (cols == 0 && no_identity && rows > 0) {
         throw ValueError(name + ": the input is empty along the reduced axes");
+    }
+    if ((op == Reduce::Var || op == Reduce::Std) && o.ddof < 0) {
+        throw ValueError(name + ": ddof must be non-negative, got " + std::to_string(o.ddof) +
+                         "; give ddof >= 0");
     }
     if ((op == Reduce::Var || op == Reduce::Std) && cols - o.ddof <= 0 && rows > 0 &&
         o.weights == nullptr) {
@@ -453,6 +462,9 @@ NDArray reduce(Reduce op, const NDArray& x_in, const ReduceOptions& o, const std
                         return;
                     }
                     double denominator = weights != nullptr ? weight : static_cast<double>(count);
+                    if (weights == nullptr && count == 0) {
+                        omitted_all = true;
+                    }
                     if constexpr (kInteger) {
                         double ftotal = combine_pairwise<double>(
                             fsums.data(), n, 0.0, [](double s, double t) { return s + t; });
@@ -581,6 +593,9 @@ NDArray reduce(Reduce op, const NDArray& x_in, const ReduceOptions& o, const std
                             best = p[k];
                         }
                     }
+                    if (best.index < 0) {
+                        omitted_all = true;
+                    }
                     if (arg) {
                         store(r.data(), row, best.index < 0 ? std::int64_t{0} : best.index);
                     } else if (best.index < 0) {
@@ -668,6 +683,9 @@ NDArray reduce(Reduce op, const NDArray& x_in, const ReduceOptions& o, const std
                         }
                     }
                     std::int64_t n = static_cast<std::int64_t>(values.size());
+                    if (n == 0) {
+                        omitted_all = true;
+                    }
                     std::vector<M> weighted(values.size());
                     for (std::size_t i = 0; i < values.size(); ++i) {
                         weighted[i] = values[i] * ws[i];
@@ -701,6 +719,9 @@ NDArray reduce(Reduce op, const NDArray& x_in, const ReduceOptions& o, const std
                         ss -= correction * correction / wsum;
                     }
                     double denominator = wsum - static_cast<double>(o.ddof);
+                    if (n > 0 && !(denominator > 0)) {
+                        too_few = true;
+                    }
                     double var = denominator > 0 ? ss / denominator
                                                  : std::numeric_limits<double>::quiet_NaN();
                     store(r.data(), row, static_cast<R>(op == Reduce::Std ? std::sqrt(var) : var));
@@ -711,6 +732,15 @@ NDArray reduce(Reduce op, const NDArray& x_in, const ReduceOptions& o, const std
         }
         }
     });
+    if (omitted_all) {
+        throw ValueError(name + ": every value along the reduced axes is nan, so nothing is left "
+                                "after nan=\"omit\"; reduce fewer values or use "
+                                "nan=\"propagate\"");
+    }
+    if (too_few) {
+        throw ValueError(name + ": needs more than ddof=" + std::to_string(o.ddof) +
+                         " observations (or a total weight above ddof); use a smaller ddof");
+    }
     NDArray shaped =
         result.with_geometry(result.offset(), shape, contiguous_strides(shape, result.itemsize()));
     if (o.out == nullptr) {
