@@ -57,6 +57,59 @@
     "count": 2000,
     "key": "5b6869762ebf5e49"
   },
+  "carlson_rd": {
+    "columns": [
+      "x",
+      "y",
+      "z",
+      "reference"
+    ],
+    "count": 1300,
+    "key": "7c5f5e0c680b90d2"
+  },
+  "carlson_rf": {
+    "columns": [
+      "x",
+      "y",
+      "z",
+      "reference"
+    ],
+    "count": 1300,
+    "key": "0aa494f66c8d4bad"
+  },
+  "carlson_rg": {
+    "columns": [
+      "x",
+      "y",
+      "z",
+      "reference"
+    ],
+    "count": 1300,
+    "key": "9035ed7ff92ca535"
+  },
+  "carlson_rj": {
+    "columns": [
+      "x",
+      "y",
+      "z",
+      "p",
+      "reference"
+    ],
+    "count": 1300,
+    "key": "b426a13dfb599b0a"
+  },
+  "carlson_rj_principal": {
+    "columns": [
+      "x",
+      "y",
+      "z",
+      "p",
+      "reference",
+      "envelope"
+    ],
+    "count": 300,
+    "key": "16c89ec1a882e66c"
+  },
   "ci": {
     "columns": [
       "x",
@@ -89,6 +142,69 @@
     ],
     "count": 2000,
     "key": "78754a0d64e33884"
+  },
+  "elliptic_e": {
+    "columns": [
+      "m",
+      "reference"
+    ],
+    "count": 2000,
+    "key": "6ac87186e8c9c624"
+  },
+  "elliptic_e_incomplete": {
+    "columns": [
+      "m",
+      "phi",
+      "reference"
+    ],
+    "count": 1000,
+    "key": "908ad01c00a60b5d"
+  },
+  "elliptic_f": {
+    "columns": [
+      "m",
+      "phi",
+      "reference"
+    ],
+    "count": 1000,
+    "key": "7eea7639eb78bec8"
+  },
+  "elliptic_k": {
+    "columns": [
+      "m",
+      "reference"
+    ],
+    "count": 2000,
+    "key": "4148cb4c4029ab97"
+  },
+  "elliptic_pi": {
+    "columns": [
+      "n",
+      "m",
+      "reference"
+    ],
+    "count": 1000,
+    "key": "4224f109cf84d812"
+  },
+  "elliptic_pi_incomplete": {
+    "columns": [
+      "n",
+      "m",
+      "phi",
+      "reference"
+    ],
+    "count": 1000,
+    "key": "8190ecc53163c23f"
+  },
+  "elliptic_pi_principal": {
+    "columns": [
+      "n",
+      "m",
+      "reference",
+      "envelope"
+    ],
+    "count": 500,
+    "key": "cc494537fcad844c"
   },
   "en": {
     "columns": [
@@ -222,6 +338,35 @@
     ],
     "count": 2300,
     "key": "f2af130c5b760021"
+  },
+  "jacobi_cn": {
+    "columns": [
+      "u",
+      "m",
+      "reference",
+      "envelope"
+    ],
+    "count": 1200,
+    "key": "600f0585cfdfbd7d"
+  },
+  "jacobi_dn": {
+    "columns": [
+      "u",
+      "m",
+      "reference"
+    ],
+    "count": 1200,
+    "key": "f1fb70945394b77a"
+  },
+  "jacobi_sn": {
+    "columns": [
+      "u",
+      "m",
+      "reference",
+      "envelope"
+    ],
+    "count": 1200,
+    "key": "d61417be72b57116"
   },
   "lambert_w": {
     "columns": [

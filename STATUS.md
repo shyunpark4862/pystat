@@ -14,7 +14,7 @@
 | `pyst` array core | implemented: creation, casting, printing, basic and array indexing, operators, element-wise functions, reductions, cumulative operations, shape functions, sorting, sets, counting, histograms, quantiles, `@`, einsum, the string dtype. Open: DLPack import, `unique(axis=)`, frame arguments |
 | `pyst.strings` | implemented |
 | `pyst.random` | implemented: Generator, seed, spawn, uniform, integers, permutation, choice, sobol, halton, latin_hypercube, discrepancy; internal normal, exponential and gamma kernels |
-| `pyst.special` | in progress: call path, AccuracyWarning from the contract, coefficient generator; logistic, logit, softplus, log_add_exp, log_sub_exp, xlogy, xlog1py, gcd, lcm, erf, erfc, dawson, erfinv, erfcinv, gamma, log_gamma, reciprocal_gamma, polygamma, zeta, pochhammer, beta, log_beta, binomial (real arguments), gamma_inc, gamma_inc_inv, beta_inc, beta_inc_inv, ei, en, si, ci, fresnel, lambert_w. Next: Carlson and elliptic integrals, Jacobi elliptic functions, Owen's T, then Bessel, Airy and hypergeometric functions; complex gamma, log_gamma, erf, erfc come with the complex group |
+| `pyst.special` | in progress: call path, AccuracyWarning from the contract, coefficient generator; logistic, logit, softplus, log_add_exp, log_sub_exp, xlogy, xlog1py, gcd, lcm, erf, erfc, dawson, erfinv, erfcinv, gamma, log_gamma, reciprocal_gamma, polygamma, zeta, pochhammer, beta, log_beta, binomial (real arguments), gamma_inc, gamma_inc_inv, beta_inc, beta_inc_inv, ei, en, si, ci, fresnel, lambert_w, carlson_rf, carlson_rd, carlson_rj, carlson_rg, elliptic_k, elliptic_e, elliptic_pi, jacobi_elliptic. Next: Owen's T, then Bessel, Airy and hypergeometric functions; complex gamma, log_gamma, erf, erfc come with the complex group |
 | `pyst.linalg` | not started |
 | `pyst.fft` | not started |
 | `pyst.sparse` | not started |
@@ -43,3 +43,5 @@
   near a (about 30 microseconds at a = 10^6); Temme's uniform expansion is the step-6 remedy.
 - `beta_inc(upper=True)` reaches 5 ULP for a below about 0.05, where the median lies far below the
   mean; DiDonato and Morris's small-a expansions are the remedy.
+- Elliptic: `elliptic_pi` with n < -1 and `jacobi_elliptic` with m > 0.99 lie outside the
+  guaranteed domain (cancellation between the two Carlson terms; ill-conditioned Landen steps).

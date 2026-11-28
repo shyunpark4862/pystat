@@ -176,3 +176,31 @@ function. Functions are added in dependency order; each section is written when 
   `(v − 1) eᵛ + 1 = e x + 1`, a series without constant or linear term, so v keeps its relative
   accuracy; elsewhere the series in x near 0, a logarithmic start and the third-order iteration of
   Fritsch, Shafer and Crowley.
+
+## 9. Elliptic integrals and Jacobi's functions
+
+- Carlson's R_F, R_D, R_J by duplication (Carlson 1995): steps until every relative deviation is
+  below 8·10⁻⁴, then the series of DLMF 19.36.1 and 19.36.2, whose neglected sixth-order terms
+  are about 10⁻¹⁹. The deviations are formed from the original arguments,
+  `A_m − x_m = 4⁻ᵐ (A₀ − x₀)`.
+- R_J runs its duplication in double-double (very unequal arguments need hundreds of steps) with
+  the terms `R_C(α, β)`, `α = (p (√x + √y + √z) + √(xyz))²`, `β = p (p + λ)²`, two positive
+  arguments; Carlson's later form `R_C(1, 1 + e)` cancels in `1 + e` when p is small. For p < 0
+  the principal value follows from R_J at `q = y + (z − y)(y − x)/(y − p) > 0` (x ≤ y ≤ z):
+  `(y − p) R_J(p) = (q − y) R_J(q) − 3 R_F + 3 √y R_C(xz, pq)`, combined in double-double with
+  R_F in double-double.
+- R_C uses `atan` and `atanh` or `acosh` forms, never `acos(sqrt(x/y))`, which loses its accuracy
+  as x approaches y.
+- R_G from R_F and R_D with the middle argument as z, so that all terms are non-negative
+  (DLMF 19.21.10).
+- `elliptic_k(m)`, `elliptic_e(m)`: the arithmetic-geometric mean in double-double,
+  `K = π / (2 AGM(1, √(1 − m)))`, `E = K (1 − Σ 2ⁿ⁻¹ cₙ²)`. With `phi`: φ = kπ + r (r formed with
+  π in double-double), `F = sin r R_F(cos² r, cos² r + (1 − m) sin² r, 1) + 2k K`, and likewise
+  E with R_D and Π with R_J. Π(n | m) for n > 1 is the principal value.
+- `jacobi_elliptic(u, m)`: u is reduced modulo 2K (K in double-double, with the sign changes of sn
+  and cn), then the descending Landen scheme (AGM): `φ_N = 2ᴺ a_N u`,
+  `φ_(n−1) = (φ_n + asin(c_n sin φ_n / a_n)) / 2`, sn = sin φ₀, cn = cos φ₀;
+  dn = cos φ₀ / cos(φ₁ − φ₀), or `sqrt(cn² + (1 − m) sn²)` where cn is small. m = 0 and 1 give the
+  circular and hyperbolic functions; m > 1 and m < 0 use the reciprocal and imaginary modulus
+  transformations. The guaranteed domain stops at m = 0.99, where the asin steps become
+  ill-conditioned. sn and cn are measured against the envelope 1.

@@ -436,6 +436,104 @@ void bind_special(nb::module_& parent) {
         nb::arg("x"), nb::kw_only(), nb::arg("branch") = 0, out,
         "Return Lambert W on branch 0 (x >= -1/e) or -1 (-1/e <= x < 0).");
     m.def(
+        "carlson_rf",
+        [](nb::handle x, nb::handle y, nb::handle z, nb::handle o) {
+            return real_call<3>(
+                "carlson_rf", {x, y, z}, o, sp::kDomainCarlsonRf,
+                [](double a, double b, double c) { return sp::carlson_rf(a, b, c); });
+        },
+        nb::arg("x"), nb::arg("y"), nb::arg("z"), nb::kw_only(), out,
+        "Return Carlson's symmetric elliptic integral of the first kind R_F(x, y, z).");
+    m.def(
+        "carlson_rd",
+        [](nb::handle x, nb::handle y, nb::handle z, nb::handle o) {
+            return real_call<3>(
+                "carlson_rd", {x, y, z}, o, sp::kDomainCarlsonRd,
+                [](double a, double b, double c) { return sp::carlson_rd(a, b, c); });
+        },
+        nb::arg("x"), nb::arg("y"), nb::arg("z"), nb::kw_only(), out,
+        "Return Carlson's symmetric elliptic integral of the second kind R_D(x, y, z).");
+    m.def(
+        "carlson_rg",
+        [](nb::handle x, nb::handle y, nb::handle z, nb::handle o) {
+            return real_call<3>(
+                "carlson_rg", {x, y, z}, o, sp::kDomainCarlsonRg,
+                [](double a, double b, double c) { return sp::carlson_rg(a, b, c); });
+        },
+        nb::arg("x"), nb::arg("y"), nb::arg("z"), nb::kw_only(), out,
+        "Return Carlson's completely symmetric elliptic integral R_G(x, y, z).");
+    m.def(
+        "carlson_rj",
+        [](nb::handle x, nb::handle y, nb::handle z, nb::handle p, nb::handle o) {
+            return real_call<4>(
+                "carlson_rj", {x, y, z, p}, o, sp::kDomainCarlsonRj,
+                [](double a, double b, double c, double d) { return sp::carlson_rj(a, b, c, d); });
+        },
+        nb::arg("x"), nb::arg("y"), nb::arg("z"), nb::arg("p"), nb::kw_only(), out,
+        "Return Carlson's symmetric elliptic integral of the third kind R_J(x, y, z, p); the "
+        "Cauchy principal value for p < 0.");
+    m.def(
+        "elliptic_k",
+        [](nb::handle mm, nb::handle phi, nb::handle o) {
+            if (phi.is_none()) {
+                return real_call<1>("elliptic_k", {mm}, o, sp::kDomainEllipticK,
+                                    [](double a) { return sp::elliptic_k(a); });
+            }
+            return real_call<2>("elliptic_k", {mm, phi}, o, sp::kDomainEllipticF,
+                                [](double a, double b) { return sp::elliptic_f(b, a); });
+        },
+        nb::arg("m"), nb::arg("phi").none() = nb::none(), nb::kw_only(), out,
+        "Return the complete elliptic integral of the first kind K(m), or the incomplete "
+        "F(phi | m) when `phi` is given; m = k**2.");
+    m.def(
+        "elliptic_e",
+        [](nb::handle mm, nb::handle phi, nb::handle o) {
+            if (phi.is_none()) {
+                return real_call<1>("elliptic_e", {mm}, o, sp::kDomainEllipticE,
+                                    [](double a) { return sp::elliptic_e(a); });
+            }
+            return real_call<2>("elliptic_e", {mm, phi}, o, sp::kDomainEllipticEIncomplete,
+                                [](double a, double b) { return sp::elliptic_e_incomplete(b, a); });
+        },
+        nb::arg("m"), nb::arg("phi").none() = nb::none(), nb::kw_only(), out,
+        "Return the complete elliptic integral of the second kind E(m), or the incomplete "
+        "E(phi | m) when `phi` is given.");
+    m.def(
+        "elliptic_pi",
+        [](nb::handle n, nb::handle mm, nb::handle phi, nb::handle o) {
+            if (phi.is_none()) {
+                return real_call<2>("elliptic_pi", {n, mm}, o, sp::kDomainEllipticPi,
+                                    [](double a, double b) { return sp::elliptic_pi(a, b); });
+            }
+            return real_call<3>(
+                "elliptic_pi", {n, mm, phi}, o, sp::kDomainEllipticPiIncomplete,
+                [](double a, double b, double c) { return sp::elliptic_pi_incomplete(a, c, b); });
+        },
+        nb::arg("n"), nb::arg("m"), nb::arg("phi").none() = nb::none(), nb::kw_only(), out,
+        "Return the complete elliptic integral of the third kind Pi(n | m), or the incomplete "
+        "Pi(n; phi | m) when `phi` is given; the Cauchy principal value for n > 1.");
+    m.def(
+        "jacobi_elliptic",
+        [](nb::handle u, nb::handle mm, nb::handle o) -> nb::object {
+            if (!o.is_none()) {
+                throw ValueError("jacobi_elliptic: 'out' is not supported for a triple of results");
+            }
+            auto part = [&](int which, const auto& domain) {
+                return real_call<2>("jacobi_elliptic", {u, mm}, nb::none(), domain,
+                                    [which](double a, double b) {
+                                        double s = 0;
+                                        double c = 0;
+                                        double d = 0;
+                                        sp::jacobi_elliptic(a, b, s, c, d);
+                                        return which == 0 ? s : which == 1 ? c : d;
+                                    });
+            };
+            return nb::make_tuple(part(0, sp::kDomainJacobiSn), part(1, sp::kDomainJacobiCn),
+                                  part(2, sp::kDomainJacobiDn));
+        },
+        nb::arg("u"), nb::arg("m"), nb::kw_only(), out,
+        "Return Jacobi's elliptic functions (sn, cn, dn) of u with parameter m.");
+    m.def(
         "erfc",
         [](nb::handle x, nb::handle scaled, nb::handle o) {
             if (flag_arg(scaled, "erfc", "scaled")) {

@@ -104,6 +104,25 @@ double ci(double x);
 double fresnel_s(double x);
 double fresnel_c(double x);
 
+/** Carlson's symmetric elliptic integrals; R_J gives the Cauchy principal value for p < 0. */
+double carlson_rf(double x, double y, double z);
+double carlson_rd(double x, double y, double z);
+double carlson_rj(double x, double y, double z, double p);
+double carlson_rg(double x, double y, double z);
+
+/** Complete elliptic integrals of parameter m = k^2. */
+double elliptic_k(double m);
+double elliptic_e(double m);
+double elliptic_pi(double n, double m);
+
+/** Incomplete elliptic integrals F(phi | m), E(phi | m), Pi(n; phi | m). */
+double elliptic_f(double phi, double m);
+double elliptic_e_incomplete(double phi, double m);
+double elliptic_pi_incomplete(double n, double phi, double m);
+
+/** Jacobi's elliptic functions sn, cn, dn of u with parameter m. */
+void jacobi_elliptic(double u, double m, double& sn, double& cn, double& dn);
+
 /** Lambert W on branch 0 or -1 (`branch` is 0 or -1). */
 double lambert_w(double x, double branch);
 

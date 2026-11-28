@@ -1105,3 +1105,304 @@ x = [-0.3678794411714423, -0.001]
 sampling = "uniform"
 points = 1000
 sweep_points = 100000
+
+# --- Carlson and Legendre elliptic integrals, Jacobi elliptic functions ---------------------------
+
+[carlson_rf]
+function = "pystat.special.carlson_rf"
+reference = "arb"
+expression = "elliptic_rf(x, y, z)"
+inputs = ["x", "y", "z"]
+tolerance_ulp = 6
+
+[[carlson_rf.domain]]
+x = [1e-100, 1e100]
+y = [1e-100, 1e100]
+z = [1e-100, 1e100]
+sampling = "log"
+points = 1000
+sweep_points = 30000
+
+[[carlson_rf.domain]]
+x = [0.0, 0.0]
+y = [1e-100, 1e100]
+z = [1e-100, 1e100]
+sampling = "log"
+points = 300
+sweep_points = 10000
+
+[carlson_rd]
+function = "pystat.special.carlson_rd"
+reference = "arb"
+expression = "elliptic_rd(x, y, z)"
+inputs = ["x", "y", "z"]
+tolerance_ulp = 6
+
+[[carlson_rd.domain]]
+x = [1e-100, 1e100]
+y = [1e-100, 1e100]
+z = [1e-100, 1e100]
+sampling = "log"
+points = 1000
+sweep_points = 30000
+
+[[carlson_rd.domain]]
+x = [0.0, 0.0]
+y = [1e-100, 1e100]
+z = [1e-100, 1e100]
+sampling = "log"
+points = 300
+sweep_points = 10000
+
+[carlson_rg]
+function = "pystat.special.carlson_rg"
+reference = "arb"
+expression = "elliptic_rg(x, y, z)"
+inputs = ["x", "y", "z"]
+tolerance_ulp = 6
+
+[[carlson_rg.domain]]
+x = [1e-100, 1e100]
+y = [1e-100, 1e100]
+z = [1e-100, 1e100]
+sampling = "log"
+points = 1000
+sweep_points = 30000
+
+[[carlson_rg.domain]]
+x = [0.0, 0.0]
+y = [1e-100, 1e100]
+z = [1e-100, 1e100]
+sampling = "log"
+points = 300
+sweep_points = 10000
+
+[carlson_rj]
+function = "pystat.special.carlson_rj"
+reference = "arb"
+expression = "elliptic_rj(x, y, z, p)"
+inputs = ["x", "y", "z", "p"]
+tolerance_ulp = 3
+
+[[carlson_rj.domain]]
+x = [1e-20, 1e20]
+y = [1e-20, 1e20]
+z = [1e-20, 1e20]
+p = [1e-20, 1e20]
+sampling = "log"
+points = 1000
+sweep_points = 30000
+
+[[carlson_rj.domain]]
+x = [0.0, 0.0]
+y = [1e-20, 1e20]
+z = [1e-20, 1e20]
+p = [1e-20, 1e20]
+sampling = "log"
+points = 300
+sweep_points = 10000
+
+
+# For p < 0 the principal value crosses zero: its error is measured against
+# |R_J(x, y, z, p)| + R_J(x, y, z, |p|).
+[carlson_rj_principal]
+function = "pystat.special.carlson_rj"
+extends = "carlson_rj"
+reference = "arb"
+expression = "elliptic_rj(x, y, z, p)"
+envelope = "abs(elliptic_rj(x, y, z, p)) + elliptic_rj(x, y, z, abs(p))"
+inputs = ["x", "y", "z", "p"]
+tolerance_ulp = 33  # approved: the three terms of the principal value cancel
+
+[[carlson_rj_principal.domain]]
+x = [1e-10, 1e10]
+y = [1e-10, 1e10]
+z = [1e-10, 1e10]
+p = [-1e10, -1e-10]
+sampling = "log"
+points = 300
+sweep_points = 10000
+
+[elliptic_k]
+function = "pystat.special.elliptic_k"
+reference = "arb"
+expression = "elliptic_k(m)"
+inputs = ["m"]
+tolerance_ulp = 5
+
+[[elliptic_k.domain]]
+m = [-1e100, 0.9999999]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 50000
+
+[[elliptic_k.domain]]
+m = [0.0, 0.9999999999999999]
+sampling = "uniform"
+points = 1000
+sweep_points = 50000
+
+[elliptic_f]
+function = "pystat.special.elliptic_k"
+reference = "arb"
+expression = "elliptic_f(phi, m)"
+inputs = ["m", "phi"]
+tolerance_ulp = 5
+
+[[elliptic_f.domain]]
+m = [-10.0, 0.999]
+phi = [-20.0, 20.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 30000
+
+[elliptic_e]
+function = "pystat.special.elliptic_e"
+reference = "arb"
+expression = "elliptic_e(m)"
+inputs = ["m"]
+tolerance_ulp = 3
+
+[[elliptic_e.domain]]
+m = [-1e100, 1.0]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 50000
+
+[[elliptic_e.domain]]
+m = [0.0, 1.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 50000
+
+[elliptic_e_incomplete]
+function = "pystat.special.elliptic_e"
+reference = "arb"
+expression = "elliptic_e_inc(phi, m)"
+inputs = ["m", "phi"]
+tolerance_ulp = 6
+
+[[elliptic_e_incomplete.domain]]
+m = [-10.0, 0.999]
+phi = [-20.0, 20.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 30000
+
+[elliptic_pi]
+function = "pystat.special.elliptic_pi"
+reference = "arb"
+expression = "elliptic_pi(n, m)"
+inputs = ["n", "m"]
+tolerance_ulp = 6
+
+# For n < -1 the two Carlson terms of Pi cancel; the guaranteed domain starts at -1.
+[[elliptic_pi.domain]]
+n = [-1.0, 0.999]
+m = [-10.0, 0.999]
+sampling = "uniform"
+points = 1000
+sweep_points = 30000
+
+
+
+# For n > 1 the principal value crosses zero: its error is measured against |Pi| + K(m).
+[elliptic_pi_principal]
+function = "pystat.special.elliptic_pi"
+extends = "elliptic_pi"
+reference = "arb"
+expression = "elliptic_pi(n, m)"
+envelope = "abs(elliptic_pi(n, m)) + elliptic_k(m)"
+inputs = ["n", "m"]
+tolerance_ulp = 5
+
+[[elliptic_pi_principal.domain]]
+n = [1.001, 10.0]
+m = [-10.0, 0.999]
+sampling = "uniform"
+points = 500
+sweep_points = 10000
+
+[elliptic_pi_incomplete]
+function = "pystat.special.elliptic_pi"
+reference = "arb"
+expression = "elliptic_pi_inc(n, phi, m)"
+inputs = ["n", "m", "phi"]
+tolerance_ulp = 5
+
+[[elliptic_pi_incomplete.domain]]
+n = [-1.0, 0.9]
+m = [-10.0, 0.999]
+phi = [-1.5, 1.5]
+sampling = "uniform"
+points = 1000
+sweep_points = 30000
+
+# sn and cn oscillate through zero: their error is measured against the envelope 1.
+[jacobi_sn]
+function = "pystat.special.jacobi_elliptic"
+output = 0
+reference = "arb"
+expression = "jacobi_sn(u, m)"
+envelope = "1 + 0 * u"
+inputs = ["u", "m"]
+tolerance_ulp = 1
+
+[[jacobi_sn.domain]]
+u = [-1e5, 1e5]
+m = [0.001, 0.99]
+sampling = "log-symmetric"
+points = 600
+sweep_points = 20000
+
+[[jacobi_sn.domain]]
+u = [-20.0, 20.0]
+m = [0.0, 0.99]
+sampling = "uniform"
+points = 600
+sweep_points = 20000
+
+[jacobi_cn]
+function = "pystat.special.jacobi_elliptic"
+output = 1
+reference = "arb"
+expression = "jacobi_cn(u, m)"
+envelope = "1 + 0 * u"
+inputs = ["u", "m"]
+tolerance_ulp = 3
+
+[[jacobi_cn.domain]]
+u = [-1e5, 1e5]
+m = [0.001, 0.99]
+sampling = "log-symmetric"
+points = 600
+sweep_points = 20000
+
+[[jacobi_cn.domain]]
+u = [-20.0, 20.0]
+m = [0.0, 0.99]
+sampling = "uniform"
+points = 600
+sweep_points = 20000
+
+[jacobi_dn]
+function = "pystat.special.jacobi_elliptic"
+output = 2
+reference = "arb"
+expression = "jacobi_dn(u, m)"
+inputs = ["u", "m"]
+tolerance_ulp = 8
+
+[[jacobi_dn.domain]]
+u = [-1e5, 1e5]
+m = [0.001, 0.99]
+sampling = "log-symmetric"
+points = 600
+sweep_points = 20000
+
+[[jacobi_dn.domain]]
+u = [-20.0, 20.0]
+m = [0.0, 0.99]
+sampling = "uniform"
+points = 600
+sweep_points = 20000

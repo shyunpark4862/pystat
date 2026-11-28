@@ -198,6 +198,38 @@ def _beta_j(x: object, a: object, b: object) -> object:
     return (1 - x).beta_lower(b, a, 1)
 
 
+def _acb_real(name: str):
+    """A flint.acb function of real arguments, returning its real part (an arb ball)."""
+
+    def call(*args: object) -> object:
+        import flint
+
+        return getattr(flint.acb, name)(*(flint.acb(a) for a in args)).real
+
+    return call
+
+
+def _jacobi(which: int):
+    """Jacobi sn, cn or dn (which = 0, 1, 2) of u with parameter 0 < m < 1, from theta functions:
+    with tau = i K' / K and z = u / (2K), sn = theta3(0)/theta2(0) * theta1(z)/theta4(z),
+    cn = theta4(0)/theta2(0) * theta2(z)/theta4(z), dn = theta4(0)/theta3(0) * theta3(z)/theta4(z)
+    (flint's theta functions take the argument in units of pi)."""
+
+    def call(u: object, m: object) -> object:
+        import flint
+
+        acb = flint.acb
+        k = acb.elliptic_k(acb(m))
+        kp = acb.elliptic_k(1 - acb(m))
+        tau = acb(0, 1) * kp / k
+        t1, t2, t3, t4 = acb.modular_theta(acb(u) / (2 * k), tau)
+        _, s2, s3, s4 = acb.modular_theta(acb(0), tau)
+        values = (s3 / s2 * t1 / t4, s4 / s2 * t2 / t4, s4 / s3 * t3 / t4)
+        return values[which].real
+
+    return call
+
+
 def _arb_namespace(flint_module: object) -> dict:
     arb = flint_module.arb  # type: ignore[attr-defined]
 
@@ -213,6 +245,22 @@ def _arb_namespace(flint_module: object) -> dict:
     namespace["beta_j"] = _beta_j
     namespace["lambertw_m1"] = lambda x: x.lambertw(-1)
     namespace["abs"] = abs
+    for name in (
+        "elliptic_rf",
+        "elliptic_rd",
+        "elliptic_rj",
+        "elliptic_rg",
+        "elliptic_k",
+        "elliptic_e",
+        "elliptic_pi",
+        "elliptic_f",
+        "elliptic_e_inc",
+        "elliptic_pi_inc",
+    ):
+        namespace[name] = _acb_real(name)
+    namespace["jacobi_sn"] = _jacobi(0)
+    namespace["jacobi_cn"] = _jacobi(1)
+    namespace["jacobi_dn"] = _jacobi(2)
     return namespace
 
 

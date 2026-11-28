@@ -15,9 +15,16 @@ beta = _impl.beta
 beta_inc = _impl.beta_inc
 beta_inc_inv = _impl.beta_inc_inv
 binomial = _impl.binomial
+carlson_rd = _impl.carlson_rd
+carlson_rf = _impl.carlson_rf
+carlson_rg = _impl.carlson_rg
+carlson_rj = _impl.carlson_rj
 ci = _impl.ci
 dawson = _impl.dawson
 ei = _impl.ei
+elliptic_e = _impl.elliptic_e
+elliptic_k = _impl.elliptic_k
+elliptic_pi = _impl.elliptic_pi
 en = _impl.en
 erf = _impl.erf
 erfc = _impl.erfc
@@ -28,6 +35,7 @@ gamma = _impl.gamma
 gamma_inc = _impl.gamma_inc
 gamma_inc_inv = _impl.gamma_inc_inv
 gcd = _impl.gcd
+jacobi_elliptic = _impl.jacobi_elliptic
 lambert_w = _impl.lambert_w
 lcm = _impl.lcm
 log_add_exp = _impl.log_add_exp
@@ -50,9 +58,16 @@ __all__ = [
     "beta_inc",
     "beta_inc_inv",
     "binomial",
+    "carlson_rd",
+    "carlson_rf",
+    "carlson_rg",
+    "carlson_rj",
     "ci",
     "dawson",
     "ei",
+    "elliptic_e",
+    "elliptic_k",
+    "elliptic_pi",
     "en",
     "erf",
     "erfc",
@@ -63,6 +78,7 @@ __all__ = [
     "gamma_inc",
     "gamma_inc_inv",
     "gcd",
+    "jacobi_elliptic",
     "lambert_w",
     "lcm",
     "log_add_exp",
