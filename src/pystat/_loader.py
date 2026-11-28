@@ -21,7 +21,7 @@ def load_core() -> ModuleType:
         return importlib.import_module("pystat._core")
     if build not in _DEV_BUILDS:
         raise ImportError(
-            f"{_BUILD_VARIABLE}={build!r} is not a known build; use one of "
+            f"pystat: {_BUILD_VARIABLE}={build!r} is not a known build; use one of "
             f"'release', {', '.join(repr(b) for b in _DEV_BUILDS)}"
         )
     root = pathlib.Path(__file__).resolve().parents[2]
@@ -30,7 +30,7 @@ def load_core() -> ModuleType:
     candidates = [p for s in suffixes for p in directory.glob(f"_core{s}")]
     if not candidates:
         raise ImportError(
-            f"no {build} build of pystat._core in {directory}; run `tools/build.py {build}`"
+            f"pystat: no {build} build of pystat._core in {directory}; run `tools/build.py {build}`"
         )
     spec = importlib.util.spec_from_file_location("pystat._core", candidates[0])
     assert spec is not None and spec.loader is not None

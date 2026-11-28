@@ -34,7 +34,8 @@ constexpr std::size_t kMappedThreshold = std::size_t{1} << 20;
 constexpr std::size_t kHeaderBytes = kAlignment;
 
 [[noreturn]] void fail(std::size_t bytes) {
-    throw MemoryError("could not allocate " + std::to_string(bytes) + " bytes");
+    throw MemoryError("pystat: could not allocate " + std::to_string(bytes) +
+                      " bytes; free memory or work on smaller arrays");
 }
 
 /** A block of at least `bytes` bytes aligned to kAlignment, or null. */

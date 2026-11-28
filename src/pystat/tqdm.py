@@ -60,7 +60,10 @@ class Bar:
         file: TextIO | None = None,
     ) -> None:
         if total is not None and total < 0:
-            raise ValueError(f"Bar: total must be non-negative, got {total}")
+            raise ValueError(
+                f"Bar: total must be non-negative, got {total}; pass the number of steps, "
+                "or None when it is unknown"
+            )
         self.total = total
         self.desc = desc
         self.unit = unit

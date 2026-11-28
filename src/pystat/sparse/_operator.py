@@ -45,7 +45,7 @@ def _operand(value, name):
         return value
     raise TypeError(
         f"LinearOperator: {name} needs a LinearOperator, a sparse matrix or a two-dimensional "
-        f"pystat.ndarray, got {type(value).__name__}"
+        f"pystat.ndarray, got {type(value).__name__}; wrap other operands in a LinearOperator"
     )
 
 
@@ -88,18 +88,29 @@ class LinearOperator:
         dtype: _DType | str,
     ) -> None:
         if not isinstance(shape, tuple) or len(shape) != 2:
-            raise TypeError("LinearOperator: shape must be a tuple (rows, columns)")
+            raise TypeError(
+                "LinearOperator: shape must be a tuple (rows, columns); pass shape=(m, n)"
+            )
         rows, cols = (operator.index(s) for s in shape)
         if rows < 0 or cols < 0:
-            raise ValueError("LinearOperator: the shape must not be negative")
+            raise ValueError(
+                f"LinearOperator: the shape must not be negative, got {shape}; "
+                "pass non-negative rows and columns"
+            )
         for name, f in (("matvec", matvec), ("rmatvec", rmatvec), ("matmat", matmat)):
             if f is not None and not callable(f):
-                raise TypeError(f"LinearOperator: {name} must be callable")
+                raise TypeError(
+                    f"LinearOperator: {name} must be callable, got {type(f).__name__}; "
+                    f"pass a function or {name}=None"
+                )
         if matvec is None:
-            raise TypeError("LinearOperator: matvec is required")
+            raise TypeError("LinearOperator: matvec is required; pass the function x -> a @ x")
         d = dtype if isinstance(dtype, _DType) else _core.zeros(1, dtype=dtype).dtype
         if d not in (_core.float32, _core.float64, _core.complex64, _core.complex128):
-            raise TypeError("LinearOperator: dtype must be a floating or complex dtype")
+            raise TypeError(
+                f"LinearOperator: dtype must be a floating or complex dtype, got {d.name}; "
+                "pass dtype=pyst.float64 or dtype=pyst.complex128"
+            )
         self._shape = (rows, cols)
         self._matvec = matvec
         self._rmatvec = rmatvec
@@ -119,7 +130,8 @@ class LinearOperator:
     def _apply_adjoint(self, y):
         if self._rmatvec is None:
             raise TypeError(
-                "LinearOperator: the operator has no rmatvec, so its adjoint is unknown"
+                "LinearOperator: the operator has no rmatvec, so its adjoint is unknown; "
+                "create it with rmatvec= (y -> a^H @ y)"
             )
         return _check(self._rmatvec(y), self._shape[1], "rmatvec")
 
@@ -129,7 +141,7 @@ class LinearOperator:
             if not isinstance(r, _core.ndarray) or r.shape != (self._shape[0], x.shape[1]):
                 raise TypeError(
                     f"LinearOperator: matmat must return a pystat.ndarray of shape "
-                    f"({self._shape[0]}, {x.shape[1]})"
+                    f"({self._shape[0]}, {x.shape[1]}); return a @ X for the given X"
                 )
             return r
         columns = [self._apply(x[:, j]) for j in range(x.shape[1])]
@@ -140,7 +152,10 @@ class LinearOperator:
     def __matmul__(self, other):
         if isinstance(other, _core.ndarray) and other.ndim == 1:
             if other.shape[0] != self._shape[1]:
-                raise ValueError(f"matmul: shapes {self._shape} and {other.shape} do not match")
+                raise ValueError(
+                    f"__matmul__: shapes {self._shape} and {other.shape} do not match; "
+                    f"the operand needs {self._shape[1]} rows"
+                )
             return self._apply(other)
         if (
             isinstance(other, _core.ndarray)
@@ -148,7 +163,10 @@ class LinearOperator:
             and not isinstance(other, LinearOperator)
         ):
             if other.shape[0] != self._shape[1]:
-                raise ValueError(f"matmul: shapes {self._shape} and {other.shape} do not match")
+                raise ValueError(
+                    f"__matmul__: shapes {self._shape} and {other.shape} do not match; "
+                    f"the operand needs {self._shape[1]} rows"
+                )
             return self._apply_block(other)
         if isinstance(other, (LinearOperator, _core.sparse.SparseMatrix)):
             return _compose(self, other)
@@ -194,7 +212,10 @@ class LinearOperator:
     def T(self):
         """The transpose (needs rmatvec): a^T y = conj(a^H conj(y))."""
         if self._rmatvec is None:
-            raise TypeError("LinearOperator: the transpose needs rmatvec")
+            raise TypeError(
+                "LinearOperator: the transpose needs rmatvec; create the operator with "
+                "rmatvec= (y -> a^H @ y)"
+            )
         complex_ = self._dtype in (_core.complex64, _core.complex128)
         mv, rmv = self._matvec, self._rmatvec
 
@@ -231,7 +252,10 @@ class LinearOperator:
 
     def __setstate__(self, state):
         if len(state) != 7 or state[0] != "pystat.sparse.LinearOperator" or state[1] != 1:
-            raise ValueError("LinearOperator: unrecognized saved state")
+            raise ValueError(
+                "LinearOperator: unrecognized saved state; load only states saved by "
+                "pystat.sparse.LinearOperator"
+            )
         self.__init__(state[2], state[3], rmatvec=state[4], matmat=state[5], dtype=state[6])
 
 
@@ -242,7 +266,10 @@ def _has_adjoint(a):
 def _compose(a, b):
     """The operator a @ b (b applied first)."""
     if a.shape[1] != b.shape[0]:
-        raise ValueError(f"matmul: shapes {a.shape} and {b.shape} do not match")
+        raise ValueError(
+            f"__matmul__: shapes {a.shape} and {b.shape} do not match; the right operand "
+            f"needs {a.shape[1]} rows"
+        )
     adjoint = None
     if _has_adjoint(a) and _has_adjoint(b):
 
@@ -259,7 +286,10 @@ def _compose(a, b):
 
 def _combine(a, b, sign):
     if a.shape != b.shape:
-        raise ValueError(f"LinearOperator: shapes {a.shape} and {b.shape} differ")
+        raise ValueError(
+            f"LinearOperator: shapes {a.shape} and {b.shape} differ; add or subtract only "
+            "operators of the same shape"
+        )
     adjoint = None
     if _has_adjoint(a) and _has_adjoint(b):
 

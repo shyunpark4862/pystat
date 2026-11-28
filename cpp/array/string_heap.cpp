@@ -24,7 +24,8 @@ const char kNoBytes[1] = {};
 
 void check_length(std::size_t bytes) {
     if (bytes > std::numeric_limits<std::uint32_t>::max()) {
-        throw ValueError("string: a string is longer than 4 GiB");
+        throw ValueError(
+            "string: a string is longer than 4 GiB; split the text into shorter strings");
     }
 }
 
@@ -139,7 +140,9 @@ StringElement StringAppender::make(std::int64_t block, std::string_view text) {
     }
     std::vector<char>& v = local_[static_cast<std::size_t>(block)].bytes;
     if (v.size() + text.size() > std::numeric_limits<std::uint32_t>::max()) {
-        throw ValueError("string: the strings of one block exceed 4 GiB");
+        throw ValueError(
+            "string: the strings of one block exceed 4 GiB; split the input into smaller "
+            "arrays");
     }
     StringElement e{};
     e.length = static_cast<std::uint32_t>(text.size());

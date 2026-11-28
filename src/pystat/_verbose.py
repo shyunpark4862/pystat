@@ -15,9 +15,13 @@ from pystat.tqdm import Bar
 def check_verbose(function: str, verbose: object) -> int:
     """Validate a ``verbose`` argument and return it as an int."""
     if isinstance(verbose, bool) or not isinstance(verbose, int):
-        raise TypeError(f"{function}: verbose must be 0, 1 or 2, got {verbose!r}")
+        raise TypeError(
+            f"{function}: verbose must be 0, 1 or 2, got {verbose!r}; pass verbose=0, 1 or 2"
+        )
     if verbose not in (0, 1, 2):
-        raise ValueError(f"{function}: verbose must be 0, 1 or 2, got {verbose}")
+        raise ValueError(
+            f"{function}: verbose must be 0, 1 or 2, got {verbose}; pass verbose=0, 1 or 2"
+        )
     return verbose
 
 

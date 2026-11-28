@@ -22,7 +22,8 @@ namespace pyst {
 std::int64_t shape_size(const Shape& shape, const char* function) {
     if (shape.size() > static_cast<std::size_t>(kMaxDims)) {
         throw ValueError(std::string(function) + ": at most " + std::to_string(kMaxDims) +
-                         " dimensions are supported, got " + std::to_string(shape.size()));
+                         " dimensions are supported, got " + std::to_string(shape.size()) +
+                         "; merge axes with reshape");
     }
     bool empty = false;
     for (std::int64_t e : shape) {
@@ -67,7 +68,8 @@ NDArray NDArray::allocate(DType dtype, const Shape& shape, bool zeroed) {
     std::int64_t n = shape_size(shape, "array");
     std::int64_t itemsize = info(dtype).itemsize;
     if (n > std::numeric_limits<std::int64_t>::max() / itemsize) {
-        throw ValueError("array: the shape has too many elements");
+        throw ValueError("array: the shape has too many elements to fit in memory; use a smaller "
+                         "shape");
     }
     NDArray a;
     a.buffer_ = Buffer::allocate(static_cast<std::size_t>(n * itemsize), zeroed);
@@ -138,16 +140,18 @@ NDArray NDArray::with_geometry(std::int64_t offset, Shape shape, Shape strides) 
 
 NDArray NDArray::transposed(const std::vector<int>& axes) const {
     if (axes.size() != shape_.size()) {
-        throw ValueError("transpose: axes must list each of the " + std::to_string(ndim()) +
-                         " axes once");
+        throw ValueError("transpose: 'order' must list each of the " + std::to_string(ndim()) +
+                         " axes once; give each axis from 0 to " + std::to_string(ndim() - 1) +
+                         " exactly once");
     }
     std::vector<bool> seen(shape_.size(), false);
     Shape shape, strides;
     for (int axis : axes) {
         int a = axis < 0 ? axis + ndim() : axis;
         if (a < 0 || a >= ndim() || seen[static_cast<std::size_t>(a)]) {
-            throw ValueError("transpose: axes must list each of the " + std::to_string(ndim()) +
-                             " axes once");
+            throw ValueError("transpose: 'order' must list each of the " + std::to_string(ndim()) +
+                             " axes once; give each axis from 0 to " + std::to_string(ndim() - 1) +
+                             " exactly once");
         }
         seen[static_cast<std::size_t>(a)] = true;
         shape.push_back(shape_[static_cast<std::size_t>(a)]);
@@ -169,12 +173,13 @@ NDArray NDArray::reshaped(const Shape& requested) const {
     for (std::size_t d = 0; d < shape.size(); ++d) {
         if (shape[d] == -1) {
             if (unknown >= 0) {
-                throw ValueError("reshape: at most one extent may be -1");
+                throw ValueError("reshape: at most one extent may be -1; give the other extents "
+                                 "explicitly");
             }
             unknown = static_cast<int>(d);
         } else if (shape[d] < 0) {
             throw ValueError("reshape: extents must be non-negative or -1, got " +
-                             std::to_string(shape[d]));
+                             std::to_string(shape[d]) + "; use -1 for the extent to infer");
         } else {
             known *= shape[d];
         }
@@ -183,13 +188,16 @@ NDArray NDArray::reshaped(const Shape& requested) const {
     if (unknown >= 0) {
         if (known == 0 || n % known != 0) {
             throw ValueError("reshape: cannot infer the extent -1 for " + std::to_string(n) +
-                             " elements");
+                             " elements; the other extents must have a nonzero product that "
+                             "divides " +
+                             std::to_string(n));
         }
         shape[static_cast<std::size_t>(unknown)] = n / known;
     }
     if (shape_size(shape, "reshape") != n) {
         throw ValueError("reshape: cannot reshape " + std::to_string(n) + " elements into " +
-                         std::to_string(shape_size(shape, "reshape")));
+                         std::to_string(shape_size(shape, "reshape")) +
+                         "; the extents must multiply to " + std::to_string(n));
     }
     if (c_contiguous()) {
         return with_geometry(offset_, shape, contiguous_strides(shape, itemsize()));
@@ -227,7 +235,8 @@ Shape broadcast_shapes(const Shape& a, const Shape& b, const char* function) {
                 return t + (s.size() == 1 ? ",)" : ")");
             };
             throw ValueError(std::string(function) + ": shapes " + text(a) + " and " + text(b) +
-                             " do not broadcast");
+                             " do not broadcast; aligned from the last axis, each pair of "
+                             "extents must be equal or one of them 1");
         }
         out[i] = x == 1 ? y : x;
     }
@@ -323,14 +332,16 @@ void copy_into(const NDArray& source, const NDArray& target) {
 
 NDArray concat(const std::vector<NDArray>& arrays, std::int64_t axis, const char* name) {
     if (arrays.empty()) {
-        throw ValueError(std::string(name) + ": needs at least one array");
+        throw ValueError(std::string(name) + ": needs at least one array; pass a non-empty list");
     }
     const NDArray& first = arrays.front();
     int ndim = first.ndim();
     std::int64_t ax = axis < 0 ? axis + ndim : axis;
     if (ax < 0 || ax >= ndim) {
         throw ValueError(std::string(name) + ": axis " + std::to_string(axis) +
-                         " is out of range for " + std::to_string(ndim) + " dimensions");
+                         " is out of range for " + std::to_string(ndim) +
+                         " dimensions; pass an axis from " + std::to_string(-ndim) + " to " +
+                         std::to_string(ndim - 1));
     }
     DType dtype = first.dtype();
     Shape shape = first.shape();
@@ -338,18 +349,21 @@ NDArray concat(const std::vector<NDArray>& arrays, std::int64_t axis, const char
     for (const NDArray& a : arrays) {
         if (a.ndim() != ndim) {
             throw ValueError(std::string(name) + ": every array needs " + std::to_string(ndim) +
-                             " dimensions");
+                             " dimensions; reshape the arrays to the same number of dimensions");
         }
         for (int d = 0; d < ndim; ++d) {
             if (d != ax && a.shape()[static_cast<std::size_t>(d)] !=
                                first.shape()[static_cast<std::size_t>(d)]) {
                 throw ValueError(std::string(name) + ": extents differ on axis " +
-                                 std::to_string(d));
+                                 std::to_string(d) +
+                                 "; the arrays may differ only along the joined axis");
             }
         }
         auto joint = promote(dtype, a.dtype());
         if (!joint) {
-            throw TypeError(std::string(name) + ": strings and numbers cannot be joined");
+            throw TypeError(std::string(name) +
+                            ": strings and numbers cannot be joined; convert the "
+                            "arrays to one kind with astype first");
         }
         dtype = *joint;
         shape[static_cast<std::size_t>(ax)] += a.shape()[static_cast<std::size_t>(ax)];

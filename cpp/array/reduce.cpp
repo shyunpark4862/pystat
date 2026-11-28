@@ -159,10 +159,11 @@ NDArray prepare(const Shape& shape, DType dtype, const NDArray* out, const std::
     }
     if (out->shape() != shape || out->dtype() != dtype) {
         throw ValueError(name + ": out must have the result's shape and dtype " +
-                         std::string(info(dtype).name));
+                         std::string(info(dtype).name) +
+                         "; pass an array of exactly that shape and dtype, or out=None");
     }
     if (!out->writeable()) {
-        throw ValueError(name + ": out is read-only");
+        throw ValueError(name + ": out is read-only; pass a writeable array");
     }
     return *out;
 }
@@ -765,10 +766,12 @@ std::vector<int> normalize_axes(const std::vector<std::int64_t>& axes, int ndim,
         std::int64_t b = a < 0 ? a + ndim : a;
         if (b < 0 || b >= ndim) {
             throw ValueError(name + ": axis " + std::to_string(a) + " is out of range for " +
-                             std::to_string(ndim) + " dimensions");
+                             std::to_string(ndim) + " dimensions; pass an axis from " +
+                             std::to_string(-ndim) + " to " + std::to_string(ndim - 1));
         }
         if (std::find(out.begin(), out.end(), static_cast<int>(b)) != out.end()) {
-            throw ValueError(name + ": axis " + std::to_string(a) + " appears more than once");
+            throw ValueError(name + ": axis " + std::to_string(a) +
+                             " appears more than once; list each axis once");
         }
         out.push_back(static_cast<int>(b));
     }
@@ -787,12 +790,13 @@ NDArray reduce_strings(Reduce op, const NDArray& x_in, const ReduceOptions& o,
                         "argmax among the reductions");
     }
     if (o.weights != nullptr) {
-        throw ValueError(name + ": weights are not accepted");
+        throw ValueError(name + ": weights are not accepted; omit weights");
     }
     Arranged a = arrange(x_in, o.axes);
     Shape shape = result_shape(x_in, o.axes, o.keepdims, a.kept);
     if (a.cols == 0 && a.rows > 0) {
-        throw ValueError(name + ": the input is empty along the reduced axes");
+        throw ValueError(name + ": the input is empty along the reduced axes and " + name +
+                         " has no identity; pass a non-empty input");
     }
     bool arg = op == Reduce::ArgMin || op == Reduce::ArgMax;
     bool want_max = op == Reduce::Max || op == Reduce::ArgMax;
@@ -928,7 +932,8 @@ NDArray reduce(Reduce op, const NDArray& x_in, const ReduceOptions& o, const std
         op != Reduce::Sum && op != Reduce::Prod && op != Reduce::Any && op != Reduce::All;
     bool moments = op == Reduce::Var || op == Reduce::Std;
     if (job.count == 0 && no_identity && job.outputs > 0) {
-        throw ValueError(name + ": the input is empty along the reduced axes");
+        throw ValueError(name + ": the input is empty along the reduced axes and " + name +
+                         " has no identity; pass a non-empty input");
     }
     if (moments && o.ddof < 0) {
         throw ValueError(name + ": ddof must be non-negative, got " + std::to_string(o.ddof) +
@@ -936,20 +941,23 @@ NDArray reduce(Reduce op, const NDArray& x_in, const ReduceOptions& o, const std
     }
     if (moments && job.count - o.ddof <= 0 && job.outputs > 0 && o.weights == nullptr) {
         throw ValueError(name + ": needs more than ddof=" + std::to_string(o.ddof) +
-                         " observations, got " + std::to_string(job.count));
+                         " observations, got " + std::to_string(job.count) +
+                         "; lower ddof or pass more observations");
     }
     bool complex_input = x.dtype() == DType::Complex64 || x.dtype() == DType::Complex128;
     if (op == Reduce::LogSumExp && complex_input) {
-        throw TypeError(name + ": not defined for complex dtypes");
+        throw TypeError(name + ": not defined for complex dtypes; apply it to pyst.real(x) or "
+                               "abs(x)");
     }
     NDArray weights;
     if (o.weights != nullptr) {
         if (op != Reduce::Mean && !moments && op != Reduce::LogSumExp) {
-            throw ValueError(name + ": weights are not accepted");
+            throw ValueError(name + ": weights are not accepted; omit weights");
         }
         Shape joint = broadcast_shapes(o.weights->shape(), x.shape(), name.c_str());
         if (joint != x.shape()) {
-            throw ValueError(name + ": weights must broadcast to the shape of x");
+            throw ValueError(name + ": weights must broadcast to the shape of x; give weights the "
+                                    "shape of x or one that broadcasts to it");
         }
         // Cast in the weights' own shape (usually far smaller than x); broadcast on load.
         weights = *o.weights;
@@ -1003,7 +1011,9 @@ NDArray reduce(Reduce op, const NDArray& x_in, const ReduceOptions& o, const std
     }
     if (o.nan == NanPolicy::Raise && outcome.maybe_nan &&
         visit(x.dtype(), [&]<class T>() { return has_nan<T>(x); })) {
-        throw ValueError(name + ": the input contains nan and nan=\"raise\"");
+        throw ValueError(name +
+                         ": the input contains nan and nan=\"raise\"; remove the nan values or "
+                         "pass nan=\"omit\" to skip them");
     }
     if (outcome.omitted_all) {
         throw ValueError(name + ": every value along the reduced axes is nan, so nothing is left "
@@ -1028,7 +1038,8 @@ NDArray reduce(Reduce op, const NDArray& x_in, const ReduceOptions& o, const std
 NDArray scan(Scan op, const NDArray& x_in, std::optional<int> axis, NanPolicy nan,
              const NDArray* out, const std::string& name) {
     if (x_in.dtype() == DType::String) {
-        throw TypeError(name + ": not defined for dtype string");
+        throw TypeError(name + ": not defined for dtype string; convert numbers stored as text "
+                               "with x.astype(pyst.float64)");
     }
     NDArray x = axis ? x_in : x_in.reshaped({x_in.size()});
     int ax = axis ? *axis : 0;
@@ -1046,7 +1057,8 @@ NDArray scan(Scan op, const NDArray& x_in, std::optional<int> axis, NanPolicy na
     bool extreme = op == Scan::CumMax || op == Scan::CumMin;
     DType rd = extreme ? x.dtype() : sum_dtype(x.dtype());
     if (extreme && (x.dtype() == DType::Complex64 || x.dtype() == DType::Complex128)) {
-        throw TypeError(name + ": not defined for complex dtypes");
+        throw TypeError(name + ": not defined for complex dtypes; apply it to pyst.real(x) or "
+                               "abs(x)");
     }
     NDArray r = NDArray::allocate(rd, view.shape());
     visit(x.dtype(), [&]<class T>() {
@@ -1056,7 +1068,9 @@ NDArray scan(Scan op, const NDArray& x_in, std::optional<int> axis, NanPolicy na
             probe.rows = rows;
             probe.cols = cols;
             if (any_nan<T>(probe)) {
-                throw ValueError(name + ": the input contains nan and nan=\"raise\"");
+                throw ValueError(
+                    name + ": the input contains nan and nan=\"raise\"; remove the nan values or "
+                           "pass nan=\"omit\" to skip them");
             }
         }
         const T* data = reinterpret_cast<const T*>(c.data());
@@ -1128,7 +1142,10 @@ NDArray softmax(const NDArray& x_in, const std::vector<int>& axes, bool log) {
     if (x.dtype() != DType::Float32 && x.dtype() != DType::Float64) {
         if (x.dtype() == DType::Complex64 || x.dtype() == DType::Complex128 ||
             x.dtype() == DType::String) {
-            throw TypeError(name + ": not defined for dtype " + std::string(info(x.dtype()).name));
+            throw TypeError(name + ": not defined for dtype " + std::string(info(x.dtype()).name) +
+                            (x.dtype() == DType::String
+                                 ? "; convert numbers stored as text with x.astype(pyst.float64)"
+                                 : "; apply it to pyst.real(x) or abs(x)"));
         }
         WarningFlags ignored;
         x = cast(x, DType::Float64, ignored);

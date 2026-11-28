@@ -231,7 +231,8 @@ int max_threads() {
 void set_num_threads(int n) {
     if (n < 1 || n > kMaxThreads) {
         throw ValueError("set_num_threads: n must be between 1 and " + std::to_string(kMaxThreads) +
-                         ", got " + std::to_string(n));
+                         ", got " + std::to_string(n) + "; pass n from 1 to " +
+                         std::to_string(kMaxThreads));
     }
     g_num_threads.store(n, std::memory_order_relaxed);
 }

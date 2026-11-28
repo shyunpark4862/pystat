@@ -37,13 +37,38 @@ bool is_complex_dtype(DType d) {
     return d == DType::Complex64 || d == DType::Complex128;
 }
 
+/**
+ * The "; how to fix it" part for an operation not defined for dtype `d`: a conversion to a dtype
+ * that the element-wise operations rejecting `d` accept. `binary` words it for two operands.
+ */
+std::string undefined_hint(DType d, bool binary) {
+    if (d == DType::String) {
+        return binary ? "; convert numbers stored as text with .astype(pyst.float64)"
+                      : "; convert numbers stored as text with x.astype(pyst.float64)";
+    }
+    if (is_complex_dtype(d)) {
+        return binary ? "; apply it to the real parts, for example pyst.real(a)"
+                      : "; apply it to pyst.real(x) or abs(x)";
+    }
+    return binary ? "; convert the operands with .astype(pyst.int64)"
+                  : "; convert with x.astype(pyst.int64)";
+}
+
 [[noreturn]] void undefined(const char* name, DType a) {
-    throw TypeError(std::string(name) + ": not defined for dtype " + std::string(info(a).name));
+    std::string hint = undefined_hint(a, false);
+    throw TypeError(std::string(name) + ": not defined for dtype " + std::string(info(a).name) +
+                    hint);
 }
 
 [[noreturn]] void undefined(const char* name, DType a, DType b) {
+    // The hint addresses the dtype the operation rejects: string, then complex, then the others.
+    auto rank = [](DType d) {
+        return d == DType::String ? 2 : is_complex_dtype(d) ? 1 : 0;
+    };
+    DType worst = rank(b) > rank(a) ? b : a;
+    std::string hint = undefined_hint(worst, true);
     throw TypeError(std::string(name) + ": not defined for dtypes " + std::string(info(a).name) +
-                    " and " + std::string(info(b).name));
+                    " and " + std::string(info(b).name) + hint);
 }
 
 /** Byte range [lo, hi) that a view touches. */
@@ -80,10 +105,11 @@ NDArray prepare_out(const Shape& shape, DType dtype, const NDArray* out, const c
     }
     if (out->shape() != shape || out->dtype() != dtype) {
         throw ValueError(std::string(name) + ": out must have the result's shape and dtype " +
-                         std::string(info(dtype).name));
+                         std::string(info(dtype).name) +
+                         "; pass an array of exactly that shape and dtype, or out=None");
     }
     if (!out->writeable()) {
-        throw ValueError(std::string(name) + ": out is read-only");
+        throw ValueError(std::string(name) + ": out is read-only; pass a writeable array");
     }
     return *out;
 }
@@ -212,7 +238,9 @@ void check_operands(Binary op, DType compute, const NDArray& a, const NDArray& b
     if (is_int_dtype(compute)) {
         if (op == Binary::FloorDivide || op == Binary::Remainder) {
             if (any_of(b, [](auto v) { return v == decltype(v){}; })) {
-                throw ZeroDivisionError(std::string(name) + ": integer division by zero");
+                throw ZeroDivisionError(
+                    std::string(name) +
+                    ": integer division by zero; convert to a float dtype for inf and nan results");
             }
         }
         if (compute != DType::UInt8) {
@@ -229,7 +257,8 @@ void check_operands(Binary op, DType compute, const NDArray& a, const NDArray& b
                                  "integers; convert to a float dtype first");
             }
             if ((op == Binary::LeftShift || op == Binary::RightShift) && any_of(b, negative)) {
-                throw ValueError(std::string(name) + ": shift counts must be non-negative");
+                throw ValueError(std::string(name) + ": shift counts must be non-negative; shift "
+                                                     "the other way for a negative count");
             }
         }
     }
@@ -238,7 +267,10 @@ void check_operands(Binary op, DType compute, const NDArray& a, const NDArray& b
             return is_nan(v);
         };
         if (any_of(a, has_nan) || any_of(b, has_nan)) {
-            throw ValueError(std::string(name) + ": the input contains nan and nan=\"raise\"");
+            throw ValueError(
+                std::string(name) +
+                ": the input contains nan and nan=\"raise\"; remove the nan values or pass "
+                "nan=\"propagate\" or nan=\"omit\"");
         }
     }
 }
@@ -454,7 +486,8 @@ NDArray binary(Binary op, const NDArray& a, const NDArray& b, const NDArray* out
 void binary_assign(Binary op, const NDArray& target, const NDArray& other, const char* name,
                    WarningFlags& flags) {
     if (!target.writeable()) {
-        throw ValueError(std::string(name) + ": the array is read-only");
+        throw ValueError(std::string(name) +
+                         ": the array is read-only; assign to a writeable copy, x.copy()");
     }
     DType compute, result;
     binary_dtypes(op, target.dtype(), other.dtype(), name, compute, result);
@@ -468,7 +501,9 @@ void binary_assign(Binary op, const NDArray& target, const NDArray& other, const
     }
     NDArray r = binary(op, target, other, nullptr, name);
     if (r.shape() != target.shape()) {
-        throw ValueError(std::string(name) + ": the result does not fit the array's shape");
+        throw ValueError(std::string(name) +
+                         ": the result does not fit the array's shape; assign the result "
+                         "to a new name instead");
     }
     cast_into(r, target, flags);
 }

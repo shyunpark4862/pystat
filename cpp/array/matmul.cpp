@@ -79,7 +79,7 @@ void gemm(std::int64_t m, std::int64_t n, std::int64_t k, const T* a, const T* b
 
 NDArray matmul(const NDArray& a_in, const NDArray& b_in) {
     DType compute, result;
-    binary_dtypes(Binary::Multiply, a_in.dtype(), b_in.dtype(), "@", compute, result);
+    binary_dtypes(Binary::Multiply, a_in.dtype(), b_in.dtype(), "__matmul__", compute, result);
     // Integer products accumulate in int64 like sums (conventions section 7, Bounds).
     if (compute == DType::Bool || compute == DType::UInt8 || compute == DType::Int32) {
         compute = result = DType::Int64;
@@ -92,12 +92,14 @@ NDArray matmul(const NDArray& a_in, const NDArray& b_in) {
     std::int64_t k2 = b.shape()[static_cast<std::size_t>(b.ndim() - 2)];
     std::int64_t n = b.shape()[static_cast<std::size_t>(b.ndim() - 1)];
     if (k != k2) {
-        throw ValueError("@: inner extents differ (" + std::to_string(k) + " and " +
-                         std::to_string(k2) + ")");
+        throw ValueError("__matmul__: inner extents differ (" + std::to_string(k) + " and " +
+                         std::to_string(k2) +
+                         "); the last axis of the left operand must match the second-to-last "
+                         "axis of the right one");
     }
     Shape batch_a(a.shape().begin(), a.shape().end() - 2);
     Shape batch_b(b.shape().begin(), b.shape().end() - 2);
-    Shape batch = broadcast_shapes(batch_a, batch_b, "@");
+    Shape batch = broadcast_shapes(batch_a, batch_b, "__matmul__");
     Shape full_a = batch, full_b = batch, out_shape = batch;
     full_a.insert(full_a.end(), {m, k});
     full_b.insert(full_b.end(), {k, n});
@@ -107,7 +109,7 @@ NDArray matmul(const NDArray& a_in, const NDArray& b_in) {
     NDArray bb =
         as_contiguous(b.with_geometry(b.offset(), full_b, broadcast_strides(b, full_b)), compute);
     NDArray out = NDArray::allocate(compute, out_shape);
-    std::int64_t batches = shape_size(batch, "@");
+    std::int64_t batches = shape_size(batch, "__matmul__");
     std::int64_t item = out.itemsize();
     auto run = [&]<class T>() {
         for (std::int64_t t = 0; t < batches; ++t) {
@@ -139,7 +141,7 @@ NDArray matmul(const NDArray& a_in, const NDArray& b_in) {
         run.template operator()<std::complex<double>>();
         break;
     default:
-        throw TypeError("@: not defined for these dtypes");
+        throw TypeError("__matmul__: not defined for these dtypes");
     }
     Shape final_shape = batch;
     if (!vector_a) {
@@ -181,25 +183,30 @@ NDArray einsum(const std::string& subscripts, const std::vector<NDArray>& operan
     }
     if (terms.size() != operands.size()) {
         throw ValueError("einsum: " + std::to_string(terms.size()) + " subscript terms for " +
-                         std::to_string(operands.size()) + " operands");
+                         std::to_string(operands.size()) +
+                         " operands; give one comma-separated term per operand");
     }
     std::map<char, std::int64_t> extent;
     std::map<char, int> occurrences;
     for (std::size_t t = 0; t < terms.size(); ++t) {
         if (static_cast<int>(terms[t].size()) != operands[t].ndim()) {
             throw ValueError("einsum: term '" + terms[t] + "' does not match an operand with " +
-                             std::to_string(operands[t].ndim()) + " dimensions");
+                             std::to_string(operands[t].ndim()) +
+                             " dimensions; write one letter per axis of the operand");
         }
         for (std::size_t d = 0; d < terms[t].size(); ++d) {
             char c = terms[t][d];
             if (!std::isalpha(static_cast<unsigned char>(c))) {
-                throw ValueError("einsum: subscripts must be letters");
+                throw ValueError(
+                    "einsum: subscripts must be letters; name each axis with a letter, "
+                    "for example \"ij,jk->ik\"");
             }
             std::int64_t e = operands[t].shape()[d];
             auto it = extent.find(c);
             if (it != extent.end() && it->second != e) {
                 throw ValueError(std::string("einsum: index '") + c + "' has extents " +
-                                 std::to_string(it->second) + " and " + std::to_string(e));
+                                 std::to_string(it->second) + " and " + std::to_string(e) +
+                                 "; use one letter only for axes of equal extent");
             }
             extent[c] = e;
             ++occurrences[c];
@@ -240,7 +247,8 @@ NDArray einsum(const std::string& subscripts, const std::vector<NDArray>& operan
     for (const NDArray& op : operands) {
         auto joint = promote(dtype, op.dtype());
         if (!joint) {
-            throw TypeError("einsum: strings and numbers cannot be multiplied");
+            throw TypeError("einsum: strings and numbers cannot be multiplied; pass numeric "
+                            "operands only");
         }
         dtype = *joint;
     }
