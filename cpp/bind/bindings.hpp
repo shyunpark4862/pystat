@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <new>
 #include <utility>
 #include <vector>
 
@@ -39,7 +40,11 @@ extern PyTypeObject* g_ndarray_type;
  */
 inline NDArray* array_ptr(nb::handle value) {
     PyObject* o = value.ptr();
-    if (!PyObject_TypeCheck(o, g_ndarray_type)) {
+    PyTypeObject* type = Py_TYPE(o);
+    // A subclass of ndarray has nanobind's metaclass or one derived from it, never `type` itself:
+    // Python numbers and other ordinary objects are told apart without walking base classes.
+    if (type != g_ndarray_type &&
+        (Py_TYPE(type) == &PyType_Type || !PyType_IsSubtype(type, g_ndarray_type))) {
         return nullptr;
     }
     if (!nb::inst_ready(value)) [[unlikely]] {
@@ -51,7 +56,14 @@ inline NDArray* array_ptr(nb::handle value) {
 
 /** `a` as a new Python ndarray; the array moves into the Python object. */
 inline nb::object to_python(NDArray&& a) {
-    return nb::cast(std::move(a), nb::rv_policy::move);
+    // The instance is made for the known type directly, without the type lookup of nb::cast.
+    nb::object o = nb::inst_alloc(nb::handle(reinterpret_cast<PyObject*>(g_ndarray_type)));
+    if (!o.is_valid()) {
+        throw nb::python_error();
+    }
+    new (nb::inst_ptr<NDArray>(o)) NDArray(std::move(a));
+    nb::inst_mark_ready(o);
+    return o;
 }
 
 /** The result of an operation: a Python scalar for shape (), otherwise the array. */

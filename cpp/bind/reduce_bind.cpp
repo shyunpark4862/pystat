@@ -23,12 +23,14 @@ namespace pyst::bind {
 
 namespace {
 
-NDArray array_arg(nb::handle x, const char* name) {
-    if (!nb::isinstance<NDArray>(x)) {
+/** The array argument `x`, borrowed from its Python object. */
+const NDArray& array_arg(nb::handle x, const char* name) {
+    const NDArray* a = array_ptr(x);
+    if (a == nullptr) {
         throw TypeError(std::string(name) + ": expected a pystat.ndarray for 'x', got " +
                         nb::type_name(x.type()).c_str() + array_hint(x, "x"));
     }
-    return nb::cast<NDArray>(x);
+    return *a;
 }
 
 std::vector<int> axes_arg(nb::handle axis, int ndim, const char* name) {
@@ -75,18 +77,16 @@ const NDArray* optional_array(nb::handle value, const char* name, const char* pa
     if (value.is_none()) {
         return nullptr;
     }
-    if (!nb::isinstance<NDArray>(value)) {
+    const NDArray* a = array_ptr(value);
+    if (a == nullptr) {
         throw TypeError(std::string(name) + ": '" + parameter + "' must be a pystat.ndarray, got " +
                         nb::type_name(value.type()).c_str());
     }
-    return nb::inst_ptr<NDArray>(value);
+    return a;
 }
 
-nb::object result(const NDArray& r) {
-    if (r.ndim() == 0) {
-        return first_to_python(r);
-    }
-    return nb::cast(r);
+nb::object result(NDArray&& r) {
+    return result_object(std::move(r));
 }
 
 nb::object run(Reduce op, nb::handle x, nb::handle axis, nb::handle keepdims,
@@ -113,9 +113,9 @@ nb::object run(Reduce op, nb::handle x, nb::handle axis, nb::handle keepdims,
         if (keep && !ax) {
             r = r.reshaped({1, 1});
         }
-        return result(r);
+        return result(std::move(r));
     }
-    NDArray a = array_arg(x, name);
+    const NDArray& a = array_arg(x, name);
     ReduceOptions o;
     o.axes = axes_arg(axis, a.ndim(), name);
     o.keepdims = bool_arg(keepdims, name, "keepdims");

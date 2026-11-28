@@ -291,6 +291,25 @@ int assign_subscript_slot(PyObject* self, PyObject* key, PyObject* value) noexce
         if (value == nullptr) {
             throw nb::type_error("array elements cannot be deleted; select the elements to keep");
         }
+        if (a.ndim() == 1 && int_key(key) && a.dtype() != DType::String &&
+            scalar_kind(value) != PyScalar::None) {
+            // A number into one element of a vector: written directly, as assign does for the
+            // zero-dimensional view.
+            std::int64_t i = axis_index(key, a.shape()[0], 0);
+            if (!a.writeable()) {
+                throw ValueError("assignment: the array is read-only");
+            }
+            WarningFlags flags;
+            ScalarElement e;
+            scalar_element(value, a.dtype(), flags, "assignment", e);
+            std::memcpy(a.data() + i * a.strides()[0], e.bytes,
+                        static_cast<std::size_t>(a.itemsize()));
+            if (flags.any()) {
+                flags.total = 1;
+                emit_cast_warning("assignment", flags);
+            }
+            return 0;
+        }
         if (has_array_index(key)) {
             scatter(a, key, value);
             return 0;
@@ -335,6 +354,47 @@ Py_ssize_t length_slot(PyObject* self) noexcept {
     }
 }
 
+/** A getter of the ndarray type: `f(array)` as a Python object. */
+template <class F>
+PyObject* getter(PyObject* self, F f) noexcept {
+    try {
+        return f(self_array(self)).release().ptr();
+    } catch (...) {
+        set_python_error();
+        return nullptr;
+    }
+}
+
+PyObject* get_shape(PyObject* self, void*) noexcept {
+    return getter(self, [](const NDArray& a) { return nb::object(shape_tuple(a.shape())); });
+}
+
+PyObject* get_dtype(PyObject* self, void*) noexcept {
+    return getter(self, [](const NDArray& a) { return dtype_object(a.dtype()); });
+}
+
+PyObject* get_ndim(PyObject* self, void*) noexcept {
+    return getter(self, [](const NDArray& a) { return nb::object(nb::int_(a.ndim())); });
+}
+
+PyObject* get_size(PyObject* self, void*) noexcept {
+    return getter(self, [](const NDArray& a) { return nb::object(nb::int_(a.size())); });
+}
+
+PyObject* get_transpose(PyObject* self, void*) noexcept {
+    return getter(self, [](const NDArray& a) { return to_python(a.reversed_axes()); });
+}
+
+// The properties as C getters, which CPython calls without a bound-function dispatch.
+PyGetSetDef g_properties[] = {
+    {"shape", &get_shape, nullptr, "Extents of the axes, as a tuple of ints.", nullptr},
+    {"dtype", &get_dtype, nullptr, "The element type.", nullptr},
+    {"ndim", &get_ndim, nullptr, "Number of axes.", nullptr},
+    {"size", &get_size, nullptr, "Number of elements.", nullptr},
+    {"T", &get_transpose, nullptr, "A view with the axes in reverse order.", nullptr},
+    {nullptr, nullptr, nullptr, nullptr, nullptr},
+};
+
 /** The slots of the ndarray type: buffer protocol, indexing, length and the operators. */
 std::vector<PyType_Slot> ndarray_slots() {
     std::vector<PyType_Slot> slots = {
@@ -343,6 +403,7 @@ std::vector<PyType_Slot> ndarray_slots() {
         {Py_mp_subscript, reinterpret_cast<void*>(&subscript_slot)},
         {Py_mp_ass_subscript, reinterpret_cast<void*>(&assign_subscript_slot)},
         {Py_mp_length, reinterpret_cast<void*>(&length_slot)},
+        {Py_tp_getset, reinterpret_cast<void*>(g_properties)},
         {Py_sq_item, reinterpret_cast<void*>(&item_slot)},
         {Py_sq_ass_item, reinterpret_cast<void*>(&assign_item_slot)},
         {Py_sq_length, reinterpret_cast<void*>(&length_slot)},
@@ -672,8 +733,14 @@ NDArray asarray(nb::handle obj, nb::handle dtype_value) {
 NDArray full(const Shape& shape, nb::handle value, DType dtype, const char* function) {
     NDArray out = NDArray::allocate(dtype, shape);
     WarningFlags flags;
-    NDArray one = scalar_array(value, dtype, flags, function);
-    copy_into(one.with_geometry(one.offset(), {}, {}), out);
+    if (dtype == DType::String) {
+        NDArray one = scalar_array(value, dtype, flags, function);
+        copy_into(one.with_geometry(one.offset(), {}, {}), out);
+    } else {
+        ScalarElement e;
+        scalar_element(value, dtype, flags, function, e);
+        copy_into(NDArray::borrowed_scalar(e.bytes, dtype), out);
+    }
     flags.total = 1;
     emit_cast_warning(function, flags);
     return out;
@@ -801,34 +868,28 @@ NDArray eye(nb::handle n_value, nb::handle m_value, nb::handle k_value, nb::hand
 
 void bind_array(nb::module_& m) {
     static const std::vector<PyType_Slot> slots = ndarray_slots();
-    nb::class_<NDArray> cls(m, "ndarray", nb::type_slots(slots.data()),
+    nb::class_<NDArray> cls(m, "ndarray", nb::type_slots(slots.data()), nb::pooled(),
                             "An n-dimensional array of one dtype.");
     g_ndarray_type = reinterpret_cast<PyTypeObject*>(cls.ptr());
-    cls.def_prop_ro(
-           "shape", [](const NDArray& a) { return shape_tuple(a.shape()); },
-           "Extents of the axes, as a tuple of ints.")
-        .def_prop_ro(
-            "dtype", [](const NDArray& a) { return dtype_object(a.dtype()); }, "The element type.")
-        .def_prop_ro("ndim", &NDArray::ndim, "Number of axes.")
-        .def_prop_ro("size", &NDArray::size, "Number of elements.")
-        .def_prop_ro("T", &NDArray::reversed_axes, "A view with the axes in reverse order.")
+    cls.def(
+           "astype",
+           [](const NDArray& a, nb::handle dtype_value) {
+               DType dtype = dtype_arg(dtype_value, "astype", "dtype");
+               WarningFlags flags;
+               NDArray out = cast(a, dtype, flags);
+               emit_cast_warning("astype", flags);
+               return to_python(std::move(out));
+           },
+           nb::arg("dtype"),
+           "Return a copy converted to `dtype` by the casting rules; lossy conversions emit "
+           "CastWarning.")
         .def(
-            "astype",
-            [](const NDArray& a, nb::handle dtype_value) {
-                DType dtype = dtype_arg(dtype_value, "astype", "dtype");
-                WarningFlags flags;
-                NDArray out = cast(a, dtype, flags);
-                emit_cast_warning("astype", flags);
-                return out;
-            },
-            nb::arg("dtype"),
-            "Return a copy converted to `dtype` by the casting rules; lossy conversions emit "
-            "CastWarning.")
-        .def("copy", &NDArray::copy, "Return a C-contiguous copy.")
+            "copy", [](const NDArray& a) { return to_python(a.copy()); },
+            "Return a C-contiguous copy.")
         .def(
             "reshape",
             [](const NDArray& a, nb::handle shape) {
-                return a.reshaped(shape_arg(shape, "reshape"));
+                return to_python(a.reshaped(shape_arg(shape, "reshape")));
             },
             nb::arg("shape"),
             "Return the elements with a new shape: a view when the layout allows it, otherwise a "
@@ -945,7 +1006,7 @@ void bind_array(nb::module_& m) {
         [](nb::handle shape, nb::handle dtype_value) {
             DType dtype =
                 dtype_value.is_none() ? DType::Float64 : dtype_arg(dtype_value, "zeros", "dtype");
-            return NDArray::allocate(dtype, shape_arg(shape, "zeros"), true);
+            return to_python(NDArray::allocate(dtype, shape_arg(shape, "zeros"), true));
         },
         nb::arg("shape"), nb::kw_only(), nb::arg("dtype") = nb::none(),
         "Return an array of zeros.");
@@ -954,7 +1015,7 @@ void bind_array(nb::module_& m) {
         [](nb::handle shape, nb::handle value, nb::handle dtype_value) {
             DType dtype = dtype_value.is_none() ? natural_dtype(scalar_kind(value))
                                                 : dtype_arg(dtype_value, "full", "dtype");
-            return full(shape_arg(shape, "full"), value, dtype, "full");
+            return to_python(full(shape_arg(shape, "full"), value, dtype, "full"));
         },
         nb::arg("shape"), nb::arg("value"), nb::kw_only(), nb::arg("dtype") = nb::none(),
         "Return an array filled with `value`; without `dtype` the value's Python type decides "

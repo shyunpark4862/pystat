@@ -234,7 +234,9 @@ nb::object real_call(const char* name, const std::array<nb::handle, N>& args,
         f(xp.data(), yp.data(), 1, count);
         flags.add(Warning::Accuracy, count.outside);
         flags.total = 1;
-        emit_warnings(name, flags, special_warning_text());
+        if (flags.any()) {
+            emit_warnings(name, flags, special_warning_text());
+        }
         return std::apply(
             [](auto... v) -> nb::object {
                 if constexpr (K == 1) {
@@ -280,7 +282,9 @@ nb::object complex_call(const char* name, nb::handle z, nb::handle out, F f) {
         f(&a, &v, 1, count);
         flags.add(Warning::Accuracy, count.outside);
         flags.total = 1;
-        emit_warnings(name, flags, special_warning_text());
+        if (flags.any()) {
+            emit_warnings(name, flags, special_warning_text());
+        }
         return nb::steal(PyComplex_FromDoubles(v.real(), v.imag()));
     }
     NDArray a;
