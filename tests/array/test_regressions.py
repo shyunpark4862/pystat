@@ -133,3 +133,18 @@ def test_one_cast_warning_per_call():
         pyst.pad(pyst.arange(3), 1, value=0.5)
     assert len(w) == 1 and "1 of 1 values" in str(w[0].message)
     assert pyst.pad(pyst.array(["a"]), 1).to_numpy().tolist() == ["", "a", ""]
+
+
+def test_repr_rebuilds_the_array():
+    namespace = dict(vars(pyst))
+    namespace["pyst"] = pyst
+    for a in (
+        pyst.zeros((2, 0, 3)),
+        pyst.zeros((3, 0), dtype="string"),
+        pyst.asarray(np.array([complex(math.nan, math.inf), 1 + 2j, complex(2, -math.inf)])),
+        pyst.zeros((0,), dtype="int32"),
+    ):
+        b = eval(repr(a), namespace)  # noqa: S307
+        assert b.shape == a.shape and b.dtype == a.dtype
+        if a.dtype != pyst.string:
+            assert np.array_equal(b.to_numpy(), a.to_numpy(), equal_nan=True)

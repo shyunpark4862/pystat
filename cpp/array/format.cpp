@@ -402,6 +402,12 @@ private:
     template <class F>
     static std::string complex_text(std::complex<F> z, const FloatColumn<F>& re,
                                     const FloatColumn<F>& im) {
+        // A non-finite imaginary part has no literal ("infj" is a name): complex(re, im).
+        if (!std::isfinite(z.imag())) {
+            std::string r = re.text(z.real(), false);
+            r.erase(0, r.find_first_not_of(' '));
+            return "complex(" + r + ", " + im.text(z.imag(), false) + ")";
+        }
         // Padding of the imaginary fraction goes after the "j", keeping the "j" next to the digits.
         std::string imag = im.text(std::fabs(z.imag()), false);
         std::size_t digits = imag.find_last_not_of(' ') + 1;
@@ -528,6 +534,14 @@ std::string format_float(float value) {
 }
 
 std::string format_array(const NDArray& array) {
+    // An empty array with more than one axis has no nested-list form that keeps its shape.
+    if (array.size() == 0 && array.ndim() != 1) {
+        std::string shape = "(";
+        for (std::size_t d = 0; d < array.shape().size(); ++d) {
+            shape += (d > 0 ? ", " : "") + std::to_string(array.shape()[d]);
+        }
+        return "pyst.zeros(" + shape + "), dtype=" + std::string(info(array.dtype()).name) + ")";
+    }
     const std::string prefix = "pyst.array(";
     std::string out = prefix + layout(array, true, prefix.size());
     if (!natural(array)) {
