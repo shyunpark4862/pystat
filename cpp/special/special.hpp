@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <complex>
 #include <cstdint>
 
 #include "special/double_double.hpp"
@@ -139,6 +140,14 @@ double hyp1f1(double a, double b, double x);
 
 /** The Gauss hypergeometric function 2F1(a, b; c; x) for real x < 1. */
 double hyp2f1(double a, double b, double c, double x);
+
+/** Complex Gamma, its continuous principal logarithm, and the error functions of complex
+ * argument (erfcx(z) = exp(z^2) erfc(z)). */
+std::complex<double> gamma(std::complex<double> z);
+std::complex<double> log_gamma(std::complex<double> z);
+std::complex<double> erf(std::complex<double> z);
+std::complex<double> erfc(std::complex<double> z);
+std::complex<double> erfcx(std::complex<double> z);
 
 /** Owen's T function T(h, a). */
 double owens_t(double h, double a);

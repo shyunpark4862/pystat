@@ -271,6 +271,11 @@ def _arb_namespace(flint_module: object) -> dict:
     namespace["beta_j"] = _beta_j
     namespace["lambertw_m1"] = lambda x: x.lambertw(-1)
     namespace["abs"] = abs
+    # Complex arguments: cx(x, y) is x + i y; re and im take the parts of a complex ball.
+    namespace["cx"] = flint_module.acb  # type: ignore[attr-defined]
+    namespace["re"] = lambda value: value.real
+    namespace["im"] = lambda value: value.imag
+    namespace["erfcx"] = lambda z: (z * z).exp() * z.erfc()
     for name in (
         "elliptic_rf",
         "elliptic_rd",

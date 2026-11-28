@@ -9,7 +9,10 @@ function. Functions are added in dependency order; each section is written when 
 - Every function is element-wise over 1 to 4 real arguments that broadcast together.
 - **Result dtype.** The arguments promote as in arithmetic (conventions section 2, with weak Python
   scalars). An integer or bool result widens to `float64`; `float32` stays `float32`; complex
-  arguments raise `TypeError` except where a function's section allows them. Integer functions
+  arguments raise `TypeError` except where a function's section allows them (section 15): there a
+  complex argument gives a complex result of the same complex dtype, evaluated in `complex128`
+  and rounded once, and the guaranteed domain is a union of boxes over the real and imaginary
+  parts. Integer functions
   (`gcd`, `lcm`) are the exception: they take integer dtypes only and keep the promoted dtype.
 - **Evaluation.** Kernels are written for `float64`. A `float32` result is the `float64` value
   rounded once (owner rule C), so it is within 0.5 float32 ULP plus the `float64` error.
@@ -307,3 +310,29 @@ function. Functions are added in dependency order; each section is written when 
   relative precision when pq is tiny; K is rescaled by powers of two on the way.
 - Contracts for `hyp2f1`: c > 0 and one form with terms of one sign, for all x < 1, sampled up to
   1 − 10⁻¹² and down to −10¹⁵. The results are correctly rounded in every sample.
+
+## 15. Complex arguments
+
+- `gamma`, `log_gamma`, `erf` and `erfc` (also with `scaled=True`) accept complex input. The
+  kernels work in complex double-double (`complex_dd.hpp`: trigonometric functions reduced by
+  π/2 in double-double, `atan2` by a Newton step, `exp` as `m · 2ᵉ`, the principal `log`).
+- `log_gamma(z)` is the continuous principal branch: Taylor series with ζ(k) coefficients for
+  |z − 1| ≤ 1/4 and |z − 2| ≤ 1/4, where it has its zeros; Stirling's series in double-double for
+  Re z ≥ 0.1 after shifting |z| to at least 15, the shift
+  `log Γ(z) = log Γ(z + n) − Σ log(z + k)` as the logarithm of the product corrected by the
+  multiple of 2πi that the float64 sum of the arguments shows; for Re z < 0.1 Hare's reflection
+  `log Γ(z) = log π + 2πi ⌊x/2 + 1/4⌋ − log sin(πz) − log Γ(1 − z)` with `1 − z` exact and
+  `log sin(πz)` from `log hypot(sin πx, sinh πy)` and `atan2`. The lower half plane follows by
+  conjugation, so the sign of a zero imaginary part selects the side of the cut x < 0:
+  `log |Γ(x)| ± iπ⌊x⌋`.
+- `gamma(z) = exp(log Γ(z))` with the phase in double-double, so that it stays exact where the
+  imaginary part of log Γ is large; real z uses the real kernels. Poles give `nan`.
+- Error functions for Re z ≥ 0, by odd symmetry, `erfc(z) = 2 − erfc(−z)` and
+  `erfcx(z) = 2 e^(z²) − erfcx(−z)` elsewhere: the Taylor series of erf in double-double for
+  |z| < 8 with Re z ≤ 3.7 (its terms reach e^|z|² and 1 − erf cancels by about e^(−2 Re z²), both
+  inside double-double); otherwise Laplace's continued fraction for erfcx by the modified Lentz
+  method, at most about 30 steps, and `erfc = e^(−z²) erfcx` with z² exact.
+- Contracts: normwise (process section 5.2), real and imaginary parts as separate entries. erf
+  is relative for |Re|, |Im| ≤ 1.5 (inside its first zero) and against `1 + |erfc|` outside; erfc
+  and erfcx are relative for Re z ≥ 0 and against `2 + |erfc|` and `2|e^(z²)| + |erfcx(−z)|` for
+  Re z < 0, where they have zeros. Every sample is within 1 ULP.

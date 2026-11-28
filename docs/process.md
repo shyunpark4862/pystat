@@ -86,6 +86,9 @@ Commits are small, go to `main`, and have English messages.
 ### 5.2 Accuracy
 - Relative error in ULP; for ill-conditioned problems, backward error and forward error divided
   by the condition number.
+- Complex results are measured normwise: max(|Δ real part|, |Δ imaginary part|) in ULP of the
+  modulus of the reference. Near zeros, as for oscillating real functions, a contract may name a
+  local envelope that replaces the modulus where it is larger.
 - One contract file per module (`contracts/<module>.toml`) states each function's guaranteed domain
   and tolerance. Tests, accuracy sweeps, documentation and `AccuracyWarning` all read it.
 - Targets: elementary functions ≤ 2 ULP; special functions and distributions ≤ 1e-14 relative error

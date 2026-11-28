@@ -301,3 +301,27 @@ split = true
 [inv_pi_dd]
 value = "1 / pi"
 split = true
+
+# --- complex gamma and error functions ------------------------------------------------------------
+
+# log Gamma(1 + w) = -euler w + sum (-1)^k zeta(k) / k w^k and
+# log Gamma(2 + w) = (1 - euler) w + sum (-1)^k (zeta(k) - 1) / k w^k, k >= 2.
+[lgamma_around_one]
+values = "(-1) ** k * zeta(k) / k"
+k = [2, 40]
+
+[lgamma_around_two]
+values = "(-1) ** k * (zeta(k) - 1) / k"
+k = [2, 40]
+
+[euler_dd]
+value = "euler"
+split = true
+
+[two_over_sqrt_pi_dd]
+value = "2 / sqrt(pi)"
+split = true
+
+[inv_sqrt_pi_dd]
+value = "1 / sqrt(pi)"
+split = true

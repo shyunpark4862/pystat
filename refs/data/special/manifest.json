@@ -405,6 +405,46 @@
     "count": 3000,
     "key": "a61ff5e118fbd759"
   },
+  "erf_complex": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1000,
+    "key": "10d8a559332e9e53"
+  },
+  "erf_complex_imag": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1000,
+    "key": "b490b1430854c4de"
+  },
+  "erf_complex_outer": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 2000,
+    "key": "98e902ed59830650"
+  },
+  "erf_complex_outer_imag": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 2000,
+    "key": "a2909ee8e6eca2e5"
+  },
   "erfc": {
     "columns": [
       "x",
@@ -413,6 +453,46 @@
     "count": 3000,
     "key": "c2e39ae40b53172e"
   },
+  "erfc_complex": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 2000,
+    "key": "87dbb1730625da0f"
+  },
+  "erfc_complex_imag": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 2000,
+    "key": "25d96f92bbe97caa"
+  },
+  "erfc_complex_left": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 2000,
+    "key": "ff7fcb45362e4217"
+  },
+  "erfc_complex_left_imag": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 2000,
+    "key": "acbe238bb898e98b"
+  },
   "erfc_scaled": {
     "columns": [
       "x",
@@ -420,6 +500,46 @@
     ],
     "count": 3000,
     "key": "97f67cd1b9791a5f"
+  },
+  "erfc_scaled_complex": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 2500,
+    "key": "e6a9f8c1bb186f63"
+  },
+  "erfc_scaled_complex_imag": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 2500,
+    "key": "6fa8371e17ca1a30"
+  },
+  "erfc_scaled_complex_left": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 2000,
+    "key": "46a4b3742f058c77"
+  },
+  "erfc_scaled_complex_left_imag": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 2000,
+    "key": "654fab6da50aad0a"
   },
   "erfc_scaled_large": {
     "columns": [
@@ -484,6 +604,26 @@
     ],
     "count": 3500,
     "key": "fcd0e6ca90023501"
+  },
+  "gamma_complex": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 2500,
+    "key": "c437712c0840e659"
+  },
+  "gamma_complex_imag": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 2500,
+    "key": "a0e18f1dc74848f6"
   },
   "gamma_inc": {
     "columns": [
@@ -612,6 +752,26 @@
     ],
     "count": 3000,
     "key": "7cf5b94053f240f7"
+  },
+  "log_gamma_complex": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 2000,
+    "key": "d6f2fbd0c7996c2a"
+  },
+  "log_gamma_complex_imag": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 2000,
+    "key": "affdf53b9f661255"
   },
   "log_sub_exp": {
     "columns": [

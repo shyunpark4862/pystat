@@ -9,6 +9,7 @@
 #include <limits>
 
 #include "special/approx.hpp"
+#include "special/complex_dd.hpp"
 #include "special/double_double.hpp"
 #include "special/special.hpp"
 
@@ -19,38 +20,6 @@ namespace {
 constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
 constexpr double kInf = std::numeric_limits<double>::infinity();
 constexpr double kTiny = 1e-300;
-
-/** Complex number with double-double parts, for Steed's continued fraction. */
-struct ComplexDd {
-    DD re;
-    DD im;
-};
-
-ComplexDd operator+(ComplexDd a, ComplexDd b) {
-    return {a.re + b.re, a.im + b.im};
-}
-
-ComplexDd operator*(ComplexDd a, DD b) {
-    return {a.re * b, a.im * b};
-}
-
-ComplexDd operator*(ComplexDd a, ComplexDd b) {
-    return {a.re * b.re - a.im * b.im, a.re * b.im + a.im * b.re};
-}
-
-ComplexDd reciprocal(ComplexDd a) {
-    // Scale by a power of two first so that the squared norm neither overflows nor underflows.
-    int e = std::ilogb(std::fmax(std::fabs(a.re.hi), std::fabs(a.im.hi)));
-    DD re = a.re * std::ldexp(1.0, -e);
-    DD im = a.im * std::ldexp(1.0, -e);
-    DD norm = re * re + im * im;
-    double back = std::ldexp(1.0, -e);
-    return {re / norm * back, -im / norm * back};
-}
-
-double magnitude(ComplexDd a) {
-    return std::hypot(a.re.hi, a.im.hi);
-}
 
 /**
  * Y_mu and Y_(mu+1) for |mu| <= 1/2 and 0 < x < 2 by Temme's series, in double-double:

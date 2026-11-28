@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cmath>
+#include <complex>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -196,6 +197,94 @@ nb::object real_call(const char* name, const std::array<nb::handle, N>& args, nb
     return target != nullptr ? nb::borrow(out) : nb::cast(r);
 }
 
+/** True when `v` is complex: a Python complex or an array of a complex dtype. */
+bool is_complex_argument(nb::handle v) {
+    if (nb::isinstance<NDArray>(v)) {
+        DType d = nb::cast<NDArray>(v).dtype();
+        return d == DType::Complex64 || d == DType::Complex128;
+    }
+    return scalar_kind(v) == PyScalar::Complex;
+}
+
+/**
+ * Call the complex kernel `f` of one argument element-wise: a Python complex gives a Python
+ * complex, an array of dtype complex64 or complex128 an array of the same dtype (evaluated in
+ * complex128 and rounded once). The accuracy domain holds boxes over (real part, imaginary part).
+ */
+template <std::size_t M, class F>
+nb::object complex_call(const char* name, nb::handle z, nb::handle out,
+                        const std::array<special::Box<2>, M>& domain, F f) {
+    using Complex = std::complex<double>;
+    WarningFlags flags;
+    const NDArray* target = out_arg(out, name);
+    auto outside = [&](Complex a, Complex v) {
+        return std::isfinite(a.real()) && std::isfinite(a.imag()) && std::isfinite(v.real()) &&
+               std::isfinite(v.imag()) && !special::inside(domain, {a.real(), a.imag()});
+    };
+    if (!nb::isinstance<NDArray>(z) && target == nullptr) {
+        Complex a(PyComplex_RealAsDouble(z.ptr()), PyComplex_ImagAsDouble(z.ptr()));
+        Complex v = f(a);
+        if (outside(a, v)) {
+            flags.add(Warning::Accuracy);
+        }
+        flags.total = 1;
+        emit_warnings(name, flags, special_warning_text());
+        return nb::steal(PyComplex_FromDoubles(v.real(), v.imag()));
+    }
+    NDArray a;
+    DType result = DType::Complex128;
+    if (nb::isinstance<NDArray>(z)) {
+        a = nb::cast<NDArray>(z);
+        result = a.dtype();
+        if (a.dtype() != DType::Complex128) {
+            a = cast(a, DType::Complex128, flags);
+        }
+    } else {
+        NDArray one = scalar_array(z, DType::Complex128, flags, name);
+        a = one.with_geometry(one.offset(), {}, {});
+    }
+    Shape shape = a.shape();
+    NDArray r = result_array(target, result, shape, name);
+    std::array<char*, 2> base{a.data(), r.data()};
+    std::array<Shape, 2> strides{broadcast_strides(a, shape), r.strides()};
+    std::vector<WarningFlags> blocks(static_cast<std::size_t>(loop_blocks_upper_bound(shape)));
+    auto loop = [&] {
+        strided_loop<2>(shape, base, strides,
+                        [&](std::int64_t block, const std::array<char*, 2>& p,
+                            const std::array<std::int64_t, 2>& step, std::int64_t n) {
+                            std::int64_t count = 0;
+                            for (std::int64_t k = 0; k < n; ++k) {
+                                Complex x = *reinterpret_cast<const Complex*>(p[0] + k * step[0]);
+                                Complex v = f(x);
+                                count += outside(x, v) ? 1 : 0;
+                                char* o = p[1] + k * step[1];
+                                if (result == DType::Complex128) {
+                                    *reinterpret_cast<Complex*>(o) = v;
+                                } else {
+                                    *reinterpret_cast<std::complex<float>*>(o) =
+                                        std::complex<float>(static_cast<float>(v.real()),
+                                                            static_cast<float>(v.imag()));
+                                }
+                            }
+                            blocks[static_cast<std::size_t>(block)].add(Warning::Accuracy, count);
+                        });
+    };
+    if (r.size() >= kReleaseElements) {
+        nb::gil_scoped_release release;
+        loop();
+    } else {
+        loop();
+    }
+    WarningFlags counts;
+    for (const WarningFlags& b : blocks) {
+        counts.merge(b);
+    }
+    flags.add(Warning::Accuracy, counts.count(Warning::Accuracy));
+    flags.total = r.size();
+    emit_warnings(name, flags, special_warning_text());
+    return target != nullptr ? nb::borrow(out) : nb::cast(r);
+}
+
 /** gcd or lcm element-wise over integer arguments; results wrap to the promoted dtype. */
 template <class F>
 nb::object integer_call(const char* name, nb::handle a, nb::handle b, nb::handle out, F f) {
@@ -298,14 +387,34 @@ void bind_special(nb::module_& parent) {
                 "Return log(exp(x) - exp(y)); nan where x < y.");
     PYST_BINARY(xlogy, "x", "y", kDomainXlogy, "Return x * log(y), with 0 where x is 0.");
     PYST_BINARY(xlog1py, "x", "y", kDomainXlog1py, "Return x * log(1 + y), with 0 where x is 0.");
-    PYST_UNARY(erf, kDomainErf, "Return the error function.");
+    m.def(
+        "erf",
+        [](nb::handle x, nb::handle o) {
+            if (is_complex_argument(x)) {
+                return complex_call("erf", x, o, sp::kDomainErfComplex,
+                                    [](std::complex<double> z) { return sp::erf(z); });
+            }
+            return real_call<1>("erf", {x}, o, sp::kDomainErf, [](double a) { return sp::erf(a); });
+        },
+        nb::arg("x"), nb::kw_only(), out, "Return the error function, of real or complex x.");
     PYST_UNARY(dawson, kDomainDawson,
                "Return Dawson's integral exp(-x**2) * integral of exp(t**2) "
                "from 0 to x.");
     PYST_UNARY(erfinv, kDomainErfinv, "Return the inverse of erf; nan outside [-1, 1].");
     PYST_UNARY(erfcinv, kDomainErfcinv, "Return the inverse of erfc; nan outside [0, 2].");
 
-    PYST_UNARY(gamma, kDomainGamma, "Return the gamma function; nan at the poles 0, -1, -2, ...");
+    m.def(
+        "gamma",
+        [](nb::handle x, nb::handle o) {
+            if (is_complex_argument(x)) {
+                return complex_call("gamma", x, o, sp::kDomainGammaComplex,
+                                    [](std::complex<double> z) { return sp::gamma(z); });
+            }
+            return real_call<1>("gamma", {x}, o, sp::kDomainGamma,
+                                [](double a) { return sp::gamma(a); });
+        },
+        nb::arg("x"), nb::kw_only(), out,
+        "Return the gamma function of real or complex x; nan at the poles 0, -1, -2, ...");
     PYST_UNARY(reciprocal_gamma, kDomainReciprocalGamma,
                "Return 1 / gamma(x), an entire function that is 0 at the poles of gamma.");
     PYST_BINARY(polygamma, "n", "x", kDomainPolygamma,
@@ -323,6 +432,13 @@ void bind_special(nb::module_& parent) {
     m.def(
         "log_gamma",
         [](nb::handle x, nb::handle return_sign, nb::handle o) -> nb::object {
+            if (is_complex_argument(x)) {
+                if (flag_arg(return_sign, "log_gamma", "return_sign")) {
+                    throw TypeError("log_gamma: return_sign=True takes real x only");
+                }
+                return complex_call("log_gamma", x, o, sp::kDomainLogGammaComplex,
+                                    [](std::complex<double> z) { return sp::log_gamma(z); });
+            }
             nb::object value = real_call<1>("log_gamma", {x}, o, sp::kDomainLogGamma,
                                             [](double a) { return sp::log_gamma(a); });
             if (!flag_arg(return_sign, "log_gamma", "return_sign")) {
@@ -333,7 +449,8 @@ void bind_special(nb::module_& parent) {
             return nb::make_tuple(value, sign);
         },
         nb::arg("x"), nb::kw_only(), nb::arg("return_sign") = false, out,
-        "Return log |gamma(x)|; `return_sign=True` gives (log |gamma(x)|, sign of gamma(x)).");
+        "Return log |gamma(x)| for real x, the continuous principal branch of log gamma for "
+        "complex x; `return_sign=True` gives (log |gamma(x)|, sign of gamma(x)).");
     m.def(
         "zeta",
         [](nb::handle s, nb::handle q, nb::handle o) {
@@ -650,7 +767,16 @@ void bind_special(nb::module_& parent) {
     m.def(
         "erfc",
         [](nb::handle x, nb::handle scaled, nb::handle o) {
-            if (flag_arg(scaled, "erfc", "scaled")) {
+            bool s = flag_arg(scaled, "erfc", "scaled");
+            if (is_complex_argument(x)) {
+                if (s) {
+                    return complex_call("erfc", x, o, sp::kDomainErfcScaledComplex,
+                                        [](std::complex<double> z) { return sp::erfcx(z); });
+                }
+                return complex_call("erfc", x, o, sp::kDomainErfcComplex,
+                                    [](std::complex<double> z) { return sp::erfc(z); });
+            }
+            if (s) {
                 return real_call<1>("erfc", {x}, o, sp::kDomainErfcScaled,
                                     [](double a) { return sp::erfcx(a); });
             }

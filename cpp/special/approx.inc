@@ -623,3 +623,98 @@ inline constexpr DoubleDouble kSqrt3{0x1.bb67ae8584caap+0, 0x1.cec95d0b5c1e3p-54
 
 // inv_pi_dd: 1 / pi
 inline constexpr DoubleDouble kInvPiDd{0x1.45f306dc9c883p-2, -0x1.6b01ec5417056p-56};
+
+// lgamma_around_one: (-1) ** k * zeta(k) / k
+inline constexpr std::array<double, 39> kLgammaAroundOne{
+    0x1.a51a6625307d3p-1,
+    -0x1.9a4d55beab2d7p-2,
+    0x1.151322ac7d848p-2,
+    -0x1.a8b9c17aa6149p-3,
+    0x1.5b40cb100c306p-3,
+    -0x1.2703a1dcea3aep-3,
+    0x1.010b36af86397p-3,
+    -0x1.c806706d57db4p-4,
+    0x1.9a01e385d5f8fp-4,
+    -0x1.748c33114c6d6p-4,
+    0x1.556ad63243bc4p-4,
+    -0x1.3b1d971fc5985p-4,
+    0x1.2496df8320c5fp-4,
+    -0x1.11133476e7fe0p-4,
+    0x1.00010064cdeb2p-4,
+    -0x1.e1e2d311e8abdp-5,
+    0x1.c71ce3a20b419p-5,
+    -0x1.af28a1b5688a0p-5,
+    0x1.9999b3352d5bap-5,
+    -0x1.86186db77bfbfp-5,
+    0x1.745d1d1778df9p-5,
+    -0x1.642c88591b66dp-5,
+    0x1.555556aaafdcdp-5,
+    -0x1.47ae151eb9fb7p-5,
+    0x1.3b13b189d925ep-5,
+    -0x1.2f684c00002bcp-5,
+    0x1.24924936db7bcp-5,
+    -0x1.1a7b961a7b9aap-5,
+    0x1.111111155556dp-5,
+    -0x1.08421086318cep-5,
+    0x1.0000000100002p-5,
+    -0x1.f07c1f08ba2eap-6,
+    0x1.e1e1e1e25a5a6p-6,
+    -0x1.d41d41d457c58p-6,
+    0x1.c71c71c738e39p-6,
+    -0x1.bacf914c29837p-6,
+    0x1.af286bca21af3p-6,
+    -0x1.a41a41a41d89ep-6,
+    0x1.999999999b333p-6,
+};
+
+// lgamma_around_two: (-1) ** k * (zeta(k) - 1) / k
+inline constexpr std::array<double, 39> kLgammaAroundTwo{
+    0x1.4a34cc4a60fa6p-2,
+    -0x1.13e001a557607p-4,
+    0x1.51322ac7d8483p-6,
+    -0x1.e404fc218f5f2p-8,
+    0x1.7add6eadb6c30p-9,
+    -0x1.38ac5c2bf8e08p-10,
+    0x1.0b36af86396e9p-11,
+    -0x1.d3fd4c76d2fc8p-13,
+    0x1.a127b0f17d65ap-14,
+    -0x1.78de5bd7c81efp-15,
+    0x1.580dcee66eb02p-16,
+    -0x1.3cbc963ce2243p-17,
+    0x1.2597a39f34aacp-18,
+    -0x1.11b2eb7679541p-19,
+    0x1.0064cdeb22f0fp-20,
+    -0x1.e2600d93cfd2fp-22,
+    0x1.c76bbb3f07a4dp-23,
+    -0x1.af5a6cbbf8a97p-24,
+    0x1.99b93c2070b0fp-25,
+    -0x1.862c734df3eacp-26,
+    0x1.7469daccfadcdp-27,
+    -0x1.6434a8447aeadp-28,
+    0x1.555a877ffd2c3p-29,
+    -0x1.47b1679258d0ep-30,
+    0x1.3b15d2b2fc10cp-31,
+    -0x1.2f69a9fabe3e0p-32,
+    0x1.24932a337434cp-33,
+    -0x1.1a7c26ec2523cp-34,
+    0x1.11116e693ed98p-35,
+    -0x1.08424cbc543d8p-36,
+    0x1.000026e3f644fp-37,
+    -0x1.f07c514fc9f0ap-39,
+    0x1.e1e2026aafcd8p-40,
+    -0x1.d41d56e5ee2e2p-41,
+    0x1.c71c7f6f10e37p-42,
+    -0x1.bacf9a27bc89bp-43,
+    0x1.af28718a10d6ep-44,
+    -0x1.a41a45603e5b6p-45,
+    0x1.99999c0716ee9p-46,
+};
+
+// euler_dd: euler
+inline constexpr DoubleDouble kEulerDd{0x1.2788cfc6fb619p-1, -0x1.6cb90701fbfabp-58};
+
+// two_over_sqrt_pi_dd: 2 / sqrt(pi)
+inline constexpr DoubleDouble kTwoOverSqrtPiDd{0x1.20dd750429b6dp+0, 0x1.1ae3a914fed80p-56};
+
+// inv_sqrt_pi_dd: 1 / sqrt(pi)
+inline constexpr DoubleDouble kInvSqrtPiDd{0x1.20dd750429b6dp-1, 0x1.1ae3a914fed80p-57};

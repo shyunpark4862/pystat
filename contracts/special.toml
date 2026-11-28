@@ -2403,3 +2403,434 @@ x = [-1000000000000000.0, -30.0]
 sampling = "log"
 points = 300
 sweep_points = 6000
+
+# --- Complex arguments ----------------------------------------------------------------------------
+
+# Complex results are measured normwise (process section 5.2): each part against the modulus of
+# the reference, or against a local envelope near zeros. The pair x, y is the argument x + iy.
+[gamma_complex]
+function = "pystat.special.gamma"
+argument = "complex"
+output = "real"
+reference = "arb"
+expression = "re(gamma(cx(x, y)))"
+envelope = "abs(gamma(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+
+[[gamma_complex.domain]]
+x = [-5.0, 5.0]
+y = [-5.0, 5.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[gamma_complex.domain]]
+x = [-20.0, 160.0]
+y = [-100.0, 100.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[gamma_complex.domain]]
+x = [-5.0, 5.0]
+y = [-200.0, 200.0]
+sampling = "uniform"
+points = 500
+sweep_points = 10000
+
+[gamma_complex_imag]
+function = "pystat.special.gamma"
+extends = "gamma_complex"
+argument = "complex"
+output = "imag"
+reference = "arb"
+expression = "im(gamma(cx(x, y)))"
+envelope = "abs(gamma(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+
+[[gamma_complex_imag.domain]]
+x = [-5.0, 5.0]
+y = [-5.0, 5.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[gamma_complex_imag.domain]]
+x = [-20.0, 160.0]
+y = [-100.0, 100.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[gamma_complex_imag.domain]]
+x = [-5.0, 5.0]
+y = [-200.0, 200.0]
+sampling = "uniform"
+points = 500
+sweep_points = 10000
+
+[log_gamma_complex]
+function = "pystat.special.log_gamma"
+argument = "complex"
+output = "real"
+reference = "arb"
+expression = "re(lgamma(cx(x, y)))"
+envelope = "abs(lgamma(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+
+[[log_gamma_complex.domain]]
+x = [-5.0, 5.0]
+y = [-5.0, 5.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[log_gamma_complex.domain]]
+x = [-1000.0, 1000.0]
+y = [-1000.0, 1000.0]
+sampling = "uniform"
+points = 500
+sweep_points = 10000
+
+[[log_gamma_complex.domain]]
+x = [-100000.0, 100000.0]
+y = [-100000.0, 100000.0]
+sampling = "log-symmetric"
+points = 500
+sweep_points = 10000
+
+[log_gamma_complex_imag]
+function = "pystat.special.log_gamma"
+extends = "log_gamma_complex"
+argument = "complex"
+output = "imag"
+reference = "arb"
+expression = "im(lgamma(cx(x, y)))"
+envelope = "abs(lgamma(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+
+[[log_gamma_complex_imag.domain]]
+x = [-5.0, 5.0]
+y = [-5.0, 5.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[log_gamma_complex_imag.domain]]
+x = [-1000.0, 1000.0]
+y = [-1000.0, 1000.0]
+sampling = "uniform"
+points = 500
+sweep_points = 10000
+
+[[log_gamma_complex_imag.domain]]
+x = [-100000.0, 100000.0]
+y = [-100000.0, 100000.0]
+sampling = "log-symmetric"
+points = 500
+sweep_points = 10000
+
+[erf_complex]
+function = "pystat.special.erf"
+argument = "complex"
+output = "real"
+reference = "arb"
+expression = "re(erf(cx(x, y)))"
+envelope = "abs(erf(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+
+[[erf_complex.domain]]
+x = [-1.5, 1.5]
+y = [-1.5, 1.5]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[erf_complex_imag]
+function = "pystat.special.erf"
+extends = "erf_complex"
+argument = "complex"
+output = "imag"
+reference = "arb"
+expression = "im(erf(cx(x, y)))"
+envelope = "abs(erf(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+
+[[erf_complex_imag.domain]]
+x = [-1.5, 1.5]
+y = [-1.5, 1.5]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[erf_complex_outer]
+function = "pystat.special.erf"
+extends = "erf_complex"
+argument = "complex"
+output = "real"
+reference = "arb"
+expression = "re(erf(cx(x, y)))"
+envelope = "1 + abs(erfc(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+
+[[erf_complex_outer.domain]]
+x = [-25.0, 25.0]
+y = [-25.0, 25.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[erf_complex_outer.domain]]
+x = [-6.0, 6.0]
+y = [-6.0, 6.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[erf_complex_outer_imag]
+function = "pystat.special.erf"
+extends = "erf_complex"
+argument = "complex"
+output = "imag"
+reference = "arb"
+expression = "im(erf(cx(x, y)))"
+envelope = "1 + abs(erfc(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+
+[[erf_complex_outer_imag.domain]]
+x = [-25.0, 25.0]
+y = [-25.0, 25.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[erf_complex_outer_imag.domain]]
+x = [-6.0, 6.0]
+y = [-6.0, 6.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[erfc_complex]
+function = "pystat.special.erfc"
+argument = "complex"
+output = "real"
+reference = "arb"
+expression = "re(erfc(cx(x, y)))"
+envelope = "abs(erfc(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+
+[[erfc_complex.domain]]
+x = [0.0, 25.0]
+y = [-25.0, 25.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[erfc_complex.domain]]
+x = [0.0, 6.0]
+y = [-6.0, 6.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[erfc_complex_imag]
+function = "pystat.special.erfc"
+extends = "erfc_complex"
+argument = "complex"
+output = "imag"
+reference = "arb"
+expression = "im(erfc(cx(x, y)))"
+envelope = "abs(erfc(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+
+[[erfc_complex_imag.domain]]
+x = [0.0, 25.0]
+y = [-25.0, 25.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[erfc_complex_imag.domain]]
+x = [0.0, 6.0]
+y = [-6.0, 6.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[erfc_complex_left]
+function = "pystat.special.erfc"
+extends = "erfc_complex"
+argument = "complex"
+output = "real"
+reference = "arb"
+expression = "re(erfc(cx(x, y)))"
+envelope = "2 + abs(erfc(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+
+[[erfc_complex_left.domain]]
+x = [-25.0, 0.0]
+y = [-25.0, 25.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[erfc_complex_left.domain]]
+x = [-6.0, 0.0]
+y = [-6.0, 6.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[erfc_complex_left_imag]
+function = "pystat.special.erfc"
+extends = "erfc_complex"
+argument = "complex"
+output = "imag"
+reference = "arb"
+expression = "im(erfc(cx(x, y)))"
+envelope = "2 + abs(erfc(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+
+[[erfc_complex_left_imag.domain]]
+x = [-25.0, 0.0]
+y = [-25.0, 25.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[erfc_complex_left_imag.domain]]
+x = [-6.0, 0.0]
+y = [-6.0, 6.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[erfc_scaled_complex]
+function = "pystat.special.erfc"
+options = { scaled = true }
+argument = "complex"
+output = "real"
+reference = "arb"
+expression = "re(erfcx(cx(x, y)))"
+envelope = "abs(erfcx(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+
+[[erfc_scaled_complex.domain]]
+x = [0.0, 25.0]
+y = [-25.0, 25.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[erfc_scaled_complex.domain]]
+x = [0.0, 6.0]
+y = [-6.0, 6.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[erfc_scaled_complex.domain]]
+x = [0.0, 10000.0]
+y = [-10000.0, 10000.0]
+sampling = "log-symmetric"
+points = 500
+sweep_points = 10000
+
+[erfc_scaled_complex_imag]
+function = "pystat.special.erfc"
+extends = "erfc_scaled_complex"
+options = { scaled = true }
+argument = "complex"
+output = "imag"
+reference = "arb"
+expression = "im(erfcx(cx(x, y)))"
+envelope = "abs(erfcx(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+
+[[erfc_scaled_complex_imag.domain]]
+x = [0.0, 25.0]
+y = [-25.0, 25.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[erfc_scaled_complex_imag.domain]]
+x = [0.0, 6.0]
+y = [-6.0, 6.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[erfc_scaled_complex_imag.domain]]
+x = [0.0, 10000.0]
+y = [-10000.0, 10000.0]
+sampling = "log-symmetric"
+points = 500
+sweep_points = 10000
+
+[erfc_scaled_complex_left]
+function = "pystat.special.erfc"
+extends = "erfc_scaled_complex"
+options = { scaled = true }
+argument = "complex"
+output = "real"
+reference = "arb"
+expression = "re(erfcx(cx(x, y)))"
+envelope = "2 * abs(exp(cx(x, y) ** 2)) + abs(erfcx(-cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+
+[[erfc_scaled_complex_left.domain]]
+x = [-25.0, 0.0]
+y = [-25.0, 25.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[erfc_scaled_complex_left.domain]]
+x = [-6.0, 0.0]
+y = [-6.0, 6.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[erfc_scaled_complex_left_imag]
+function = "pystat.special.erfc"
+extends = "erfc_scaled_complex"
+options = { scaled = true }
+argument = "complex"
+output = "imag"
+reference = "arb"
+expression = "im(erfcx(cx(x, y)))"
+envelope = "2 * abs(exp(cx(x, y) ** 2)) + abs(erfcx(-cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+
+[[erfc_scaled_complex_left_imag.domain]]
+x = [-25.0, 0.0]
+y = [-25.0, 25.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[erfc_scaled_complex_left_imag.domain]]
+x = [-6.0, 0.0]
+y = [-6.0, 6.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000

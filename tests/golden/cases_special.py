@@ -78,4 +78,8 @@ def cases():
     yield "hyp1f1 kummer", lambda: S.hyp1f1(-0.5, 1.5, -a * 20.0)
     yield "hyp2f1", lambda: S.hyp2f1(0.5, 0.5, 10.5, a / 32.0)
     yield "hyp2f1 pfaff", lambda: S.hyp2f1(1.5, 2.0, 3.25, -a)
+    yield "gamma complex", lambda: S.gamma(a * 0.5 - 7.0 + 3j)
+    yield "log_gamma complex", lambda: S.log_gamma(a * 1j - 4.5)
+    yield "erf complex", lambda: S.erf(a * 0.4 + 2j)
+    yield "erfc scaled complex", lambda: S.erfc(1.5 - a * 1j, scaled=True)
     yield "gcd", lambda: S.gcd(pyst.arange(100_000), 360)

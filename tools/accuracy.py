@@ -49,16 +49,28 @@ def resolve(path: str) -> object:
 
 
 def evaluate_all(
-    function: object, inputs: list, options: dict, output: int | None = None
+    function: object,
+    inputs: list,
+    options: dict,
+    output: int | str | None = None,
+    argument: str | None = None,
 ) -> list[float]:
     """The function at every point: one call on float64 arrays when it is element-wise (pystat's
     element-wise functions give the same bits for arrays and scalars, and run on all threads),
-    otherwise one call per point. `output` selects one element of a tuple result."""
+    otherwise one call per point. `output` selects one element of a tuple result, or "real" or
+    "imag" of a complex one; `argument = "complex"` passes the first two inputs as the real and
+    imaginary parts of one complex argument."""
     import pystat
 
     count = len(inputs[0])
+    if argument == "complex":
+        inputs = [[complex(a, b) for a, b in zip(inputs[0], inputs[1], strict=True)], *inputs[2:]]
 
     def pick(value: object) -> object:
+        if output == "real":
+            return pystat.real(value) if isinstance(value, pystat.ndarray) else value.real
+        if output == "imag":
+            return pystat.imag(value) if isinstance(value, pystat.ndarray) else value.imag
         return value if output is None else value[output]
 
     try:
@@ -74,13 +86,23 @@ def evaluate_all(
     return [pick(function(*(column[i] for column in inputs), **options)) for i in range(count)]
 
 
+def evaluate_entry(entry: refs.Entry, inputs: list) -> list[float]:
+    """The function of a contract entry at every point of `inputs`."""
+    table = entry.table
+    return evaluate_all(
+        resolve(table["function"]),
+        inputs,
+        table.get("options", {}),
+        table.get("output"),
+        table.get("argument"),
+    )
+
+
 def measure(entry: refs.Entry, jobs: int) -> Result:
     if not refs.is_current(entry, sweep=True):
         refs.generate(entry, sweep=True, jobs=jobs)
     inputs, reference = refs.load(entry.module, entry.name, sweep=True)
-    function = resolve(entry.table["function"])
-    options = entry.table.get("options", {})
-    values = evaluate_all(function, inputs, options, entry.table.get("output"))
+    values = evaluate_entry(entry, inputs)
     envelope = refs.load_envelope(entry.module, entry.name, sweep=True)
     errors = []
     worst, worst_index = -1.0, 0

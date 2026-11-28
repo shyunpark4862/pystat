@@ -57,11 +57,15 @@ def test_dtypes_of_array_results(f):
     )
 
 
+COMPLEX = [S.gamma, S.log_gamma, S.erf, S.erfc]
+
+
 @pytest.mark.parametrize("f", REAL + REAL2)
 def test_complex_and_strings_are_rejected(f):
     args = (1j,) if f in REAL else (1j, 1.0)
-    with pytest.raises(TypeError, match="real"):
-        f(*args)
+    if f not in COMPLEX:
+        with pytest.raises(TypeError, match="real"):
+            f(*args)
     with pytest.raises(TypeError):
         f(*(pyst.array(["a"]),) * len(args))
 

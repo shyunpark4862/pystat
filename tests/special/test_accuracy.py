@@ -15,10 +15,7 @@ ENTRIES = [
 def test_meets_the_contract_on_the_reference_set(entry):
     inputs, reference = refs.load(entry.module, entry.name)
     envelope = refs.load_envelope(entry.module, entry.name)
-    function = accuracy.resolve(entry.table["function"])
-    values = accuracy.evaluate_all(
-        function, inputs, entry.table.get("options", {}), entry.table.get("output")
-    )
+    values = accuracy.evaluate_entry(entry, inputs)
     tolerance = float(entry.table["tolerance_ulp"])
     worst = 0.0
     for i in range(len(reference)):
