@@ -27,6 +27,11 @@ list records what was decided.
   conventions section 7); orderings "default", "amd", "colamd", "natural" (no nested dissection in
   v1); LDLᵀ uses delayed Bunch–Kaufman pivoting; speed comparators are scipy's SuperLU for LU
   and single-threaded Accelerate Sparse Solvers for Cholesky, LDLᵀ and QR.
+- Iterative methods: ‖r‖ ≤ max(rtol ‖b‖, atol) with rtol = √ε of the dtype, atol = 0 and
+  max_iter = max(1000, 10 n) by default; non-convergence returns converged=False with a
+  ConvergenceWarning; results are the NamedTuple pyst.sparse.results.IterativeResult(x,
+  converged, iterations, residual_norm); LinearOperator callbacks take and return 1-D pystat
+  arrays only (TypeError otherwise), matmat optional, dtype required.
 - Top-level element-wise functions, reductions and cumulative operations accept frames and keep
   column names.
 - The result dtype depends only on the input dtypes; real input gives real output, `nan` where no

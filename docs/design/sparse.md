@@ -207,3 +207,34 @@ Sections are written when their group lands.
   min(m, n). `method="svd"` and `rtol` need a rank-revealing factorization and raise
   `ValueError`; a rank-deficient matrix is a `LinAlgError`.
 - `pyst.linalg.logdet(a)` uses sparse LU; a singular matrix gives (0, -inf) as for dense input.
+
+## 9. Iterative methods and operators
+
+- **Operators.** Every function that needs only products takes a `SparseMatrix`, a dense
+  two-dimensional array or a `LinearOperator(shape, matvec, *, rmatvec=None, matmat=None,
+  dtype)`. The callbacks receive a one-dimensional pystat array and must return one of the
+  right length (anything else is a `TypeError`; nothing is converted); without `matmat`,
+  blocks are applied column by column. `@`, `+`, `-`, scalar `*` and `.T` (with `rmatvec`)
+  build new operators without forming them. Operators follow the state protocol when their
+  callbacks pickle.
+- **iterative_solve(a, b, *, method, x0=None, rtol=None, atol=0.0, max_iter=None,
+  preconditioner=None)**: method "cg" (Hermitian positive definite), "minres" (Hermitian),
+  "gmres" (with `restart=`, default min(n, 50)) or "bicgstab". The test is ‖b − a x‖ ≤
+  max(rtol ‖b‖, atol) with rtol = √ε of the dtype and max_iter = max(1000, 10 n) by default;
+  the reported residual norm is recomputed from the final x. GMRES and BiCGSTAB precondition on
+  the right, so the residual they test is the true one; CG and MINRES take a Hermitian positive
+  definite preconditioner. The preconditioner is anything accepted as an operator (applied as
+  M r ≈ a⁻¹ r) or a `Factor` (applied by `factor_solve`), including the incomplete ones.
+- **iterative_least_squares(a, b, *, damp=0.0, atol=None, btol=None, max_iter=None, x0=None)**
+  is LSMR (Fong and Saunders 2011) with its stopping rules; atol and btol default to √ε.
+- Both return `IterativeResult(x, converged, iterations, residual_norm)`; a run that does not
+  converge returns its last iterate with converged=False and a ConvergenceWarning.
+- **Reproducibility.** Inner products and norms are pairwise sums over fixed blocks combined in
+  order, so iterates do not depend on the thread count.
+- **incomplete_factorize(a, *, kind="lu")** gives ILU(0) ("lu") or IC(0) ("cholesky") on a's
+  pattern as a `Factor` of kind "incomplete_lu" or "incomplete_cholesky", accepted by
+  `factor_solve` and as a preconditioner.
+- **one_norm_estimate(a, *, t=2)** is the block 1-norm estimator of Higham and Tisseur (2000)
+  with a fixed, deterministic starting block; **expm_multiply(a, b, *, t=1.0)** the truncated
+  Taylor method of Al-Mohy and Higham (2011) with its choice of degree and scaling from
+  1-norm estimates; an array `t` is computed by steps between sorted times.
