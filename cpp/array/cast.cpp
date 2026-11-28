@@ -6,6 +6,7 @@
 
 #include "array/cast.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <charconv>
@@ -48,37 +49,33 @@ constexpr F power_of_two(int k) {
 template <class To, class From>
 To int_to_float(From v, bool& lossy) {
     To r = static_cast<To>(v);
-    // 2^digits of From is the first value that cannot round-trip through From.
+    // 2^digits of From is the first value that cannot round-trip through From. The round trip
+    // converts a value that fits, so that the loop stays free of branches and of overflow.
     constexpr To limit = static_cast<To>(std::numeric_limits<From>::max()) + static_cast<To>(1);
-    if (r >= limit || static_cast<From>(r) != v) {
-        lossy = true;
-    }
+    const bool over = r >= limit;
+    const To back = over ? To{0} : r;
+    lossy = lossy || over || static_cast<From>(back) != v;
     return r;
 }
 
 /** Floating point to integer: truncate toward zero, saturate out of range, nan to zero. */
 template <class To, class From>
 To float_to_int(From v, bool& lossy) {
-    if (std::isnan(v)) {
-        lossy = true;
-        return 0;
-    }
-    From t = std::trunc(v);
-    if (t != v) {
-        lossy = true;
-    }
+    // Written with selects instead of early returns so that contiguous loops vectorize.
+    const bool nan = std::isnan(v);
+    const From t = std::trunc(v);
     // Bounds as powers of two are exact in every floating-point type used here.
     constexpr From upper = power_of_two<From>(std::numeric_limits<To>::digits);
     constexpr From lower = std::is_signed_v<To> ? -upper : From{0};
-    if (t >= upper) {
-        lossy = true;
-        return std::numeric_limits<To>::max();
-    }
-    if (t < lower) {
-        lossy = true;
-        return std::numeric_limits<To>::min();
-    }
-    return static_cast<To>(t);
+    const bool high = t >= upper;
+    const bool low = t < lower;
+    lossy = lossy || nan || t != v || high || low;
+    // Only values inside the range are converted; nan becomes zero.
+    const From inside = (nan || high || low) ? From{0} : t;
+    To r = static_cast<To>(inside);
+    r = high ? std::numeric_limits<To>::max() : r;
+    r = low ? std::numeric_limits<To>::min() : r;
+    return r;
 }
 
 /** Between floating-point types; `lossy` only when a finite value overflows or underflows. */
@@ -86,9 +83,7 @@ template <class To, class From>
 To float_to_float(From v, bool& lossy) {
     To r = static_cast<To>(v);
     if constexpr (sizeof(To) < sizeof(From)) {
-        if ((std::isfinite(v) && !std::isfinite(r)) || (v != From{0} && r == To{0})) {
-            lossy = true;
-        }
+        lossy = lossy || (std::isfinite(v) && !std::isfinite(r)) || (v != From{0} && r == To{0});
     }
     return r;
 }
@@ -101,9 +96,7 @@ To convert_real(From v, bool& lossy) {
     } else if constexpr (std::is_same_v<From, bool>) {
         return static_cast<To>(v ? 1 : 0);
     } else if constexpr (std::is_integral_v<From> && std::is_integral_v<To>) {
-        if (!std::in_range<To>(v)) {
-            lossy = true;
-        }
+        lossy = lossy || !std::in_range<To>(v);
         // Conversion between integer types is modular (wraps).
         return static_cast<To>(v);
     } else if constexpr (std::is_integral_v<From>) {
@@ -144,12 +137,65 @@ To convert(From v, bool& lossy) {
     }
 }
 
-using CastKernel = std::int64_t (*)(char* dst, std::int64_t dst_step, const char* src,
-                                    std::int64_t src_step, std::int64_t n);
+/** Zero or infinite: the values that narrowing between floating-point types keeps as they are. */
+template <class F>
+bool zero_or_infinite(F x) {
+    return x == F{0} || std::fabs(x) == std::numeric_limits<F>::infinity();
+}
+
+/** Contiguous, aligned operands: a loop over typed pointers that clang vectorizes. */
+template <class To, class From>
+std::int64_t cast_contiguous(To* dst, const From* src, std::int64_t n) {
+    if constexpr (std::is_floating_point_v<To> && std::is_floating_point_v<From> &&
+                  sizeof(To) < sizeof(From)) {
+        // A narrowing is lossy when a finite value becomes infinite or a nonzero value becomes
+        // zero. Zeros and infinities stay what they are and nan stays nan, so the lossy count is
+        // the number of zero or infinite results minus the number of zero or infinite inputs.
+        // Results are counted in the narrow lanes during the conversion; inputs only in chunks
+        // where some result was zero or infinite.
+        constexpr std::int64_t kChunk = 1024;
+        std::int64_t changed = 0;
+        for (std::int64_t start = 0; start < n; start += kChunk) {
+            const std::int64_t end = std::min(n, start + kChunk);
+            std::uint32_t results = 0;
+            for (std::int64_t i = start; i < end; ++i) {
+                const To r = static_cast<To>(src[i]);
+                dst[i] = r;
+                results += zero_or_infinite(r) ? 1U : 0U;
+            }
+            if (results != 0) {
+                std::uint32_t inputs = 0;
+                for (std::int64_t i = start; i < end; ++i) {
+                    inputs += zero_or_infinite(src[i]) ? 1U : 0U;
+                }
+                changed += static_cast<std::int64_t>(results) - static_cast<std::int64_t>(inputs);
+            }
+        }
+        return changed;
+    } else {
+        std::int64_t changed = 0;
+        for (std::int64_t i = 0; i < n; ++i) {
+            bool lossy = false;
+            To r = convert<To>(src[i], lossy);
+            changed += lossy ? 1 : 0;
+            dst[i] = r;
+        }
+        return changed;
+    }
+}
+
+template <class T>
+bool aligned_for(const void* p) {
+    return reinterpret_cast<std::uintptr_t>(p) % alignof(T) == 0;
+}
 
 template <class To, class From>
 std::int64_t cast_kernel(char* dst, std::int64_t dst_step, const char* src, std::int64_t src_step,
                          std::int64_t n) {
+    if (dst_step == sizeof(To) && src_step == sizeof(From) && aligned_for<To>(dst) &&
+        aligned_for<From>(src)) {
+        return cast_contiguous(reinterpret_cast<To*>(dst), reinterpret_cast<const From*>(src), n);
+    }
     std::int64_t changed = 0;
     for (std::int64_t i = 0; i < n; ++i) {
         From v;
@@ -165,25 +211,21 @@ std::int64_t cast_kernel(char* dst, std::int64_t dst_step, const char* src, std:
 constexpr int kNumeric = 8; // every dtype before String
 
 template <int To, int From>
-constexpr CastKernel kernel_for() {
+constexpr CastLoop kernel_for() {
     return &cast_kernel<element_t<static_cast<DType>(To)>, element_t<static_cast<DType>(From)>>;
 }
 
 template <int To, std::size_t... From>
-constexpr std::array<CastKernel, kNumeric> row(std::index_sequence<From...>) {
+constexpr std::array<CastLoop, kNumeric> row(std::index_sequence<From...>) {
     return {kernel_for<To, static_cast<int>(From)>()...};
 }
 
 template <std::size_t... To>
-constexpr std::array<std::array<CastKernel, kNumeric>, kNumeric> table(std::index_sequence<To...>) {
+constexpr std::array<std::array<CastLoop, kNumeric>, kNumeric> table(std::index_sequence<To...>) {
     return {row<static_cast<int>(To)>(std::make_index_sequence<kNumeric>{})...};
 }
 
 const auto kCastTable = table(std::make_index_sequence<kNumeric>{});
-
-CastKernel lookup(DType from, DType to) {
-    return kCastTable[static_cast<std::size_t>(to)][static_cast<std::size_t>(from)];
-}
 
 std::string_view trim(std::string_view t) {
     while (!t.empty() && std::isspace(static_cast<unsigned char>(t.front()))) {
@@ -399,22 +441,27 @@ void string_cast_into(const NDArray& source, const NDArray& target, WarningFlags
 
 } // namespace
 
+CastLoop cast_loop(DType from, DType to) {
+    return kCastTable[static_cast<std::size_t>(to)][static_cast<std::size_t>(from)];
+}
+
 void cast_into(const NDArray& source, const NDArray& target, WarningFlags& flags) {
     if (source.dtype() == DType::String || target.dtype() == DType::String) {
         string_cast_into(source, target, flags);
         return;
     }
-    CastKernel kernel = lookup(source.dtype(), target.dtype());
+    CastLoop kernel = cast_loop(source.dtype(), target.dtype());
     std::vector<std::int64_t> changed(
-        static_cast<std::size_t>(loop_blocks_upper_bound(target.shape())), 0);
+        static_cast<std::size_t>(loop_blocks_upper_bound(target.shape(), kCastCost)), 0);
     std::array<char*, 2> base{target.data(), source.data()};
     std::array<Shape, 2> strides{target.strides(), broadcast_strides(source, target.shape())};
-    strided_loop<2>(target.shape(), base, strides,
-                    [&](std::int64_t block, std::array<char*, 2> p, std::array<std::int64_t, 2> s,
-                        std::int64_t n) {
-                        changed[static_cast<std::size_t>(block)] +=
-                            kernel(p[0], s[0], p[1], s[1], n);
-                    });
+    strided_loop<2>(
+        target.shape(), base, strides,
+        [&](std::int64_t block, std::array<char*, 2> p, std::array<std::int64_t, 2> s,
+            std::int64_t n) {
+            changed[static_cast<std::size_t>(block)] += kernel(p[0], s[0], p[1], s[1], n);
+        },
+        kCastCost);
     std::int64_t total_changed = 0;
     for (std::int64_t c : changed) {
         total_changed += c;

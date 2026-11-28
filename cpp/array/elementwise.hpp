@@ -109,6 +109,21 @@ void unary_dtypes(Unary op, DType x, const std::string& name, DType& compute, DT
 NDArray binary(Binary op, const NDArray& a, const NDArray& b, const NDArray* out,
                const std::string& name, NanPolicy nan = NanPolicy::Propagate);
 
+/**
+ * The augmented assignment `target op= other`: apply `op` to `target` and `other` and store the
+ * result into `target` by the casting rules (conventions section 4).
+ *
+ * When the result has `target`'s dtype and shape, it is written into `target` directly, without a
+ * temporary; otherwise it is computed into a temporary and cast into `target`.
+ *
+ * @param flags  Receives the cast counts of the store and the number of elements stored, as
+ *               cast_into does.
+ * @throws ValueError when `target` is read-only or the broadcast result does not have its shape;
+ *         the errors of binary otherwise.
+ */
+void binary_assign(Binary op, const NDArray& target, const NDArray& other, const std::string& name,
+                   WarningFlags& flags);
+
 /** Apply `op` to every element of `x`; `out` as for binary. */
 NDArray unary(Unary op, const NDArray& x, const NDArray* out, const std::string& name);
 

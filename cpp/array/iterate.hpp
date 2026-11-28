@@ -15,17 +15,35 @@
 
 namespace pyst {
 
-/** Elements per parallel block. Blocks depend on the data size only, never on thread counts. */
+/** Elements per parallel block of the cheapest loops. Blocks depend on the data, never on threads.
+ */
 inline constexpr std::int64_t kBlockElements = std::int64_t{1} << 16;
 
 /** Below this many elements a loop runs on the calling thread alone. */
 inline constexpr std::int64_t kSerialElements = std::int64_t{1} << 15;
 
+/**
+ * Work of one parallel block, in units of the cheapest element operation (an addition). A loop
+ * whose elements cost `cost` units each gets blocks of kBlockWork / cost elements, so that the
+ * threshold below which it runs serially depends on its work and not on its rank or row length.
+ */
+inline constexpr std::int64_t kBlockWork = kBlockElements;
+
+/** The fewest elements of a block, however expensive the elements are. */
+inline constexpr std::int64_t kMinBlockElements = std::int64_t{1} << 10;
+
+/** Elements per block of a loop whose elements cost `cost` units each. */
+constexpr std::int64_t block_elements(std::int64_t cost) {
+    return std::clamp(kBlockWork / std::max<std::int64_t>(cost, 1), kMinBlockElements,
+                      kBlockElements);
+}
+
 /** Geometry of a loop over N operands after merging dimensions that are contiguous together. */
 template <int N>
 struct LoopGeometry {
-    Shape shape;
-    std::array<Shape, N> strides;
+    int nd = 0;
+    std::array<std::int64_t, kMaxDims> shape{};
+    std::array<std::array<std::int64_t, kMaxDims>, N> strides{};
 };
 
 /**
@@ -39,32 +57,72 @@ LoopGeometry<N> coalesce(const Shape& shape, const std::array<Shape, N>& strides
         if (shape[d] == 1) {
             continue;
         }
-        bool merge = !g.shape.empty();
-        for (int k = 0; merge && k < N; ++k) {
-            merge = g.strides[static_cast<std::size_t>(k)].back() ==
-                    strides[static_cast<std::size_t>(k)][d] * shape[d];
+        const auto last = static_cast<std::size_t>(g.nd - 1);
+        bool merge = g.nd > 0;
+        for (std::size_t k = 0; merge && k < N; ++k) {
+            merge = g.strides[k][last] == strides[k][d] * shape[d];
         }
         if (merge) {
-            g.shape.back() *= shape[d];
-            for (int k = 0; k < N; ++k) {
-                g.strides[static_cast<std::size_t>(k)].back() =
-                    strides[static_cast<std::size_t>(k)][d];
+            g.shape[last] *= shape[d];
+            for (std::size_t k = 0; k < N; ++k) {
+                g.strides[k][last] = strides[k][d];
             }
         } else {
-            g.shape.push_back(shape[d]);
-            for (int k = 0; k < N; ++k) {
-                g.strides[static_cast<std::size_t>(k)].push_back(
-                    strides[static_cast<std::size_t>(k)][d]);
+            const auto next = static_cast<std::size_t>(g.nd++);
+            g.shape[next] = shape[d];
+            for (std::size_t k = 0; k < N; ++k) {
+                g.strides[k][next] = strides[k][d];
             }
         }
     }
-    if (g.shape.empty()) {
-        g.shape.push_back(1);
-        for (int k = 0; k < N; ++k) {
-            g.strides[static_cast<std::size_t>(k)].push_back(0);
-        }
+    if (g.nd == 0) {
+        g.nd = 1;
+        g.shape[0] = 1;
     }
     return g;
+}
+
+/** How the blocks of a loop divide its rows (the runs of its innermost dimension). */
+struct BlockPlan {
+    std::int64_t rows_per_block; ///< Whole rows per block, when rows are short.
+    std::int64_t segments;       ///< Blocks per row, when rows are long (then rows_per_block is 1).
+    std::int64_t per_block;      ///< Elements per block (the segment length of long rows).
+    std::int64_t n_blocks;
+};
+
+/**
+ * Blocks for `rows` rows of `n` elements costing `cost` units each. Rows shorter than a block are
+ * grouped whole; longer rows are cut into segments of one block each, so a one-dimensional loop
+ * runs in parallel too. The plan depends on the data and the cost only.
+ */
+constexpr BlockPlan plan_blocks(std::int64_t rows, std::int64_t n, std::int64_t cost) {
+    const std::int64_t per_block = block_elements(cost);
+    if (n >= per_block) {
+        const std::int64_t segments = (n + per_block - 1) / per_block;
+        return {1, segments, per_block, rows * segments};
+    }
+    const std::int64_t rows_per_block = std::max<std::int64_t>(1, per_block / n);
+    return {rows_per_block, 1, per_block, (rows + rows_per_block - 1) / rows_per_block};
+}
+
+/** Kinds of inner runs an operand can present to a typed loop. */
+enum class Layout : std::uint8_t {
+    Contiguous, ///< Unit stride and aligned: a typed pointer walks it.
+    Scalar,     ///< Stride 0: one element repeated (broadcast).
+    Strided,    ///< Anything else: elements are read through byte steps.
+};
+
+/** The layout of a run that starts at `p` and advances `step` bytes per element. */
+inline Layout classify(const char* p, std::int64_t step, std::int64_t itemsize,
+                       std::int64_t alignment) {
+    if (step == 0) {
+        return Layout::Scalar;
+    }
+    if (step == itemsize &&
+        reinterpret_cast<std::uintptr_t>(p) % static_cast<std::uintptr_t>(alignment) == 0) {
+        return Layout::Contiguous;
+    }
+    return Layout::Strided;
 }
 
 /**
@@ -72,14 +130,16 @@ LoopGeometry<N> coalesce(const Shape& shape, const std::array<Shape, N>& strides
  * element once. `block` is the index of the deterministic block the run belongs to; per-block
  * results (sums, warning counts) indexed by it can be combined in order afterwards.
  *
+ * @param cost  Work per element in units of one addition; it sets the block size (block_elements).
  * @return The number of blocks used.
  */
 template <int N, class Inner>
 std::int64_t strided_loop(const Shape& shape, const std::array<char*, N>& base,
-                          const std::array<Shape, N>& strides, Inner&& inner) {
-    LoopGeometry<N> g = coalesce<N>(shape, strides);
-    const std::size_t nd = g.shape.size();
-    const std::int64_t n = g.shape.back();
+                          const std::array<Shape, N>& strides, Inner&& inner,
+                          std::int64_t cost = 1) {
+    const LoopGeometry<N> g = coalesce<N>(shape, strides);
+    const auto nd = static_cast<std::size_t>(g.nd);
+    const std::int64_t n = g.shape[nd - 1];
     std::int64_t rows = 1;
     for (std::size_t d = 0; d + 1 < nd; ++d) {
         rows *= g.shape[d];
@@ -87,55 +147,36 @@ std::int64_t strided_loop(const Shape& shape, const std::array<char*, N>& base,
     if (rows == 0 || n == 0) {
         return 0;
     }
-    const std::int64_t total = rows * n;
     std::array<std::int64_t, N> steps{};
-    for (int k = 0; k < N; ++k) {
-        steps[static_cast<std::size_t>(k)] = g.strides[static_cast<std::size_t>(k)].back();
+    for (std::size_t k = 0; k < N; ++k) {
+        steps[k] = g.strides[k][nd - 1];
     }
-    if (total >= kSerialElements && n >= kBlockElements) {
-        // Long rows: each row is split into segments of kBlockElements, one block per segment,
-        // so that a one-dimensional loop also runs in parallel.
-        const std::int64_t segments = (n + kBlockElements - 1) / kBlockElements;
-        parallel_for(rows * segments, [&](std::int64_t block) {
-            std::int64_t row = block / segments;
-            std::int64_t start = (block % segments) * kBlockElements;
-            std::array<char*, N> p;
-            for (int k = 0; k < N; ++k) {
-                char* q = base[static_cast<std::size_t>(k)];
-                std::int64_t rest = row;
-                for (std::size_t d = nd - 1; d-- > 0;) {
-                    q += (rest % g.shape[d]) * g.strides[static_cast<std::size_t>(k)][d];
-                    rest /= g.shape[d];
-                }
-                p[static_cast<std::size_t>(k)] = q + start * steps[static_cast<std::size_t>(k)];
+    const BlockPlan plan = plan_blocks(rows, n, cost);
+    auto pointers = [&](const std::array<std::int64_t, kMaxDims>& index, std::int64_t start) {
+        std::array<char*, N> p;
+        for (std::size_t k = 0; k < N; ++k) {
+            char* q = base[k] + start * steps[k];
+            for (std::size_t d = 0; d + 1 < nd; ++d) {
+                q += index[d] * g.strides[k][d];
             }
-            inner(block, p, steps, std::min(kBlockElements, n - start));
-        });
-        return rows * segments;
-    }
-    const std::int64_t rows_per_block =
-        total < kSerialElements ? rows : std::max<std::int64_t>(1, kBlockElements / n);
-    const std::int64_t n_blocks = (rows + rows_per_block - 1) / rows_per_block;
-    parallel_for(n_blocks, [&](std::int64_t block) {
-        std::int64_t first = block * rows_per_block;
-        std::int64_t last = std::min(rows, first + rows_per_block);
+            p[k] = q;
+        }
+        return p;
+    };
+    auto run_block = [&](std::int64_t block) {
+        const std::int64_t first = block / plan.segments * plan.rows_per_block;
+        const std::int64_t last = std::min(rows, first + plan.rows_per_block);
+        const std::int64_t start = block % plan.segments * plan.per_block;
+        const std::int64_t length = plan.segments == 1 ? n : std::min(plan.per_block, n - start);
         // Multi-index of row `first` over the outer dimensions.
-        Shape index(nd > 1 ? nd - 1 : 0, 0);
+        std::array<std::int64_t, kMaxDims> index{};
         std::int64_t rest = first;
         for (std::size_t d = nd - 1; d-- > 0;) {
             index[d] = rest % g.shape[d];
             rest /= g.shape[d];
         }
         for (std::int64_t row = first; row < last; ++row) {
-            std::array<char*, N> p;
-            for (int k = 0; k < N; ++k) {
-                char* q = base[static_cast<std::size_t>(k)];
-                for (std::size_t d = 0; d + 1 < nd; ++d) {
-                    q += index[d] * g.strides[static_cast<std::size_t>(k)][d];
-                }
-                p[static_cast<std::size_t>(k)] = q;
-            }
-            inner(block, p, steps, n);
+            inner(block, pointers(index, start), steps, length);
             for (std::size_t d = nd - 1; d-- > 0;) {
                 if (++index[d] < g.shape[d]) {
                     break;
@@ -143,18 +184,26 @@ std::int64_t strided_loop(const Shape& shape, const std::array<char*, N>& base,
                 index[d] = 0;
             }
         }
-    });
-    return n_blocks;
+    };
+    if (plan.n_blocks == 1) {
+        run_block(0);
+    } else {
+        parallel_for(plan.n_blocks, run_block);
+    }
+    return plan.n_blocks;
 }
 
-/** Number of blocks strided_loop will use for `shape` (to size per-block result arrays). */
-inline std::int64_t loop_blocks_upper_bound(const Shape& shape) {
+/**
+ * Number of blocks strided_loop uses at most for `shape` and `cost` (to size per-block result
+ * arrays).
+ */
+inline std::int64_t loop_blocks_upper_bound(const Shape& shape, std::int64_t cost = 1) {
     std::int64_t total = 1;
     for (std::int64_t e : shape) {
         total *= e;
     }
-    // Every block except the last holds at least half of kBlockElements elements.
-    return 2 * total / kBlockElements + 2;
+    // Every block except the last of each row holds at least half of its elements.
+    return 2 * total / block_elements(cost) + 2;
 }
 
 } // namespace pyst

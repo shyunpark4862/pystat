@@ -1,24 +1,22 @@
 // SPDX-License-Identifier: MIT
 /**
  * @file
- * Kernels of the element-wise operations.
+ * The element-wise operations: dtype rules, argument checks and dispatch to the loop tables of
+ * the kernel families (elementwise_arith, elementwise_compare, elementwise_unary,
+ * elementwise_unary_complex).
  */
 
 #include "array/elementwise.hpp"
 
 #include <array>
-#include <bit>
-#include <cmath>
-#include <complex>
 #include <cstring>
-#include <limits>
-#include <numbers>
 #include <type_traits>
 #include <vector>
 
 #include "array/cast.hpp"
-#include "array/complex_math.hpp"
+#include "array/elementwise_ops.hpp"
 #include "array/iterate.hpp"
+#include "array/loops.hpp"
 #include "array/string_heap.hpp"
 #include "base/error.hpp"
 
@@ -26,50 +24,8 @@ namespace pyst {
 
 namespace {
 
-template <class T>
-inline constexpr bool is_complex_v = false;
-template <class T>
-inline constexpr bool is_complex_v<std::complex<T>> = true;
-
-template <class T>
-inline constexpr bool is_int_v = std::is_integral_v<T> && !std::is_same_v<T, bool>;
-
-/** Call `f.template operator()<T>()` with the C++ element type of `d` (numeric dtypes). */
-template <class F>
-decltype(auto) visit(DType d, F&& f) {
-    switch (d) {
-    case DType::Bool:
-        return f.template operator()<bool>();
-    case DType::UInt8:
-        return f.template operator()<std::uint8_t>();
-    case DType::Int32:
-        return f.template operator()<std::int32_t>();
-    case DType::Int64:
-        return f.template operator()<std::int64_t>();
-    case DType::Float32:
-        return f.template operator()<float>();
-    case DType::Float64:
-        return f.template operator()<double>();
-    case DType::Complex64:
-        return f.template operator()<std::complex<float>>();
-    case DType::Complex128:
-    case DType::String:
-        break;
-    }
-    return f.template operator()<std::complex<double>>();
-}
-
-template <class T>
-T load(const char* p) {
-    T v;
-    std::memcpy(&v, p, sizeof(T));
-    return v;
-}
-
-template <class T>
-void store(char* p, T v) {
-    std::memcpy(p, &v, sizeof(T));
-}
+using detail::is_int_v;
+using detail::is_nan;
 
 bool is_int_dtype(DType d) {
     return d == DType::UInt8 || d == DType::Int32 || d == DType::Int64;
@@ -88,212 +44,6 @@ bool is_complex_dtype(DType d) {
 [[noreturn]] void undefined(const std::string& name, DType a, DType b) {
     throw TypeError(name + ": not defined for dtypes " + std::string(info(a).name) + " and " +
                     std::string(info(b).name));
-}
-
-// ---------------------------------------------------------------------------------------------
-// Integer arithmetic that wraps instead of overflowing.
-
-template <class T>
-T wrap_add(T x, T y) {
-    using U = std::make_unsigned_t<T>;
-    return static_cast<T>(static_cast<U>(static_cast<U>(x) + static_cast<U>(y)));
-}
-template <class T>
-T wrap_sub(T x, T y) {
-    using U = std::make_unsigned_t<T>;
-    return static_cast<T>(static_cast<U>(static_cast<U>(x) - static_cast<U>(y)));
-}
-template <class T>
-T wrap_mul(T x, T y) {
-    using U = std::make_unsigned_t<T>;
-    using W = std::conditional_t<(sizeof(U) < sizeof(unsigned)), unsigned, U>;
-    return static_cast<T>(
-        static_cast<U>(static_cast<W>(static_cast<U>(x)) * static_cast<W>(static_cast<U>(y))));
-}
-
-/** Floor division with Python's rounding; the caller has excluded a zero divisor. */
-template <class T>
-T floor_div(T x, T y) {
-    if constexpr (std::is_signed_v<T>) {
-        if (x == std::numeric_limits<T>::min() && y == T(-1)) {
-            return x; // the quotient wraps
-        }
-        T q = static_cast<T>(x / y);
-        if ((x % y != 0) && ((x < 0) != (y < 0))) {
-            q = static_cast<T>(q - 1);
-        }
-        return q;
-    } else {
-        return static_cast<T>(x / y);
-    }
-}
-
-/** Remainder whose sign follows the divisor; the caller has excluded a zero divisor. */
-template <class T>
-T floor_mod(T x, T y) {
-    if constexpr (std::is_signed_v<T>) {
-        if (y == T(-1)) {
-            return 0;
-        }
-        T r = static_cast<T>(x % y);
-        if (r != 0 && ((r < 0) != (y < 0))) {
-            r = static_cast<T>(r + y);
-        }
-        return r;
-    } else {
-        return static_cast<T>(x % y);
-    }
-}
-
-template <class T>
-T int_pow(T base, T exponent) {
-    T result = 1;
-    using U = std::make_unsigned_t<T>;
-    U e = static_cast<U>(exponent);
-    while (e != 0) {
-        if ((e & 1U) != 0) {
-            result = wrap_mul(result, base);
-        }
-        base = wrap_mul(base, base);
-        e = static_cast<U>(e >> 1U);
-    }
-    return result;
-}
-
-template <class T>
-T shift_left(T x, T count) {
-    if (count >= static_cast<T>(sizeof(T) * 8)) {
-        return 0;
-    }
-    using U = std::make_unsigned_t<T>;
-    return static_cast<T>(static_cast<U>(static_cast<U>(x) << static_cast<U>(count)));
-}
-
-template <class T>
-T shift_right(T x, T count) {
-    if (count >= static_cast<T>(sizeof(T) * 8)) {
-        if constexpr (std::is_signed_v<T>) {
-            return x < 0 ? T(-1) : T(0);
-        } else {
-            return 0;
-        }
-    }
-    return static_cast<T>(x >> count);
-}
-
-// Floating-point floor division and remainder with Python's rules (sign of the divisor), and
-// IEEE results instead of errors for a zero divisor.
-template <class T>
-T float_mod(T x, T y) {
-    if (y == T(0)) {
-        return std::numeric_limits<T>::quiet_NaN();
-    }
-    T m = std::fmod(x, y);
-    if (m != T(0)) {
-        if ((y < T(0)) != (m < T(0))) {
-            m += y;
-        }
-    } else {
-        m = std::copysign(T(0), y);
-    }
-    return m;
-}
-
-template <class T>
-T float_floor_div(T x, T y) {
-    if (y == T(0)) {
-        return x / y;
-    }
-    T m = std::fmod(x, y);
-    T d = (x - m) / y;
-    if (m != T(0) && ((y < T(0)) != (m < T(0)))) {
-        d -= T(1);
-    }
-    if (d != T(0)) {
-        T f = std::floor(d);
-        if (d - f > T(0.5)) {
-            f += T(1);
-        }
-        return f;
-    }
-    return std::copysign(T(0), x / y);
-}
-
-template <class T>
-bool is_nan(T v) {
-    if constexpr (is_complex_v<T>) {
-        return std::isnan(v.real()) || std::isnan(v.imag());
-    } else if constexpr (std::is_floating_point_v<T>) {
-        return std::isnan(v);
-    } else {
-        return false;
-    }
-}
-
-/**
- * Principal square root of a complex number without cancellation (Kahan, Branch Cuts for Complex
- * Elementary Functions, 1987): the larger component comes from sqrt((|x| + |z|) / 2) and the
- * smaller one from a division, so purely imaginary and negative real inputs give exact zeros.
- */
-template <class P>
-std::complex<P> complex_sqrt(std::complex<P> z) {
-    P x = z.real(), y = z.imag();
-    if (std::isinf(y)) {
-        return {std::numeric_limits<P>::infinity(), y};
-    }
-    // C99 G.6.4.2: sqrt(+inf + i nan) = +inf + i nan and sqrt(-inf + i nan) = nan +- i inf.
-    if (std::isinf(x) && std::isnan(y)) {
-        return x > P(0) ? std::complex<P>{x, y} : std::complex<P>{y, -x};
-    }
-    if (std::isnan(x) || std::isnan(y)) {
-        return {std::numeric_limits<P>::quiet_NaN(), std::numeric_limits<P>::quiet_NaN()};
-    }
-    if (x == P(0) && y == P(0)) {
-        return {P(0), y};
-    }
-    if (std::isinf(x)) {
-        return x > P(0) ? std::complex<P>{x, std::copysign(P(0), y)}
-                        : std::complex<P>{P(0), std::copysign(-x, y)};
-    }
-    // Tiny arguments are scaled up by an even power of two first, so that |x| / 2 and
-    // hypot(x, y) / 2 do not underflow (sqrt(z 4^k) = sqrt(z) 2^k).
-    constexpr int kScale = std::numeric_limits<P>::max_exponent - 24;
-    if (std::fmax(std::fabs(x), std::fabs(y)) <
-        std::ldexp(P(1), std::numeric_limits<P>::min_exponent + 4)) {
-        std::complex<P> r = complex_sqrt(
-            std::complex<P>{std::ldexp(x, 2 * (kScale / 2)), std::ldexp(y, 2 * (kScale / 2))});
-        return {std::ldexp(r.real(), -(kScale / 2)), std::ldexp(r.imag(), -(kScale / 2))};
-    }
-    // Halves keep |x| + hypot(x, y) from overflowing.
-    P t = std::sqrt((std::fabs(x) / P(2)) + std::hypot(x, y) / P(2));
-    if (x >= P(0)) {
-        return {t, y / (P(2) * t)};
-    }
-    return {std::fabs(y) / (P(2) * t), std::copysign(t, y)};
-}
-
-/** Ordering used by Maximum and Minimum: complex values compare by real part, then imaginary. */
-template <class T>
-bool less(T x, T y) {
-    if constexpr (is_complex_v<T>) {
-        return x.real() < y.real() || (x.real() == y.real() && x.imag() < y.imag());
-    } else {
-        return x < y;
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Running a kernel over broadcast operands.
-
-/** Bring `a` to dtype `d`, by a temporary copy when it differs. */
-NDArray as_dtype(const NDArray& a, DType d) {
-    if (a.dtype() == d) {
-        return a;
-    }
-    // TODO: convert block by block inside the kernel loop instead of through a temporary; this
-    // is an optimization step of the benchmark cycle.
-    WarningFlags ignored;
-    return cast(a, d, ignored);
 }
 
 /** Byte range [lo, hi) that a view touches. */
@@ -338,55 +88,154 @@ NDArray prepare_out(const Shape& shape, DType dtype, const NDArray* out, const s
     return *out;
 }
 
-template <class C, class R, class Op>
-void run_binary(const NDArray& a, const NDArray& b, const NDArray& r, Op op) {
+template <class T>
+T load(const char* p) {
+    T v;
+    std::memcpy(&v, p, sizeof(T));
+    return v;
+}
+
+/**
+ * True when some element of `a` satisfies `pred`, called with the element in the C++ type of
+ * `a`'s own dtype. The checks below ask questions (zero, negative, nan) whose answer the
+ * widening to the compute dtype does not change.
+ */
+template <class Pred>
+bool any_of(const NDArray& a, Pred pred) {
+    return detail::visit(a.dtype(), [&]<class T>() {
+        std::vector<char> found(static_cast<std::size_t>(loop_blocks_upper_bound(a.shape())), 0);
+        std::array<char*, 1> base{a.data()};
+        std::array<Shape, 1> strides{a.strides()};
+        strided_loop<1>(a.shape(), base, strides,
+                        [&](std::int64_t block, const std::array<char*, 1>& p,
+                            const std::array<std::int64_t, 1>& s, std::int64_t n) {
+                            for (std::int64_t i = 0; i < n; ++i) {
+                                if (pred(load<T>(p[0] + i * s[0]))) {
+                                    found[static_cast<std::size_t>(block)] = 1;
+                                    return;
+                                }
+                            }
+                        });
+        for (char f : found) {
+            if (f != 0) {
+                return true;
+            }
+        }
+        return false;
+    });
+}
+
+/** The comparison of two string arrays, on one thread (the heaps are read in place). */
+void compare_strings(Binary op, const NDArray& a, const NDArray& b, const NDArray& r) {
+    const StringHeap* ha = a.strings().get();
+    const StringHeap* hb = b.strings().get();
     std::array<char*, 3> base{r.data(), a.data(), b.data()};
     std::array<Shape, 3> strides{r.strides(), broadcast_strides(a, r.shape()),
                                  broadcast_strides(b, r.shape())};
-    strided_loop<3>(
-        r.shape(), base, strides,
-        [&](std::int64_t, std::array<char*, 3> p, std::array<std::int64_t, 3> s, std::int64_t n) {
-            for (std::int64_t i = 0; i < n; ++i) {
-                store<R>(p[0] + i * s[0], op(load<C>(p[1] + i * s[1]), load<C>(p[2] + i * s[2])));
-            }
-        });
-}
-
-template <class C, class R, class Op>
-void run_unary(const NDArray& x, const NDArray& r, Op op) {
-    std::array<char*, 2> base{r.data(), x.data()};
-    std::array<Shape, 2> strides{r.strides(), broadcast_strides(x, r.shape())};
-    strided_loop<2>(
-        r.shape(), base, strides,
-        [&](std::int64_t, std::array<char*, 2> p, std::array<std::int64_t, 2> s, std::int64_t n) {
-            for (std::int64_t i = 0; i < n; ++i) {
-                store<R>(p[0] + i * s[0], op(load<C>(p[1] + i * s[1])));
-            }
-        });
-}
-
-/** True when some element of `a` (of integer type T) satisfies `pred`. */
-template <class T, class Pred>
-bool any_of(const NDArray& a, Pred pred) {
-    std::vector<char> found(static_cast<std::size_t>(loop_blocks_upper_bound(a.shape())), 0);
-    std::array<char*, 1> base{a.data()};
-    std::array<Shape, 1> strides{a.strides()};
-    strided_loop<1>(a.shape(), base, strides,
-                    [&](std::int64_t block, std::array<char*, 1> p, std::array<std::int64_t, 1> s,
-                        std::int64_t n) {
+    strided_loop<3>(r.shape(), base, strides,
+                    [&](std::int64_t, const std::array<char*, 3>& p,
+                        const std::array<std::int64_t, 3>& s, std::int64_t n) {
                         for (std::int64_t i = 0; i < n; ++i) {
-                            if (pred(load<T>(p[0] + i * s[0]))) {
-                                found[static_cast<std::size_t>(block)] = 1;
-                                return;
+                            int c =
+                                string_of(load<StringElement>(p[1] + i * s[1]), ha)
+                                    .compare(string_of(load<StringElement>(p[2] + i * s[2]), hb));
+                            bool v = false;
+                            switch (op) {
+                            case Binary::Equal:
+                                v = c == 0;
+                                break;
+                            case Binary::NotEqual:
+                                v = c != 0;
+                                break;
+                            case Binary::Less:
+                                v = c < 0;
+                                break;
+                            case Binary::LessEqual:
+                                v = c <= 0;
+                                break;
+                            case Binary::Greater:
+                                v = c > 0;
+                                break;
+                            default:
+                                v = c >= 0;
+                                break;
                             }
+                            std::memcpy(p[0] + i * s[0], &v, sizeof(v));
                         }
                     });
-    for (char f : found) {
-        if (f != 0) {
-            return true;
+}
+
+/** The loops of `op` for compute dtype `compute`, or null when the operation is not defined. */
+const BinaryLoop* binary_loop(Binary op, DType compute, NanPolicy nan) {
+    switch (op) {
+    case Binary::Add:
+    case Binary::Subtract:
+    case Binary::Multiply:
+    case Binary::TrueDivide:
+    case Binary::FloorDivide:
+    case Binary::Remainder:
+    case Binary::Power:
+        return detail::arithmetic_loop(op, compute);
+    case Binary::Atan2:
+    case Binary::Hypot:
+    case Binary::CopySign:
+    case Binary::NextAfter:
+        return detail::function_loop(op, compute);
+    case Binary::Equal:
+    case Binary::NotEqual:
+    case Binary::Less:
+    case Binary::LessEqual:
+    case Binary::Greater:
+    case Binary::GreaterEqual:
+    case Binary::BitAnd:
+    case Binary::BitOr:
+    case Binary::BitXor:
+    case Binary::LeftShift:
+    case Binary::RightShift:
+    case Binary::Maximum:
+    case Binary::Minimum:
+        return detail::comparison_loop(op, compute, nan);
+    }
+    return nullptr;
+}
+
+/**
+ * The checks that precede a numeric binary kernel: integer division by zero, negative integer
+ * powers and shift counts, and nan under nan="raise".
+ */
+void check_operands(Binary op, DType compute, const NDArray& a, const NDArray& b,
+                    const std::string& name, NanPolicy nan) {
+    if (is_int_dtype(compute)) {
+        if (op == Binary::FloorDivide || op == Binary::Remainder) {
+            if (any_of(b, [](auto v) { return v == decltype(v){}; })) {
+                throw ZeroDivisionError(name + ": integer division by zero");
+            }
+        }
+        if (compute != DType::UInt8) {
+            auto negative = [](auto v) {
+                if constexpr (std::is_signed_v<decltype(v)>) {
+                    return v < 0;
+                } else {
+                    return false;
+                }
+            };
+            if (op == Binary::Power && any_of(b, negative)) {
+                throw ValueError(name + ": integers to negative integer powers are not "
+                                        "integers; convert to a float dtype first");
+            }
+            if ((op == Binary::LeftShift || op == Binary::RightShift) && any_of(b, negative)) {
+                throw ValueError(name + ": shift counts must be non-negative");
+            }
         }
     }
-    return false;
+    if (nan == NanPolicy::Raise && (op == Binary::Maximum || op == Binary::Minimum)) {
+        auto has_nan = [](auto v) {
+            return is_nan(v);
+        };
+        if (any_of(a, has_nan) || any_of(b, has_nan)) {
+            throw ValueError(name + ": the input contains nan and nan=\"raise\"");
+        }
+    }
 }
 
 } // namespace
@@ -566,529 +415,76 @@ void unary_dtypes(Unary op, DType x, const std::string& name, DType& compute, DT
 // ---------------------------------------------------------------------------------------------
 // Binary operations
 
-NDArray binary(Binary op, const NDArray& a_in, const NDArray& b_in, const NDArray* out,
+NDArray binary(Binary op, const NDArray& a, const NDArray& b, const NDArray* out,
                const std::string& name, NanPolicy nan) {
-    if (out != nullptr && (unsafe_overlap(*out, a_in) || unsafe_overlap(*out, b_in))) {
+    if (out != nullptr && (unsafe_overlap(*out, a) || unsafe_overlap(*out, b))) {
         // An out that overlaps an input: compute into a separate array, then copy.
-        NDArray r = binary(op, a_in, b_in, nullptr, name, nan);
+        NDArray r = binary(op, a, b, nullptr, name, nan);
         prepare_out(r.shape(), r.dtype(), out, name);
         WarningFlags ignored;
         cast_into(r, *out, ignored);
         return *out;
     }
     DType compute, result;
-    binary_dtypes(op, a_in.dtype(), b_in.dtype(), name, compute, result);
-    Shape shape = broadcast_shapes(a_in.shape(), b_in.shape(), name.c_str());
-    NDArray a = as_dtype(a_in, compute);
-    NDArray b = as_dtype(b_in, compute);
+    binary_dtypes(op, a.dtype(), b.dtype(), name, compute, result);
+    Shape shape = broadcast_shapes(a.shape(), b.shape(), name.c_str());
     NDArray r = prepare_out(shape, result, out, name);
-
     if (compute == DType::String) {
-        const StringHeap* ha = a.strings().get();
-        const StringHeap* hb = b.strings().get();
-        run_binary<StringElement, bool>(a, b, r, [&](StringElement x, StringElement y) {
-            int c = string_of(x, ha).compare(string_of(y, hb));
-            switch (op) {
-            case Binary::Equal:
-                return c == 0;
-            case Binary::NotEqual:
-                return c != 0;
-            case Binary::Less:
-                return c < 0;
-            case Binary::LessEqual:
-                return c <= 0;
-            case Binary::Greater:
-                return c > 0;
-            default:
-                return c >= 0;
-            }
-        });
+        compare_strings(op, a, b, r);
         return r;
     }
-
-    visit(compute, [&]<class C>() {
-        if constexpr (is_int_v<C>) {
-            if (op == Binary::FloorDivide || op == Binary::Remainder) {
-                if (any_of<C>(b, [](C v) { return v == 0; })) {
-                    throw ZeroDivisionError(name + ": integer division by zero");
-                }
-            }
-            if constexpr (std::is_signed_v<C>) {
-                if (op == Binary::Power && any_of<C>(b, [](C v) { return v < 0; })) {
-                    throw ValueError(name + ": integers to negative integer powers are not "
-                                            "integers; convert to a float dtype first");
-                }
-                if ((op == Binary::LeftShift || op == Binary::RightShift) &&
-                    any_of<C>(b, [](C v) { return v < 0; })) {
-                    throw ValueError(name + ": shift counts must be non-negative");
-                }
-            }
-        }
-        if (nan == NanPolicy::Raise && (op == Binary::Maximum || op == Binary::Minimum)) {
-            if (any_of<C>(a, [](C v) { return is_nan(v); }) ||
-                any_of<C>(b, [](C v) { return is_nan(v); })) {
-                throw ValueError(name + ": the input contains nan and nan=\"raise\"");
-            }
-        }
-        switch (op) {
-        case Binary::Equal:
-            run_binary<C, bool>(a, b, r, [](C x, C y) { return x == y; });
-            return;
-        case Binary::NotEqual:
-            run_binary<C, bool>(a, b, r, [](C x, C y) { return x != y; });
-            return;
-        case Binary::Maximum:
-        case Binary::Minimum: {
-            bool maximum = op == Binary::Maximum;
-            bool omit = nan == NanPolicy::Omit;
-            run_binary<C, C>(a, b, r, [maximum, omit](C x, C y) {
-                if (is_nan(x) || is_nan(y)) {
-                    return omit ? (is_nan(x) ? y : x) : (is_nan(x) ? x : y);
-                }
-                return maximum ? (less(x, y) ? y : x) : (less(y, x) ? y : x);
-            });
-            return;
-        }
-        default:
-            break;
-        }
-        if constexpr (is_complex_v<C>) {
-            switch (op) {
-            case Binary::Add:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return x + y; });
-                break;
-            case Binary::Subtract:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return x - y; });
-                break;
-            case Binary::Multiply:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return x * y; });
-                break;
-            case Binary::TrueDivide:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return x / y; });
-                break;
-            case Binary::Power:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return std::pow(x, y); });
-                break;
-            default:
-                undefined(name, a_in.dtype(), b_in.dtype());
-            }
-        } else if constexpr (std::is_floating_point_v<C>) {
-            switch (op) {
-            case Binary::Add:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return x + y; });
-                break;
-            case Binary::Subtract:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return x - y; });
-                break;
-            case Binary::Multiply:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return x * y; });
-                break;
-            case Binary::TrueDivide:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return x / y; });
-                break;
-            case Binary::FloorDivide:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return float_floor_div(x, y); });
-                break;
-            case Binary::Remainder:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return float_mod(x, y); });
-                break;
-            case Binary::Power:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return std::pow(x, y); });
-                break;
-            case Binary::Less:
-                run_binary<C, bool>(a, b, r, [](C x, C y) { return x < y; });
-                break;
-            case Binary::LessEqual:
-                run_binary<C, bool>(a, b, r, [](C x, C y) { return x <= y; });
-                break;
-            case Binary::Greater:
-                run_binary<C, bool>(a, b, r, [](C x, C y) { return x > y; });
-                break;
-            case Binary::GreaterEqual:
-                run_binary<C, bool>(a, b, r, [](C x, C y) { return x >= y; });
-                break;
-            case Binary::Atan2:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return std::atan2(x, y); });
-                break;
-            case Binary::Hypot:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return std::hypot(x, y); });
-                break;
-            case Binary::CopySign:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return std::copysign(x, y); });
-                break;
-            case Binary::NextAfter:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return std::nextafter(x, y); });
-                break;
-            default:
-                undefined(name, a_in.dtype(), b_in.dtype());
-            }
-        } else if constexpr (is_int_v<C>) {
-            switch (op) {
-            case Binary::Add:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return wrap_add(x, y); });
-                break;
-            case Binary::Subtract:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return wrap_sub(x, y); });
-                break;
-            case Binary::Multiply:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return wrap_mul(x, y); });
-                break;
-            case Binary::FloorDivide:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return floor_div(x, y); });
-                break;
-            case Binary::Remainder:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return floor_mod(x, y); });
-                break;
-            case Binary::Power:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return int_pow(x, y); });
-                break;
-            case Binary::Less:
-                run_binary<C, bool>(a, b, r, [](C x, C y) { return x < y; });
-                break;
-            case Binary::LessEqual:
-                run_binary<C, bool>(a, b, r, [](C x, C y) { return x <= y; });
-                break;
-            case Binary::Greater:
-                run_binary<C, bool>(a, b, r, [](C x, C y) { return x > y; });
-                break;
-            case Binary::GreaterEqual:
-                run_binary<C, bool>(a, b, r, [](C x, C y) { return x >= y; });
-                break;
-            case Binary::BitAnd:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return static_cast<C>(x & y); });
-                break;
-            case Binary::BitOr:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return static_cast<C>(x | y); });
-                break;
-            case Binary::BitXor:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return static_cast<C>(x ^ y); });
-                break;
-            case Binary::LeftShift:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return shift_left(x, y); });
-                break;
-            case Binary::RightShift:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return shift_right(x, y); });
-                break;
-            default:
-                undefined(name, a_in.dtype(), b_in.dtype());
-            }
-        } else {
-            // bool
-            switch (op) {
-            case Binary::BitAnd:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return x && y; });
-                break;
-            case Binary::BitOr:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return x || y; });
-                break;
-            case Binary::BitXor:
-                run_binary<C, C>(a, b, r, [](C x, C y) { return x != y; });
-                break;
-            case Binary::Less:
-                run_binary<C, bool>(a, b, r, [](C x, C y) { return !x && y; });
-                break;
-            case Binary::LessEqual:
-                run_binary<C, bool>(a, b, r, [](C x, C y) { return !x || y; });
-                break;
-            case Binary::Greater:
-                run_binary<C, bool>(a, b, r, [](C x, C y) { return x && !y; });
-                break;
-            case Binary::GreaterEqual:
-                run_binary<C, bool>(a, b, r, [](C x, C y) { return x || !y; });
-                break;
-            default:
-                undefined(name, a_in.dtype(), b_in.dtype());
-            }
-        }
-    });
+    check_operands(op, compute, a, b, name, nan);
+    const BinaryLoop* loop = binary_loop(op, compute, nan);
+    if (loop == nullptr) {
+        undefined(name, a.dtype(), b.dtype());
+    }
+    // Inputs of another dtype are converted on load inside the loop.
+    run_binary(*loop, a, b, r);
     return r;
+}
+
+void binary_assign(Binary op, const NDArray& target, const NDArray& other, const std::string& name,
+                   WarningFlags& flags) {
+    if (!target.writeable()) {
+        throw ValueError(name + ": the array is read-only");
+    }
+    DType compute, result;
+    binary_dtypes(op, target.dtype(), other.dtype(), name, compute, result);
+    if (result == target.dtype() &&
+        broadcast_shapes(target.shape(), other.shape(), name.c_str()) == target.shape()) {
+        // The result fits the target exactly: write it in place, without a temporary. binary
+        // copes with an `other` that overlaps the target.
+        binary(op, target, other, &target, name);
+        flags.total += target.size();
+        return;
+    }
+    NDArray r = binary(op, target, other, nullptr, name);
+    if (r.shape() != target.shape()) {
+        throw ValueError(name + ": the result does not fit the array's shape");
+    }
+    cast_into(r, target, flags);
 }
 
 // ---------------------------------------------------------------------------------------------
 // Unary operations
 
-NDArray unary(Unary op, const NDArray& x_in, const NDArray* out, const std::string& name) {
-    if (out != nullptr && unsafe_overlap(*out, x_in)) {
-        NDArray r = unary(op, x_in, nullptr, name);
+NDArray unary(Unary op, const NDArray& x, const NDArray* out, const std::string& name) {
+    if (out != nullptr && unsafe_overlap(*out, x)) {
+        NDArray r = unary(op, x, nullptr, name);
         prepare_out(r.shape(), r.dtype(), out, name);
         WarningFlags ignored;
         cast_into(r, *out, ignored);
         return *out;
     }
     DType compute, result;
-    unary_dtypes(op, x_in.dtype(), name, compute, result);
-    NDArray x = as_dtype(x_in, compute);
+    unary_dtypes(op, x.dtype(), name, compute, result);
     NDArray r = prepare_out(x.shape(), result, out, name);
-
-    visit(compute, [&]<class C>() {
-        if constexpr (is_complex_v<C>) {
-            using P = typename C::value_type;
-            switch (op) {
-            case Unary::Negative:
-                run_unary<C, C>(x, r, [](C v) { return -v; });
-                return;
-            case Unary::Absolute:
-                run_unary<C, P>(x, r, [](C v) { return std::abs(v); });
-                return;
-            case Unary::Real:
-                run_unary<C, P>(x, r, [](C v) { return v.real(); });
-                return;
-            case Unary::Imag:
-                run_unary<C, P>(x, r, [](C v) { return v.imag(); });
-                return;
-            case Unary::Conj:
-                run_unary<C, C>(x, r, [](C v) { return std::conj(v); });
-                return;
-            case Unary::Angle:
-                run_unary<C, P>(x, r, [](C v) { return std::arg(v); });
-                return;
-            case Unary::Sign:
-                run_unary<C, C>(x, r, [](C v) {
-                    P m = std::abs(v);
-                    return m == P(0) ? C(0, 0) : v / m;
-                });
-                return;
-            case Unary::IsNan:
-                run_unary<C, bool>(x, r, [](C v) { return is_nan(v); });
-                return;
-            case Unary::IsInf:
-                run_unary<C, bool>(
-                    x, r, [](C v) { return std::isinf(v.real()) || std::isinf(v.imag()); });
-                return;
-            case Unary::IsFinite:
-                run_unary<C, bool>(
-                    x, r, [](C v) { return std::isfinite(v.real()) && std::isfinite(v.imag()); });
-                return;
-            case Unary::Exp:
-                run_unary<C, C>(x, r, [](C v) { return std::exp(v); });
-                return;
-            case Unary::Log:
-                run_unary<C, C>(x, r, [](C v) { return std::log(v); });
-                return;
-            case Unary::Log10:
-                run_unary<C, C>(x, r, [](C v) { return std::log10(v); });
-                return;
-            case Unary::Sqrt:
-                run_unary<C, C>(x, r, [](C v) { return complex_sqrt(v); });
-                return;
-            case Unary::Sin:
-                run_unary<C, C>(x, r, [](C v) { return std::sin(v); });
-                return;
-            case Unary::Cos:
-                run_unary<C, C>(x, r, [](C v) { return std::cos(v); });
-                return;
-            case Unary::Tan:
-                run_unary<C, C>(x, r, [](C v) { return std::tan(v); });
-                return;
-            case Unary::Asin:
-                run_unary<C, C>(x, r, [](C v) { return detail::complex_asin(v); });
-                return;
-            case Unary::Acos:
-                run_unary<C, C>(x, r, [](C v) { return detail::complex_acos(v); });
-                return;
-            case Unary::Atan:
-                run_unary<C, C>(x, r, [](C v) { return detail::complex_atan(v); });
-                return;
-            case Unary::Sinh:
-                run_unary<C, C>(x, r, [](C v) { return std::sinh(v); });
-                return;
-            case Unary::Cosh:
-                run_unary<C, C>(x, r, [](C v) { return std::cosh(v); });
-                return;
-            case Unary::Tanh:
-                run_unary<C, C>(x, r, [](C v) { return std::tanh(v); });
-                return;
-            case Unary::Asinh:
-                run_unary<C, C>(x, r, [](C v) { return detail::complex_asinh(v); });
-                return;
-            case Unary::Acosh:
-                run_unary<C, C>(x, r, [](C v) { return detail::complex_acosh(v); });
-                return;
-            case Unary::Atanh:
-                run_unary<C, C>(x, r, [](C v) { return detail::complex_atanh(v); });
-                return;
-            default:
-                undefined(name, x_in.dtype());
-            }
-        } else if constexpr (std::is_floating_point_v<C>) {
-            switch (op) {
-            case Unary::Negative:
-                run_unary<C, C>(x, r, [](C v) { return -v; });
-                return;
-            case Unary::Absolute:
-                run_unary<C, C>(x, r, [](C v) { return std::fabs(v); });
-                return;
-            case Unary::Real:
-            case Unary::Conj:
-                run_unary<C, C>(x, r, [](C v) { return v; });
-                return;
-            case Unary::Imag:
-                run_unary<C, C>(x, r, [](C) { return C(0); });
-                return;
-            case Unary::Angle:
-                run_unary<C, C>(x, r, [](C v) { return std::atan2(C(0), v); });
-                return;
-            case Unary::Sign:
-                run_unary<C, C>(x, r, [](C v) {
-                    return std::isnan(v) ? v : (v > C(0) ? C(1) : (v < C(0) ? C(-1) : v));
-                });
-                return;
-            case Unary::IsNan:
-                run_unary<C, bool>(x, r, [](C v) { return std::isnan(v); });
-                return;
-            case Unary::IsInf:
-                run_unary<C, bool>(x, r, [](C v) { return std::isinf(v); });
-                return;
-            case Unary::IsFinite:
-                run_unary<C, bool>(x, r, [](C v) { return std::isfinite(v); });
-                return;
-            case Unary::Exp:
-                run_unary<C, C>(x, r, [](C v) { return std::exp(v); });
-                return;
-            case Unary::Expm1:
-                run_unary<C, C>(x, r, [](C v) { return std::expm1(v); });
-                return;
-            case Unary::Log:
-                run_unary<C, C>(x, r, [](C v) { return std::log(v); });
-                return;
-            case Unary::Log1p:
-                run_unary<C, C>(x, r, [](C v) { return std::log1p(v); });
-                return;
-            case Unary::Log2:
-                run_unary<C, C>(x, r, [](C v) { return std::log2(v); });
-                return;
-            case Unary::Log10:
-                run_unary<C, C>(x, r, [](C v) { return std::log10(v); });
-                return;
-            case Unary::Sqrt:
-                run_unary<C, C>(x, r, [](C v) { return std::sqrt(v); });
-                return;
-            case Unary::Cbrt:
-                run_unary<C, C>(x, r, [](C v) { return std::cbrt(v); });
-                return;
-            case Unary::Sin:
-                run_unary<C, C>(x, r, [](C v) { return std::sin(v); });
-                return;
-            case Unary::Cos:
-                run_unary<C, C>(x, r, [](C v) { return std::cos(v); });
-                return;
-            case Unary::Tan:
-                run_unary<C, C>(x, r, [](C v) { return std::tan(v); });
-                return;
-            case Unary::Asin:
-                run_unary<C, C>(x, r, [](C v) { return std::asin(v); });
-                return;
-            case Unary::Acos:
-                run_unary<C, C>(x, r, [](C v) { return std::acos(v); });
-                return;
-            case Unary::Atan:
-                run_unary<C, C>(x, r, [](C v) { return std::atan(v); });
-                return;
-            case Unary::Sinh:
-                run_unary<C, C>(x, r, [](C v) { return std::sinh(v); });
-                return;
-            case Unary::Cosh:
-                run_unary<C, C>(x, r, [](C v) { return std::cosh(v); });
-                return;
-            case Unary::Tanh:
-                run_unary<C, C>(x, r, [](C v) { return std::tanh(v); });
-                return;
-            case Unary::Asinh:
-                run_unary<C, C>(x, r, [](C v) { return std::asinh(v); });
-                return;
-            case Unary::Acosh:
-                run_unary<C, C>(x, r, [](C v) { return std::acosh(v); });
-                return;
-            case Unary::Atanh:
-                run_unary<C, C>(x, r, [](C v) { return std::atanh(v); });
-                return;
-            case Unary::Floor:
-                run_unary<C, C>(x, r, [](C v) { return std::floor(v); });
-                return;
-            case Unary::Ceil:
-                run_unary<C, C>(x, r, [](C v) { return std::ceil(v); });
-                return;
-            case Unary::Trunc:
-                run_unary<C, C>(x, r, [](C v) { return std::trunc(v); });
-                return;
-            case Unary::Rint:
-                run_unary<C, C>(x, r, [](C v) { return std::nearbyint(v); });
-                return;
-            default:
-                undefined(name, x_in.dtype());
-            }
-        } else if constexpr (is_int_v<C>) {
-            switch (op) {
-            case Unary::Negative:
-                run_unary<C, C>(x, r, [](C v) { return wrap_sub(C(0), v); });
-                return;
-            case Unary::Absolute:
-                run_unary<C, C>(x, r, [](C v) {
-                    if constexpr (std::is_signed_v<C>) {
-                        return v < 0 ? wrap_sub(C(0), v) : v;
-                    } else {
-                        return v;
-                    }
-                });
-                return;
-            case Unary::Invert:
-                run_unary<C, C>(x, r, [](C v) { return static_cast<C>(~v); });
-                return;
-            case Unary::Real:
-            case Unary::Conj:
-            case Unary::Floor:
-            case Unary::Ceil:
-            case Unary::Trunc:
-            case Unary::Rint:
-                run_unary<C, C>(x, r, [](C v) { return v; });
-                return;
-            case Unary::Imag:
-                run_unary<C, C>(x, r, [](C) { return C(0); });
-                return;
-            case Unary::Sign:
-                run_unary<C, C>(x, r, [](C v) { return static_cast<C>((v > 0) - (v < 0)); });
-                return;
-            case Unary::IsNan:
-            case Unary::IsInf:
-                run_unary<C, bool>(x, r, [](C) { return false; });
-                return;
-            case Unary::IsFinite:
-                run_unary<C, bool>(x, r, [](C) { return true; });
-                return;
-            case Unary::BitCount:
-                run_unary<C, C>(x, r, [](C v) {
-                    return static_cast<C>(std::popcount(static_cast<std::make_unsigned_t<C>>(v)));
-                });
-                return;
-            default:
-                undefined(name, x_in.dtype());
-            }
-        } else {
-            // bool
-            switch (op) {
-            case Unary::Absolute:
-            case Unary::Real:
-            case Unary::Conj:
-                run_unary<C, C>(x, r, [](C v) { return v; });
-                return;
-            case Unary::Imag:
-                run_unary<C, C>(x, r, [](C) { return false; });
-                return;
-            case Unary::Invert:
-                run_unary<C, C>(x, r, [](C v) { return !v; });
-                return;
-            case Unary::IsNan:
-            case Unary::IsInf:
-                run_unary<C, bool>(x, r, [](C) { return false; });
-                return;
-            case Unary::IsFinite:
-                run_unary<C, bool>(x, r, [](C) { return true; });
-                return;
-            default:
-                undefined(name, x_in.dtype());
-            }
-        }
-    });
+    const UnaryLoop* loop = is_complex_dtype(compute) ? detail::complex_unary_loop(op, compute)
+                                                      : detail::real_unary_loop(op, compute);
+    if (loop == nullptr || loop->result != result) {
+        undefined(name, x.dtype());
+    }
+    run_unary(*loop, x, r);
     return r;
 }
 

@@ -28,6 +28,20 @@ NDArray cast(const NDArray& source, DType to, WarningFlags& flags);
  */
 void cast_into(const NDArray& source, const NDArray& target, WarningFlags& flags);
 
+/**
+ * Convert `n` elements from `src` to `dst`, which advance `src_step` and `dst_step` bytes per
+ * element; returns the number of elements whose value changed under a lossy rule. Contiguous,
+ * aligned operands take a vectorized loop. Kernels that cast on load call it per block.
+ */
+using CastLoop = std::int64_t (*)(char* dst, std::int64_t dst_step, const char* src,
+                                  std::int64_t src_step, std::int64_t n);
+
+/** The conversion loop from `from` to `to`; both are numeric (not `string`). */
+CastLoop cast_loop(DType from, DType to);
+
+/** Work per element of a conversion, in the units of strided_loop. */
+inline constexpr std::int64_t kCastCost = 1;
+
 /** The warning text of casts, for emit_warnings. */
 inline constexpr const char* kCastWhat = "values could not be represented exactly";
 inline constexpr const char* kCastHandled = "and were converted by the documented casting rule";
