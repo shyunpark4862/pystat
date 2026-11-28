@@ -535,6 +535,11 @@ NDArray halton(nb::handle n, nb::handle dim, nb::handle scramble, nb::handle sta
     if (first < 0) {
         throw ValueError(std::string(name) + ": 'start' must not be negative");
     }
+    if (!scrambled && !rng.is_none()) {
+        throw ValueError(std::string(name) +
+                         ": rng applies to scramble=True only; leave it out for the unscrambled "
+                         "sequence");
+    }
     std::optional<Draws> draws;
     if (scrambled) {
         draws = rng_arg(rng, name).reserve();
@@ -559,6 +564,11 @@ NDArray sobol(nb::handle n, nb::handle dim, nb::handle scramble, nb::handle star
     std::int64_t first = index_arg(start, name, "start");
     if (first < 0) {
         throw ValueError(std::string(name) + ": 'start' must not be negative");
+    }
+    if (!scrambled && !rng.is_none()) {
+        throw ValueError(std::string(name) +
+                         ": rng applies to scramble=True only; leave it out for the unscrambled "
+                         "sequence");
     }
     std::optional<Draws> draws;
     if (scrambled) {

@@ -139,6 +139,7 @@ NDArray scalar_array(nb::handle value, DType d, WarningFlags& flags, const char*
         std::memcpy(one.data(), &e, sizeof(e));
         return one;
     }
+    flags.total += 1; // one value, for the "<count> of <total>" of a CastWarning
     NDArray natural = natural_element(value, d, flags, function);
     if (natural.dtype() == d) {
         return natural;
@@ -220,6 +221,20 @@ std::int64_t index_arg(nb::handle value, const char* function, const char* param
     Py_DECREF(number);
     if (overflow != 0) {
         throw ValueError(std::string(function) + ": '" + parameter + "' is out of range");
+    }
+    return v;
+}
+
+double float_arg(nb::handle value, const char* function, const char* parameter) {
+    PyObject* o = value.ptr();
+    if (PyBool_Check(o) || !(PyFloat_Check(o) || PyLong_Check(o))) {
+        throw TypeError(std::string(function) + ": expected a number for '" + parameter +
+                        "', got " + python_type_name(value) +
+                        "; give a Python int or float (several values go in a pystat.array)");
+    }
+    double v = PyFloat_AsDouble(o);
+    if (v == -1.0 && PyErr_Occurred()) {
+        throw nb::python_error();
     }
     return v;
 }

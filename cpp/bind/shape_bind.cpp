@@ -457,6 +457,19 @@ void bind_shape(nb::module_& m) {
                                  "\"symmetric\" or \"wrap\", got \"" +
                                  mode + "\"");
             }
+            if (!value.is_none() && mode != "constant") {
+                throw ValueError("pad: value applies to mode=\"constant\" only; leave it out "
+                                 "for mode=\"" +
+                                 mode + "\"");
+            }
+            // The fill value, converted (and warned about) once for the whole call.
+            NDArray fill;
+            if (mode == "constant") {
+                WarningFlags flags;
+                fill = value.is_none() ? NDArray::allocate(a.dtype(), {1}, true)
+                                       : scalar_array(value, a.dtype(), flags, "pad");
+                emit_cast_warning("pad", flags);
+            }
             NDArray cur = a;
             for (int d = 0; d < a.ndim(); ++d) {
                 auto [before, after] = w[static_cast<std::size_t>(d)];
@@ -491,10 +504,7 @@ void bind_shape(nb::module_& m) {
                     Shape s = cur.shape();
                     s[static_cast<std::size_t>(d)] = count;
                     NDArray block = NDArray::allocate(cur.dtype(), s);
-                    WarningFlags flags;
-                    NDArray one = scalar_array(value, cur.dtype(), flags, "pad");
-                    emit_cast_warning("pad", flags);
-                    copy_into(one.with_geometry(one.offset(), {}, {}), block);
+                    copy_into(fill.with_geometry(fill.offset(), {}, {}), block);
                     return block;
                 };
                 if (before > 0) {
@@ -523,8 +533,9 @@ void bind_shape(nb::module_& m) {
             return cur.buffer() == a.buffer() ? cur.copy() : cur;
         },
         nb::arg("x"), nb::arg("width"), nb::kw_only(), nb::arg("mode") = "constant",
-        nb::arg("value") = 0,
-        "Pad with `width` elements before and after each axis: a constant value, the edge "
+        nb::arg("value") = nb::none(),
+        "Pad with `width` elements before and after each axis: a constant value (0, or the empty "
+        "string, by default), the edge "
         "values, a reflection without (\"reflect\") or with (\"symmetric\") the edge, or a "
         "cyclic continuation (\"wrap\").");
 

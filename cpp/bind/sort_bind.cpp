@@ -601,6 +601,152 @@ double sample_quantile(const double* x, std::int64_t n, double p, int type) {
 
 } // namespace
 
+/** quantile under the name `name` (median calls it with q = 0.5). */
+nb::object quantile_impl(nb::handle x, nb::handle q, nb::handle axis, const std::string& method,
+                         nb::handle weights, nb::handle keepdims, const std::string& nan,
+                         const char* name) {
+    NDArray a = array_arg(x, name);
+    if (info(a.dtype()).kind == 'c' || a.dtype() == DType::String) {
+        throw TypeError(std::string(name) + ": x must be real");
+    }
+    int type = method_type(method);
+    std::vector<double> ps;
+    bool scalar_q = !nb::isinstance<NDArray>(q);
+    Shape q_shape;
+    if (scalar_q) {
+        ps.push_back(float_arg(q, name, "q"));
+    } else {
+        NDArray qa = nb::cast<NDArray>(q);
+        WarningFlags ignored;
+        NDArray qf = cast(flat(qa), DType::Float64, ignored);
+        const double* p = reinterpret_cast<const double*>(qf.data());
+        ps.assign(p, p + qf.size());
+        q_shape = qa.shape();
+    }
+    for (double p : ps) {
+        if (!(p >= 0.0 && p <= 1.0)) {
+            throw ValueError(std::string(name) + ": q must be in [0, 1]");
+        }
+    }
+    bool keep = bool_arg(keepdims, name, "keepdims");
+    std::vector<int> axes;
+    if (!axis.is_none()) {
+        std::vector<std::int64_t> raw;
+        if (PyTuple_Check(axis.ptr()) || PyList_Check(axis.ptr())) {
+            for (nb::handle h : nb::borrow<nb::sequence>(axis)) {
+                raw.push_back(index_arg(h, name, "axis"));
+            }
+        } else {
+            raw.push_back(index_arg(axis, name, "axis"));
+        }
+        axes = normalize_axes(raw, a.ndim(), name);
+    } else {
+        for (int d = 0; d < a.ndim(); ++d) {
+            axes.push_back(d);
+        }
+    }
+    std::vector<int> order;
+    Shape kept, out_shape;
+    for (int d = 0; d < a.ndim(); ++d) {
+        bool reduced = std::find(axes.begin(), axes.end(), d) != axes.end();
+        if (!reduced) {
+            order.push_back(d);
+            kept.push_back(a.shape()[static_cast<std::size_t>(d)]);
+        }
+        out_shape.push_back(reduced ? 1 : a.shape()[static_cast<std::size_t>(d)]);
+    }
+    for (int d : axes) {
+        order.push_back(d);
+    }
+    WarningFlags ignored;
+    NDArray moved = cast(a.transposed(order), DType::Float64, ignored);
+    std::int64_t rows = shape_size(kept, name);
+    std::int64_t cols = rows == 0 ? 0 : moved.size() / std::max<std::int64_t>(rows, 1);
+    if (rows > 0 && cols == 0) {
+        throw ValueError(std::string(name) + ": the input is empty along the reduced axes");
+    }
+    const double* wp = nullptr;
+    NDArray wm;
+    if (!weights.is_none()) {
+        if (type != 1) {
+            throw ValueError(std::string(name) +
+                             ": weights are supported with method=\"inverted_cdf\"");
+        }
+        NDArray wa = array_arg(weights, name, "weights");
+        if (wa.shape() != a.shape()) {
+            throw ValueError(std::string(name) + ": weights need the shape of x");
+        }
+        wm = cast(wa.transposed(order), DType::Float64, ignored);
+        wp = reinterpret_cast<const double*>(wm.data());
+    }
+    const double* p = reinterpret_cast<const double*>(moved.data());
+    std::size_t nq = ps.size();
+    std::vector<double> results(static_cast<std::size_t>(rows) * nq);
+    for_rows(rows, cols, [&](std::int64_t row) {
+        std::vector<std::pair<double, double>> v;
+        bool has_nan = false;
+        for (std::int64_t c = 0; c < cols; ++c) {
+            double value = p[row * cols + c];
+            if (std::isnan(value)) {
+                has_nan = true;
+                continue;
+            }
+            v.push_back({value, wp ? wp[row * cols + c] : 1.0});
+        }
+        if (has_nan && nan == "raise") {
+            throw ValueError(std::string(name) + ": the input contains nan and nan=\"raise\"");
+        }
+        for (std::size_t k = 0; k < nq; ++k) {
+            double r;
+            if ((has_nan && nan == "propagate") || v.empty()) {
+                r = std::numeric_limits<double>::quiet_NaN();
+            } else if (wp != nullptr) {
+                std::sort(v.begin(), v.end());
+                double total = 0;
+                for (auto& e : v) {
+                    total += e.second;
+                }
+                double target = ps[k] * total, acc = 0;
+                r = v.back().first;
+                for (auto& e : v) {
+                    acc += e.second;
+                    if (acc >= target && e.second > 0) {
+                        r = e.first;
+                        break;
+                    }
+                }
+            } else {
+                std::vector<double> s;
+                for (auto& e : v) {
+                    s.push_back(e.first);
+                }
+                std::sort(s.begin(), s.end());
+                r = sample_quantile(s.data(), static_cast<std::int64_t>(s.size()), ps[k], type);
+            }
+            results[static_cast<std::size_t>(row) * nq + k] = r;
+        }
+    });
+    if (nan != "propagate" && nan != "omit" && nan != "raise") {
+        throw ValueError(std::string(name) + ": nan must be \"propagate\", \"omit\" or \"raise\"");
+    }
+    // Layout: q's shape first, then the kept (or kept-with-ones) shape.
+    Shape tail = keep ? out_shape : kept;
+    Shape shape = q_shape;
+    shape.insert(shape.end(), tail.begin(), tail.end());
+    NDArray out = NDArray::allocate(DType::Float64, shape);
+    auto* o = reinterpret_cast<double*>(out.data());
+    for (std::size_t k = 0; k < nq; ++k) {
+        for (std::int64_t row = 0; row < rows; ++row) {
+            o[static_cast<std::int64_t>(k) * rows + row] =
+                results[static_cast<std::size_t>(row) * nq + k];
+        }
+    }
+    if (out.ndim() == 0) {
+        return nb::float_(o[0]);
+    }
+    return nb::cast(out);
+}
+
 void bind_sort(nb::module_& m) {
     m.def(
         "sort",
@@ -997,8 +1143,16 @@ void bind_sort(nb::module_& m) {
                     NDArray e = cast(flat(nb::cast<NDArray>(b)), DType::Float64, ignored);
                     const double* q = reinterpret_cast<const double*>(e.data());
                     edges[d].assign(q, q + e.size());
-                    if (edges[d].size() < 2 || !std::is_sorted(edges[d].begin(), edges[d].end())) {
-                        throw ValueError("histogram: bin edges must be increasing, at least two");
+                    bool finite = std::all_of(edges[d].begin(), edges[d].end(),
+                                              [](double v) { return std::isfinite(v); });
+                    if (edges[d].size() < 2 || !finite ||
+                        !std::is_sorted(edges[d].begin(), edges[d].end())) {
+                        throw ValueError("histogram: bin edges must be finite and increasing, at "
+                                         "least two; sort them and drop nan and inf");
+                    }
+                    if (!range.is_none()) {
+                        throw ValueError("histogram: range applies to a number of bins only; with "
+                                         "edges, leave range out");
                     }
                     continue;
                 }
@@ -1010,8 +1164,12 @@ void bind_sort(nb::module_& m) {
                 if (!range.is_none()) {
                     nb::sequence r = nb::borrow<nb::sequence>(range);
                     nb::sequence rr = dims > 1 ? nb::borrow<nb::sequence>(r[d]) : r;
-                    lo = nb::cast<double>(rr[0]);
-                    hi = nb::cast<double>(rr[1]);
+                    lo = float_arg(rr[0], "histogram", "range");
+                    hi = float_arg(rr[1], "histogram", "range");
+                    if (!std::isfinite(lo) || !std::isfinite(hi) || !(lo < hi)) {
+                        throw ValueError("histogram: range must be two finite numbers with low < "
+                                         "high");
+                    }
                 } else {
                     bool first = true;
                     for (std::int64_t i = 0; i < n; ++i) {
@@ -1022,6 +1180,11 @@ void bind_sort(nb::module_& m) {
                         hi = first ? p[i] : std::max(hi, p[i]);
                         first = false;
                     }
+                }
+                if (!std::isfinite(lo) || !std::isfinite(hi) || !std::isfinite(hi - lo)) {
+                    throw ValueError("histogram: the data span inf or more than the float64 range, "
+                                     "so equal-width bins do not exist; give a finite range or bin "
+                                     "edges");
                 }
                 if (lo == hi) {
                     lo -= 0.5;
@@ -1125,147 +1288,7 @@ void bind_sort(nb::module_& m) {
         "quantile",
         [](nb::handle x, nb::handle q, nb::handle axis, const std::string& method,
            nb::handle weights, nb::handle keepdims, const std::string& nan) -> nb::object {
-            NDArray a = array_arg(x, "quantile");
-            if (info(a.dtype()).kind == 'c' || a.dtype() == DType::String) {
-                throw TypeError("quantile: x must be real");
-            }
-            int type = method_type(method);
-            std::vector<double> ps;
-            bool scalar_q = !nb::isinstance<NDArray>(q);
-            Shape q_shape;
-            if (scalar_q) {
-                ps.push_back(nb::cast<double>(q));
-            } else {
-                NDArray qa = nb::cast<NDArray>(q);
-                WarningFlags ignored;
-                NDArray qf = cast(flat(qa), DType::Float64, ignored);
-                const double* p = reinterpret_cast<const double*>(qf.data());
-                ps.assign(p, p + qf.size());
-                q_shape = qa.shape();
-            }
-            for (double p : ps) {
-                if (!(p >= 0.0 && p <= 1.0)) {
-                    throw ValueError("quantile: q must be in [0, 1]");
-                }
-            }
-            bool keep = bool_arg(keepdims, "quantile", "keepdims");
-            std::vector<int> axes;
-            if (!axis.is_none()) {
-                std::vector<std::int64_t> raw;
-                if (PyTuple_Check(axis.ptr()) || PyList_Check(axis.ptr())) {
-                    for (nb::handle h : nb::borrow<nb::sequence>(axis)) {
-                        raw.push_back(index_arg(h, "quantile", "axis"));
-                    }
-                } else {
-                    raw.push_back(index_arg(axis, "quantile", "axis"));
-                }
-                axes = normalize_axes(raw, a.ndim(), "quantile");
-            } else {
-                for (int d = 0; d < a.ndim(); ++d) {
-                    axes.push_back(d);
-                }
-            }
-            std::vector<int> order;
-            Shape kept, out_shape;
-            for (int d = 0; d < a.ndim(); ++d) {
-                bool reduced = std::find(axes.begin(), axes.end(), d) != axes.end();
-                if (!reduced) {
-                    order.push_back(d);
-                    kept.push_back(a.shape()[static_cast<std::size_t>(d)]);
-                }
-                out_shape.push_back(reduced ? 1 : a.shape()[static_cast<std::size_t>(d)]);
-            }
-            for (int d : axes) {
-                order.push_back(d);
-            }
-            WarningFlags ignored;
-            NDArray moved = cast(a.transposed(order), DType::Float64, ignored);
-            std::int64_t rows = shape_size(kept, "quantile");
-            std::int64_t cols = rows == 0 ? 0 : moved.size() / std::max<std::int64_t>(rows, 1);
-            if (rows > 0 && cols == 0) {
-                throw ValueError("quantile: the input is empty along the reduced axes");
-            }
-            const double* wp = nullptr;
-            NDArray wm;
-            if (!weights.is_none()) {
-                if (type != 1) {
-                    throw ValueError(
-                        "quantile: weights are supported with method=\"inverted_cdf\"");
-                }
-                NDArray wa = array_arg(weights, "quantile", "weights");
-                if (wa.shape() != a.shape()) {
-                    throw ValueError("quantile: weights need the shape of x");
-                }
-                wm = cast(wa.transposed(order), DType::Float64, ignored);
-                wp = reinterpret_cast<const double*>(wm.data());
-            }
-            const double* p = reinterpret_cast<const double*>(moved.data());
-            std::size_t nq = ps.size();
-            std::vector<double> results(static_cast<std::size_t>(rows) * nq);
-            for_rows(rows, cols, [&](std::int64_t row) {
-                std::vector<std::pair<double, double>> v;
-                bool has_nan = false;
-                for (std::int64_t c = 0; c < cols; ++c) {
-                    double value = p[row * cols + c];
-                    if (std::isnan(value)) {
-                        has_nan = true;
-                        continue;
-                    }
-                    v.push_back({value, wp ? wp[row * cols + c] : 1.0});
-                }
-                if (has_nan && nan == "raise") {
-                    throw ValueError("quantile: the input contains nan and nan=\"raise\"");
-                }
-                for (std::size_t k = 0; k < nq; ++k) {
-                    double r;
-                    if ((has_nan && nan == "propagate") || v.empty()) {
-                        r = std::numeric_limits<double>::quiet_NaN();
-                    } else if (wp != nullptr) {
-                        std::sort(v.begin(), v.end());
-                        double total = 0;
-                        for (auto& e : v) {
-                            total += e.second;
-                        }
-                        double target = ps[k] * total, acc = 0;
-                        r = v.back().first;
-                        for (auto& e : v) {
-                            acc += e.second;
-                            if (acc >= target && e.second > 0) {
-                                r = e.first;
-                                break;
-                            }
-                        }
-                    } else {
-                        std::vector<double> s;
-                        for (auto& e : v) {
-                            s.push_back(e.first);
-                        }
-                        std::sort(s.begin(), s.end());
-                        r = sample_quantile(s.data(), static_cast<std::int64_t>(s.size()), ps[k],
-                                            type);
-                    }
-                    results[static_cast<std::size_t>(row) * nq + k] = r;
-                }
-            });
-            if (nan != "propagate" && nan != "omit" && nan != "raise") {
-                throw ValueError("quantile: nan must be \"propagate\", \"omit\" or \"raise\"");
-            }
-            // Layout: q's shape first, then the kept (or kept-with-ones) shape.
-            Shape tail = keep ? out_shape : kept;
-            Shape shape = q_shape;
-            shape.insert(shape.end(), tail.begin(), tail.end());
-            NDArray out = NDArray::allocate(DType::Float64, shape);
-            auto* o = reinterpret_cast<double*>(out.data());
-            for (std::size_t k = 0; k < nq; ++k) {
-                for (std::int64_t row = 0; row < rows; ++row) {
-                    o[static_cast<std::int64_t>(k) * rows + row] =
-                        results[static_cast<std::size_t>(row) * nq + k];
-                }
-            }
-            if (out.ndim() == 0) {
-                return nb::float_(o[0]);
-            }
-            return nb::cast(out);
+            return quantile_impl(x, q, axis, method, weights, keepdims, nan, "quantile");
         },
         nb::arg("x"), nb::arg("q"), nb::kw_only(), nb::arg("axis") = nb::none(),
         nb::arg("method") = "linear", nb::arg("weights") = nb::none(), nb::arg("keepdims") = false,
@@ -1277,15 +1300,9 @@ void bind_sort(nb::module_& m) {
         "median",
         [](nb::handle x, nb::handle axis, nb::handle weights, nb::handle keepdims,
            const std::string& nan) {
-            array_arg(x, "median");
-            nb::object quantile = nb::module_::import_("pystat._core").attr("quantile");
-            nb::dict kwargs;
-            kwargs["axis"] = axis;
-            kwargs["weights"] = weights;
-            kwargs["keepdims"] = keepdims;
-            kwargs["nan"] = nan;
-            kwargs["method"] = weights.is_none() ? "linear" : "inverted_cdf";
-            return quantile(x, 0.5, **kwargs);
+            return quantile_impl(x, nb::float_(0.5), axis,
+                                 weights.is_none() ? "linear" : "inverted_cdf", weights, keepdims,
+                                 nan, "median");
         },
         nb::arg("x"), nb::kw_only(), nb::arg("axis") = nb::none(), nb::arg("weights") = nb::none(),
         nb::arg("keepdims") = false, nb::arg("nan") = "propagate",

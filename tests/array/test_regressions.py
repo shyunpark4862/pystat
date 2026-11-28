@@ -105,3 +105,31 @@ def test_variance_rules():
         pyst.var(pyst.array([1.0, 2.0]), ddof=2, weights=pyst.array([0.5, 0.5]))
     with pytest.raises(ValueError, match="non-negative"):
         pyst.var(pyst.array([1.0, 2.0]), ddof=-1)
+
+
+def test_argument_checks():
+    inf, nan = math.inf, math.nan
+    with pytest.raises(ValueError, match="histogram"):
+        pyst.histogram(pyst.array([1.0, inf, 2.0]), bins=3)
+    with pytest.raises(ValueError, match="histogram"):
+        pyst.histogram(pyst.array([1.0]), bins=2, range=(3, 1))
+    with pytest.raises(ValueError, match="histogram"):
+        pyst.histogram(pyst.array([1.0]), bins=pyst.array([0.0, nan, 3.0]))
+    with pytest.raises(ValueError, match="range applies"):
+        pyst.histogram(pyst.array([1.0]), bins=pyst.array([0.0, 3.0]), range=(0, 1))
+    with pytest.raises(TypeError, match="expected a number for 'q'"):
+        pyst.quantile(pyst.array([1.0, 2.0]), [0.5])
+    with pytest.raises(ValueError, match="^median:"):
+        pyst.median(pyst.zeros(0))
+    with pytest.raises(ValueError, match="value applies"):
+        pyst.pad(pyst.arange(3), 1, mode="edge", value=5)
+    with pytest.raises(ValueError, match="rng applies"):
+        pyst.random.halton(2, 2, scramble=False, rng=pyst.random.Generator(1))
+
+
+def test_one_cast_warning_per_call():
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        pyst.pad(pyst.arange(3), 1, value=0.5)
+    assert len(w) == 1 and "1 of 1 values" in str(w[0].message)
+    assert pyst.pad(pyst.array(["a"]), 1).to_numpy().tolist() == ["", "a", ""]

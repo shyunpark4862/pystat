@@ -314,7 +314,8 @@ def is_net(x, m):
 
 @pytest.mark.parametrize("scramble", [False, True])
 def test_sobol_points_form_nets(scramble):
-    assert is_net(R.sobol(1024, 6, scramble=scramble, rng=g()), 10)
+    rng = {"rng": g()} if scramble else {}
+    assert is_net(R.sobol(1024, 6, scramble=scramble, **rng), 10)
 
 
 def test_sobol_dimensions_and_continuation():

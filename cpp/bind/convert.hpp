@@ -51,6 +51,9 @@ nb::object first_to_python(const NDArray& a);
  */
 Shape shape_arg(nb::handle value, const char* function);
 
+/** Read a real number argument (a Python int or float; booleans are rejected). */
+double float_arg(nb::handle value, const char* function, const char* parameter);
+
 /** Read an integer argument with Python's index rules; booleans are rejected. */
 std::int64_t index_arg(nb::handle value, const char* function, const char* parameter);
 
