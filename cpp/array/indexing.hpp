@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: MIT
+/**
+ * @file
+ * Gather and scatter for integer-array and boolean-mask indexing.
+ *
+ * The binding layer applies the basic parts of a key (integers, slices, None, ...) and describes
+ * the rest as a Selection; the kernels here copy the selected elements in parallel fixed blocks.
+ */
+
+#pragma once
+
+#include <cstdint>
+#include <vector>
+
+#include "array/ndarray.hpp"
+
+namespace pyst {
+
+/** One index of a selection: an integer array, or a boolean mask over consecutive axes. */
+struct SelectionIndex {
+    /** Integer index: C-contiguous int64 values. Mask: C-contiguous bool values. */
+    NDArray values;
+    bool mask = false;
+    /** Integer index: extent of the indexed axis. */
+    std::int64_t extent = 0;
+    /** Integer index: byte stride of the indexed axis. */
+    std::int64_t stride = 0;
+    /** Mask: byte strides of the indexed axes, whose extents are the mask's shape. */
+    Shape mask_strides;
+};
+
+/** An index value outside its axis: the first one in the order of the result. */
+struct IndexFault {
+    bool found = false;
+    std::int64_t value = 0;
+    std::int64_t extent = 0;
+};
+
+/**
+ * The elements selected by integer arrays and masks.
+ *
+ * The indices broadcast together to the index shape (a mask contributes its number of True
+ * elements, in C order). The result has the outer axes, then the index shape, then the inner
+ * axes. Selections are made of byte offsets into one buffer; the binding fills the public fields
+ * and then calls index_shape(), gather() or scatter().
+ */
+class Selection {
+public:
+    std::int64_t offset = 0; ///< Byte offset of the first element after the basic parts.
+    Shape outer_shape;       ///< Full axes in front of the index shape.
+    Shape outer_strides;
+    std::vector<SelectionIndex> indices; ///< In the order of the key.
+    Shape inner_shape;                   ///< Full axes after the index shape.
+    Shape inner_strides;
+
+    /**
+     * The joint shape of the indices; counts the True elements of masks on the first call.
+     * @throws ValueError when the index shapes do not broadcast.
+     */
+    const Shape& index_shape();
+
+    /** Outer axes, index shape and inner axes. */
+    Shape result_shape();
+
+    /**
+     * Copy the selected elements of the buffer at `base` into `out`, C-contiguous in the order of
+     * the result.
+     *
+     * @return The first index outside its axis; `out` is incomplete when one is found.
+     */
+    IndexFault gather(const char* base, char* out, std::int64_t itemsize);
+
+    /**
+     * Write `value` into the selected elements of the buffer at `base`.
+     *
+     * @param value   C-contiguous elements in the order of the result, or a single element when
+     *                `scalar`; it must not overlap the selected elements.
+     * @return The first index outside its axis, in which case nothing is written.
+     * @note When an element is selected more than once, the value that comes last in the order
+     *       of the result is written, whatever the thread count.
+     */
+    IndexFault scatter(char* base, const char* value, bool scalar, std::int64_t itemsize);
+
+private:
+    void prepare();
+
+    bool prepared_ = false;
+    bool shaped_ = false;
+    Shape index_shape_;
+    std::int64_t index_count_ = 0;
+    std::int64_t inner_count_ = 1;
+    std::int64_t outer_count_ = 1;
+    Shape inner_g_shape_, inner_g_strides_; ///< Inner axes merged where contiguous together.
+    Shape outer_g_shape_, outer_g_strides_;
+    std::int64_t mask_block_ = 1; ///< Mask elements per block.
+    /** Per mask index: True elements before each block, then the total. */
+    std::vector<std::vector<std::int64_t>> mask_starts_;
+};
+
+} // namespace pyst

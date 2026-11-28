@@ -25,10 +25,25 @@ so each one names the measurement that confirms it in step 6 of the layer cycle.
   results keeps behaviour predictable, and transposed views cover the other layout.
 - Basic indexing (integers, slices, `None` for a new axis) returns a view. Integer-array and
   boolean-mask indexing return copies. A view keeps its buffer alive.
+- Integer-array and mask indexing: the binding applies the basic parts of the key and hands a
+  selection (outer axes, the broadcast indices, inner axes) to gather and scatter kernels in
+  `cpp/array/indexing`. They copy words of the item size, copy whole inner runs with `memcpy`,
+  and run in fixed blocks. A mask's positions come from a parallel count per block and a running
+  sum in block order; compaction and masked assignment do not branch on the mask. A scalar or
+  one-element value is written to every selected position without a temporary. Out-of-bounds
+  indices are reported (the first in result order) before anything is written. When a selection
+  repeats an element, the value last in result order wins at any thread count: with more than
+  one thread, a bitmap per lane finds repeats, and a selection with repeats is written in order.
 - There are no zero-dimensional arrays; the binding layer turns a shape `()` result into a Python
   scalar of the matching kind.
 - Strings (conventions section 9): elements are 16-byte views `{length, prefix, buffer, offset}`;
   the array keeps a list of shared data buffers and one append buffer.
+- The string heap reads without locks: its block directory is a fixed array of segments that never
+  move, and a block's bytes are written before any element refers to them. Writers take a mutex.
+  A parallel loop that makes strings (copying elements of another heap) appends through a
+  `StringAppender`: block b of the loop writes into its own storage, which becomes a reserved heap
+  block in block order, so the heap's bytes and the elements' `{buffer, offset}` are the same for
+  any thread count. Loops below the serial threshold append directly on the calling thread.
 - Interoperability: the buffer protocol in both directions (numeric dtypes), DLPack import and
   export, `to_numpy`; `__array_ufunc__ = None` so that other libraries' operators refuse to mix.
 

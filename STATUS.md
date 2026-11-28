@@ -26,6 +26,8 @@
   kernels to meet 2 ULP.
 - The C++ standard library's complex square root loses the zero real part of sqrt(-1); the
   library now uses its own algorithm. Other complex functions need the accuracy sweep of step 5.
+- String heap reads are lock-free and parallel string copies give the same heap layout at any
+  thread count; casts from numbers to strings still build strings on one thread.
 - Several kernels convert through temporary arrays (mixed dtypes, strided reductions); each is
   marked with a TODO for the optimization step.
 - `pyst.random` (first measurements, 10 threads): uniform, integers and the internal samplers are

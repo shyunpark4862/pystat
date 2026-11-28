@@ -136,6 +136,12 @@ def indexing_cases():
     x = pyst.arange(0, 24).reshape((2, 3, 4))
     yield "gather pairs", lambda: x[pyst.array([1, 0]), :, pyst.array([3, 0])]
     yield "gather mask", lambda: x[x % 5 == 0]
+    big = pyst.arange(0, 200_000) * 3
+    order = (pyst.arange(0, 200_000) * 7919) % 200_000
+    yield "gather large", lambda: big[order]
+    yield "gather large mask", lambda: big[big % 7 < 3]
+    yield "scatter repeated", lambda: _scatter(pyst.zeros((1000,)), order % 1000, big * 1.0)
+    yield "scatter mask scalar", lambda: _scatter(big * 1.0, big % 3 == 0, -1.0)
     yield (
         "matmul floats",
         lambda: pyst.linspace(-1.0, 1.0, 12).reshape((3, 4)) @ pyst.arange(0, 8.0).reshape((4, 2)),
@@ -145,3 +151,8 @@ def indexing_cases():
         "einsum batch",
         lambda: pyst.einsum("bij,bjk->bik", (x[:, :2, :2] * 1.0, x[:, :2, :2] * 0.5)),
     )
+
+
+def _scatter(x, key, value):
+    x[key] = value
+    return x
