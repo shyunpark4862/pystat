@@ -541,20 +541,25 @@ void bind_shape(nb::module_& m) {
 
     m.def(
         "where",
-        [](nb::handle condition, nb::handle a, nb::handle b) {
-            NDArray c = array_arg(condition, "where", "condition");
+        [](nb::handle condition, nb::handle a, nb::handle b) -> nb::object {
+            bool scalar_c = false;
+            NDArray c = elementwise_arg(condition, "where", "condition", scalar_c);
             DType partner = nb::isinstance<NDArray>(a)   ? nb::cast<NDArray>(a).dtype()
                             : nb::isinstance<NDArray>(b) ? nb::cast<NDArray>(b).dtype()
                                                          : DType::Bool;
-            return where(c, as_operand(a, partner, "where"), as_operand(b, partner, "where"));
+            NDArray r = where(c, as_operand(a, partner, "where"), as_operand(b, partner, "where"));
+            bool all_scalar =
+                scalar_c && !nb::isinstance<NDArray>(a) && !nb::isinstance<NDArray>(b);
+            return elementwise_result(r, all_scalar);
         },
         nb::arg("condition"), nb::arg("a"), nb::arg("b"),
         "Elements of a where the condition is True, of b elsewhere, with broadcasting.");
 
     m.def(
         "clip",
-        [](nb::handle x, nb::handle low, nb::handle high) {
-            NDArray a = array_arg(x, "clip");
+        [](nb::handle x, nb::handle low, nb::handle high) -> nb::object {
+            bool scalar = false;
+            NDArray a = elementwise_arg(x, "clip", "x", scalar);
             NDArray r = a;
             if (!low.is_none()) {
                 r = binary(Binary::Maximum, r, bound_operand(low, a.dtype(), "clip"), nullptr,
@@ -564,7 +569,7 @@ void bind_shape(nb::module_& m) {
                 r = binary(Binary::Minimum, r, bound_operand(high, a.dtype(), "clip"), nullptr,
                            "clip");
             }
-            return r.buffer() == a.buffer() ? r.copy() : r;
+            return elementwise_result(r.buffer() == a.buffer() ? r.copy() : r, scalar);
         },
         nb::arg("x"), nb::kw_only(), nb::arg("low") = nb::none(), nb::arg("high") = nb::none(),
         "Limit values to [low, high]; nan stays nan.");

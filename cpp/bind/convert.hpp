@@ -51,6 +51,16 @@ nb::object first_to_python(const NDArray& a);
  */
 Shape shape_arg(nb::handle value, const char* function);
 
+/**
+ * An operand of an element-wise function: a pystat.ndarray, or a Python number as a
+ * zero-dimensional array of its natural dtype (`scalar` is then set).
+ */
+NDArray elementwise_arg(nb::handle value, const char* function, const char* parameter,
+                        bool& scalar);
+
+/** The result of an element-wise function: a Python scalar when every operand was one. */
+nb::object elementwise_result(const NDArray& r, bool all_scalar);
+
 /** Read a real number argument (a Python int or float; booleans are rejected). */
 double float_arg(nb::handle value, const char* function, const char* parameter);
 

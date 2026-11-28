@@ -157,3 +157,10 @@ def test_string_min_max():
     assert pyst.argmin(s, axis=0).to_numpy().tolist() == [0, 0, 0]
     with pytest.raises(TypeError, match="strings support"):
         pyst.sum(s)
+
+
+def test_python_scalars_in_elementwise_functions():
+    assert pyst.isclose(1.0, 1.0) is True
+    assert pyst.clip(2.0, low=0, high=1) == 1.0
+    assert pyst.where(True, 1.0, 2.0) == 1.0
+    assert pyst.where(pyst.array([True, False]), 1.0, 2.0).to_numpy().tolist() == [1.0, 2.0]

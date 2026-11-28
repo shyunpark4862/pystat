@@ -225,6 +225,28 @@ std::int64_t index_arg(nb::handle value, const char* function, const char* param
     return v;
 }
 
+NDArray elementwise_arg(nb::handle value, const char* function, const char* parameter,
+                        bool& scalar) {
+    if (nb::isinstance<NDArray>(value)) {
+        scalar = false;
+        return nb::cast<NDArray>(value);
+    }
+    PyScalar kind = scalar_kind(value);
+    if (kind == PyScalar::None || kind == PyScalar::Str) {
+        throw TypeError(std::string(function) +
+                        ": expected a pystat.ndarray or a Python number for '" + parameter +
+                        "', got " + python_type_name(value) + array_hint(value, parameter));
+    }
+    scalar = true;
+    WarningFlags ignored;
+    NDArray one = scalar_array(value, natural_dtype(kind), ignored, function);
+    return one.with_geometry(one.offset(), {}, {});
+}
+
+nb::object elementwise_result(const NDArray& r, bool all_scalar) {
+    return all_scalar ? first_to_python(r) : nb::cast(r);
+}
+
 double float_arg(nb::handle value, const char* function, const char* parameter) {
     PyObject* o = value.ptr();
     if (PyBool_Check(o) || !(PyFloat_Check(o) || PyLong_Check(o))) {

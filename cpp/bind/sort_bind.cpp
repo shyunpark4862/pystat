@@ -1315,7 +1315,9 @@ void bind_sort(nb::module_& m) {
             name,
             [all, name](nb::handle a, nb::handle b, double rtol, double atol,
                         nb::handle equal_nan) -> nb::object {
-                NDArray x = array_arg(a, name, "a"), y = array_arg(b, name, "b");
+                bool scalar_a = false, scalar_b = false;
+                NDArray x = elementwise_arg(a, name, "a", scalar_a);
+                NDArray y = elementwise_arg(b, name, "b", scalar_b);
                 if (all && x.shape() != y.shape()) {
                     throw ValueError("allclose: a and b need the same shape");
                 }
@@ -1360,7 +1362,7 @@ void bind_sort(nb::module_& m) {
                 if (all) {
                     return nb::bool_(every);
                 }
-                return nb::cast(out);
+                return elementwise_result(out, scalar_a && scalar_b);
             },
             nb::arg("a"), nb::arg("b"), nb::kw_only(), nb::arg("rtol") = 1e-9,
             nb::arg("atol") = 0.0, nb::arg("equal_nan") = false,
