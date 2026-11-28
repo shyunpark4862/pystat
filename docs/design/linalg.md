@@ -212,3 +212,27 @@ lands.
 - `hermitian=True`: `v f(w) vᴴ` from `syevd`.
 - Contracts: expm against mpmath, normalized by `max(1, ‖a‖)`; sqrtm by the residual
   `‖x² − a‖ / ‖x‖²`; logm by `‖exp(l) − a‖` with the exponential in mpmath.
+
+## 8. Matrix equations
+
+- `solve_sylvester(a, b, c)`: Bartels–Stewart. Schur forms `a = u tₐ uᴴ`, `b = v t_b vᴴ` (real
+  quasi-triangular for real input), `tₐ y + y t_b = uᴴ c v` by `trsyl`, `x = u y vᴴ`. When a and
+  −b (nearly) share an eigenvalue, LAPACK perturbs them and the call warns
+  (`ConditioningWarning`).
+- `solve_lyapunov(a, q, *, discrete)`: the continuous equation `a x + x aᴴ + q = 0` with one
+  Schur form and `trsyl(tₐ, tₐᴴ)`. The discrete equation `a x aᴴ − x + q = 0` maps to the
+  continuous one by the bilinear transform: with `m = a + I`, `bᴴ = m⁻¹ (a − I)` and
+  `c = 2 m⁻¹ q m⁻ᴴ`, `bᴴ x + x b + c = 0`. When m is nearly singular (rcond below √ε, an
+  eigenvalue near −1) the equation is solved directly on the complex Schur form, column by
+  column from the last: `(conj(t_jj) t − I) y_j = −f_j − t Σ_(l>j) y_l conj(t_jl)`.
+- `solve_riccati(a, b, q, r, *, discrete, s, e)`: the stabilizing solution of
+  `aᴴ x e + eᴴ x a − (eᴴ x b + s) r⁻¹ (bᴴ x e + sᴴ) + q = 0` or of
+  `aᴴ x a − eᴴ x e − (aᴴ x b + s)(r + bᴴ x b)⁻¹ (bᴴ x a + sᴴ) + q = 0` (e = I and s = 0 by
+  default). The extended pencil of size 2m + n (Arnold and Laub) is deflated to 2m by the QR
+  factors of its last n columns (all rows of both matrices: the discrete pencil has −bᴴ in its
+  last rows), its stable eigenvalues (left half plane, inside the unit circle) are ordered first
+  by `qz`, and `x = u₁₀ u₀₀⁻¹` from the basis of their subspace (re-orthonormalized with e),
+  symmetrized. An eigenvalue count other than m, a nearly singular u₀₀ or a non-Hermitian
+  `u₀₀ᴴ u₁₀` (eigenvalues on or near the boundary) raise `LinAlgError`. scipy's balancing of the
+  pencil is not done.
+- Contracts: residuals in their natural scale, in units of n ε.

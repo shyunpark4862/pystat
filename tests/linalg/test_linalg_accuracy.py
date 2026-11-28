@@ -568,6 +568,92 @@ def measure(name: str) -> float:
                             )
                             err = norm(back - a) / (norm(a) * max(1.0, norm(got)) * n * eps(dtype))
                         worst = max(worst, err)
+        elif name in (
+            "solve_sylvester",
+            "solve_lyapunov",
+            "solve_lyapunov_discrete",
+            "solve_riccati",
+            "solve_riccati_discrete",
+        ):
+            for dtype in DTYPES:
+                real = np.dtype(dtype).kind == "f"
+
+                def draw(*shape, real=real, dtype=dtype):
+                    z = rng.standard_normal(shape)
+                    return (z if real else z + 1j * rng.standard_normal(shape)).astype(dtype)
+
+                for n in (2, 6, 17, 40):
+                    a = draw(n, n) / math.sqrt(n)
+                    ac = a.astype(complex)
+                    if name == "solve_sylvester":
+                        b, c = (
+                            draw(n + 1, n + 1) / math.sqrt(n) + 3 * np.eye(n + 1, dtype=dtype),
+                            draw(n, n + 1),
+                        )
+                        x = (
+                            L.solve_sylvester(pyst.asarray(a), pyst.asarray(b), pyst.asarray(c))
+                            .to_numpy()
+                            .astype(complex)
+                        )
+                        res = ac @ x + x @ b.astype(complex) - c
+                        scale = (norm(a) + norm(b)) * norm(x) + norm(c)
+                    elif name.startswith("solve_lyapunov"):
+                        q = draw(n, n)
+                        q = (q @ q.conj().T).astype(dtype)
+                        if name.endswith("discrete"):
+                            a = (
+                                0.8 * a / max(1.0, float(np.max(np.abs(np.linalg.eigvals(ac)))))
+                            ).astype(dtype)
+                            ac = a.astype(complex)
+                            x = (
+                                L.solve_lyapunov(pyst.asarray(a), pyst.asarray(q), discrete=True)
+                                .to_numpy()
+                                .astype(complex)
+                            )
+                            res = ac @ x @ ac.conj().T - x + q
+                            scale = norm(a) ** 2 * norm(x) + norm(x) + norm(q)
+                        else:
+                            a = (a - 2 * np.eye(n)).astype(dtype)
+                            ac = a.astype(complex)
+                            x = (
+                                L.solve_lyapunov(pyst.asarray(a), pyst.asarray(q))
+                                .to_numpy()
+                                .astype(complex)
+                            )
+                            res = ac @ x + x @ ac.conj().T + q
+                            scale = 2 * norm(a) * norm(x) + norm(q)
+                    else:
+                        b = draw(n, max(1, n // 3))
+                        qq = np.eye(n, dtype=dtype)
+                        rr = np.eye(b.shape[1], dtype=dtype)
+                        discrete = name.endswith("discrete")
+                        x = L.solve_riccati(
+                            pyst.asarray(a),
+                            pyst.asarray(b),
+                            pyst.asarray(qq),
+                            pyst.asarray(rr),
+                            discrete=discrete,
+                        )
+                        x = x.to_numpy().astype(complex)
+                        bc = b.astype(complex)
+                        if discrete:
+                            g = ac.conj().T @ x @ bc
+                            res = (
+                                ac.conj().T @ x @ ac
+                                - x
+                                - g
+                                @ np.linalg.solve(
+                                    np.eye(bc.shape[1]) + bc.conj().T @ x @ bc, g.conj().T
+                                )
+                                + np.eye(n)
+                            )
+                            scale = (
+                                norm(a) ** 2 * norm(x) + norm(x) + norm(g) ** 2 / max(1.0, 1.0) + 1
+                            )
+                        else:
+                            res = ac.conj().T @ x + x @ ac - x @ bc @ bc.conj().T @ x + np.eye(n)
+                            scale = 2 * norm(a) * norm(x) + norm(x) ** 2 * norm(b) ** 2 + 1
+                    worst = max(worst, norm(res) / (scale * n * eps(dtype)))
         else:
             raise KeyError(name)
     return worst

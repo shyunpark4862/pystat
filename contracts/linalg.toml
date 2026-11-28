@@ -272,3 +272,28 @@ tolerance = 5.0
 function = "pystat.linalg.logm"
 measure = "||exp(l) - a|| / (||a|| max(1, ||l||) n eps), exp by mpmath"
 tolerance = 3.0
+
+[solve_sylvester]
+function = "pystat.linalg.solve_sylvester"
+measure = "||a x + x b - c|| / (((||a|| + ||b||) ||x|| + ||c||) n eps)"
+tolerance = 1.0
+
+[solve_lyapunov]
+function = "pystat.linalg.solve_lyapunov"
+measure = "||a x + x a^H + q|| / ((2 ||a|| ||x|| + ||q||) n eps), stable a"
+tolerance = 2.0
+
+[solve_lyapunov_discrete]
+function = "pystat.linalg.solve_lyapunov"
+measure = "||a x a^H - x + q|| / ((||a||^2 ||x|| + ||x|| + ||q||) n eps), spectral radius 0.8"
+tolerance = 1.0
+
+[solve_riccati]
+function = "pystat.linalg.solve_riccati"
+measure = "Riccati residual / (natural scale n eps), random a and b, q = r = I"
+tolerance = 1.0
+
+[solve_riccati_discrete]
+function = "pystat.linalg.solve_riccati"
+measure = "the same for the discrete equation"
+tolerance = 1.0

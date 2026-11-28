@@ -49,6 +49,9 @@ rank = _impl.rank
 schur = _impl.schur
 solve = _impl.solve
 solve_banded = _impl.solve_banded
+solve_lyapunov = _impl.solve_lyapunov
+solve_riccati = _impl.solve_riccati
+solve_sylvester = _impl.solve_sylvester
 solve_toeplitz = _impl.solve_toeplitz
 sqrtm = _impl.sqrtm
 subspace_angles = _impl.subspace_angles
@@ -95,6 +98,9 @@ __all__ = [
     "schur",
     "solve",
     "solve_banded",
+    "solve_lyapunov",
+    "solve_riccati",
+    "solve_sylvester",
     "solve_toeplitz",
     "sqrtm",
     "subspace_angles",

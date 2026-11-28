@@ -106,3 +106,13 @@ def cases():
     yield "sqrtm", lambda: L.sqrtm(spd)
     yield "sqrtm complex", lambda: L.sqrtm(c @ c.conj().T + 20.0 * pyst.eye(20))
     yield "logm", lambda: L.logm(spd)
+    stable = m - 3.0 * pyst.eye(20)
+    yield "solve_sylvester", lambda: L.solve_sylvester(stable, m + 3.0 * pyst.eye(20), t[:20])
+    yield "solve_lyapunov", lambda: L.solve_lyapunov(stable, spd)
+    yield "solve_lyapunov discrete", lambda: L.solve_lyapunov(m * 0.1, spd, discrete=True)
+    gain = _matrices((20, 3), 27)
+    yield "solve_riccati", lambda: L.solve_riccati(m, gain, pyst.eye(20), pyst.eye(3))
+    yield (
+        "solve_riccati discrete",
+        lambda: L.solve_riccati(m, gain, pyst.eye(20), pyst.eye(3), discrete=True),
+    )

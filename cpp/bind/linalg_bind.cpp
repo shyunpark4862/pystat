@@ -672,6 +672,54 @@ void bind_linalg(nb::module_& parent) {
         nb::arg("a"), nb::kw_only(), nb::arg("hermitian") = false,
         "Principal matrix logarithm (inverse scaling and squaring); nan for real input without a "
         "real logarithm.");
+    m.def(
+        "solve_sylvester",
+        [](nb::handle a, nb::handle b, nb::handle c) {
+            la::Conditioning cond;
+            NDArray x = la::solve_sylvester(array_arg(a, "solve_sylvester", "a"),
+                                            array_arg(b, "solve_sylvester", "b"),
+                                            array_arg(c, "solve_sylvester", "c"), cond);
+            warn_conditioning("solve_sylvester", cond,
+                              "equations were nearly singular (a and -b share an eigenvalue; "
+                              "smallest separation %.2g)");
+            return nb::cast(x);
+        },
+        nb::arg("a"), nb::arg("b"), nb::arg("c"), "Solve a @ x + x @ b = c (Bartels-Stewart).");
+    m.def(
+        "solve_lyapunov",
+        [](nb::handle a, nb::handle q, nb::handle discrete) {
+            la::Conditioning cond;
+            NDArray x = la::solve_lyapunov(array_arg(a, "solve_lyapunov", "a"),
+                                           array_arg(q, "solve_lyapunov", "q"),
+                                           flag(discrete, "solve_lyapunov", "discrete"), cond);
+            warn_conditioning("solve_lyapunov", cond,
+                              "equations were nearly singular (eigenvalues of a and -a^H meet; "
+                              "smallest separation %.2g)");
+            return nb::cast(x);
+        },
+        nb::arg("a"), nb::arg("q"), nb::kw_only(), nb::arg("discrete") = false,
+        "Solve a @ x + x @ a^H + q = 0, or a @ x @ a^H - x + q = 0 with discrete=True.");
+    m.def(
+        "solve_riccati",
+        [](nb::handle a, nb::handle b, nb::handle q, nb::handle r, nb::handle discrete,
+           nb::handle s, nb::handle e) {
+            NDArray ss;
+            NDArray ee;
+            if (!s.is_none()) {
+                ss = array_arg(s, "solve_riccati", "s");
+            }
+            if (!e.is_none()) {
+                ee = array_arg(e, "solve_riccati", "e");
+            }
+            return nb::cast(la::solve_riccati(
+                array_arg(a, "solve_riccati", "a"), array_arg(b, "solve_riccati", "b"),
+                array_arg(q, "solve_riccati", "q"), array_arg(r, "solve_riccati", "r"),
+                flag(discrete, "solve_riccati", "discrete"), s.is_none() ? nullptr : &ss,
+                e.is_none() ? nullptr : &ee));
+        },
+        nb::arg("a"), nb::arg("b"), nb::arg("q"), nb::arg("r"), nb::kw_only(),
+        nb::arg("discrete") = false, nb::arg("s") = nb::none(), nb::arg("e") = nb::none(),
+        "Stabilizing solution of the continuous (or discrete) algebraic Riccati equation.");
 }
 
 } // namespace pyst::bind

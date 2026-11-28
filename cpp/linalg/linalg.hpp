@@ -195,4 +195,16 @@ NDArray expm(const NDArray& a, bool hermitian);
 NDArray sqrtm(const NDArray& a, bool hermitian);
 NDArray logm(const NDArray& a, bool hermitian);
 
+/** a x + x b = c (Bartels–Stewart). */
+NDArray solve_sylvester(const NDArray& a, const NDArray& b, const NDArray& c,
+                        Conditioning& conditioning);
+
+/** a x + x aᴴ + q = 0, or a x aᴴ - x + q = 0 with `discrete`. */
+NDArray solve_lyapunov(const NDArray& a, const NDArray& q, bool discrete,
+                       Conditioning& conditioning);
+
+/** The stabilizing solution of the continuous or discrete algebraic Riccati equation. */
+NDArray solve_riccati(const NDArray& a, const NDArray& b, const NDArray& q, const NDArray& r,
+                      bool discrete, const NDArray* s, const NDArray* e);
+
 } // namespace pyst::linalg
