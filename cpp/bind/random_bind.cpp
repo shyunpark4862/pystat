@@ -305,17 +305,9 @@ NDArray permutation(nb::handle x, nb::handle axis, nb::handle independent, nb::h
     const char* name = "permutation";
     bool each = bool_arg(independent, name, "independent");
     if (!nb::isinstance<NDArray>(x)) {
-        std::int64_t n = index_arg(x, name, "x");
-        if (n < 0) {
-            throw ValueError(std::string(name) + ": 'x' must not be negative, got " +
-                             std::to_string(n));
-        }
-        Draws draws = rng_arg(rng, name).reserve();
-        NDArray out = NDArray::allocate(DType::Int64, {n});
-        run(n, [&] {
-            random::random_order(draws, 0, n, reinterpret_cast<std::int64_t*>(out.data()));
-        });
-        return out;
+        throw TypeError(std::string(name) + ": expected a pystat.ndarray for 'x', got " +
+                        nb::type_name(x.type()).c_str() +
+                        "; for a permutation of 0 .. n-1 write permutation(pyst.arange(n))");
     }
     NDArray a = nb::cast<NDArray>(x);
     if (a.ndim() == 0) {
@@ -423,21 +415,17 @@ nb::object choice(nb::handle a, nb::handle shape, nb::handle replace, nb::handle
                   nb::handle rng) {
     const char* name = "choice";
     bool with_replacement = bool_arg(replace, name, "replace");
-    bool from_array = nb::isinstance<NDArray>(a);
-    NDArray source;
-    std::int64_t n = 0;
-    if (from_array) {
-        source = nb::cast<NDArray>(a);
-        if (source.ndim() == 0) {
-            throw ValueError(std::string(name) + ": 'a' must have at least one dimension");
-        }
-        n = source.shape()[0];
-    } else {
-        n = index_arg(a, name, "a");
-        if (n < 0) {
-            throw ValueError(std::string(name) + ": 'a' must not be negative");
-        }
+    if (!nb::isinstance<NDArray>(a)) {
+        throw TypeError(std::string(name) + ": expected a pystat.ndarray for 'x', got " +
+                        nb::type_name(a.type()).c_str() +
+                        "; to draw from 0 .. n-1 write choice(pyst.arange(n))");
     }
+    bool from_array = true;
+    NDArray source = nb::cast<NDArray>(a);
+    if (source.ndim() == 0) {
+        throw ValueError(std::string(name) + ": 'x' must have at least one dimension");
+    }
+    std::int64_t n = source.shape()[0];
     std::optional<Shape> s = out_shape(shape, name);
     std::int64_t count = s ? shape_size(*s, name) : 1;
     std::vector<double> q;
@@ -516,12 +504,12 @@ NDArray internal_sample(int kind, double shape_parameter, nb::handle shape, nb::
 /** A float array of shape (n, dim) from the quasi-random arguments. */
 std::pair<std::int64_t, std::int64_t> points_shape(nb::handle n, nb::handle dim, const char* name) {
     std::int64_t rows = index_arg(n, name, "n");
-    std::int64_t cols = index_arg(dim, name, "dim");
+    std::int64_t cols = index_arg(dim, name, "dimensions");
     if (rows < 0) {
         throw ValueError(std::string(name) + ": 'n' must not be negative");
     }
     if (cols < 1) {
-        throw ValueError(std::string(name) + ": 'dim' must be at least 1");
+        throw ValueError(std::string(name) + ": 'dimensions' must be at least 1");
     }
     return {rows, cols};
 }
@@ -556,7 +544,7 @@ NDArray sobol(nb::handle n, nb::handle dim, nb::handle scramble, nb::handle star
     const char* name = "sobol";
     auto [rows, cols] = points_shape(n, dim, name);
     if (cols > random::sobol_max_dim()) {
-        throw ValueError(std::string(name) + ": 'dim' must be at most " +
+        throw ValueError(std::string(name) + ": 'dimensions' must be at most " +
                          std::to_string(random::sobol_max_dim()) +
                          ", the dimensions with published direction numbers");
     }
@@ -608,15 +596,15 @@ double discrepancy(nb::handle x, const std::string& method) {
     random::Discrepancy m{};
     if (method == "centered") {
         m = random::Discrepancy::Centered;
-    } else if (method == "wrap-around") {
+    } else if (method == "wrap_around") {
         m = random::Discrepancy::WrapAround;
     } else if (method == "mixture") {
         m = random::Discrepancy::Mixture;
-    } else if (method == "L2-star") {
+    } else if (method == "l2_star") {
         m = random::Discrepancy::L2Star;
     } else {
         throw ValueError(std::string(name) + ": unknown method '" + method +
-                         "'; use 'centered', 'wrap-around', 'mixture' or 'L2-star'");
+                         "'; use 'centered', 'wrap_around', 'mixture' or 'l2_star'");
     }
     NDArray c = NDArray::allocate(DType::Float64, a.shape());
     if (a.dtype() == DType::Float64) {
@@ -694,41 +682,42 @@ void bind_random(nb::module_& parent) {
         "fresh operating-system entropy.");
     m.def("spawn", &spawn, nb::arg("n"), nb::kw_only(), nb::arg("rng").none() = nb::none(),
           "Return `n` statistically independent generators derived from `rng`.");
-    m.def("uniform", &uniform, nb::arg("shape").none() = nb::none(), nb::kw_only(),
+    m.def("uniform", &uniform, nb::kw_only(), nb::arg("shape").none() = nb::none(),
           nb::arg("dtype").none() = nb::none(), nb::arg("rng").none() = nb::none(),
           "Return uniform floats on [0, 1): exact multiples of 2**-53 (2**-24 for float32). "
           "`shape=None` gives a Python float.");
-    m.def("integers", &integers, nb::arg("low"), nb::arg("high"),
-          nb::arg("shape").none() = nb::none(), nb::kw_only(), nb::arg("dtype").none() = nb::none(),
+    m.def("integers", &integers, nb::arg("low"), nb::arg("high"), nb::kw_only(),
+          nb::arg("shape").none() = nb::none(), nb::arg("dtype").none() = nb::none(),
           nb::arg("rng").none() = nb::none(),
           "Return unbiased integers in [low, high). `low` and `high` may be integer arrays that "
           "broadcast to `shape`.");
     m.def("permutation", &permutation, nb::arg("x"), nb::kw_only(), nb::arg("axis") = nb::int_(0),
           nb::arg("independent") = false, nb::arg("rng").none() = nb::none(),
-          "Return a random permutation of range(x) for an int, or a shuffled copy of an array "
-          "along `axis`; `independent=True` shuffles every slice along `axis` separately.");
-    m.def("choice", &choice, nb::arg("a"), nb::arg("shape").none() = nb::none(), nb::kw_only(),
+          "Return a shuffled copy of an array along `axis`; `independent=True` shuffles every "
+          "slice along `axis` separately.");
+    m.def("choice", &choice, nb::arg("x"), nb::kw_only(), nb::arg("shape").none() = nb::none(),
           nb::arg("replace") = true, nb::arg("p").none() = nb::none(),
           nb::arg("rng").none() = nb::none(),
-          "Draw from range(a) for an int, or from the rows of an array, with or without "
-          "replacement, optionally with probabilities `p`.");
-    m.def("sobol", &sobol, nb::arg("n"), nb::arg("dim"), nb::kw_only(), nb::arg("scramble") = true,
-          nb::arg("start") = nb::int_(0), nb::arg("rng").none() = nb::none(),
+          "Draw from the rows of an array, with or without replacement, optionally with "
+          "probabilities `p`.");
+    m.def("sobol", &sobol, nb::arg("n"), nb::arg("dimensions"), nb::kw_only(),
+          nb::arg("scramble") = true, nb::arg("start") = nb::int_(0),
+          nb::arg("rng").none() = nb::none(),
           "Return n Sobol points in [0, 1)^dim (Joe-Kuo direction numbers, up to 21201 "
           "dimensions), starting at index `start`; `scramble=True` applies nested scrambling "
           "drawn from `rng`.");
-    m.def("halton", &halton, nb::arg("n"), nb::arg("dim"), nb::kw_only(),
+    m.def("halton", &halton, nb::arg("n"), nb::arg("dimensions"), nb::kw_only(),
           nb::arg("scramble") = true, nb::arg("start") = nb::int_(0),
           nb::arg("rng").none() = nb::none(),
           "Return n Halton points in [0, 1)^dim, starting at index `start`; `scramble=True` "
           "applies random digit permutations drawn from `rng`.");
-    m.def("latin_hypercube", &latin_hypercube, nb::arg("n"), nb::arg("dim"), nb::kw_only(),
+    m.def("latin_hypercube", &latin_hypercube, nb::arg("n"), nb::arg("dimensions"), nb::kw_only(),
           nb::arg("centered") = false, nb::arg("rng").none() = nb::none(),
           "Return a Latin hypercube sample of n points in [0, 1)^dim: one point in each of n "
           "strata per coordinate.");
     m.def("discrepancy", &discrepancy, nb::arg("x"), nb::kw_only(), nb::arg("method") = "centered",
           "Return the L2 discrepancy of the points `x` (shape (n, d)) in the unit cube: "
-          "'centered', 'wrap-around', 'mixture' or 'L2-star'.");
+          "'centered', 'wrap_around', 'mixture' or 'l2_star'.");
 
     m.def(
         "_standard_normal",

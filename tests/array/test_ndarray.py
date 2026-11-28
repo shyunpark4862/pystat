@@ -17,7 +17,7 @@ def values(x):
 
 
 def test_properties_and_allowed_methods():
-    x = pyst.arange(6).reshape((2, 3))
+    x = pyst.arange(0, 6).reshape((2, 3))
     assert x.shape == (2, 3) and x.ndim == 2 and x.size == 6 and x.dtype is pyst.int64
     assert x.T.shape == (3, 2)
     assert values(x.T) == [[0, 3], [1, 4], [2, 5]]
@@ -29,7 +29,7 @@ def test_properties_and_allowed_methods():
 
 
 def test_basic_indexing_returns_views():
-    x = pyst.arange(12).reshape((3, 4))
+    x = pyst.arange(0, 12).reshape((3, 4))
     row = x[1]
     row[0] = -1
     assert x[1, 0] == -1
@@ -43,7 +43,7 @@ def test_basic_indexing_returns_views():
 
 
 def test_indexing_errors():
-    x = pyst.arange(4)
+    x = pyst.arange(0, 4)
     with pytest.raises(IndexError, match="out of bounds"):
         x[4]
     with pytest.raises(IndexError, match="too many indices"):
@@ -68,7 +68,7 @@ def test_assignment_broadcasts_and_casts():
 
 
 def test_overlapping_assignment_uses_original_values():
-    x = pyst.arange(5)
+    x = pyst.arange(0, 5)
     x[1:] = x[:-1]
     assert values(x) == [0, 0, 1, 2, 3]
 
@@ -81,7 +81,7 @@ def test_python_conversions_are_explicit():
     with pytest.raises(TypeError):
         hash(x)
     assert len(pyst.zeros((3, 2))) == 3
-    assert [v for v in pyst.arange(3)] == [0, 1, 2]
+    assert [v for v in pyst.arange(0, 3)] == [0, 1, 2]
 
 
 def test_foreign_operators_refuse_to_mix():
@@ -90,7 +90,7 @@ def test_foreign_operators_refuse_to_mix():
 
 
 def test_buffer_protocol_roundtrip():
-    x = pyst.arange(6.0).reshape((2, 3))
+    x = pyst.arange(0, 6.0).reshape((2, 3))
     a = np.asarray(x)
     a[0, 0] = 5.0
     assert x[0, 0] == 5.0
@@ -148,8 +148,8 @@ def test_float32_text_reads_back(value):
 def test_summarized_output():
     pyst.set_print_options(threshold=5)
     try:
-        assert repr(pyst.arange(20)) == "pyst.array([ 0,  1,  2, ..., 17, 18, 19])"
-        assert str(pyst.arange(20)) == "[ 0  1  2 ... 17 18 19]"
+        assert repr(pyst.arange(0, 20)) == "pyst.array([ 0,  1,  2, ..., 17, 18, 19])"
+        assert str(pyst.arange(0, 20)) == "[ 0  1  2 ... 17 18 19]"
     finally:
         pyst.set_print_options(threshold=1000)
 

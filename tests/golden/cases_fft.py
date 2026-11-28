@@ -8,7 +8,7 @@ F = pyst.fft
 
 def _batch(shape, seed, dtype=pyst.float64):
     rng = pyst.random.Generator(seed)
-    return (pyst.random.uniform(shape, rng=rng) - 0.5).astype(dtype)
+    return (pyst.random.uniform(shape=shape, rng=rng) - 0.5).astype(dtype)
 
 
 def cases():

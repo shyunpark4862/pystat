@@ -23,7 +23,7 @@ def values(x):
 
 
 def test_axis_and_keepdims():
-    x = pyst.arange(24.0).reshape((2, 3, 4))
+    x = pyst.arange(0, 24.0).reshape((2, 3, 4))
     assert pyst.sum(x, axis=(0, 2)).shape == (3,)
     assert pyst.sum(x, axis=-1, keepdims=True).shape == (2, 3, 1)
     assert pyst.sum(x) == sum(range(24))
@@ -33,7 +33,7 @@ def test_axis_and_keepdims():
 def test_integer_sums_accumulate_in_int64():
     assert pyst.sum(pyst.full((300,), 255, dtype=pyst.uint8)) == 76500
     assert pyst.sum(pyst.array([True, True, False])) == 2
-    assert pyst.sum(pyst.arange(3, dtype=pyst.int32), axis=0) == 3
+    assert pyst.sum(pyst.arange(0, 3, dtype=pyst.int32), axis=0) == 3
 
 
 @given(FLOATS)
@@ -117,11 +117,11 @@ def test_log_sum_exp_and_softmax():
 
 
 def test_cumulative_operations():
-    assert values(pyst.cumsum(pyst.arange(5))) == [0, 1, 3, 6, 10]
+    assert values(pyst.cumsum(pyst.arange(0, 5))) == [0, 1, 3, 6, 10]
     assert values(pyst.cumprod(pyst.arange(1, 5))) == [1, 2, 6, 24]
     assert values(pyst.cummax(pyst.array([1, 3, 2, 5]))) == [1, 3, 3, 5]
     assert values(pyst.cummin(pyst.array([4.0, math.nan, 1.0]), nan="omit")) == [4.0, 4.0, 1.0]
-    x = pyst.arange(6).reshape((2, 3))
+    x = pyst.arange(0, 6).reshape((2, 3))
     assert values(pyst.cumsum(x, axis=0)) == [[0, 1, 2], [3, 5, 7]]
     assert pyst.cumsum(x).shape == (6,)
 
@@ -129,12 +129,12 @@ def test_cumulative_operations():
 def test_diff():
     assert values(pyst.diff(pyst.array([1, 4, 9, 16]))) == [3, 5, 7]
     assert values(pyst.diff(pyst.array([1, 4, 9, 16]), n=2)) == [2, 2]
-    assert values(pyst.diff(pyst.arange(3), prepend=0, append=10)) == [0, 1, 1, 8]
+    assert values(pyst.diff(pyst.arange(0, 3), prepend=0, append=10)) == [0, 1, 1, 8]
     assert values(pyst.diff(pyst.array([True, True, False]))) == [False, True]
 
 
 def test_concat():
-    out = pyst.concat([pyst.arange(2), pyst.arange(3.0)])
+    out = pyst.concat([pyst.arange(0, 2), pyst.arange(0, 3.0)])
     assert out.dtype is pyst.float64 and values(out) == [0.0, 1.0, 0.0, 1.0, 2.0]
     m = pyst.concat([pyst.zeros((2, 2)), pyst.zeros((2, 3))], axis=1)
     assert m.shape == (2, 5)
@@ -144,11 +144,11 @@ def test_concat():
 
 def test_options_are_keyword_only():
     with pytest.raises(TypeError):
-        pyst.sum(pyst.arange(3), 0)
+        pyst.sum(pyst.arange(0, 3), 0)
 
 
 def test_out_argument():
-    x = pyst.arange(6.0).reshape((2, 3))
+    x = pyst.arange(0, 6.0).reshape((2, 3))
     out = pyst.zeros(3)
     pyst.sum(x, axis=0, out=out)
     assert values(out) == [3.0, 5.0, 7.0]

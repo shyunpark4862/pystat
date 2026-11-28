@@ -82,4 +82,4 @@ def cases():
     yield "log_gamma complex", lambda: S.log_gamma(a * 1j - 4.5)
     yield "erf complex", lambda: S.erf(a * 0.4 + 2j)
     yield "erfc scaled complex", lambda: S.erfc(1.5 - a * 1j, scaled=True)
-    yield "gcd", lambda: S.gcd(pyst.arange(100_000), 360)
+    yield "gcd", lambda: S.gcd(pyst.arange(0, 100_000), 360)

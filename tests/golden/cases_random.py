@@ -12,27 +12,38 @@ def _g(seed=2024):
 
 def cases():
     n = 200_000  # large enough to run in parallel blocks
-    yield "uniform", lambda: R.uniform(n, rng=_g())
-    yield "uniform float32", lambda: R.uniform(n, dtype=pyst.float32, rng=_g())
-    yield "integers", lambda: R.integers(0, 1000, n, rng=_g())
-    yield "integers wide", lambda: R.integers(-(2**63), 2**63 - 1, 1000, rng=_g())
-    yield "permutation", lambda: R.permutation(n, rng=_g())
+    yield "uniform", lambda: R.uniform(shape=n, rng=_g())
+    yield "uniform float32", lambda: R.uniform(shape=n, dtype=pyst.float32, rng=_g())
+    yield "integers", lambda: R.integers(0, 1000, shape=n, rng=_g())
+    yield "integers wide", lambda: R.integers(-(2**63), 2**63 - 1, shape=1000, rng=_g())
+    yield "permutation", lambda: R.permutation(pyst.arange(0, n), rng=_g())
     yield (
         "permutation independent",
         lambda: R.permutation(
-            pyst.arange(60_000).reshape((300, 200)), axis=1, independent=True, rng=_g()
+            pyst.arange(0, 60_000).reshape((300, 200)), axis=1, independent=True, rng=_g()
         ),
     )
     yield (
         "choice weighted",
-        lambda: R.choice(5, n, p=pyst.array([0.1, 0.2, 0.3, 0.25, 0.15]), rng=_g()),
+        lambda: R.choice(
+            pyst.arange(0, 5), shape=n, p=pyst.array([0.1, 0.2, 0.3, 0.25, 0.15]), rng=_g()
+        ),
     )
-    yield "choice without replacement", lambda: R.choice(n, 1000, replace=False, rng=_g())
+    yield (
+        "choice without replacement",
+        lambda: R.choice(pyst.arange(0, n), shape=1000, replace=False, rng=_g()),
+    )
     yield (
         "choice weighted without replacement",
-        lambda: R.choice(5, 3, replace=False, p=pyst.array([0.1, 0.2, 0.3, 0.25, 0.15]), rng=_g()),
+        lambda: R.choice(
+            pyst.arange(0, 5),
+            shape=3,
+            replace=False,
+            p=pyst.array([0.1, 0.2, 0.3, 0.25, 0.15]),
+            rng=_g(),
+        ),
     )
-    yield "spawn", lambda: [R.uniform(4, rng=g) for g in R.spawn(3, rng=_g())]
+    yield "spawn", lambda: [R.uniform(shape=4, rng=g) for g in R.spawn(3, rng=_g())]
     yield "sobol", lambda: R.sobol(50_000, 6, rng=_g())
     yield "sobol plain", lambda: R.sobol(50_000, 6, scramble=False, start=7)
     yield "halton", lambda: R.halton(10_000, 8, rng=_g())

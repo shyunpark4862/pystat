@@ -564,10 +564,6 @@ NDArray full(const Shape& shape, nb::handle value, DType dtype, const char* func
 }
 
 NDArray arange(nb::handle start, nb::handle stop, nb::handle step, nb::handle dtype_value) {
-    if (stop.is_none()) {
-        stop = start;
-        start = nb::int_(0);
-    }
     auto is_int = [](nb::handle h) {
         return scalar_kind(h) == PyScalar::Int;
     };
@@ -630,9 +626,10 @@ NDArray arange(nb::handle start, nb::handle stop, nb::handle step, nb::handle dt
 
 NDArray linspace(double start, double stop, nb::handle num_value, bool endpoint,
                  nb::handle dtype_value) {
-    std::int64_t num = index_arg(num_value, "linspace", "num");
+    std::int64_t num = index_arg(num_value, "linspace", "count");
     if (num < 0) {
-        throw ValueError("linspace: num must be non-negative, got " + std::to_string(num));
+        throw ValueError("linspace: count must be non-negative, got " + std::to_string(num) +
+                         "; give the number of values");
     }
     NDArray out = NDArray::allocate(DType::Float64, {num});
     auto* p = reinterpret_cast<double*>(out.data());
@@ -839,10 +836,10 @@ void bind_array(nb::module_& m) {
         "Rebuild a string array from its saved state (internal).");
     cls.attr("__array_ufunc__") = nb::none();
 
-    m.def("array", &array_from_python, nb::arg("obj"), nb::arg("dtype") = nb::none(),
+    m.def("array", &array_from_python, nb::arg("obj"), nb::kw_only(), nb::arg("dtype") = nb::none(),
           "Return a new array from nested lists or tuples of Python numbers, or a copy of an "
           "array; `dtype` converts by the casting rules.");
-    m.def("asarray", &asarray, nb::arg("obj"), nb::arg("dtype") = nb::none(),
+    m.def("asarray", &asarray, nb::arg("obj"), nb::kw_only(), nb::arg("dtype") = nb::none(),
           "Return an array that shares the memory of an object with the buffer protocol, copying "
           "only when a dtype conversion is needed.");
     m.def(
@@ -852,7 +849,8 @@ void bind_array(nb::module_& m) {
                 dtype_value.is_none() ? DType::Float64 : dtype_arg(dtype_value, "zeros", "dtype");
             return NDArray::allocate(dtype, shape_arg(shape, "zeros"), true);
         },
-        nb::arg("shape"), nb::arg("dtype") = nb::none(), "Return an array of zeros.");
+        nb::arg("shape"), nb::kw_only(), nb::arg("dtype") = nb::none(),
+        "Return an array of zeros.");
     m.def(
         "full",
         [](nb::handle shape, nb::handle value, nb::handle dtype_value) {
@@ -860,18 +858,18 @@ void bind_array(nb::module_& m) {
                                                 : dtype_arg(dtype_value, "full", "dtype");
             return full(shape_arg(shape, "full"), value, dtype, "full");
         },
-        nb::arg("shape"), nb::arg("value"), nb::arg("dtype") = nb::none(),
+        nb::arg("shape"), nb::arg("value"), nb::kw_only(), nb::arg("dtype") = nb::none(),
         "Return an array filled with `value`; without `dtype` the value's Python type decides "
         "(bool, int64, float64 or complex128).");
-    m.def("arange", &arange, nb::arg("start"), nb::arg("stop") = nb::none(),
+    m.def("arange", &arange, nb::arg("start"), nb::arg("stop"), nb::kw_only(),
           nb::arg("step") = nb::int_(1), nb::arg("dtype") = nb::none(),
           "Return evenly spaced values in [start, stop): int64 when all bounds are ints, "
           "otherwise float64.");
-    m.def("linspace", &linspace, nb::arg("start"), nb::arg("stop"), nb::arg("num"),
+    m.def("linspace", &linspace, nb::arg("start"), nb::arg("stop"), nb::arg("count"), nb::kw_only(),
           nb::arg("endpoint") = true, nb::arg("dtype") = nb::none(),
-          "Return `num` evenly spaced values from `start` to `stop`.");
-    m.def("eye", &eye, nb::arg("n"), nb::arg("m") = nb::none(), nb::arg("k") = nb::int_(0),
-          nb::arg("dtype") = nb::none(),
+          "Return `count` evenly spaced values from `start` to `stop`.");
+    m.def("eye", &eye, nb::arg("n"), nb::kw_only(), nb::arg("m") = nb::none(),
+          nb::arg("k") = nb::int_(0), nb::arg("dtype") = nb::none(),
           "Return an n x m array with ones on diagonal k and zeros elsewhere.");
     m.def(
         "set_print_options",
@@ -887,7 +885,7 @@ void bind_array(nb::module_& m) {
                 o.width = index_arg(width, "set_print_options", "width");
             }
         },
-        nb::arg("threshold") = nb::none(), nb::arg("edge_items") = nb::none(),
+        nb::kw_only(), nb::arg("threshold") = nb::none(), nb::arg("edge_items") = nb::none(),
         nb::arg("width") = nb::none(),
         "Change how arrays print: the element count above which arrays are summarized, the "
         "entries kept at each end of a summarized axis, and the line width.");

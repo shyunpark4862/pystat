@@ -69,7 +69,7 @@ def test_rng_must_be_a_generator():
 
 def test_each_call_reserves_one_position():
     rng = g()
-    R.uniform(10**5, rng=rng)
+    R.uniform(shape=10**5, rng=rng)
     R.integers(0, 3, rng=rng)
     assert repr(rng) == "<pyst.random.Generator position=2>"
 
@@ -78,21 +78,23 @@ def test_state_protocol():
     rng = g()
     R.uniform(rng=rng)
     for twin in [copy.copy(rng), copy.deepcopy(rng), pickle.loads(pickle.dumps(rng))]:
-        assert values(R.uniform(5, rng=twin)) == values(R.uniform(5, rng=copy.copy(rng)))
+        assert values(R.uniform(shape=5, rng=twin)) == values(
+            R.uniform(shape=5, rng=copy.copy(rng))
+        )
 
 
 def test_default_generator_is_fixed_by_seed():
     R.seed(123)
-    a = values(R.uniform(4))
+    a = values(R.uniform(shape=4))
     R.seed(123)
-    assert values(R.uniform(4)) == a
+    assert values(R.uniform(shape=4)) == a
     R.seed(None)
-    assert values(R.uniform(4)) != a
+    assert values(R.uniform(shape=4)) != a
 
 
 def test_spawn_gives_independent_reproducible_children():
-    a = [values(R.uniform(3, rng=c)) for c in R.spawn(4, rng=g())]
-    b = [values(R.uniform(3, rng=c)) for c in R.spawn(4, rng=g())]
+    a = [values(R.uniform(shape=3, rng=c)) for c in R.spawn(4, rng=g())]
+    b = [values(R.uniform(shape=3, rng=c)) for c in R.spawn(4, rng=g())]
     assert a == b
     assert len({tuple(v) for v in a}) == 4
 
@@ -100,9 +102,9 @@ def test_spawn_gives_independent_reproducible_children():
 def test_results_do_not_depend_on_the_thread_count():
     def draw():
         return [
-            values(R.uniform(300_000, rng=g())),
-            values(R.integers(0, 7, 300_000, rng=g())),
-            values(R.permutation(300_000, rng=g())),
+            values(R.uniform(shape=300_000, rng=g())),
+            values(R.integers(0, 7, shape=300_000, rng=g())),
+            values(R.permutation(pyst.arange(0, 300_000), rng=g())),
             values(CORE._standard_normal(300_000, rng=g())),
         ]
 
@@ -122,19 +124,19 @@ def test_results_do_not_depend_on_the_thread_count():
 
 
 def test_uniform_values_lie_on_the_grid():
-    x = np.asarray(R.uniform(100_000, rng=g()))
+    x = np.asarray(R.uniform(shape=100_000, rng=g()))
     assert x.dtype == np.float64 and x.min() >= 0 and x.max() < 1
     assert np.all(x * 2.0**53 == np.floor(x * 2.0**53))
-    y = np.asarray(R.uniform((10, 20), dtype=pyst.float32, rng=g()))
+    y = np.asarray(R.uniform(shape=(10, 20), dtype=pyst.float32, rng=g()))
     assert y.shape == (10, 20) and y.dtype == np.float32
     assert np.all(y * np.float32(2.0**24) == np.floor(y * np.float32(2.0**24)))
-    assert isinstance(R.uniform(rng=g()), float) and isinstance(R.uniform((), rng=g()), float)
+    assert isinstance(R.uniform(rng=g()), float) and isinstance(R.uniform(shape=(), rng=g()), float)
     with pytest.raises(ValueError):
-        R.uniform(3, dtype=pyst.int64)
+        R.uniform(shape=3, dtype=pyst.int64)
 
 
 def test_integers_are_in_range_and_uniform():
-    x = np.asarray(R.integers(-3, 4, 70_000, rng=g()))
+    x = np.asarray(R.integers(-3, 4, shape=70_000, rng=g()))
     assert x.min() == -3 and x.max() == 3
     counts = np.bincount(x + 3)
     chi2 = ((counts - 10_000) ** 2 / 10_000).sum()
@@ -143,24 +145,24 @@ def test_integers_are_in_range_and_uniform():
 
 
 def test_integers_full_range_and_dtypes():
-    x = np.asarray(R.integers(-(2**63), 2**63 - 1, 1000, rng=g()))
+    x = np.asarray(R.integers(-(2**63), 2**63 - 1, shape=1000, rng=g()))
     assert x.min() < -(2**61) and x.max() > 2**61
-    assert np.asarray(R.integers(0, 256, 10, dtype=pyst.uint8, rng=g())).dtype == np.uint8
-    assert np.asarray(R.integers(-5, 5, 10, dtype="int32", rng=g())).dtype == np.int32
+    assert np.asarray(R.integers(0, 256, shape=10, dtype=pyst.uint8, rng=g())).dtype == np.uint8
+    assert np.asarray(R.integers(-5, 5, shape=10, dtype="int32", rng=g())).dtype == np.int32
     with pytest.raises(ValueError, match="does not fit"):
-        R.integers(0, 257, 10, dtype=pyst.uint8)
+        R.integers(0, 257, shape=10, dtype=pyst.uint8)
     with pytest.raises(ValueError, match="less than"):
         R.integers(3, 3)
 
 
 def test_integers_with_array_bounds():
     low = pyst.array([0, 100, 1000])
-    x = np.asarray(R.integers(low, low + 2, (4, 3), rng=g()))
+    x = np.asarray(R.integers(low, low + 2, shape=(4, 3), rng=g()))
     assert x.shape == (4, 3)
     assert np.all((x >= [0, 100, 1000]) & (x < [2, 102, 1002]))
     assert R.integers(low, 2000, rng=g()).shape == (3,)
     with pytest.raises(ValueError, match="broadcast"):
-        R.integers(low, 2000, (3, 2))
+        R.integers(low, 2000, shape=(3, 2))
     with pytest.raises(TypeError):
         R.integers(pyst.array([0.0]), 1)
 
@@ -169,13 +171,13 @@ def test_integers_with_array_bounds():
 
 
 def test_permutation_of_an_int():
-    p = np.asarray(R.permutation(1000, rng=g()))
+    p = np.asarray(R.permutation(pyst.arange(0, 1000), rng=g()))
     assert sorted(p.tolist()) == list(range(1000)) and p.tolist() != list(range(1000))
-    assert R.permutation(0, rng=g()).shape == (0,)
+    assert R.permutation(pyst.arange(0, 0), rng=g()).shape == (0,)
 
 
 def test_permutation_of_an_array_moves_whole_slices():
-    a = pyst.arange(12).reshape((3, 4))
+    a = pyst.arange(0, 12).reshape((3, 4))
     p = np.asarray(R.permutation(a, rng=g()))
     assert sorted(p[:, 0].tolist()) == [0, 4, 8] and np.all(p - p[:, :1] == [0, 1, 2, 3])
     q = np.asarray(R.permutation(a, axis=1, rng=g()))
@@ -184,7 +186,7 @@ def test_permutation_of_an_array_moves_whole_slices():
 
 
 def test_independent_permutation_shuffles_each_slice():
-    a = pyst.arange(2000).reshape((20, 100))
+    a = pyst.arange(0, 2000).reshape((20, 100))
     p = np.asarray(R.permutation(a, axis=1, independent=True, rng=g()))
     assert all(
         sorted(row) == list(range(100 * i, 100 * i + 100)) for i, row in enumerate(p.tolist())
@@ -198,43 +200,46 @@ def test_permutation_keeps_strings():
 
 
 def test_choice_with_and_without_replacement():
-    x = np.asarray(R.choice(5, 1000, rng=g()))
+    x = np.asarray(R.choice(pyst.arange(0, 5), shape=1000, rng=g()))
     assert set(x.tolist()) == set(range(5))
-    y = np.asarray(R.choice(100, 100, replace=False, rng=g()))
+    y = np.asarray(R.choice(pyst.arange(0, 100), shape=100, replace=False, rng=g()))
     assert sorted(y.tolist()) == list(range(100))
     with pytest.raises(ValueError, match="without replacement"):
-        R.choice(3, 4, replace=False)
+        R.choice(pyst.arange(0, 3), shape=4, replace=False)
     with pytest.raises(ValueError, match="empty"):
-        R.choice(0, 1)
+        R.choice(pyst.arange(0, 0), shape=1)
 
 
 def test_choice_with_probabilities():
     p = pyst.array([0.5, 0.0, 0.3, 0.2])
-    x = np.asarray(R.choice(4, 100_000, p=p, rng=g()))
+    x = np.asarray(R.choice(pyst.arange(0, 4), shape=100_000, p=p, rng=g()))
     freq = np.bincount(x, minlength=4) / x.size
     assert freq[1] == 0 and np.allclose(freq, [0.5, 0, 0.3, 0.2], atol=0.01)
-    y = np.asarray(R.choice(4, 3, replace=False, p=p, rng=g()))
+    y = np.asarray(R.choice(pyst.arange(0, 4), shape=3, replace=False, p=p, rng=g()))
     assert sorted(y.tolist()) == [0, 2, 3]
     with pytest.raises(ValueError, match="positive probability"):
-        R.choice(4, 4, replace=False, p=p)
+        R.choice(pyst.arange(0, 4), shape=4, replace=False, p=p)
     with pytest.raises(ValueError, match="sum to 1"):
-        R.choice(2, p=pyst.array([0.5, 0.6]))
+        R.choice(pyst.arange(0, 2), p=pyst.array([0.5, 0.6]))
     with pytest.raises(ValueError):
-        R.choice(2, p=pyst.array([1.5, -0.5]))
+        R.choice(pyst.arange(0, 2), p=pyst.array([1.5, -0.5]))
     with pytest.raises(ValueError, match="one entry per"):
-        R.choice(3, p=pyst.array([0.5, 0.5]))
+        R.choice(pyst.arange(0, 3), p=pyst.array([0.5, 0.5]))
 
 
 def test_weighted_choice_without_replacement_has_the_right_first_draw():
     p = pyst.array([0.6, 0.3, 0.1])
-    firsts = [R.choice(3, 1, replace=False, p=p, rng=c)[0] for c in R.spawn(20_000, rng=g())]
+    firsts = [
+        R.choice(pyst.arange(0, 3), shape=1, replace=False, p=p, rng=c)[0]
+        for c in R.spawn(20_000, rng=g())
+    ]
     freq = np.bincount(firsts, minlength=3) / len(firsts)
     assert np.allclose(freq, [0.6, 0.3, 0.1], atol=0.015)
 
 
 def test_choice_of_rows():
     a = pyst.array([[1, 2], [3, 4], [5, 6]])
-    rows = np.asarray(R.choice(a, (4, 2), rng=g()))
+    rows = np.asarray(R.choice(a, shape=(4, 2), rng=g()))
     assert rows.shape == (4, 2, 2) and set(map(tuple, rows.reshape(-1, 2))) <= {
         (1, 2),
         (3, 4),
@@ -372,7 +377,7 @@ def exact_discrepancy(points, method):
             for q in x
         )
         sq = c - 2 * s / n + t / n**2
-    elif method == "wrap-around":
+    elif method == "wrap_around":
         t = sum(
             prod(Fraction(3, 2) - abs(a - b) * (1 - abs(a - b)) for a, b in zip(r, q, strict=True))
             for r in x
@@ -404,7 +409,7 @@ def exact_discrepancy(points, method):
     return math.sqrt(sq)
 
 
-@pytest.mark.parametrize("method", ["centered", "wrap-around", "mixture", "L2-star"])
+@pytest.mark.parametrize("method", ["centered", "wrap_around", "mixture", "l2_star"])
 def test_discrepancy_matches_exact_arithmetic(method):
     x = R.halton(40, 3, rng=g())
     expected = exact_discrepancy(np.asarray(x).tolist(), method)

@@ -12,7 +12,7 @@ import warnings
 import numpy as np
 import pystat as pyst
 
-x = pyst.arange(12).reshape((3, 4))
+x = pyst.arange(0, 12).reshape((3, 4))
 y = x[1:, ::2].T
 y.copy(); repr(y); x.item if False else None
 z = pyst.asarray(np.arange(6.0))

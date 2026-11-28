@@ -8,7 +8,7 @@ L = pyst.linalg
 
 def _matrices(shape, seed, dtype=pyst.float64):
     rng = pyst.random.Generator(seed)
-    a = pyst.random.uniform(shape, rng=rng) - 0.5
+    a = pyst.random.uniform(shape=shape, rng=rng) - 0.5
     return a.astype(dtype)
 
 

@@ -93,7 +93,7 @@ def test_zeros_full_eye():
     assert pyst.zeros((2, 0)).shape == (2, 0)
     assert pyst.full((2,), 7).dtype is pyst.int64
     assert values(pyst.full((2,), 7, dtype=pyst.float32)) == [7.0, 7.0]
-    assert values(pyst.eye(2, 3, k=1)) == [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    assert values(pyst.eye(2, m=3, k=1)) == [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
     with pytest.raises(TypeError, match="expected an int for 'shape'"):
         pyst.zeros((2.0,))
     with pytest.raises(TypeError):
@@ -103,12 +103,12 @@ def test_zeros_full_eye():
 
 
 def test_arange():
-    assert values(pyst.arange(5)) == [0, 1, 2, 3, 4]
-    assert values(pyst.arange(5, 0, -2)) == [5, 3, 1]
-    assert values(pyst.arange(0.0, 1.0, 0.25)) == [0.0, 0.25, 0.5, 0.75]
-    assert pyst.arange(3).dtype is pyst.int64 and pyst.arange(3.0).dtype is pyst.float64
+    assert values(pyst.arange(0, 5)) == [0, 1, 2, 3, 4]
+    assert values(pyst.arange(5, 0, step=-2)) == [5, 3, 1]
+    assert values(pyst.arange(0.0, 1.0, step=0.25)) == [0.0, 0.25, 0.5, 0.75]
+    assert pyst.arange(0, 3).dtype is pyst.int64 and pyst.arange(0, 3.0).dtype is pyst.float64
     with pytest.raises(ValueError, match="step must not be zero"):
-        pyst.arange(0, 3, 0)
+        pyst.arange(0, 3, step=0)
 
 
 def test_linspace_hits_both_ends():

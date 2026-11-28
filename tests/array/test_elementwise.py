@@ -48,7 +48,7 @@ def test_weak_python_scalars():
 
 
 def test_true_division_of_integers_is_float64():
-    assert values(pyst.arange(3) / 2) == [0.0, 0.5, 1.0]
+    assert values(pyst.arange(0, 3) / 2) == [0.0, 0.5, 1.0]
     assert (pyst.array([True]) / pyst.array([True])).dtype is pyst.float64
 
 
@@ -74,11 +74,11 @@ def test_integer_edge_cases():
     assert (big % -1).item() == 0
     assert values(pyst.array([2**62]) * 4) == [0]  # wraps
     with pytest.raises(ZeroDivisionError, match="integer division by zero"):
-        pyst.arange(3) // pyst.array([1, 0, 1])
+        pyst.arange(0, 3) // pyst.array([1, 0, 1])
     with pytest.raises(ZeroDivisionError):
-        pyst.arange(3) % 0
+        pyst.arange(0, 3) % 0
     with pytest.raises(ValueError, match="negative integer powers"):
-        pyst.arange(3) ** -1
+        pyst.arange(0, 3) ** -1
     assert values(pyst.array([1.0, -1.0]) / 0.0) == [math.inf, -math.inf]
 
 
@@ -90,7 +90,7 @@ def test_bool_arithmetic_and_logic():
 
 
 def test_comparisons():
-    x = pyst.arange(4)
+    x = pyst.arange(0, 4)
     assert values(x >= 2) == [False, False, True, True]
     assert values(x == 1.0) == [False, True, False, False]
     with pytest.raises(TypeError, match="no order"):
@@ -175,7 +175,7 @@ def test_scalar_in_scalar_out():
 
 
 def test_integer_input_to_real_functions_is_float64():
-    assert pyst.sqrt(pyst.arange(3)).dtype is pyst.float64
+    assert pyst.sqrt(pyst.arange(0, 3)).dtype is pyst.float64
     assert pyst.sqrt(pyst.zeros(1, dtype=pyst.float32)).dtype is pyst.float32
 
 
@@ -204,7 +204,7 @@ def test_lists_are_rejected():
     with pytest.raises(TypeError, match="convert with pyst.array"):
         pyst.exp([1.0, 2.0])
     with pytest.raises(TypeError):
-        pyst.arange(3) + [1, 2, 3]
+        pyst.arange(0, 3) + [1, 2, 3]
 
 
 def test_complex_parts():

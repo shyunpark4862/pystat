@@ -41,16 +41,16 @@ def test_einsum_validation():
 
 
 def test_out_overlapping_the_input():
-    y = pyst.arange(6).astype("float64") + 1
+    y = pyst.arange(0, 6).astype("float64") + 1
     pyst.exp(y[::-1], out=y)
     assert np.allclose(y.to_numpy(), np.exp(np.arange(6, 0, -1.0)))
-    y = pyst.arange(5).astype("float64")
+    y = pyst.arange(0, 5).astype("float64")
     pyst.exp(y[:4], out=y[1:])
     assert np.allclose(y.to_numpy(), [0, 1, math.e, math.e**2, math.e**3])
-    y = pyst.arange(5).astype("float64")
+    y = pyst.arange(0, 5).astype("float64")
     pyst.maximum(y[:4], y[:4], out=y[1:])
     assert y.to_numpy().tolist() == [0, 0, 1, 2, 3]
-    y = pyst.arange(5).astype("float64")
+    y = pyst.arange(0, 5).astype("float64")
     pyst.atan2(y[::-1], y, out=y)
     assert np.allclose(y.to_numpy(), np.arctan2(np.arange(4, -1, -1.0), np.arange(5.0)))
 
@@ -62,9 +62,9 @@ def test_integer_mean_does_not_wrap():
 
 
 def test_integer_arange_near_the_limits():
-    assert pyst.arange(0, 2**63 - 1, 2**62).to_numpy().tolist() == [0, 2**62]
-    assert pyst.arange(-(2**63), 2**63 - 1, 2**62).size == 4
-    assert pyst.arange(2**63 - 1, -(2**63), -(2**62)).size == 4
+    assert pyst.arange(0, 2**63 - 1, step=2**62).to_numpy().tolist() == [0, 2**62]
+    assert pyst.arange(-(2**63), 2**63 - 1, step=2**62).size == 4
+    assert pyst.arange(2**63 - 1, -(2**63), step=-(2**62)).size == 4
     assert pyst.eye(3, k=2**63 - 1).to_numpy().sum() == 0
 
 
@@ -90,8 +90,8 @@ def test_clip_bounds_saturate():
 
 def test_size_checks_before_work():
     for f in (
-        lambda: pyst.repeat(pyst.arange(3), 2**62),
-        lambda: pyst.tile(pyst.arange(3), (2**62,)),
+        lambda: pyst.repeat(pyst.arange(0, 3), 2**62),
+        lambda: pyst.tile(pyst.arange(0, 3), (2**62,)),
         lambda: pyst.ravel_index(([2**40], [0]), (2**41, 2**30)),
     ):
         with pytest.raises(ValueError, match="too many elements"):
@@ -122,7 +122,7 @@ def test_argument_checks():
     with pytest.raises(ValueError, match="^median:"):
         pyst.median(pyst.zeros(0))
     with pytest.raises(ValueError, match="value applies"):
-        pyst.pad(pyst.arange(3), 1, mode="edge", value=5)
+        pyst.pad(pyst.arange(0, 3), 1, mode="edge", value=5)
     with pytest.raises(ValueError, match="rng applies"):
         pyst.random.halton(2, 2, scramble=False, rng=pyst.random.Generator(1))
 
@@ -130,7 +130,7 @@ def test_argument_checks():
 def test_one_cast_warning_per_call():
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
-        pyst.pad(pyst.arange(3), 1, value=0.5)
+        pyst.pad(pyst.arange(0, 3), 1, value=0.5)
     assert len(w) == 1 and "1 of 1 values" in str(w[0].message)
     assert pyst.pad(pyst.array(["a"]), 1).to_numpy().tolist() == ["", "a", ""]
 

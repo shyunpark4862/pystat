@@ -51,8 +51,8 @@ def test_argsort_with_several_keys():
 def test_partition_and_searchsorted():
     part = values(pyst.partition(pyst.array([5, 1, 4, 2, 3]), 2))
     assert part[2] == 3 and set(part[:2]) == {1, 2}
-    assert values(pyst.searchsorted(pyst.arange(5), pyst.array([2, 2]), side="left")) == [2, 2]
-    assert values(pyst.searchsorted(pyst.arange(5), pyst.array([2, 2]), side="right")) == [3, 3]
+    assert values(pyst.searchsorted(pyst.arange(0, 5), pyst.array([2, 2]), side="left")) == [2, 2]
+    assert values(pyst.searchsorted(pyst.arange(0, 5), pyst.array([2, 2]), side="right")) == [3, 3]
 
 
 def test_unique_options():
@@ -67,20 +67,20 @@ def test_unique_options():
 
 
 def test_set_operations():
-    assert values(pyst.isin(pyst.arange(4), pyst.array([1, 3]))) == [False, True, False, True]
+    assert values(pyst.isin(pyst.arange(0, 4), pyst.array([1, 3]))) == [False, True, False, True]
     assert values(pyst.set_union(pyst.array([3, 1]), pyst.array([2, 3]))) == [1, 2, 3]
     common, ia, ib = pyst.set_intersection(
         pyst.array([5, 3, 1]), pyst.array([1, 5]), return_indices=True
     )
     assert values(common) == [1, 5] and values(ia) == [2, 0] and values(ib) == [0, 1]
-    assert values(pyst.set_difference(pyst.arange(5), pyst.array([1, 4]))) == [0, 2, 3]
+    assert values(pyst.set_difference(pyst.arange(0, 5), pyst.array([1, 4]))) == [0, 2, 3]
 
 
 def test_hash_values_treats_signed_zero_and_nans_as_equal():
     h = values(pyst.hash_values(pyst.array([0.0, -0.0, math.nan, -math.nan])))
     assert h[0] == h[1] and h[2] == h[3] and h[0] != h[2]
-    assert values(pyst.hash_values(pyst.arange(3), seed=1)) != values(
-        pyst.hash_values(pyst.arange(3))
+    assert values(pyst.hash_values(pyst.arange(0, 3), seed=1)) != values(
+        pyst.hash_values(pyst.arange(0, 3))
     )
 
 
@@ -127,7 +127,7 @@ def test_median_matches_statistics(data):
 
 
 def test_quantile_shapes_and_policies():
-    x = pyst.arange(12.0).reshape((3, 4))
+    x = pyst.arange(0, 12.0).reshape((3, 4))
     assert pyst.quantile(x, pyst.array([0.0, 1.0]), axis=1).shape == (2, 3)
     assert pyst.quantile(x, 0.5, axis=0, keepdims=True).shape == (1, 4)
     y = pyst.array([1.0, math.nan, 3.0])

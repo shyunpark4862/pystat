@@ -14,15 +14,15 @@ def cases():
     yield "zeros int32", lambda: pyst.zeros((2, 3), dtype=pyst.int32)
     yield "full complex", lambda: pyst.full((2,), 1j)
     yield "full uint8 wrap", lambda: pyst.full((1,), 300, dtype=pyst.uint8)
-    yield "arange ints", lambda: pyst.arange(-3, 10, 4)
-    yield "arange floats", lambda: pyst.arange(0.0, 1.0, 0.1)
+    yield "arange ints", lambda: pyst.arange(-3, 10, step=4)
+    yield "arange floats", lambda: pyst.arange(0.0, 1.0, step=0.1)
     yield "linspace", lambda: pyst.linspace(-1.0, 1.0, 9)
     yield "linspace no endpoint", lambda: pyst.linspace(0.0, 1.0, 3, endpoint=False)
-    yield "eye offset", lambda: pyst.eye(3, 4, k=-1, dtype=pyst.int64)
+    yield "eye offset", lambda: pyst.eye(3, m=4, k=-1, dtype=pyst.int64)
     yield "astype float to int", lambda: pyst.array([2.5, -1e300, math.nan]).astype(pyst.int32)
     yield "astype narrowing", lambda: pyst.arange(250, 260).astype(pyst.uint8)
-    yield "transpose view", lambda: pyst.arange(6).reshape((2, 3)).T
-    yield "slice view", lambda: pyst.arange(10)[8:1:-3]
+    yield "transpose view", lambda: pyst.arange(0, 6).reshape((2, 3)).T
+    yield "slice view", lambda: pyst.arange(0, 10)[8:1:-3]
     yield "repr", lambda: repr(pyst.array([[1.5, -2.0], [1e-7, 3.0]]))
     yield from elementwise_cases()
     yield from reduction_cases()
@@ -59,7 +59,7 @@ def reduction_cases():
     yield "sum omit", lambda: pyst.sum(x, nan="omit")
     yield "mean ints", lambda: pyst.mean(i, axis=1)
     yield "var ddof", lambda: pyst.var(i, ddof=1)
-    yield "std weights", lambda: pyst.std(pyst.arange(5.0), weights=pyst.arange(1.0, 6.0))
+    yield "std weights", lambda: pyst.std(pyst.arange(0, 5.0), weights=pyst.arange(1.0, 6.0))
     yield "prod wrap", lambda: pyst.prod(pyst.full((70,), 3))
     yield "argmax nan", lambda: pyst.argmax(x)
     yield "max omit axis", lambda: pyst.max(x, axis=1, nan="omit")
@@ -67,14 +67,14 @@ def reduction_cases():
     yield "softmax rows", lambda: pyst.softmax(i, axis=1)
     yield "cumsum floats", lambda: pyst.cumsum(pyst.linspace(0.0, 1.0, 11))
     yield "cummax nan", lambda: pyst.cummax(pyst.array([1.0, math.nan, 0.5]))
-    yield "diff twice", lambda: pyst.diff(pyst.arange(10) ** 2, n=2)
-    yield "concat", lambda: pyst.concat([pyst.arange(3), pyst.zeros(2)])
+    yield "diff twice", lambda: pyst.diff(pyst.arange(0, 10) ** 2, n=2)
+    yield "concat", lambda: pyst.concat([pyst.arange(0, 3), pyst.zeros(2)])
     yield "large sum", lambda: pyst.sum(pyst.linspace(-1.0, 3.0, 1_000_003))
 
 
 def shape_cases():
-    x = pyst.arange(12).reshape((3, 4))
-    yield "stack", lambda: pyst.stack([pyst.arange(3), pyst.arange(3.0)], axis=1)
+    x = pyst.arange(0, 12).reshape((3, 4))
+    yield "stack", lambda: pyst.stack([pyst.arange(0, 3), pyst.arange(0, 3.0)], axis=1)
     yield "roll flat", lambda: pyst.roll(x, 5)
     yield "pad reflect 2d", lambda: pyst.pad(x, ((1, 1), (2, 0)), mode="reflect")
     yield "where", lambda: pyst.where(x % 3 == 0, x, -x)
@@ -82,32 +82,35 @@ def shape_cases():
     yield "take along axis", lambda: pyst.take_along_axis(x, (x * 7) % 4, axis=1)
     yield "diagonal offset", lambda: pyst.diagonal(x, k=-1)
     yield "tril", lambda: pyst.tril(x, k=1)
-    yield "meshgrid xy", lambda: pyst.meshgrid(pyst.arange(3), pyst.arange(2.0), indexing="xy")
-    yield "repeat counts", lambda: pyst.repeat(pyst.arange(4), pyst.array([3, 0, 1, 2]))
+    yield (
+        "meshgrid xy",
+        lambda: pyst.meshgrid(pyst.arange(0, 3), pyst.arange(0, 2.0), indexing="xy"),
+    )
+    yield "repeat counts", lambda: pyst.repeat(pyst.arange(0, 4), pyst.array([3, 0, 1, 2]))
 
 
 def sort_cases():
     x = pyst.array([2.5, math.nan, -1.0, 2.5, 0.0, -0.0])
     yield "sort", lambda: pyst.sort(x)
     yield "argsort stable", lambda: pyst.argsort(x)
-    yield "argsort keys", lambda: pyst.argsort(pyst.arange(6) % 2, pyst.arange(6) % 3)
+    yield "argsort keys", lambda: pyst.argsort(pyst.arange(0, 6) % 2, pyst.arange(0, 6) % 3)
     yield "unique factorize", lambda: pyst.unique(x, order="first", return_inverse=True)
-    yield "isin", lambda: pyst.isin(pyst.arange(6), pyst.array([4.0, 1.0]))
-    yield "hash", lambda: pyst.hash_values(pyst.arange(4), x[:4])
+    yield "isin", lambda: pyst.isin(pyst.arange(0, 6), pyst.array([4.0, 1.0]))
+    yield "hash", lambda: pyst.hash_values(pyst.arange(0, 4), x[:4])
     yield "bincount weights", lambda: pyst.bincount(pyst.array([0, 3, 3]), weights=x[:3])
     yield "histogram", lambda: pyst.histogram(pyst.linspace(0.0, 1.0, 11), bins=3)
-    yield "quantiles", lambda: pyst.quantile(pyst.arange(10.0), pyst.linspace(0.0, 1.0, 5))
-    yield "median axis", lambda: pyst.median(pyst.arange(12.0).reshape((3, 4)), axis=1)
+    yield "quantiles", lambda: pyst.quantile(pyst.arange(0, 10.0), pyst.linspace(0.0, 1.0, 5))
+    yield "median axis", lambda: pyst.median(pyst.arange(0, 12.0).reshape((3, 4)), axis=1)
     yield "isclose", lambda: pyst.isclose(x, x + 1e-12, equal_nan=True)
 
 
 def indexing_cases():
-    x = pyst.arange(24).reshape((2, 3, 4))
+    x = pyst.arange(0, 24).reshape((2, 3, 4))
     yield "gather pairs", lambda: x[pyst.array([1, 0]), :, pyst.array([3, 0])]
     yield "gather mask", lambda: x[x % 5 == 0]
     yield (
         "matmul floats",
-        lambda: pyst.linspace(-1.0, 1.0, 12).reshape((3, 4)) @ pyst.arange(8.0).reshape((4, 2)),
+        lambda: pyst.linspace(-1.0, 1.0, 12).reshape((3, 4)) @ pyst.arange(0, 8.0).reshape((4, 2)),
     )
     yield "matmul complex", lambda: pyst.array([[1 + 1j, 2]]) @ pyst.array([[1j], [3]])
     yield (

@@ -7,14 +7,14 @@ S = pyst.sparse
 
 
 def _ints(n, high, seed):
-    return pyst.random.integers(0, high, n, rng=pyst.random.Generator(seed))
+    return pyst.random.integers(0, high, shape=n, rng=pyst.random.Generator(seed))
 
 
 def cases():
     # Large enough to be split over threads.
     m, n, k = 3000, 2000, 400_000
     rows, cols = _ints(k, m, 1), _ints(k, n, 2)
-    values = pyst.random.uniform(k, rng=pyst.random.Generator(3)) - 0.5
+    values = pyst.random.uniform(shape=k, rng=pyst.random.Generator(3)) - 0.5
     a = S.from_coordinates(rows, cols, values, (m, n))
     yield "from_coordinates", lambda: a
     yield (
@@ -44,7 +44,7 @@ def cases():
         "from_components",
         lambda: S.from_components(a.data, a.indices, a.indptr, (m, n), format="csr"),
     )
-    d = pyst.random.uniform((3, 1000), rng=pyst.random.Generator(7))
+    d = pyst.random.uniform(shape=(3, 1000), rng=pyst.random.Generator(7))
     yield "from_diagonals", lambda: S.from_diagonals(d, pyst.array([-1, 0, 2]), (1000, 1000))
     yield "random", lambda: S.random((4000, 3000), 0.01, rng=pyst.random.Generator(8))
     yield (
@@ -64,7 +64,7 @@ def cases():
 def element_cases():
     a = S.random((3000, 2000), 0.05, rng=pyst.random.Generator(11))
     b = S.random((3000, 2000), 0.05, rng=pyst.random.Generator(12)).asformat("csc")
-    w = pyst.random.uniform((3000, 1), rng=pyst.random.Generator(13)) + 0.5
+    w = pyst.random.uniform(shape=(3000, 1), rng=pyst.random.Generator(13)) + 0.5
     yield "add", lambda: a + b
     yield "subtract", lambda: a - b
     yield "multiply", lambda: a * b
@@ -93,8 +93,8 @@ def reduce_cases():
 def structure_cases():
     a = S.random((5000, 3000), 0.02, rng=pyst.random.Generator(31))
     b = S.random((2000, 3000), 0.02, rng=pyst.random.Generator(32)).asformat("csc")
-    rows = pyst.random.integers(0, 5000, 3000, rng=pyst.random.Generator(33))
-    cols = pyst.random.integers(0, 3000, 2000, rng=pyst.random.Generator(34))
+    rows = pyst.random.integers(0, 5000, shape=3000, rng=pyst.random.Generator(33))
+    cols = pyst.random.integers(0, 3000, shape=2000, rng=pyst.random.Generator(34))
     yield "select rows", lambda: a[rows]
     yield "select columns", lambda: a[:, cols]
     yield "select slices csc", lambda: b[100:1900:3, ::-2]
@@ -116,9 +116,9 @@ def structure_cases():
 def product_cases():
     a = S.random((20000, 8000), 0.002, rng=pyst.random.Generator(41))
     b = S.random((8000, 6000), 0.002, rng=pyst.random.Generator(42))
-    x = pyst.random.uniform(8000, rng=pyst.random.Generator(43))
-    w = pyst.random.uniform((8000, 8), rng=pyst.random.Generator(44))
-    y = pyst.random.uniform((3, 20000), rng=pyst.random.Generator(45))
+    x = pyst.random.uniform(shape=8000, rng=pyst.random.Generator(43))
+    w = pyst.random.uniform(shape=(8000, 8), rng=pyst.random.Generator(44))
+    y = pyst.random.uniform(shape=(3, 20000), rng=pyst.random.Generator(45))
     yield "csr times vector", lambda: a @ x
     yield "csc times vector", lambda: a.asformat("csc") @ x
     yield "csr times block", lambda: a @ w
@@ -149,7 +149,7 @@ def factor_cases():
     a = S.from_coordinates(
         pyst.array(rows), pyst.array(cols), pyst.array(vals), (n, n), format="csc"
     )
-    b = pyst.random.uniform((n, 3), rng=pyst.random.Generator(51))
+    b = pyst.random.uniform(shape=(n, 3), rng=pyst.random.Generator(51))
     f = S.factorize(a, kind="cholesky")
     yield "cholesky solve", lambda: S.factor_solve(f, b)
     yield "cholesky solve transpose", lambda: S.factor_solve(f, b[:, 0], transpose=True)
@@ -174,7 +174,7 @@ def factor_cases():
     yield "linalg logdet", lambda: tuple(pyst.linalg.logdet(skew))
     tall = pyst.concat([a, S.from_diagonals(pyst.full(n, 0.5), 0, (n, n), format="csc")])
     fq = S.factorize(tall[: n + 3000], kind="qr")
-    bq = pyst.random.uniform((n + 3000, 2), rng=pyst.random.Generator(52))
+    bq = pyst.random.uniform(shape=(n + 3000, 2), rng=pyst.random.Generator(52))
     yield "qr least squares", lambda: S.factor_solve(fq, bq)
     yield "qr minimum norm", lambda: S.factor_solve(fq, b[:, :2], transpose=True)
     yield "linalg least_squares", lambda: tuple(pyst.linalg.least_squares(tall[: n + 3000], bq))
@@ -202,7 +202,7 @@ def _laplacian(g):
 def iterative_cases():
     a = _laplacian(150)
     n = 150 * 150
-    b = pyst.random.uniform(n, rng=pyst.random.Generator(61)) - 0.5
+    b = pyst.random.uniform(shape=n, rng=pyst.random.Generator(61)) - 0.5
     skew = a + S.from_diagonals(pyst.full(n, 0.3), 1, (n, n))
     yield "cg", lambda: tuple(S.iterative_solve(a, b, method="cg"))
     yield (
@@ -224,7 +224,7 @@ def iterative_cases():
     )
     yield "bicgstab", lambda: tuple(S.iterative_solve(skew, b, method="bicgstab"))
     tall = pyst.concat([a, S.from_diagonals(pyst.full(n, 0.5), 0, (n, n))])
-    bb = pyst.random.uniform(2 * n, rng=pyst.random.Generator(62))
+    bb = pyst.random.uniform(shape=2 * n, rng=pyst.random.Generator(62))
     yield "lsmr", lambda: tuple(S.iterative_least_squares(tall, bb, damp=0.1))
     yield "one_norm_estimate", lambda: S.one_norm_estimate(skew)
     yield "expm_multiply", lambda: S.expm_multiply(-a, b, t=pyst.array([0.5, 0.1, 1.0]))
