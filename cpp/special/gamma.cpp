@@ -519,7 +519,13 @@ double beta(double a, double b) {
             return kNan;
         }
         // B(a, b) = Gamma(b) / pochhammer(a, b): finite when a + b is a pole too.
-        return pz ? (pa ? gamma(b) / pochhammer(a, b) : gamma(a) / pochhammer(b, a)) : kNan;
+        if (pz) {
+            return pa ? gamma(b) / pochhammer(a, b) : gamma(a) / pochhammer(b, a);
+        }
+        // B(a, b) ~ 1/a as a -> 0: +-inf at a signed zero, as Gamma(+-0) = +-inf; at a negative
+        // integer the two sides differ in sign, so the value is nan, as for Gamma.
+        double z = pa ? a : b;
+        return z == 0.0 ? std::copysign(std::numeric_limits<double>::infinity(), z) : kNan;
     }
     if (pz) {
         return 0.0;
