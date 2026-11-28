@@ -68,3 +68,29 @@ Sections are written when their group lands.
   round(density · m · n) distinct positions chosen uniformly (Floyd's algorithm on the linear
   index, then sorted), values uniform on [0, 1) (both parts for complex dtypes). `dtype` is a
   floating or complex dtype; a pattern of another dtype is `random(...).astype(dtype)`.
+
+## 3. Element-wise operations
+
+- **The zero rule.** An element-wise operation is defined on sparse input exactly when it maps
+  the implicit zeros to zero, so that the result keeps a sparse pattern. The rule is applied by
+  evaluating the operation once at zero in the operands' dtypes, never from a list of names:
+  `pyst.sqrt(a)`, `-a`, `abs(a)`, `a * 2`, `a / 2`, `a ** 2`, `a > 0.5` and `pyst.maximum(a, 0)`
+  are defined; `pyst.exp(a)`, `a + 1`, `1 / a`, `a ** 0`, `a <= 0.5` and `~a` raise `TypeError`
+  naming `to_dense`. A zero result means `== 0` (`False` for bool; `-0.0` counts as zero).
+- **Values.** The operation runs on the stored values through the array kernels, so dtype
+  promotion (with weak Python scalars), casting warnings and error behaviour are those of arrays.
+  The pattern is kept, including stored zeros and `False` results of comparisons;
+  `drop_zeros` removes them.
+- **Two sparse operands** of one shape (the right one is brought to the left one's format) are
+  combined on the union of their patterns, with zero standing in for an entry stored in only one
+  of them, which is exact for every operation with op(0, 0) = 0 except division
+  (`/`, `//`, `%`, where op(x, 0) is not defined; a `TypeError`). `*` and `&` use the
+  intersection of the patterns, since op(x, 0) = op(0, y) = 0.
+- **A sparse and a dense operand**: `a * x`, `x * a` and `a / x` with x broadcasting to the
+  matrix's shape keep the pattern of `a` and combine each stored value with the dense value at its
+  position (an unstored entry stays zero even where x is infinite or zero, which is the sparse
+  meaning of the product). Other operations with a dense operand would be dense and raise
+  `TypeError`.
+- **Unary operators and functions**: `-a`, `+a`, `abs(a)`, `round(a, ndigits)` and every
+  element-wise function of `pyst` with f(0) = 0 apply to the stored values; `out=` is not
+  accepted for sparse input.

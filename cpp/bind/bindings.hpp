@@ -11,6 +11,8 @@
 
 #include <nanobind/nanobind.h>
 
+#include "array/elementwise.hpp"
+#include "array/ndarray.hpp"
 #include "base/dtype.hpp"
 #include "base/warnings.hpp"
 #include "random/generator.hpp"
@@ -54,6 +56,22 @@ void bind_fft(nb::module_& m);
 
 /** Register the pystat.sparse submodule. */
 void bind_sparse(nb::module_& m);
+
+/** True for a pystat.sparse.SparseMatrix. */
+bool is_sparse(nb::handle value);
+
+/** An element-wise function of a sparse matrix (docs/design/sparse.md section 3). */
+nb::object sparse_unary(Unary op, nb::handle x, const char* name);
+
+/** An element-wise operation with a sparse operand, a or b; NotImplemented for operands of other
+ * types when `operator_form` (so that Python raises its own TypeError). */
+nb::object sparse_binary(Binary op, nb::handle a, nb::handle b, const char* name,
+                         NanPolicy nan = NanPolicy::Propagate, bool operator_form = false);
+
+/** An operand of an element-wise operation next to dtype `partner`: an array, or a Python scalar
+ * as a zero-dimensional array (weak promotion); false for anything else. */
+bool elementwise_operand(nb::handle value, DType partner, NDArray& out, WarningFlags& flags,
+                         const char* name);
 
 /** The generator of an `rng=` argument: the process-wide default for None.
  *

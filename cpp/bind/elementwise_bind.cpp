@@ -145,6 +145,12 @@ nb::object inplace_operator(Binary op, nb::handle self, nb::handle other, const 
 
 /** A unary function: arrays give arrays, Python scalars give Python scalars. */
 nb::object unary_function(Unary op, nb::handle x, nb::handle out, const char* name) {
+    if (is_sparse(x)) {
+        if (!out.is_none()) {
+            throw ValueError(std::string(name) + ": out cannot be used with a sparse matrix");
+        }
+        return sparse_unary(op, x, name);
+    }
     if (nb::isinstance<NDArray>(x)) {
         return nb::cast(unary(op, nb::cast<NDArray>(x), out_arg(out, name), name));
     }
@@ -163,6 +169,12 @@ nb::object unary_function(Unary op, nb::handle x, nb::handle out, const char* na
 
 nb::object binary_function(Binary op, nb::handle a, nb::handle b, nb::handle out, const char* name,
                            NanPolicy nan = NanPolicy::Propagate) {
+    if (is_sparse(a) || is_sparse(b)) {
+        if (!out.is_none()) {
+            throw ValueError(std::string(name) + ": out cannot be used with a sparse matrix");
+        }
+        return sparse_binary(op, a, b, name, nan);
+    }
     bool a_array = nb::isinstance<NDArray>(a);
     bool b_array = nb::isinstance<NDArray>(b);
     WarningFlags flags;
@@ -268,6 +280,11 @@ constexpr BinaryEntry kBinaryFunctions[] = {
 };
 
 } // namespace
+
+bool elementwise_operand(nb::handle value, DType partner, NDArray& out, WarningFlags& flags,
+                         const char* name) {
+    return operand(value, partner, out, flags, name);
+}
 
 void bind_elementwise(nb::module_& m) {
     nb::object cls = m.attr("ndarray");

@@ -53,3 +53,21 @@ def cases():
             (300, 200), 0.1, dtype="complex64", format="csc", rng=pyst.random.Generator(9)
         ),
     )
+    yield from element_cases()
+
+
+def element_cases():
+    a = S.random((3000, 2000), 0.05, rng=pyst.random.Generator(11))
+    b = S.random((3000, 2000), 0.05, rng=pyst.random.Generator(12)).asformat("csc")
+    w = pyst.random.uniform((3000, 1), rng=pyst.random.Generator(13)) + 0.5
+    yield "add", lambda: a + b
+    yield "subtract", lambda: a - b
+    yield "multiply", lambda: a * b
+    yield "maximum", lambda: pyst.maximum(a, b)
+    yield "scale dense", lambda: a * w
+    yield "divide dense", lambda: a / w
+    yield "power", lambda: a**3
+    yield "compare", lambda: a > 0.5
+    yield "sqrt", lambda: pyst.sqrt(a)
+    yield "round", lambda: round(a, 3)
+    yield "and", lambda: (a > 0.2) & (b > 0.2)

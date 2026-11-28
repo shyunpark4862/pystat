@@ -1,4 +1,200 @@
 {
+ "add": {
+  "SparseMatrix": "csr",
+  "data": {
+   "head": [
+    {
+     "float": "0x1.d1843cc8ce1a8p-2"
+    },
+    {
+     "float": "0x1.884cc5a562eb2p-1"
+    },
+    {
+     "float": "0x1.510dbfba116dcp-3"
+    },
+    {
+     "float": "0x1.8d3baefe3fe3ep-1"
+    },
+    {
+     "float": "0x1.c018afde85b38p-2"
+    },
+    {
+     "float": "0x1.010af3978e410p-4"
+    },
+    {
+     "float": "0x1.09c5484f4a0f4p-1"
+    },
+    {
+     "float": "0x1.91e74950a7851p-1"
+    }
+   ],
+   "ndarray": "float64",
+   "sha256": "12a4ceb373ff8b17924c08292ecc74ec525c80ef1e085f295af6f507c79b76b3",
+   "shape": [
+    585199
+   ]
+  },
+  "indices": {
+   "head": [
+    {
+     "int": "1"
+    },
+    {
+     "int": "14"
+    },
+    {
+     "int": "48"
+    },
+    {
+     "int": "67"
+    },
+    {
+     "int": "68"
+    },
+    {
+     "int": "70"
+    },
+    {
+     "int": "73"
+    },
+    {
+     "int": "75"
+    }
+   ],
+   "ndarray": "int32",
+   "sha256": "13f0a48ff0635584343aa59a42fb733671f32a2aca1434a922c4d0eef44194dc",
+   "shape": [
+    585199
+   ]
+  },
+  "indptr": {
+   "head": [
+    {
+     "int": "0"
+    },
+    {
+     "int": "201"
+    },
+    {
+     "int": "404"
+    },
+    {
+     "int": "602"
+    },
+    {
+     "int": "812"
+    },
+    {
+     "int": "1004"
+    },
+    {
+     "int": "1199"
+    },
+    {
+     "int": "1391"
+    }
+   ],
+   "ndarray": "int64",
+   "sha256": "a0347b53065f3a812ef5df9b2b59667aa66c224a1aab414d09799277baf6325c",
+   "shape": [
+    3001
+   ]
+  },
+  "shape": [
+   3000,
+   2000
+  ]
+ },
+ "and": {
+  "SparseMatrix": "csr",
+  "data": {
+   "head": [
+    true,
+    false,
+    false,
+    true,
+    true,
+    false,
+    false,
+    true
+   ],
+   "ndarray": "bool",
+   "sha256": "7104dbfa51faec9cf8d2c26c3833cfffaf25d863f3d44137128b70627f1c8198",
+   "shape": [
+    14801
+   ]
+  },
+  "indices": {
+   "head": [
+    {
+     "int": "846"
+    },
+    {
+     "int": "1130"
+    },
+    {
+     "int": "1202"
+    },
+    {
+     "int": "1546"
+    },
+    {
+     "int": "161"
+    },
+    {
+     "int": "489"
+    },
+    {
+     "int": "791"
+    },
+    {
+     "int": "1425"
+    }
+   ],
+   "ndarray": "int32",
+   "sha256": "b323dc1439be41230d248fae57df6cd5e0d6a9d9af378515eb73564225a1ceab",
+   "shape": [
+    14801
+   ]
+  },
+  "indptr": {
+   "head": [
+    {
+     "int": "0"
+    },
+    {
+     "int": "4"
+    },
+    {
+     "int": "9"
+    },
+    {
+     "int": "14"
+    },
+    {
+     "int": "24"
+    },
+    {
+     "int": "26"
+    },
+    {
+     "int": "31"
+    },
+    {
+     "int": "35"
+    }
+   ],
+   "ndarray": "int64",
+   "sha256": "18ea2a88ae20f1b107d5fc9b031d197b7ce54eac5c0407874845ae8cae8a72e0",
+   "shape": [
+    3001
+   ]
+  },
+  "shape": [
+   3000,
+   2000
+  ]
+ },
  "asformat": {
   "SparseMatrix": "csc",
   "data": {
@@ -211,6 +407,96 @@
    2000
   ]
  },
+ "compare": {
+  "SparseMatrix": "csr",
+  "data": {
+   "head": [
+    false,
+    true,
+    true,
+    false,
+    false,
+    true,
+    true,
+    true
+   ],
+   "ndarray": "bool",
+   "sha256": "33072d9f52d79a337d709197c8c5991eda63ad1f29015431dfb3a3dbe4dddfed",
+   "shape": [
+    300000
+   ]
+  },
+  "indices": {
+   "head": [
+    {
+     "int": "1"
+    },
+    {
+     "int": "14"
+    },
+    {
+     "int": "67"
+    },
+    {
+     "int": "68"
+    },
+    {
+     "int": "70"
+    },
+    {
+     "int": "73"
+    },
+    {
+     "int": "83"
+    },
+    {
+     "int": "94"
+    }
+   ],
+   "ndarray": "int32",
+   "sha256": "b44caf6376f37e846838666440738ee35ef9f484c3aa02b22f4a711ff1cab2c3",
+   "shape": [
+    300000
+   ]
+  },
+  "indptr": {
+   "head": [
+    {
+     "int": "0"
+    },
+    {
+     "int": "97"
+    },
+    {
+     "int": "196"
+    },
+    {
+     "int": "305"
+    },
+    {
+     "int": "418"
+    },
+    {
+     "int": "508"
+    },
+    {
+     "int": "606"
+    },
+    {
+     "int": "711"
+    }
+   ],
+   "ndarray": "int64",
+   "sha256": "e987469baf5c70dbe994173bafdbc90a611ae2ec3e78629440589d0039a9709f",
+   "shape": [
+    3001
+   ]
+  },
+  "shape": [
+   3000,
+   2000
+  ]
+ },
  "coordinates": {
   "tuple": [
    {
@@ -312,6 +598,112 @@
      386912
     ]
    }
+  ]
+ },
+ "divide dense": {
+  "SparseMatrix": "csr",
+  "data": {
+   "head": [
+    {
+     "float": "0x1.4a3de657e25b8p-1"
+    },
+    {
+     "float": "0x1.164d1c321d91ap+0"
+    },
+    {
+     "float": "0x1.19cd08085d471p+0"
+    },
+    {
+     "float": "0x1.3de240c36ff2bp-1"
+    },
+    {
+     "float": "0x1.6cb2755d5ad71p-4"
+    },
+    {
+     "float": "0x1.791491a7fdf9ep-1"
+    },
+    {
+     "float": "0x1.4a4ebfc155fc6p+0"
+    },
+    {
+     "float": "0x1.d6fce3564af57p-1"
+    }
+   ],
+   "ndarray": "float64",
+   "sha256": "51630761c40633c71e9163825061f9ca818148ed4aee8ff74f37edcc6d29dbe3",
+   "shape": [
+    300000
+   ]
+  },
+  "indices": {
+   "head": [
+    {
+     "int": "1"
+    },
+    {
+     "int": "14"
+    },
+    {
+     "int": "67"
+    },
+    {
+     "int": "68"
+    },
+    {
+     "int": "70"
+    },
+    {
+     "int": "73"
+    },
+    {
+     "int": "83"
+    },
+    {
+     "int": "94"
+    }
+   ],
+   "ndarray": "int32",
+   "sha256": "b44caf6376f37e846838666440738ee35ef9f484c3aa02b22f4a711ff1cab2c3",
+   "shape": [
+    300000
+   ]
+  },
+  "indptr": {
+   "head": [
+    {
+     "int": "0"
+    },
+    {
+     "int": "97"
+    },
+    {
+     "int": "196"
+    },
+    {
+     "int": "305"
+    },
+    {
+     "int": "418"
+    },
+    {
+     "int": "508"
+    },
+    {
+     "int": "606"
+    },
+    {
+     "int": "711"
+    }
+   ],
+   "ndarray": "int64",
+   "sha256": "e987469baf5c70dbe994173bafdbc90a611ae2ec3e78629440589d0039a9709f",
+   "shape": [
+    3001
+   ]
+  },
+  "shape": [
+   3000,
+   2000
   ]
  },
  "from_components": {
@@ -950,6 +1342,324 @@
    1000
   ]
  },
+ "maximum": {
+  "SparseMatrix": "csr",
+  "data": {
+   "head": [
+    {
+     "float": "0x1.d1843cc8ce1a8p-2"
+    },
+    {
+     "float": "0x1.884cc5a562eb2p-1"
+    },
+    {
+     "float": "0x1.510dbfba116dcp-3"
+    },
+    {
+     "float": "0x1.8d3baefe3fe3ep-1"
+    },
+    {
+     "float": "0x1.c018afde85b38p-2"
+    },
+    {
+     "float": "0x1.010af3978e410p-4"
+    },
+    {
+     "float": "0x1.09c5484f4a0f4p-1"
+    },
+    {
+     "float": "0x1.91e74950a7851p-1"
+    }
+   ],
+   "ndarray": "float64",
+   "sha256": "798c3fd4da090745ca744a413dcce564597d0576ad4f5ce03949df8b61ea47bc",
+   "shape": [
+    585199
+   ]
+  },
+  "indices": {
+   "head": [
+    {
+     "int": "1"
+    },
+    {
+     "int": "14"
+    },
+    {
+     "int": "48"
+    },
+    {
+     "int": "67"
+    },
+    {
+     "int": "68"
+    },
+    {
+     "int": "70"
+    },
+    {
+     "int": "73"
+    },
+    {
+     "int": "75"
+    }
+   ],
+   "ndarray": "int32",
+   "sha256": "13f0a48ff0635584343aa59a42fb733671f32a2aca1434a922c4d0eef44194dc",
+   "shape": [
+    585199
+   ]
+  },
+  "indptr": {
+   "head": [
+    {
+     "int": "0"
+    },
+    {
+     "int": "201"
+    },
+    {
+     "int": "404"
+    },
+    {
+     "int": "602"
+    },
+    {
+     "int": "812"
+    },
+    {
+     "int": "1004"
+    },
+    {
+     "int": "1199"
+    },
+    {
+     "int": "1391"
+    }
+   ],
+   "ndarray": "int64",
+   "sha256": "a0347b53065f3a812ef5df9b2b59667aa66c224a1aab414d09799277baf6325c",
+   "shape": [
+    3001
+   ]
+  },
+  "shape": [
+   3000,
+   2000
+  ]
+ },
+ "multiply": {
+  "SparseMatrix": "csr",
+  "data": {
+   "head": [
+    {
+     "float": "0x1.e1a3b89f6cb5fp-2"
+    },
+    {
+     "float": "0x1.3ebf05ea9e845p-4"
+    },
+    {
+     "float": "0x1.a8987fdf557cap-5"
+    },
+    {
+     "float": "0x1.042aa4e61df50p-1"
+    },
+    {
+     "float": "0x1.19a7a88ecf387p-2"
+    },
+    {
+     "float": "0x1.65a5cd519c105p-9"
+    },
+    {
+     "float": "0x1.a7e81e2c21e94p-4"
+    },
+    {
+     "float": "0x1.f2ec8694b94fep-2"
+    }
+   ],
+   "ndarray": "float64",
+   "sha256": "868360dac1c142cf90021374ee42822b6e3e52153c2fcb71747234fed6833bf6",
+   "shape": [
+    14801
+   ]
+  },
+  "indices": {
+   "head": [
+    {
+     "int": "846"
+    },
+    {
+     "int": "1130"
+    },
+    {
+     "int": "1202"
+    },
+    {
+     "int": "1546"
+    },
+    {
+     "int": "161"
+    },
+    {
+     "int": "489"
+    },
+    {
+     "int": "791"
+    },
+    {
+     "int": "1425"
+    }
+   ],
+   "ndarray": "int32",
+   "sha256": "b323dc1439be41230d248fae57df6cd5e0d6a9d9af378515eb73564225a1ceab",
+   "shape": [
+    14801
+   ]
+  },
+  "indptr": {
+   "head": [
+    {
+     "int": "0"
+    },
+    {
+     "int": "4"
+    },
+    {
+     "int": "9"
+    },
+    {
+     "int": "14"
+    },
+    {
+     "int": "24"
+    },
+    {
+     "int": "26"
+    },
+    {
+     "int": "31"
+    },
+    {
+     "int": "35"
+    }
+   ],
+   "ndarray": "int64",
+   "sha256": "18ea2a88ae20f1b107d5fc9b031d197b7ce54eac5c0407874845ae8cae8a72e0",
+   "shape": [
+    3001
+   ]
+  },
+  "shape": [
+   3000,
+   2000
+  ]
+ },
+ "power": {
+  "SparseMatrix": "csr",
+  "data": {
+   "head": [
+    {
+     "float": "0x1.80d3b2034837cp-4"
+    },
+    {
+     "float": "0x1.cc9f3888ab368p-2"
+    },
+    {
+     "float": "0x1.de37f810b88f2p-2"
+    },
+    {
+     "float": "0x1.5738b71310202p-4"
+    },
+    {
+     "float": "0x1.03241f064eb02p-12"
+    },
+    {
+     "float": "0x1.1e71e30961c6cp-3"
+    },
+    {
+     "float": "0x1.810e9c1ffd6a9p-1"
+    },
+    {
+     "float": "0x1.171614ffd5084p-2"
+    }
+   ],
+   "ndarray": "float64",
+   "sha256": "46bb986ed4461c06570bb8efa3a57f8a859741357cc1840678eca9f07905feb7",
+   "shape": [
+    300000
+   ]
+  },
+  "indices": {
+   "head": [
+    {
+     "int": "1"
+    },
+    {
+     "int": "14"
+    },
+    {
+     "int": "67"
+    },
+    {
+     "int": "68"
+    },
+    {
+     "int": "70"
+    },
+    {
+     "int": "73"
+    },
+    {
+     "int": "83"
+    },
+    {
+     "int": "94"
+    }
+   ],
+   "ndarray": "int32",
+   "sha256": "b44caf6376f37e846838666440738ee35ef9f484c3aa02b22f4a711ff1cab2c3",
+   "shape": [
+    300000
+   ]
+  },
+  "indptr": {
+   "head": [
+    {
+     "int": "0"
+    },
+    {
+     "int": "97"
+    },
+    {
+     "int": "196"
+    },
+    {
+     "int": "305"
+    },
+    {
+     "int": "418"
+    },
+    {
+     "int": "508"
+    },
+    {
+     "int": "606"
+    },
+    {
+     "int": "711"
+    }
+   ],
+   "ndarray": "int64",
+   "sha256": "e987469baf5c70dbe994173bafdbc90a611ae2ec3e78629440589d0039a9709f",
+   "shape": [
+    3001
+   ]
+  },
+  "shape": [
+   3000,
+   2000
+  ]
+ },
  "random": {
   "SparseMatrix": "csr",
   "data": {
@@ -1216,6 +1926,430 @@
   "shape": [
    300,
    200
+  ]
+ },
+ "round": {
+  "SparseMatrix": "csr",
+  "data": {
+   "head": [
+    {
+     "float": "0x1.d1eb851eb851fp-2"
+    },
+    {
+     "float": "0x1.883126e978d50p-1"
+    },
+    {
+     "float": "0x1.8d4fdf3b645a2p-1"
+    },
+    {
+     "float": "0x1.c083126e978d5p-2"
+    },
+    {
+     "float": "0x1.020c49ba5e354p-4"
+    },
+    {
+     "float": "0x1.09ba5e353f7cfp-1"
+    },
+    {
+     "float": "0x1.d16872b020c4ap-1"
+    },
+    {
+     "float": "0x1.4bc6a7ef9db23p-1"
+    }
+   ],
+   "ndarray": "float64",
+   "sha256": "764f0d2ebfa8ac4f3f16bc8b7de910e8e52fe090594e1805e42c8f66d7a0941d",
+   "shape": [
+    300000
+   ]
+  },
+  "indices": {
+   "head": [
+    {
+     "int": "1"
+    },
+    {
+     "int": "14"
+    },
+    {
+     "int": "67"
+    },
+    {
+     "int": "68"
+    },
+    {
+     "int": "70"
+    },
+    {
+     "int": "73"
+    },
+    {
+     "int": "83"
+    },
+    {
+     "int": "94"
+    }
+   ],
+   "ndarray": "int32",
+   "sha256": "b44caf6376f37e846838666440738ee35ef9f484c3aa02b22f4a711ff1cab2c3",
+   "shape": [
+    300000
+   ]
+  },
+  "indptr": {
+   "head": [
+    {
+     "int": "0"
+    },
+    {
+     "int": "97"
+    },
+    {
+     "int": "196"
+    },
+    {
+     "int": "305"
+    },
+    {
+     "int": "418"
+    },
+    {
+     "int": "508"
+    },
+    {
+     "int": "606"
+    },
+    {
+     "int": "711"
+    }
+   ],
+   "ndarray": "int64",
+   "sha256": "e987469baf5c70dbe994173bafdbc90a611ae2ec3e78629440589d0039a9709f",
+   "shape": [
+    3001
+   ]
+  },
+  "shape": [
+   3000,
+   2000
+  ]
+ },
+ "scale dense": {
+  "SparseMatrix": "csr",
+  "data": {
+   "head": [
+    {
+     "float": "0x1.4819fc3d4e50cp-2"
+    },
+    {
+     "float": "0x1.147f5f35e4c47p-1"
+    },
+    {
+     "float": "0x1.17f97c98b7905p-1"
+    },
+    {
+     "float": "0x1.3bd2d79091610p-2"
+    },
+    {
+     "float": "0x1.6a5560cbf60bap-5"
+    },
+    {
+     "float": "0x1.76a2f1758175ep-2"
+    },
+    {
+     "float": "0x1.482ab9b23dc50p-1"
+    },
+    {
+     "float": "0x1.d3ef7518ad4a2p-2"
+    }
+   ],
+   "ndarray": "float64",
+   "sha256": "868d80a3c2e2398189880284a7899504a7a9dd1a2ff77161a929376faf499942",
+   "shape": [
+    300000
+   ]
+  },
+  "indices": {
+   "head": [
+    {
+     "int": "1"
+    },
+    {
+     "int": "14"
+    },
+    {
+     "int": "67"
+    },
+    {
+     "int": "68"
+    },
+    {
+     "int": "70"
+    },
+    {
+     "int": "73"
+    },
+    {
+     "int": "83"
+    },
+    {
+     "int": "94"
+    }
+   ],
+   "ndarray": "int32",
+   "sha256": "b44caf6376f37e846838666440738ee35ef9f484c3aa02b22f4a711ff1cab2c3",
+   "shape": [
+    300000
+   ]
+  },
+  "indptr": {
+   "head": [
+    {
+     "int": "0"
+    },
+    {
+     "int": "97"
+    },
+    {
+     "int": "196"
+    },
+    {
+     "int": "305"
+    },
+    {
+     "int": "418"
+    },
+    {
+     "int": "508"
+    },
+    {
+     "int": "606"
+    },
+    {
+     "int": "711"
+    }
+   ],
+   "ndarray": "int64",
+   "sha256": "e987469baf5c70dbe994173bafdbc90a611ae2ec3e78629440589d0039a9709f",
+   "shape": [
+    3001
+   ]
+  },
+  "shape": [
+   3000,
+   2000
+  ]
+ },
+ "sqrt": {
+  "SparseMatrix": "csr",
+  "data": {
+   "head": [
+    {
+     "float": "0x1.59369c3f438b1p-1"
+    },
+    {
+     "float": "0x1.c02bdc81fca36p-1"
+    },
+    {
+     "float": "0x1.c2fafed545d92p-1"
+    },
+    {
+     "float": "0x1.52b14f2be8b5ap-1"
+    },
+    {
+     "float": "0x1.00855711fbfa0p-2"
+    },
+    {
+     "float": "0x1.70e20328b22a7p-1"
+    },
+    {
+     "float": "0x1.e84106b897074p-1"
+    },
+    {
+     "float": "0x1.9c43d17e192b5p-1"
+    }
+   ],
+   "ndarray": "float64",
+   "sha256": "b749163b55b4db9b7356b32ebba19e3a166ee12cc830bc9f75776b1a27bbaa2f",
+   "shape": [
+    300000
+   ]
+  },
+  "indices": {
+   "head": [
+    {
+     "int": "1"
+    },
+    {
+     "int": "14"
+    },
+    {
+     "int": "67"
+    },
+    {
+     "int": "68"
+    },
+    {
+     "int": "70"
+    },
+    {
+     "int": "73"
+    },
+    {
+     "int": "83"
+    },
+    {
+     "int": "94"
+    }
+   ],
+   "ndarray": "int32",
+   "sha256": "b44caf6376f37e846838666440738ee35ef9f484c3aa02b22f4a711ff1cab2c3",
+   "shape": [
+    300000
+   ]
+  },
+  "indptr": {
+   "head": [
+    {
+     "int": "0"
+    },
+    {
+     "int": "97"
+    },
+    {
+     "int": "196"
+    },
+    {
+     "int": "305"
+    },
+    {
+     "int": "418"
+    },
+    {
+     "int": "508"
+    },
+    {
+     "int": "606"
+    },
+    {
+     "int": "711"
+    }
+   ],
+   "ndarray": "int64",
+   "sha256": "e987469baf5c70dbe994173bafdbc90a611ae2ec3e78629440589d0039a9709f",
+   "shape": [
+    3001
+   ]
+  },
+  "shape": [
+   3000,
+   2000
+  ]
+ },
+ "subtract": {
+  "SparseMatrix": "csr",
+  "data": {
+   "head": [
+    {
+     "float": "0x1.d1843cc8ce1a8p-2"
+    },
+    {
+     "float": "0x1.884cc5a562eb2p-1"
+    },
+    {
+     "float": "-0x1.510dbfba116dcp-3"
+    },
+    {
+     "float": "0x1.8d3baefe3fe3ep-1"
+    },
+    {
+     "float": "0x1.c018afde85b38p-2"
+    },
+    {
+     "float": "0x1.010af3978e410p-4"
+    },
+    {
+     "float": "0x1.09c5484f4a0f4p-1"
+    },
+    {
+     "float": "-0x1.91e74950a7851p-1"
+    }
+   ],
+   "ndarray": "float64",
+   "sha256": "7c891328a7547bf12dbba600e20544f149f853bcda2a960dd1464f5e960e029f",
+   "shape": [
+    585199
+   ]
+  },
+  "indices": {
+   "head": [
+    {
+     "int": "1"
+    },
+    {
+     "int": "14"
+    },
+    {
+     "int": "48"
+    },
+    {
+     "int": "67"
+    },
+    {
+     "int": "68"
+    },
+    {
+     "int": "70"
+    },
+    {
+     "int": "73"
+    },
+    {
+     "int": "75"
+    }
+   ],
+   "ndarray": "int32",
+   "sha256": "13f0a48ff0635584343aa59a42fb733671f32a2aca1434a922c4d0eef44194dc",
+   "shape": [
+    585199
+   ]
+  },
+  "indptr": {
+   "head": [
+    {
+     "int": "0"
+    },
+    {
+     "int": "201"
+    },
+    {
+     "int": "404"
+    },
+    {
+     "int": "602"
+    },
+    {
+     "int": "812"
+    },
+    {
+     "int": "1004"
+    },
+    {
+     "int": "1199"
+    },
+    {
+     "int": "1391"
+    }
+   ],
+   "ndarray": "int64",
+   "sha256": "a0347b53065f3a812ef5df9b2b59667aa66c224a1aab414d09799277baf6325c",
+   "shape": [
+    3001
+   ]
+  },
+  "shape": [
+   3000,
+   2000
   ]
  },
  "to_dense": {

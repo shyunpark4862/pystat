@@ -10,10 +10,12 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/string.h>
 
+#include "array/elementwise.hpp"
 #include "array/ndarray.hpp"
 #include "base/error.hpp"
 #include "bind/bindings.hpp"
 #include "bind/convert.hpp"
+#include "sparse/arith.hpp"
 #include "sparse/matrix.hpp"
 
 namespace pyst::bind {
@@ -85,7 +87,96 @@ SparseMatrix matrix_arg(nb::handle value, const char* function) {
     return nb::cast<SparseMatrix>(value);
 }
 
+/** A zero-dimensional zero of dtype d. */
+NDArray zero_of(DType d) {
+    NDArray z = NDArray::allocate(d, {1}, true);
+    return z.with_geometry(z.offset(), {}, {});
+}
+
+[[noreturn]] void dense_result(const char* name, const std::string& why) {
+    throw TypeError(std::string(name) + ": " + why +
+                    ", so the result would be dense; convert with pyst.sparse.to_dense(a) first");
+}
+
+bool division(Binary op) {
+    return op == Binary::TrueDivide || op == Binary::FloorDivide || op == Binary::Remainder;
+}
+
 } // namespace
+
+bool is_sparse(nb::handle value) {
+    return nb::isinstance<SparseMatrix>(value);
+}
+
+nb::object sparse_unary(Unary op, nb::handle x, const char* name) {
+    SparseMatrix a = nb::cast<SparseMatrix>(x);
+    if (!sp::all_zero(unary(op, zero_of(a.dtype()), nullptr, name))) {
+        dense_result(name, "the function is not 0 at 0");
+    }
+    return nb::cast(sp::with_values(a, unary(op, a.data, nullptr, name)));
+}
+
+nb::object sparse_binary(Binary op, nb::handle left, nb::handle right, const char* name,
+                         NanPolicy nan, bool operator_form) {
+    bool left_sparse = is_sparse(left);
+    SparseMatrix a = nb::cast<SparseMatrix>(left_sparse ? left : right);
+    nb::handle other = left_sparse ? right : left;
+    if (is_sparse(other)) {
+        SparseMatrix b = nb::cast<SparseMatrix>(other);
+        if (a.rows != b.rows || a.cols != b.cols) {
+            throw ValueError(std::string(name) + ": the shapes (" + std::to_string(a.rows) + ", " +
+                             std::to_string(a.cols) + ") and (" + std::to_string(b.rows) + ", " +
+                             std::to_string(b.cols) + ") differ");
+        }
+        if (division(op)) {
+            dense_result(name, "dividing by a sparse matrix divides by its unstored zeros");
+        }
+        if (!sp::all_zero(binary(op, zero_of(a.dtype()), zero_of(b.dtype()), nullptr, name, nan))) {
+            dense_result(name, "the operation is not 0 at (0, 0)");
+        }
+        if (b.csr != a.csr) {
+            b = sp::asformat(b, a.csr);
+        }
+        bool intersect = op == Binary::Multiply || op == Binary::BitAnd;
+        SparseMatrix pattern;
+        NDArray va, vb;
+        sp::align(a, b, intersect, pattern, va, vb);
+        return nb::cast(sp::with_values(pattern, binary(op, va, vb, nullptr, name, nan)));
+    }
+    if (nb::isinstance<NDArray>(other)) {
+        NDArray x = nb::cast<NDArray>(other);
+        bool keeps = op == Binary::Multiply || (op == Binary::TrueDivide && left_sparse);
+        if (!keeps) {
+            dense_result(name, "the operation with a dense array is not 0 where the matrix has no "
+                               "entry");
+        }
+        NDArray g = sp::gather(a, x);
+        NDArray v = left_sparse ? binary(op, a.data, g, nullptr, name, nan)
+                                : binary(op, g, a.data, nullptr, name, nan);
+        return nb::cast(sp::with_values(a, v));
+    }
+    NDArray s;
+    WarningFlags flags;
+    if (!elementwise_operand(other, a.dtype(), s, flags, name)) {
+        if (operator_form) {
+            return nb::borrow(Py_NotImplemented);
+        }
+        throw TypeError(std::string(name) +
+                        ": expected a pystat.ndarray, a sparse matrix or a "
+                        "Python number, got " +
+                        nb::type_name(other.type()).c_str());
+    }
+    flags.total = 1;
+    emit_cast_warning(name, flags);
+    NDArray z = left_sparse ? binary(op, zero_of(a.dtype()), s, nullptr, name, nan)
+                            : binary(op, s, zero_of(a.dtype()), nullptr, name, nan);
+    if (!sp::all_zero(z)) {
+        dense_result(name, "the operation with this scalar is not 0 at 0");
+    }
+    NDArray v = left_sparse ? binary(op, a.data, s, nullptr, name, nan)
+                            : binary(op, s, a.data, nullptr, name, nan);
+    return nb::cast(sp::with_values(a, v));
+}
 
 void bind_sparse(nb::module_& parent) {
     nb::module_ m = parent.def_submodule("sparse", "Sparse matrices and sparse linear algebra.");
@@ -167,6 +258,66 @@ void bind_sparse(nb::module_& parent) {
             throw TypeError("a sparse matrix has no len(); use a.shape");
         });
     cls.attr("__hash__") = nb::none();
+
+    struct OperatorEntry {
+        const char* forward;
+        const char* reflected;
+        Binary op;
+    };
+    static const OperatorEntry operators[] = {
+        {"__add__", "__radd__", Binary::Add},
+        {"__sub__", "__rsub__", Binary::Subtract},
+        {"__mul__", "__rmul__", Binary::Multiply},
+        {"__truediv__", "__rtruediv__", Binary::TrueDivide},
+        {"__floordiv__", "__rfloordiv__", Binary::FloorDivide},
+        {"__mod__", "__rmod__", Binary::Remainder},
+        {"__pow__", "__rpow__", Binary::Power},
+        {"__and__", "__rand__", Binary::BitAnd},
+        {"__or__", "__ror__", Binary::BitOr},
+        {"__xor__", "__rxor__", Binary::BitXor},
+        {"__lshift__", "__rlshift__", Binary::LeftShift},
+        {"__rshift__", "__rrshift__", Binary::RightShift},
+        {"__eq__", nullptr, Binary::Equal},
+        {"__ne__", nullptr, Binary::NotEqual},
+        {"__lt__", nullptr, Binary::Less},
+        {"__le__", nullptr, Binary::LessEqual},
+        {"__gt__", nullptr, Binary::Greater},
+        {"__ge__", nullptr, Binary::GreaterEqual},
+    };
+    for (const OperatorEntry& e : operators) {
+        Binary op = e.op;
+        const char* name = e.forward;
+        cls.attr(e.forward) = nb::cpp_function(
+            [op, name](nb::handle self, nb::handle other) {
+                return sparse_binary(op, self, other, name, NanPolicy::Propagate, true);
+            },
+            nb::is_method());
+        if (e.reflected) {
+            const char* rname = e.reflected;
+            cls.attr(e.reflected) = nb::cpp_function(
+                [op, rname](nb::handle self, nb::handle other) {
+                    return sparse_binary(op, other, self, rname, NanPolicy::Propagate, true);
+                },
+                nb::is_method());
+        }
+    }
+    cls.attr("__neg__") = nb::cpp_function(
+        [](nb::handle self) { return sparse_unary(Unary::Negative, self, "__neg__"); },
+        nb::is_method());
+    cls.attr("__pos__") =
+        nb::cpp_function([](const SparseMatrix& a) { return sp::copy(a); }, nb::is_method());
+    cls.attr("__abs__") = nb::cpp_function(
+        [](nb::handle self) { return sparse_unary(Unary::Absolute, self, "__abs__"); },
+        nb::is_method());
+    cls.attr("__invert__") = nb::cpp_function(
+        [](nb::handle self) { return sparse_unary(Unary::Invert, self, "__invert__"); },
+        nb::is_method());
+    cls.attr("__round__") = nb::cpp_function(
+        [](const SparseMatrix& a, nb::handle ndigits) {
+            nb::object values = nb::cast(a.data).attr("__round__")(ndigits);
+            return sp::with_values(a, nb::cast<NDArray>(values));
+        },
+        nb::is_method(), nb::arg("ndigits") = nb::none());
 
     m.def(
         "from_coordinates",
