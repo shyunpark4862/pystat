@@ -4,7 +4,7 @@
 |---|---|
 | P0 setup | done |
 | P1 infrastructure | done |
-| L0 foundation | in progress (step 4, review 1) |
+| L0 foundation | in progress (step 5, accuracy) |
 
 ## L0 modules
 
