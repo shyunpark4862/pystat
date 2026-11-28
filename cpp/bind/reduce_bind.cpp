@@ -17,6 +17,7 @@
 #include "bind/bindings.hpp"
 #include "bind/convert.hpp"
 #include "sparse/reduce.hpp"
+#include "sparse/structure.hpp"
 
 namespace pyst::bind {
 
@@ -247,11 +248,32 @@ void bind_reduce(nb::module_& m) {
             if (!PyTuple_Check(arrays.ptr()) && !PyList_Check(arrays.ptr())) {
                 throw TypeError("concat: expected a list or tuple of arrays");
             }
+            nb::sequence items = nb::borrow<nb::sequence>(arrays);
+            bool any_sparse = false;
+            for (nb::handle h : items) {
+                any_sparse = any_sparse || is_sparse(h);
+            }
+            if (any_sparse) {
+                std::vector<sparse::SparseMatrix> parts;
+                for (nb::handle h : items) {
+                    if (!is_sparse(h)) {
+                        throw TypeError("concat: sparse and dense matrices do not mix; convert "
+                                        "with pyst.sparse.from_dense or pyst.sparse.to_dense");
+                    }
+                    parts.push_back(nb::cast<sparse::SparseMatrix>(h));
+                }
+                std::int64_t ax = index_arg(axis, "concat", "axis");
+                if (ax < -2 || ax > 1) {
+                    throw ValueError("concat: axis " + std::to_string(ax) +
+                                     " is out of range for sparse matrices");
+                }
+                return nb::cast(sparse::concat(parts, static_cast<int>(ax < 0 ? ax + 2 : ax)));
+            }
             std::vector<NDArray> parts;
-            for (nb::handle h : nb::borrow<nb::sequence>(arrays)) {
+            for (nb::handle h : items) {
                 parts.push_back(array_arg(h, "concat"));
             }
-            return concat(parts, index_arg(axis, "concat", "axis"), "concat");
+            return nb::cast(concat(parts, index_arg(axis, "concat", "axis"), "concat"));
         },
         nb::arg("arrays"), nb::kw_only(), nb::arg("axis") = 0,
         "Join arrays along an existing axis; the dtype is the promotion of the inputs.");

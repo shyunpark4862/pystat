@@ -6,17 +6,21 @@
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <string>
 
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/vector.h>
 
+#include "array/cast.hpp"
 #include "array/ndarray.hpp"
+#include "array/reduce.hpp"
 #include "base/error.hpp"
 #include "bind/bindings.hpp"
 #include "bind/convert.hpp"
 #include "linalg/linalg.hpp"
+#include "sparse/structure.hpp"
 
 namespace pyst::bind {
 
@@ -219,6 +223,15 @@ void bind_linalg(nb::module_& parent) {
     m.def(
         "trace",
         [](nb::handle a, std::int64_t offset) {
+            if (is_sparse(a)) {
+                // The sum of the diagonal, in the dtype of the dense trace.
+                const auto& m = nb::cast<const sparse::SparseMatrix&>(a);
+                NDArray d = sparse::diagonal(m, offset);
+                DType out = la::trace(NDArray::allocate(m.dtype(), {1, 1}, true), 0).dtype();
+                ReduceOptions o;
+                WarningFlags ignored;
+                return result(cast(pyst::reduce(Reduce::Sum, d, o, "trace"), out, ignored));
+            }
             return result(la::trace(array_arg(a, "trace", "a"), offset));
         },
         nb::arg("a"), nb::kw_only(), nb::arg("offset") = 0,
@@ -330,6 +343,29 @@ void bind_linalg(nb::module_& parent) {
     m.def(
         "matrix_norm",
         [](nb::handle a, nb::handle ord, nb::handle keepdims) {
+            if (is_sparse(a)) {
+                const auto& m = nb::cast<const sparse::SparseMatrix&>(a);
+                la::MatrixOrd o = matrix_ord(ord, "matrix_norm");
+                if (o == la::MatrixOrd::Two || o == la::MatrixOrd::Nuc) {
+                    throw TypeError("matrix_norm: the 2-norm and the nuclear norm of a sparse "
+                                    "matrix need its singular values; use "
+                                    "pyst.linalg.partial_svd");
+                }
+                double v = sparse::matrix_norm(
+                    m, o == la::MatrixOrd::One ? 1.0 : std::numeric_limits<double>::infinity(),
+                    o == la::MatrixOrd::Fro);
+                DType real = m.dtype() == DType::Float32 || m.dtype() == DType::Complex64
+                                 ? DType::Float32
+                                 : DType::Float64;
+                NDArray r = NDArray::allocate(DType::Float64, {});
+                *reinterpret_cast<double*>(r.data()) = v;
+                WarningFlags ignored;
+                r = cast(r, real, ignored);
+                if (flag(keepdims, "matrix_norm", "keepdims")) {
+                    r = r.reshaped({1, 1});
+                }
+                return result(r);
+            }
             return result(la::matrix_norm(array_arg(a, "matrix_norm", "a"),
                                           matrix_ord(ord, "matrix_norm"),
                                           flag(keepdims, "matrix_norm", "keepdims")));
@@ -354,6 +390,29 @@ void bind_linalg(nb::module_& parent) {
                 } else {
                     axes.push_back(static_cast<int>(index_arg(axis, "vector_norm", "axis")));
                 }
+            }
+            if (is_sparse(x)) {
+                const auto& m = nb::cast<const sparse::SparseMatrix&>(x);
+                double p = nb::cast<double>(ord);
+                if (!(p > 0)) {
+                    throw ValueError("vector_norm: ord must be positive (inf for the largest "
+                                     "magnitude)");
+                }
+                std::optional<int> ax;
+                if (!all) {
+                    std::vector<std::int64_t> raw(axes.begin(), axes.end());
+                    std::vector<int> n = normalize_axes(raw, 2, "vector_norm");
+                    if (n.size() == 1) {
+                        ax = n[0];
+                    }
+                }
+                NDArray r = sparse::vector_norm(m, p, ax);
+                if (flag(keepdims, "vector_norm", "keepdims")) {
+                    r = r.reshaped(!ax        ? Shape{1, 1}
+                                   : *ax == 1 ? Shape{m.rows, 1}
+                                              : Shape{1, m.cols});
+                }
+                return result(r);
             }
             return result(la::vector_norm(array_arg(x, "vector_norm", "x"), nb::cast<double>(ord),
                                           axes, all, flag(keepdims, "vector_norm", "keepdims")));
@@ -382,12 +441,35 @@ void bind_linalg(nb::module_& parent) {
     m.def(
         "kron",
         [](nb::handle a, nb::handle b) {
+            if (is_sparse(a) || is_sparse(b)) {
+                if (!is_sparse(a) || !is_sparse(b)) {
+                    throw TypeError("kron: sparse and dense matrices do not mix; convert with "
+                                    "pyst.sparse.from_dense or pyst.sparse.to_dense");
+                }
+                return nb::cast(sparse::kron(nb::cast<sparse::SparseMatrix>(a),
+                                             nb::cast<sparse::SparseMatrix>(b)));
+            }
             return nb::cast(la::kron(array_arg(a, "kron", "a"), array_arg(b, "kron", "b")));
         },
         nb::arg("a"), nb::arg("b"), "Kronecker product of the matrices in the last two axes.");
     m.def(
         "block_diag",
         [](nb::args arrays) {
+            bool any_sparse = false;
+            for (nb::handle h : arrays) {
+                any_sparse = any_sparse || is_sparse(h);
+            }
+            if (any_sparse) {
+                std::vector<sparse::SparseMatrix> parts;
+                for (nb::handle h : arrays) {
+                    if (!is_sparse(h)) {
+                        throw TypeError("block_diag: sparse and dense matrices do not mix; "
+                                        "convert with pyst.sparse.from_dense");
+                    }
+                    parts.push_back(nb::cast<sparse::SparseMatrix>(h));
+                }
+                return nb::cast(sparse::block_diag(parts));
+            }
             std::vector<NDArray> blocks;
             for (nb::handle h : arrays) {
                 blocks.push_back(array_arg(h, "block_diag", "arrays"));

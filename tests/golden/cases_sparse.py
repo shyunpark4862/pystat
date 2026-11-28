@@ -55,6 +55,7 @@ def cases():
     )
     yield from element_cases()
     yield from reduce_cases()
+    yield from structure_cases()
 
 
 def element_cases():
@@ -84,3 +85,26 @@ def reduce_cases():
         yield f"{f} all", lambda fn=fn: fn(c)
     yield "sum columns csc", lambda: pyst.sum(c, axis=0)
     yield "var rows csc ddof", lambda: pyst.var(c, axis=1, ddof=1)
+
+
+def structure_cases():
+    a = S.random((5000, 3000), 0.02, rng=pyst.random.Generator(31))
+    b = S.random((2000, 3000), 0.02, rng=pyst.random.Generator(32)).asformat("csc")
+    rows = pyst.random.integers(0, 5000, 3000, rng=pyst.random.Generator(33))
+    cols = pyst.random.integers(0, 3000, 2000, rng=pyst.random.Generator(34))
+    yield "select rows", lambda: a[rows]
+    yield "select columns", lambda: a[:, cols]
+    yield "select slices csc", lambda: b[100:1900:3, ::-2]
+    yield "concat", lambda: pyst.concat([a, b])
+    yield "concat columns", lambda: pyst.concat([a[:2000], b], axis=1)
+    k = S.random((20, 30), 0.3, rng=pyst.random.Generator(35))
+    yield "kron", lambda: pyst.linalg.kron(a[:200, :100], k)
+    yield "block_diag", lambda: pyst.linalg.block_diag(a, k, b)
+    yield "tril", lambda: pyst.tril(a, k=-5)
+    yield "triu csc", lambda: pyst.triu(b, k=10)
+    yield "diagonal", lambda: pyst.diagonal(a, k=7)
+    yield "trace", lambda: pyst.linalg.trace(a)
+    yield "drop_zeros", lambda: S.drop_zeros(a, tol=0.5)
+    yield "vector_norm rows", lambda: pyst.linalg.vector_norm(a, axis=1)
+    yield "vector_norm columns", lambda: pyst.linalg.vector_norm(a, ord=3, axis=0)
+    yield "matrix_norm", lambda: pyst.linalg.matrix_norm(a, ord=1)

@@ -18,10 +18,12 @@ to_dense = _impl.to_dense
 coordinates = _impl.coordinates
 from_diagonals = _impl.from_diagonals
 random = _impl.random
+drop_zeros = _impl.drop_zeros
 
 __all__ = [
     "SparseMatrix",
     "coordinates",
+    "drop_zeros",
     "from_components",
     "from_coordinates",
     "from_dense",

@@ -1,0 +1,614 @@
+// SPDX-License-Identifier: MIT
+/**
+ * @file
+ * Indexing and structural operations of sparse matrices (docs/design/sparse.md section 5).
+ */
+
+#include "sparse/structure.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <cstring>
+#include <limits>
+#include <numeric>
+#include <vector>
+
+#include "array/cast.hpp"
+#include "array/elementwise.hpp"
+#include "array/iterate.hpp"
+#include "base/error.hpp"
+#include "base/thread_pool.hpp"
+#include "sparse/arith.hpp"
+#include "sparse/reduce.hpp"
+
+namespace pyst::sparse {
+
+namespace {
+
+template <class F>
+void each_line(std::int64_t lines, std::int64_t nnz, F f) {
+    if (lines == 0) {
+        return;
+    }
+    std::int64_t work = nnz + lines;
+    if (work < kSerialElements) {
+        for (std::int64_t i = 0; i < lines; ++i) {
+            f(i);
+        }
+        return;
+    }
+    std::int64_t per = std::max<std::int64_t>(1, kBlockElements * lines / work);
+    parallel_for((lines + per - 1) / per, [&](std::int64_t b) {
+        for (std::int64_t i = b * per; i < std::min(lines, (b + 1) * per); ++i) {
+            f(i);
+        }
+    });
+}
+
+/** memcpy in parallel pieces of 1 MiB. */
+void copy_bytes(char* dst, const char* src, std::int64_t bytes) {
+    constexpr std::int64_t kPiece = std::int64_t{1} << 20;
+    if (bytes < 4 * kPiece) {
+        std::memcpy(dst, src, static_cast<std::size_t>(bytes));
+        return;
+    }
+    parallel_for((bytes + kPiece - 1) / kPiece, [&](std::int64_t b) {
+        std::int64_t lo = b * kPiece;
+        std::memcpy(dst + lo, src + lo, static_cast<std::size_t>(std::min(kPiece, bytes - lo)));
+    });
+}
+
+std::int64_t* ptr_of(SparseMatrix& a) {
+    return reinterpret_cast<std::int64_t*>(a.indptr.data());
+}
+
+std::int32_t* idx_of(SparseMatrix& a) {
+    return reinterpret_cast<std::int32_t*>(a.indices.data());
+}
+
+/** Build a matrix from per-line counts, then fill each line with fill(line, first position). */
+template <class Fill>
+SparseMatrix build(std::int64_t rows, std::int64_t cols, bool csr, DType d,
+                   std::vector<std::int64_t>& counts, std::int64_t work, Fill fill) {
+    std::int64_t lines = csr ? rows : cols;
+    std::partial_sum(counts.begin(), counts.end(), counts.begin());
+    SparseMatrix out = allocate(rows, cols, csr, d, counts.back());
+    std::copy(counts.begin(), counts.end(), ptr_of(out));
+    each_line(lines, work,
+              [&](std::int64_t i) { fill(out, i, counts[static_cast<std::size_t>(i)]); });
+    return out;
+}
+
+/** The lines of a in the order of `which` (all lines when empty). */
+SparseMatrix select_major(const SparseMatrix& a, const std::vector<std::int64_t>& which) {
+    auto lines = static_cast<std::int64_t>(which.size());
+    const std::int64_t* p = a.ptr();
+    std::vector<std::int64_t> counts(static_cast<std::size_t>(lines + 1), 0);
+    for (std::int64_t r = 0; r < lines; ++r) {
+        std::int64_t i = which[static_cast<std::size_t>(r)];
+        counts[static_cast<std::size_t>(r + 1)] = p[i + 1] - p[i];
+    }
+    std::int64_t item = a.data.itemsize();
+    std::int64_t rows = a.csr ? lines : a.rows;
+    std::int64_t cols = a.csr ? a.cols : lines;
+    return build(rows, cols, a.csr, a.dtype(), counts, a.nnz(),
+                 [&](SparseMatrix& out, std::int64_t r, std::int64_t q) {
+                     std::int64_t i = which[static_cast<std::size_t>(r)];
+                     std::int64_t n = p[i + 1] - p[i];
+                     std::memcpy(idx_of(out) + q, a.idx() + p[i],
+                                 static_cast<std::size_t>(n) * sizeof(std::int32_t));
+                     std::memcpy(out.data.data() + q * item, a.data.data() + p[i] * item,
+                                 static_cast<std::size_t>(n * item));
+                 });
+}
+
+/** The minor positions of a in the order of `which`. */
+SparseMatrix select_minor(const SparseMatrix& a, const std::vector<std::int64_t>& which) {
+    std::int64_t width = a.minor();
+    auto count = static_cast<std::int64_t>(which.size());
+    const std::int64_t* p = a.ptr();
+    const std::int32_t* ix = a.idx();
+    std::int64_t item = a.data.itemsize();
+    std::int64_t rows = a.csr ? a.rows : count;
+    std::int64_t cols = a.csr ? count : a.cols;
+    bool increasing = true;
+    for (std::int64_t q = 1; q < count; ++q) {
+        increasing = increasing &&
+                     which[static_cast<std::size_t>(q)] > which[static_cast<std::size_t>(q - 1)];
+    }
+    // Inverse table: the new positions of every old minor index, increasing (CSR-like).
+    std::vector<std::int64_t> start(static_cast<std::size_t>(width + 1), 0);
+    for (std::int64_t j : which) {
+        ++start[static_cast<std::size_t>(j + 1)];
+    }
+    std::partial_sum(start.begin(), start.end(), start.begin());
+    std::vector<std::int32_t> targets(static_cast<std::size_t>(count));
+    {
+        std::vector<std::int64_t> next(start.begin(), start.end() - 1);
+        for (std::int64_t q = 0; q < count; ++q) {
+            auto j = static_cast<std::size_t>(which[static_cast<std::size_t>(q)]);
+            targets[static_cast<std::size_t>(next[j]++)] = static_cast<std::int32_t>(q);
+        }
+    }
+    std::vector<std::int64_t> counts(static_cast<std::size_t>(a.major() + 1), 0);
+    each_line(a.major(), a.nnz(), [&](std::int64_t i) {
+        std::int64_t c = 0;
+        for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
+            auto j = static_cast<std::size_t>(ix[t]);
+            c += start[j + 1] - start[j];
+        }
+        counts[static_cast<std::size_t>(i + 1)] = c;
+    });
+    return build(rows, cols, a.csr, a.dtype(), counts, a.nnz(),
+                 [&](SparseMatrix& out, std::int64_t i, std::int64_t q0) {
+                     std::int32_t* oi = idx_of(out);
+                     char* od = out.data.data();
+                     const char* src = a.data.data();
+                     std::int64_t q = q0;
+                     for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
+                         auto j = static_cast<std::size_t>(ix[t]);
+                         for (std::int64_t s = start[j]; s < start[j + 1]; ++s) {
+                             oi[q] = targets[static_cast<std::size_t>(s)];
+                             std::memcpy(od + q * item, src + t * item,
+                                         static_cast<std::size_t>(item));
+                             ++q;
+                         }
+                     }
+                     if (!increasing && q - q0 > 1) {
+                         // Sort the line by new position (positions are distinct).
+                         std::vector<std::int64_t> order(static_cast<std::size_t>(q - q0));
+                         std::iota(order.begin(), order.end(), q0);
+                         std::sort(order.begin(), order.end(),
+                                   [&](std::int64_t x, std::int64_t y) { return oi[x] < oi[y]; });
+                         std::vector<std::int32_t> ni(order.size());
+                         std::vector<char> nd(order.size() * static_cast<std::size_t>(item));
+                         for (std::size_t s = 0; s < order.size(); ++s) {
+                             ni[s] = oi[order[s]];
+                             std::memcpy(nd.data() + s * static_cast<std::size_t>(item),
+                                         od + order[s] * item, static_cast<std::size_t>(item));
+                         }
+                         std::copy(ni.begin(), ni.end(), oi + q0);
+                         std::memcpy(od + q0 * item, nd.data(), nd.size());
+                     }
+                 });
+}
+
+SparseMatrix cast_to(const SparseMatrix& a, DType d, bool csr) {
+    SparseMatrix b = a.csr == csr ? a : asformat(a, csr);
+    if (b.dtype() != d) {
+        WarningFlags ignored;
+        b.data = cast(b.data, d, ignored);
+    }
+    return b;
+}
+
+DType promoted(const std::vector<SparseMatrix>& parts, const char* function) {
+    DType d = parts[0].dtype();
+    for (const SparseMatrix& m : parts) {
+        auto p = promote(d, m.dtype());
+        if (!p) {
+            throw TypeError(std::string(function) + ": incompatible dtypes");
+        }
+        d = *p;
+    }
+    return d;
+}
+
+template <class T>
+double magnitude(T v) {
+    if constexpr (requires { v.real(); }) {
+        return std::hypot(static_cast<double>(v.real()), static_cast<double>(v.imag()));
+    } else {
+        return std::fabs(static_cast<double>(v));
+    }
+}
+
+/** The p-norm of the stored values t in [s, e), scaled against overflow and underflow. */
+template <class T>
+double line_norm(const T* v, std::int64_t s, std::int64_t e, double ord) {
+    if (std::isinf(ord)) {
+        double m = 0;
+        for (std::int64_t t = s; t < e; ++t) {
+            double x = magnitude(v[t]);
+            if (std::isnan(x)) {
+                return x;
+            }
+            m = std::max(m, x);
+        }
+        return m;
+    }
+    if (ord == 1) {
+        double sum = 0, err = 0;
+        for (std::int64_t t = s; t < e; ++t) {
+            double x = magnitude(v[t]);
+            double y = sum + x;
+            err += (sum - y) + x;
+            sum = y;
+        }
+        return sum + err;
+    }
+    double scale = 0;
+    for (std::int64_t t = s; t < e; ++t) {
+        double x = magnitude(v[t]);
+        if (std::isnan(x)) {
+            return x;
+        }
+        scale = std::max(scale, x);
+    }
+    if (scale == 0 || std::isinf(scale)) {
+        return scale;
+    }
+    double sum = 0, err = 0;
+    for (std::int64_t t = s; t < e; ++t) {
+        double r = magnitude(v[t]) / scale;
+        double x = ord == 2 ? r * r : std::pow(r, ord);
+        double y = sum + x;
+        err += (sum - y) + x;
+        sum = y;
+    }
+    double total = sum + err;
+    return scale * (ord == 2 ? std::sqrt(total) : std::pow(total, 1.0 / ord));
+}
+
+/** One norm per major line. */
+std::vector<double> line_norms(const SparseMatrix& a, double ord) {
+    std::vector<double> out(static_cast<std::size_t>(a.major()));
+    visit_numeric(a.dtype(), [&]<class T>() {
+        const T* v = reinterpret_cast<const T*>(a.data.data());
+        const std::int64_t* p = a.ptr();
+        each_line(a.major(), a.nnz(), [&](std::int64_t i) {
+            out[static_cast<std::size_t>(i)] = line_norm(v, p[i], p[i + 1], ord);
+        });
+    });
+    return out;
+}
+
+DType real_dtype(DType d) {
+    return d == DType::Float32 || d == DType::Complex64 ? DType::Float32 : DType::Float64;
+}
+
+} // namespace
+
+SparseMatrix select(const SparseMatrix& a, const Selection& rows, const Selection& cols) {
+    if (!a.csr) {
+        return select(a.transposed(), cols, rows).transposed();
+    }
+    SparseMatrix out = rows ? select_major(a, *rows) : a;
+    if (cols) {
+        out = select_minor(out, *cols);
+    }
+    return rows || cols ? out : copy(a);
+}
+
+NDArray entry(const SparseMatrix& a, std::int64_t i, std::int64_t j) {
+    std::int64_t line = a.csr ? i : j;
+    std::int64_t pos = a.csr ? j : i;
+    const std::int64_t* p = a.ptr();
+    const std::int32_t* ix = a.idx();
+    const std::int32_t* first = ix + p[line];
+    const std::int32_t* last = ix + p[line + 1];
+    const std::int32_t* it = std::lower_bound(first, last, static_cast<std::int32_t>(pos));
+    NDArray out = NDArray::allocate(a.dtype(), {}, true);
+    if (it != last && *it == pos) {
+        std::int64_t item = a.data.itemsize();
+        std::memcpy(out.data(), a.data.data() + (it - ix) * item, static_cast<std::size_t>(item));
+    }
+    return out;
+}
+
+SparseMatrix concat(const std::vector<SparseMatrix>& parts_in, int axis) {
+    if (parts_in.empty()) {
+        throw ValueError("concat: needs at least one matrix");
+    }
+    bool csr = parts_in[0].csr;
+    DType d = promoted(parts_in, "concat");
+    std::vector<SparseMatrix> parts;
+    for (const SparseMatrix& m : parts_in) {
+        parts.push_back(cast_to(m, d, csr));
+    }
+    // Stacking along the major axis joins the lines; along the minor axis it joins each line.
+    bool along_major = (axis == 0) == csr;
+    std::int64_t rows = 0, cols = 0;
+    for (const SparseMatrix& m : parts) {
+        if (axis == 0) {
+            if (m.cols != parts[0].cols) {
+                throw ValueError("concat: the matrices have different numbers of columns");
+            }
+            rows += m.rows;
+            cols = m.cols;
+        } else {
+            if (m.rows != parts[0].rows) {
+                throw ValueError("concat: the matrices have different numbers of rows");
+            }
+            cols += m.cols;
+            rows = m.rows;
+        }
+    }
+    check_shape(rows, cols, "concat");
+    std::int64_t item = info(d).itemsize;
+    std::int64_t total = 0;
+    for (const SparseMatrix& m : parts) {
+        total += m.nnz();
+    }
+    std::int64_t lines = csr ? rows : cols;
+    std::vector<std::int64_t> counts(static_cast<std::size_t>(lines + 1), 0);
+    if (along_major) {
+        // The parts are consecutive blocks of the result: copy each in one piece and shift its
+        // line pointers.
+        SparseMatrix out = allocate(rows, cols, csr, d, total);
+        std::int64_t* op = ptr_of(out);
+        std::int64_t line = 0, base = 0;
+        for (const SparseMatrix& m : parts) {
+            const std::int64_t* p = m.ptr();
+            for (std::int64_t i = 0; i < m.major(); ++i) {
+                op[line + i + 1] = base + p[i + 1];
+            }
+            copy_bytes(reinterpret_cast<char*>(idx_of(out) + base),
+                       reinterpret_cast<const char*>(m.idx()),
+                       m.nnz() * static_cast<std::int64_t>(sizeof(std::int32_t)));
+            copy_bytes(out.data.data() + base * item, m.data.data(), m.nnz() * item);
+            line += m.major();
+            base += m.nnz();
+        }
+        return out;
+    }
+    for (std::int64_t i = 0; i < lines; ++i) {
+        std::int64_t c = 0;
+        for (const SparseMatrix& m : parts) {
+            c += m.ptr()[i + 1] - m.ptr()[i];
+        }
+        counts[static_cast<std::size_t>(i + 1)] = c;
+    }
+    return build(
+        rows, cols, csr, d, counts, total, [&](SparseMatrix& out, std::int64_t i, std::int64_t q) {
+            std::int64_t offset = 0;
+            for (const SparseMatrix& m : parts) {
+                std::int64_t s = m.ptr()[i], n = m.ptr()[i + 1] - s;
+                for (std::int64_t t = 0; t < n; ++t) {
+                    idx_of(out)[q + t] = static_cast<std::int32_t>(m.idx()[s + t] + offset);
+                }
+                std::memcpy(out.data.data() + q * item, m.data.data() + s * item,
+                            static_cast<std::size_t>(n * item));
+                q += n;
+                offset += m.minor();
+            }
+        });
+}
+
+SparseMatrix kron(const SparseMatrix& a_in, const SparseMatrix& b_in) {
+    if (!a_in.csr) {
+        // kron(a, b)^T = kron(a^T, b^T): the CSC product is the transposed CSR product.
+        return kron(a_in.transposed(),
+                    b_in.csr ? asformat(b_in, false).transposed() : b_in.transposed())
+            .transposed();
+    }
+    SparseMatrix a = a_in;
+    SparseMatrix b = b_in.csr ? b_in : asformat(b_in, true);
+    std::int64_t rows = a.rows * b.rows, cols = a.cols * b.cols;
+    check_shape(rows, cols, "kron");
+    const std::int64_t* pa = a.ptr();
+    const std::int64_t* pb = b.ptr();
+    std::vector<std::int64_t> counts(static_cast<std::size_t>(rows + 1), 0);
+    for (std::int64_t i = 0; i < a.rows; ++i) {
+        for (std::int64_t r = 0; r < b.rows; ++r) {
+            counts[static_cast<std::size_t>(i * b.rows + r + 1)] =
+                (pa[i + 1] - pa[i]) * (pb[r + 1] - pb[r]);
+        }
+    }
+    std::int64_t nnz = std::accumulate(counts.begin(), counts.end(), std::int64_t{0});
+    // Pattern with both operands' values side by side, multiplied by the array kernel.
+    SparseMatrix pattern;
+    NDArray va = NDArray::allocate(a.dtype(), {nnz});
+    NDArray vb = NDArray::allocate(b.dtype(), {nnz});
+    std::int64_t ia = a.data.itemsize(), ib = b.data.itemsize();
+    pattern = build(rows, cols, true, a.dtype(), counts, nnz,
+                    [&](SparseMatrix& out, std::int64_t row, std::int64_t q) {
+                        std::int64_t i = row / b.rows, r = row % b.rows;
+                        for (std::int64_t s = pa[i]; s < pa[i + 1]; ++s) {
+                            for (std::int64_t t = pb[r]; t < pb[r + 1]; ++t) {
+                                idx_of(out)[q] =
+                                    static_cast<std::int32_t>(a.idx()[s] * b.cols + b.idx()[t]);
+                                std::memcpy(va.data() + q * ia, a.data.data() + s * ia,
+                                            static_cast<std::size_t>(ia));
+                                std::memcpy(vb.data() + q * ib, b.data.data() + t * ib,
+                                            static_cast<std::size_t>(ib));
+                                ++q;
+                            }
+                        }
+                    });
+    return with_values(pattern, binary(Binary::Multiply, va, vb, nullptr, "kron"));
+}
+
+SparseMatrix block_diag(const std::vector<SparseMatrix>& blocks_in) {
+    if (blocks_in.empty()) {
+        throw ValueError("block_diag: needs at least one matrix");
+    }
+    bool csr = blocks_in[0].csr;
+    DType d = promoted(blocks_in, "block_diag");
+    std::vector<SparseMatrix> blocks;
+    std::int64_t rows = 0, cols = 0, total = 0;
+    for (const SparseMatrix& m : blocks_in) {
+        blocks.push_back(cast_to(m, d, csr));
+        rows += m.rows;
+        cols += m.cols;
+        total += m.nnz();
+    }
+    check_shape(rows, cols, "block_diag");
+    std::int64_t lines = csr ? rows : cols;
+    std::vector<std::int64_t> counts(static_cast<std::size_t>(lines + 1), 0);
+    std::vector<std::int64_t> owner(static_cast<std::size_t>(lines));
+    std::vector<std::int64_t> local(static_cast<std::size_t>(lines));
+    std::vector<std::int64_t> shift(blocks.size());
+    std::int64_t base = 0, minor_base = 0;
+    for (std::size_t k = 0; k < blocks.size(); ++k) {
+        shift[k] = minor_base;
+        for (std::int64_t i = 0; i < blocks[k].major(); ++i) {
+            counts[static_cast<std::size_t>(base + i + 1)] =
+                blocks[k].ptr()[i + 1] - blocks[k].ptr()[i];
+            owner[static_cast<std::size_t>(base + i)] = static_cast<std::int64_t>(k);
+            local[static_cast<std::size_t>(base + i)] = i;
+        }
+        base += blocks[k].major();
+        minor_base += blocks[k].minor();
+    }
+    std::int64_t item = info(d).itemsize;
+    return build(rows, cols, csr, d, counts, total,
+                 [&](SparseMatrix& out, std::int64_t i, std::int64_t q) {
+                     auto k = static_cast<std::size_t>(owner[static_cast<std::size_t>(i)]);
+                     const SparseMatrix& m = blocks[k];
+                     std::int64_t li = local[static_cast<std::size_t>(i)];
+                     std::int64_t s = m.ptr()[li], n = m.ptr()[li + 1] - s;
+                     for (std::int64_t t = 0; t < n; ++t) {
+                         idx_of(out)[q + t] = static_cast<std::int32_t>(m.idx()[s + t] + shift[k]);
+                     }
+                     std::memcpy(out.data.data() + q * item, m.data.data() + s * item,
+                                 static_cast<std::size_t>(n * item));
+                 });
+}
+
+SparseMatrix triangle(const SparseMatrix& a, std::int64_t k, bool lower) {
+    const std::int64_t* p = a.ptr();
+    const std::int32_t* ix = a.idx();
+    auto keep = [&](std::int64_t line, std::int64_t t) {
+        std::int64_t i = a.csr ? line : ix[t];
+        std::int64_t j = a.csr ? ix[t] : line;
+        return lower ? j - i <= k : j - i >= k;
+    };
+    std::vector<std::int64_t> counts(static_cast<std::size_t>(a.major() + 1), 0);
+    each_line(a.major(), a.nnz(), [&](std::int64_t i) {
+        std::int64_t c = 0;
+        for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
+            c += keep(i, t) ? 1 : 0;
+        }
+        counts[static_cast<std::size_t>(i + 1)] = c;
+    });
+    std::int64_t item = a.data.itemsize();
+    return build(a.rows, a.cols, a.csr, a.dtype(), counts, a.nnz(),
+                 [&](SparseMatrix& out, std::int64_t i, std::int64_t q) {
+                     for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
+                         if (keep(i, t)) {
+                             idx_of(out)[q] = ix[t];
+                             std::memcpy(out.data.data() + q * item, a.data.data() + t * item,
+                                         static_cast<std::size_t>(item));
+                             ++q;
+                         }
+                     }
+                 });
+}
+
+NDArray diagonal(const SparseMatrix& a, std::int64_t k) {
+    std::int64_t len = k >= 0 ? std::max<std::int64_t>(0, std::min(a.rows, a.cols - k))
+                              : std::max<std::int64_t>(0, std::min(a.rows + k, a.cols));
+    NDArray out = NDArray::allocate(a.dtype(), {len}, true);
+    std::int64_t item = a.data.itemsize();
+    const std::int64_t* p = a.ptr();
+    const std::int32_t* ix = a.idx();
+    each_line(len, len, [&](std::int64_t s) {
+        std::int64_t i = k >= 0 ? s : s - k;
+        std::int64_t j = k >= 0 ? s + k : s;
+        std::int64_t line = a.csr ? i : j;
+        auto pos = static_cast<std::int32_t>(a.csr ? j : i);
+        const std::int32_t* first = ix + p[line];
+        const std::int32_t* last = ix + p[line + 1];
+        const std::int32_t* it = std::lower_bound(first, last, pos);
+        if (it != last && *it == pos) {
+            std::memcpy(out.data() + s * item, a.data.data() + (it - ix) * item,
+                        static_cast<std::size_t>(item));
+        }
+    });
+    return out;
+}
+
+SparseMatrix drop_zeros(const SparseMatrix& a, double tol) {
+    if (!(tol >= 0)) {
+        throw ValueError("drop_zeros: tol must be non-negative");
+    }
+    std::vector<char> keep(static_cast<std::size_t>(a.nnz()));
+    visit_numeric(a.dtype(), [&]<class T>() {
+        const T* v = reinterpret_cast<const T*>(a.data.data());
+        for (std::int64_t t = 0; t < a.nnz(); ++t) {
+            double m = magnitude(v[t]);
+            keep[static_cast<std::size_t>(t)] = std::isnan(m) || m > tol ? 1 : 0;
+        }
+    });
+    const std::int64_t* p = a.ptr();
+    std::vector<std::int64_t> counts(static_cast<std::size_t>(a.major() + 1), 0);
+    for (std::int64_t i = 0; i < a.major(); ++i) {
+        std::int64_t c = 0;
+        for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
+            c += keep[static_cast<std::size_t>(t)];
+        }
+        counts[static_cast<std::size_t>(i + 1)] = c;
+    }
+    std::int64_t item = a.data.itemsize();
+    return build(a.rows, a.cols, a.csr, a.dtype(), counts, a.nnz(),
+                 [&](SparseMatrix& out, std::int64_t i, std::int64_t q) {
+                     for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
+                         if (keep[static_cast<std::size_t>(t)]) {
+                             idx_of(out)[q] = a.idx()[t];
+                             std::memcpy(out.data.data() + q * item, a.data.data() + t * item,
+                                         static_cast<std::size_t>(item));
+                             ++q;
+                         }
+                     }
+                 });
+}
+
+NDArray vector_norm(const SparseMatrix& a, double ord, std::optional<int> axis) {
+    DType out = real_dtype(a.dtype());
+    WarningFlags ignored;
+    if (!axis) {
+        // The norm of all stored values: one line over the data array.
+        SparseMatrix one;
+        one.rows = 1;
+        one.cols = a.nnz();
+        one.csr = true;
+        one.data = a.data;
+        one.indptr = NDArray::allocate(DType::Int64, {2});
+        ptr_of(one)[0] = 0;
+        ptr_of(one)[1] = a.nnz();
+        one.indices = NDArray::allocate(DType::Int32, {0});
+        double v = line_norms(one, ord)[0];
+        NDArray r = NDArray::allocate(DType::Float64, {});
+        *reinterpret_cast<double*>(r.data()) = v;
+        return cast(r, out, ignored);
+    }
+    bool want_csr = *axis == 1;
+    SparseMatrix lines = a.csr == want_csr ? a : asformat(a, want_csr);
+    std::vector<double> v = line_norms(lines, ord);
+    NDArray r = NDArray::allocate(DType::Float64, {static_cast<std::int64_t>(v.size())});
+    std::copy(v.begin(), v.end(), reinterpret_cast<double*>(r.data()));
+    return cast(r, out, ignored);
+}
+
+double matrix_norm(const SparseMatrix& a, double ord, bool frobenius) {
+    if (frobenius) {
+        NDArray r = vector_norm(a, 2.0, std::nullopt);
+        WarningFlags ignored;
+        return *reinterpret_cast<double*>(cast(r, DType::Float64, ignored).data());
+    }
+    // The 1-norm is the largest absolute column sum, the inf-norm the largest row sum: sums of
+    // the magnitudes along an axis (block buffers across the compressed axis).
+    SparseMatrix magnitudes =
+        with_values(a, unary(Unary::Absolute, a.data, nullptr, "matrix_norm"));
+    NDArray r = reduce(magnitudes, Reduce::Sum, ord == 1 ? 0 : 1, false, NanPolicy::Propagate, 0,
+                       "matrix_norm");
+    WarningFlags ignored;
+    NDArray rd = cast(r, DType::Float64, ignored);
+    const double* rv = reinterpret_cast<const double*>(rd.data());
+    std::vector<double> sums(rv, rv + rd.size());
+    if (sums.empty()) {
+        return 0.0;
+    }
+    double best = sums[0];
+    for (double s : sums) {
+        if (std::isnan(s)) {
+            return s;
+        }
+        best = std::max(best, s);
+    }
+    return best;
+}
+
+} // namespace pyst::sparse

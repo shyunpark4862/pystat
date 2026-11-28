@@ -10,6 +10,7 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/string.h>
 
+#include "array/cast.hpp"
 #include "array/elementwise.hpp"
 #include "array/ndarray.hpp"
 #include "base/error.hpp"
@@ -17,6 +18,7 @@
 #include "bind/convert.hpp"
 #include "sparse/arith.hpp"
 #include "sparse/matrix.hpp"
+#include "sparse/structure.hpp"
 
 namespace pyst::bind {
 
@@ -85,6 +87,127 @@ SparseMatrix matrix_arg(nb::handle value, const char* function) {
                         "; convert a dense array with pyst.sparse.from_dense(x)");
     }
     return nb::cast<SparseMatrix>(value);
+}
+
+/** One position of an index key: an integer, or a selection of positions along an axis. */
+struct KeyPart {
+    bool integer = false;
+    bool array = false;
+    std::int64_t value = 0;
+    sp::Selection selection;
+};
+
+KeyPart key_part(nb::handle h, std::int64_t n, const char* axis) {
+    KeyPart k;
+    if (PyLong_Check(h.ptr()) && !PyBool_Check(h.ptr())) {
+        std::int64_t i = nb::cast<std::int64_t>(h);
+        if (i < -n || i >= n) {
+            throw nb::index_error((std::string() + "__getitem__: index " + std::to_string(i) +
+                                   " is out of range for " + axis + " of length " +
+                                   std::to_string(n))
+                                      .c_str());
+        }
+        k.integer = true;
+        k.value = i < 0 ? i + n : i;
+        return k;
+    }
+    if (PySlice_Check(h.ptr())) {
+        Py_ssize_t start, stop, step;
+        if (PySlice_Unpack(h.ptr(), &start, &stop, &step) != 0) {
+            throw nb::python_error();
+        }
+        Py_ssize_t len = PySlice_AdjustIndices(static_cast<Py_ssize_t>(n), &start, &stop, step);
+        if (start == 0 && step == 1 && len == n) {
+            return k; // every position
+        }
+        std::vector<std::int64_t> pos(static_cast<std::size_t>(len));
+        for (Py_ssize_t t = 0; t < len; ++t) {
+            pos[static_cast<std::size_t>(t)] = start + t * step;
+        }
+        k.selection = std::move(pos);
+        return k;
+    }
+    if (nb::isinstance<NDArray>(h)) {
+        NDArray x = nb::cast<NDArray>(h);
+        if (x.ndim() != 1) {
+            throw nb::index_error(
+                (std::string() + "__getitem__: an index array must be one-dimensional").c_str());
+        }
+        WarningFlags ignored;
+        std::vector<std::int64_t> pos;
+        if (x.dtype() == DType::Bool) {
+            if (x.size() != n) {
+                throw nb::index_error((std::string() +
+                                       "__getitem__: a boolean mask must have the length of the " +
+                                       std::string(axis) + " (" + std::to_string(n) + ")")
+                                          .c_str());
+            }
+            NDArray b = x.copy();
+            const bool* m = reinterpret_cast<const bool*>(b.data());
+            for (std::int64_t i = 0; i < n; ++i) {
+                if (m[i]) {
+                    pos.push_back(i);
+                }
+            }
+        } else {
+            char kind = info(x.dtype()).kind;
+            if (kind != 'i' && kind != 'u') {
+                throw nb::index_error(
+                    (std::string() + "__getitem__: index arrays must hold integers or booleans")
+                        .c_str());
+            }
+            NDArray c = cast(x, DType::Int64, ignored);
+            const std::int64_t* v = reinterpret_cast<const std::int64_t*>(c.data());
+            pos.resize(static_cast<std::size_t>(c.size()));
+            for (std::int64_t t = 0; t < c.size(); ++t) {
+                std::int64_t i = v[t];
+                if (i < -n || i >= n) {
+                    throw nb::index_error((std::string() + "__getitem__: index " +
+                                           std::to_string(i) + " is out of range for " + axis +
+                                           " of length " + std::to_string(n))
+                                              .c_str());
+                }
+                pos[static_cast<std::size_t>(t)] = i < 0 ? i + n : i;
+            }
+        }
+        k.array = true;
+        k.selection = std::move(pos);
+        return k;
+    }
+    throw TypeError(std::string("__getitem__: a sparse matrix is indexed by integers, slices, "
+                                "and integer or boolean pystat arrays, got ") +
+                    nb::type_name(h.type()).c_str());
+}
+
+nb::object get_item(const SparseMatrix& a, nb::handle key) {
+    nb::handle row_key = key;
+    nb::object col_key = nb::slice(nb::none(), nb::none(), nb::none());
+    if (PyTuple_Check(key.ptr())) {
+        nb::tuple t = nb::borrow<nb::tuple>(key);
+        if (t.size() != 2) {
+            throw nb::index_error((std::string() +
+                                   "__getitem__: a sparse matrix takes one or two indices, got " +
+                                   std::to_string(t.size()))
+                                      .c_str());
+        }
+        row_key = t[0];
+        col_key = nb::borrow(t[1]);
+    }
+    KeyPart r = key_part(row_key, a.rows, "the rows");
+    KeyPart c = key_part(col_key, a.cols, "the columns");
+    if (r.integer && c.integer) {
+        NDArray e = sp::entry(a, r.value, c.value);
+        return first_to_python(e);
+    }
+    if (r.integer || c.integer) {
+        throw TypeError("__getitem__: an integer index would drop an axis of the matrix; select "
+                        "one row as a[i:i+1, :] or one column as a[:, j:j+1]");
+    }
+    if (r.array && c.array) {
+        throw TypeError("__getitem__: two index arrays pair their entries into a one-dimensional "
+                        "result; select rows, then columns: a[rows, :][:, cols]");
+    }
+    return nb::cast(sp::select(a, r.selection, c.selection));
 }
 
 /** A zero-dimensional zero of dtype d. */
@@ -227,6 +350,7 @@ void bind_sparse(nb::module_& parent) {
                 return sp::asformat(a, sp::parse_format(format, "asformat"));
             },
             nb::arg("format"), "Return the matrix in the given storage format (a copy).")
+        .def("__getitem__", &get_item, nb::arg("key").none())
         .def("__repr__", &repr)
         .def("__copy__", &sp::copy)
         .def(
@@ -385,6 +509,11 @@ void bind_sparse(nb::module_& parent) {
         nb::arg("format") = "csr",
         "The matrix with the given diagonals: row t of `diagonals` holds diagonal offsets[t] "
         "(0 the main, k > 0 above, k < 0 below), read from its first entry.");
+    m.def(
+        "drop_zeros",
+        [](nb::handle a, double tol) { return sp::drop_zeros(matrix_arg(a, "drop_zeros"), tol); },
+        nb::arg("a"), nb::kw_only(), nb::arg("tol") = 0.0,
+        "The matrix without stored entries of magnitude at most tol (stored nan stays).");
     m.def(
         "random",
         [](nb::handle shape, double density, nb::handle dtype, const std::string& format,

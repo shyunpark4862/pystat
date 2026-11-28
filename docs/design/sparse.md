@@ -115,3 +115,28 @@ Sections are written when their group lands.
   unstored zeros' share). The other reductions across the compressed axis transpose the storage
   first. The whole-matrix reductions combine the line results pairwise in line order (C order
   for `argmin` and `argmax`). Every result is independent of the thread count.
+
+## 5. Indexing and structure
+
+- **Indexing keeps two dimensions.** `a[i, j]` with two integers returns the entry as a Python
+  scalar (zero when unstored; negative integers count from the end). Every other key selects a
+  submatrix: each of the two positions is a slice (any step), a one-dimensional integer array
+  (any order, repeats allowed) or a `bool` mask of the axis's length; a single key selects rows
+  (`a[k]` is `a[k, :]`). The result is a sparse matrix in the same format. Keys that would drop
+  an axis are a `TypeError`: one integer with a slice or array (`a[i, :]`, use `a[i:i+1, :]`),
+  and two integer arrays, which pair their entries into a one-dimensional result for dense arrays
+  (select rows, then columns: `a[rows, :][:, cols]`). Lists are not indices
+  (`pyst.array(list)`); item assignment is not supported (change values through `a.data`).
+- **Selection** gathers the selected major lines, then maps minor indices through a table of the
+  selected positions: a strictly increasing selection keeps the order of each line, any other is
+  sorted per line. Selecting on the minor axis of a CSC matrix works on its CSR transpose.
+- `pyst.concat(matrices, axis=)` stacks sparse matrices only (all of them sparse), `pyst.linalg.kron(a,
+  b)` and `pyst.linalg.block_diag(*matrices)` take sparse operands only; the result has the format
+  of the first matrix and the promoted dtype. `pyst.tril` and `pyst.triu` keep the format.
+- `pyst.diagonal(a, k=, axes=)` returns the diagonal as a dense array (axes (1, 0) give the
+  transpose's), `pyst.linalg.trace(a, offset=)` its sum, `drop_zeros(a, *, tol=0.0)` the matrix
+  without stored entries of magnitude at most `tol` (nan stays).
+- `pyst.linalg.vector_norm(a, ord=, axis=)` treats the matrix as a vector (axis None) or its rows
+  or columns; unstored zeros take part (an ord below 0 of a line with an unstored entry is 0).
+  `pyst.linalg.matrix_norm(a, ord=)` supports "fro", 1 and inf; 2 and "nuc" need singular
+  values and raise `TypeError` naming `pyst.linalg.partial_svd`.

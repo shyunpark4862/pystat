@@ -23,6 +23,7 @@
 #include "base/error.hpp"
 #include "bind/bindings.hpp"
 #include "bind/convert.hpp"
+#include "sparse/structure.hpp"
 
 namespace pyst::bind {
 
@@ -670,7 +671,18 @@ void bind_shape(nb::module_& m) {
 
     m.def(
         "diagonal",
-        [](nb::handle x, nb::handle k_value, nb::handle axes) {
+        [](nb::handle x, nb::handle k_value, nb::handle axes) -> nb::object {
+            if (is_sparse(x)) {
+                const auto& m = nb::cast<const sparse::SparseMatrix&>(x);
+                nb::sequence pair = nb::borrow<nb::sequence>(axes);
+                int a1 = axis_of(pair[0], 2, "diagonal"), a2 = axis_of(pair[1], 2, "diagonal");
+                if (a1 == a2) {
+                    throw ValueError("diagonal: the two axes must differ");
+                }
+                std::int64_t k = index_arg(k_value, "diagonal", "k");
+                return nb::cast(a1 == 0 ? sparse::diagonal(m, k)
+                                        : sparse::diagonal(m.transposed(), k));
+            }
             NDArray a = array_arg(x, "diagonal");
             if (a.ndim() < 2) {
                 throw ValueError("diagonal: x needs at least two dimensions");
@@ -703,7 +715,7 @@ void bind_shape(nb::module_& m) {
             shape.push_back(len);
             strides.push_back(a.strides()[static_cast<std::size_t>(a1)] +
                               a.strides()[static_cast<std::size_t>(a2)]);
-            return a.with_geometry(offset, shape, strides).read_only();
+            return nb::cast(a.with_geometry(offset, shape, strides).read_only());
         },
         nb::arg("x"), nb::kw_only(), nb::arg("k") = 0, nb::arg("axes") = nb::make_tuple(-2, -1),
         "A read-only view of diagonal k over the given pair of axes.");
@@ -712,7 +724,11 @@ void bind_shape(nb::module_& m) {
         const char* name = lower ? "tril" : "triu";
         m.def(
             name,
-            [lower, name](nb::handle x, nb::handle k_value) {
+            [lower, name](nb::handle x, nb::handle k_value) -> nb::object {
+                if (is_sparse(x)) {
+                    return nb::cast(sparse::triangle(nb::cast<const sparse::SparseMatrix&>(x),
+                                                     index_arg(k_value, name, "k"), lower));
+                }
                 NDArray a = array_arg(x, name);
                 if (a.ndim() < 2) {
                     throw ValueError(std::string(name) + ": x needs at least two dimensions");
@@ -734,7 +750,7 @@ void bind_shape(nb::module_& m) {
                         }
                     }
                 }
-                return out;
+                return nb::cast(out);
             },
             nb::arg("x"), nb::kw_only(), nb::arg("k") = 0,
             lower ? "A copy with the elements above diagonal k set to zero."
