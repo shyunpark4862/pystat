@@ -39,7 +39,7 @@ upper layers for additions to lower layers go to a wish list and are applied bet
 | 4. Review 1 (structure) | Fresh reviewers per concern: correctness, conventions, structure and data layout, missing tests. Structural problems are cheapest to fix before optimization | findings that change the design |
 | 5. Accuracy | Wide sweeps fix the guaranteed domain; shortfalls are fixed | lowering a target |
 | 6. Benchmark and optimize | Slowest ratios first; continue while there is room. Aggressive: the goal is to beat the fastest comparator by a clear margin, not to reach parity, and structural changes are in scope. The work runs on Claude Opus 5.5 at high effort | accepting a shortfall |
-| 7. Review 2 (final) | Code changed in steps 5 and 6: SIMD and parallel correctness, undefined behaviour, determinism, warnings and errors, comments. The reviewers run on Claude Opus 5.5 at high effort. Tests, accuracy and benchmarks are re-run afterwards | summary |
+| 7. Review 2 (final) | All code of the layer, not only what steps 5 and 6 changed: SIMD and parallel correctness, undefined behaviour, determinism, warnings and errors, comments. The reviewers run on Claude Opus 5.5 at high effort. Tests, accuracy and benchmarks are re-run afterwards | summary |
 | 8. Soft freeze | The layer's public API only grows from now on | layer report |
 
 - Step 3 tests whether the code works; step 5 measures how accurate it is; step 6 measures speed.
