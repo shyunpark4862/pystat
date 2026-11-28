@@ -75,9 +75,10 @@ Commits are small, go to `main`, and have English messages.
    and serves every function that has a closed-form expression; procedures without one (models,
    tests, ODE solvers, learning) use items 1, 2 and 4 plus high-precision recomputation of small
    problems. Points are sampled log-uniformly with extra density at boundaries, singularities and
-   regime changes. Generation runs on the 10 performance cores and is cached by a generator version and
-   the value-determining fields of the contract entry. A small set per function lives in the repository; large sweep sets live in a
-   cache outside it. Values are stored as raw `float64` with a small JSON manifest and are reused
+   regime changes. Generation runs in worker processes (8 by default, at most the 10 performance
+   cores) that take small chunks of points as they become free, and is cached by a generator
+   version and the value-determining fields of the contract entry. A small set per function lives
+   in the repository; large sweep sets live in a cache outside it. Values are stored as raw `float64` with a small JSON manifest and are reused
    for every dtype.
 4. Exact rational statistics with ball-arithmetic p-values, certified datasets (NIST StRD),
    property-based tests. Other libraries are used only for cross-checks.

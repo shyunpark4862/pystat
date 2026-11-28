@@ -36,6 +36,8 @@ CACHE = _cli.ROOT / "refs" / "cache"
 
 START_BITS = 96
 MAX_BITS = 8192
+# Largest number of points per work unit of the reference pool.
+CHUNK_POINTS = 32
 # Precision at which a result that is still not finite is taken to be nan.
 NONFINITE_BITS = 1536
 RELATIVE_RADIUS = 2.0**-60
@@ -151,6 +153,24 @@ def _gamma_p(a: object, x: object) -> object:
     return (a * x.log() - x - (a + 1).lgamma()).exp() * total
 
 
+def _beta_i(x: object, a: object, b: object) -> object:
+    """Regularized incomplete beta I_x(a, b), never asking flint for an argument close to 1.
+
+    flint's beta_lower is slow and can fail near z = 1; I_x(a, b) = 1 - I_(1-x)(b, a) moves the
+    argument below 1/2, and ball arithmetic absorbs the subtraction.
+    """
+    if float(x.mid()) <= 0.5:
+        return x.beta_lower(a, b, 1)
+    return 1 - (1 - x).beta_lower(b, a, 1)
+
+
+def _beta_j(x: object, a: object, b: object) -> object:
+    """1 - I_x(a, b), likewise."""
+    if float(x.mid()) <= 0.5:
+        return 1 - x.beta_lower(a, b, 1)
+    return (1 - x).beta_lower(b, a, 1)
+
+
 def _arb_namespace(flint_module: object) -> dict:
     arb = flint_module.arb  # type: ignore[attr-defined]
 
@@ -162,6 +182,8 @@ def _arb_namespace(flint_module: object) -> dict:
 
     namespace = Methods()
     namespace["gamma_p"] = _gamma_p
+    namespace["beta_i"] = _beta_i
+    namespace["beta_j"] = _beta_j
     return namespace
 
 
@@ -273,9 +295,13 @@ def _chunks(items: list, size: int) -> Iterator[list]:
 def generate(entry: Entry, sweep: bool, jobs: int) -> pathlib.Path:
     points = sample_points(entry, sweep)
     inputs = entry.table["inputs"]
-    chunk = max(1, len(points) // (jobs * 8))
+    # Small chunks handed out as workers become free: slow points (inverses, large parameters)
+    # cluster in parts of the domain, and fixed shares would leave most workers idle.
+    chunk = max(1, min(CHUNK_POINTS, len(points) // (jobs * 64)))
     with multiprocessing.Pool(jobs) as pool:
-        results = pool.map(_evaluate_chunk, [(entry.table, c) for c in _chunks(points, chunk)])
+        results = list(
+            pool.imap(_evaluate_chunk, [(entry.table, c) for c in _chunks(points, chunk)])
+        )
     values = [v for part in results for v in part]
     columns = [array.array("d", (p[i] for p in points)) for i in range(len(inputs))]
     columns.append(array.array("d", values))

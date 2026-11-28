@@ -46,17 +46,37 @@ def resolve(path: str) -> object:
     return getattr(importlib.import_module(module), name)
 
 
+def evaluate_all(function: object, inputs: list, options: dict) -> list[float]:
+    """The function at every point: one call on float64 arrays when it is element-wise (pystat's
+    element-wise functions give the same bits for arrays and scalars, and run on all threads),
+    otherwise one call per point."""
+    import pystat
+
+    count = len(inputs[0])
+    try:
+        result = function(*(pystat.array(list(column)) for column in inputs), **options)
+    except TypeError:
+        result = None
+    if (
+        isinstance(result, pystat.ndarray)
+        and result.shape == (count,)
+        and (result.dtype == pystat.float64)
+    ):
+        return list(memoryview(result))
+    return [function(*(column[i] for column in inputs), **options) for i in range(count)]
+
+
 def measure(entry: refs.Entry, jobs: int) -> Result:
     if not refs.is_current(entry, sweep=True):
         refs.generate(entry, sweep=True, jobs=jobs)
     inputs, reference = refs.load(entry.module, entry.name, sweep=True)
     function = resolve(entry.table["function"])
     options = entry.table.get("options", {})
+    values = evaluate_all(function, inputs, options)
     errors = []
     worst, worst_index = -1.0, 0
     for i in range(len(reference)):
-        value = function(*(column[i] for column in inputs), **options)
-        error = ulp_error(value, reference[i])
+        error = ulp_error(values[i], reference[i])
         errors.append(error)
         if error > worst:
             worst, worst_index = error, i
