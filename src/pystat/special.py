@@ -42,6 +42,7 @@ gamma_inc = _impl.gamma_inc
 gamma_inc_inv = _impl.gamma_inc_inv
 gcd = _impl.gcd
 hyp1f1 = _impl.hyp1f1
+hyp2f1 = _impl.hyp2f1
 jacobi_elliptic = _impl.jacobi_elliptic
 lambert_w = _impl.lambert_w
 lcm = _impl.lcm
@@ -93,6 +94,7 @@ __all__ = [
     "gamma_inc_inv",
     "gcd",
     "hyp1f1",
+    "hyp2f1",
     "jacobi_elliptic",
     "lambert_w",
     "lcm",

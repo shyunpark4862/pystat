@@ -290,3 +290,13 @@ function. Functions are added in dependency order; each section is written when 
 - Contracts: the guaranteed domain is where 1F1 has no real zeros: x ≥ 0 with a ≥ 0, and x ≤ 0
   with a ≤ b (a ≤ 0 and a staircase of boxes under the diagonal), b > 0. There the series has
   terms of one sign and the results are correctly rounded in every sample.
+- `hyp2f1(a, b, c, x)`, x < 1: the series `Σ (a)ₖ(b)ₖ/(c)ₖ zᵏ/k!` in double-double as
+  `m · 2ᵉ`, in one of four forms chosen so that its terms have one sign where possible: direct
+  (z = x); Euler's `(1 − x)^(c−a−b) 2F1(c − a, c − b; c; x)` for x > 0; Pfaff's
+  `(1 − x)^(−a) 2F1(a, c − b; c; x/(x − 1))`, or with a and b exchanged, for x < 0. The parameter
+  differences and z are exact in double-double, and the powers come from `exp_dd(p log_dd(w))`
+  as `m · 2ᵉ`. Non-positive integer a or b give the polynomial at any x; a pole c = −n gives
+  `nan` unless the polynomial stops first. At x = 1 the value is ∞ when every term is positive
+  and c ≤ a + b; x > 1 gives `nan`.
+- Contracts for `hyp2f1`: c > 0 and one form with terms of one sign, for −30 ≤ x ≤ 0.95. The
+  results are correctly rounded in every sample.

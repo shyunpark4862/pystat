@@ -531,6 +531,17 @@
     "count": 4400,
     "key": "9b401f559a105e25"
   },
+  "hyp2f1": {
+    "columns": [
+      "a",
+      "b",
+      "c",
+      "x",
+      "reference"
+    ],
+    "count": 4280,
+    "key": "7e51fe013cda9764"
+  },
   "jacobi_cn": {
     "columns": [
       "u",

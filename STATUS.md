@@ -14,7 +14,7 @@
 | `pyst` array core | implemented: creation, casting, printing, basic and array indexing, operators, element-wise functions, reductions, cumulative operations, shape functions, sorting, sets, counting, histograms, quantiles, `@`, einsum, the string dtype. Open: DLPack import, `unique(axis=)`, frame arguments |
 | `pyst.strings` | implemented |
 | `pyst.random` | implemented: Generator, seed, spawn, uniform, integers, permutation, choice, sobol, halton, latin_hypercube, discrepancy; internal normal, exponential and gamma kernels |
-| `pyst.special` | in progress: call path, AccuracyWarning from the contract, coefficient generator; logistic, logit, softplus, log_add_exp, log_sub_exp, xlogy, xlog1py, gcd, lcm, erf, erfc, dawson, erfinv, erfcinv, gamma, log_gamma, reciprocal_gamma, polygamma, zeta, pochhammer, beta, log_beta, binomial (real arguments), gamma_inc, gamma_inc_inv, beta_inc, beta_inc_inv, ei, en, si, ci, fresnel, lambert_w, carlson_rf, carlson_rd, carlson_rj, carlson_rg, elliptic_k, elliptic_e, elliptic_pi, jacobi_elliptic, owens_t, bessel_i, bessel_k, bessel_j, bessel_y, airy_ai, airy_bi, hyp1f1. Next: hyp2f1; complex gamma, log_gamma, erf, erfc come with the complex group |
+| `pyst.special` | in progress: call path, AccuracyWarning from the contract, coefficient generator; logistic, logit, softplus, log_add_exp, log_sub_exp, xlogy, xlog1py, gcd, lcm, erf, erfc, dawson, erfinv, erfcinv, gamma, log_gamma, reciprocal_gamma, polygamma, zeta, pochhammer, beta, log_beta, binomial (real arguments), gamma_inc, gamma_inc_inv, beta_inc, beta_inc_inv, ei, en, si, ci, fresnel, lambert_w, carlson_rf, carlson_rd, carlson_rj, carlson_rg, elliptic_k, elliptic_e, elliptic_pi, jacobi_elliptic, owens_t, bessel_i, bessel_k, bessel_j, bessel_y, airy_ai, airy_bi, hyp1f1, hyp2f1. Next: complex gamma, log_gamma, erf, erfc come with the complex group |
 | `pyst.linalg` | not started |
 | `pyst.fft` | not started |
 | `pyst.sparse` | not started |
@@ -48,5 +48,9 @@
 - `hyp1f1` sums its series in double-double, about |x| terms: 10 microseconds per element at
   |x| = 250. Recurrences in the parameters or uniform expansions are the step-6 remedy; outside
   the guaranteed domain very large |x| with negative parameters still costs O(|x|).
+- `hyp2f1` guarantees -30 <= x <= 0.95 only. Closer to x = 1 (and below -30, through Pfaff's
+  form) the series needs about 1 / (1 - z) terms; the 1 - z transformation with its limit forms
+  where c - a - b is near an integer is the remedy, and it is also the step-6 speed-up: 27
+  microseconds per element for x in [-30, 0], 1.4 for x in [0, 0.5].
 - `bessel_j`, `bessel_y` and the Airy functions on the negative axis call J and Y twice where
   one continued fraction would give both orders.

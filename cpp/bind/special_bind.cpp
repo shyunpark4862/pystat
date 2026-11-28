@@ -504,6 +504,15 @@ void bind_special(nb::module_& parent) {
         },
         nb::arg("a"), nb::arg("b"), nb::arg("x"), nb::kw_only(), out,
         "Return Kummer's confluent hypergeometric function 1F1(a; b; x).");
+    m.def(
+        "hyp2f1",
+        [](nb::handle a, nb::handle b, nb::handle c, nb::handle x, nb::handle o) {
+            return real_call<4>(
+                "hyp2f1", {a, b, c, x}, o, sp::kDomainHyp2f1,
+                [](double p, double q, double r, double z) { return sp::hyp2f1(p, q, r, z); });
+        },
+        nb::arg("a"), nb::arg("b"), nb::arg("c"), nb::arg("x"), nb::kw_only(), out,
+        "Return the Gauss hypergeometric function 2F1(a, b; c; x) for x < 1.");
     PYST_UNARY(ei, kDomainEi, "Return the exponential integral Ei(x).");
     PYST_BINARY(en, "n", "x", kDomainEn,
                 "Return the generalized exponential integral E_n(x) for integer n >= 0 and "

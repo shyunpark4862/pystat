@@ -59,3 +59,36 @@ def test_hyp1f1_special_arguments():
     assert S.hyp1f1(1.0, 2.0, -math.inf) == 0.0
     assert S.hyp1f1(-3.0, 1.0, -math.inf) == math.inf
     assert math.isnan(S.hyp1f1(math.nan, 1.0, 1.0))
+
+
+def test_hyp2f1_elementary_cases():
+    for x in [-20.0, -0.7, 0.2, 0.9]:
+        # 2F1(1, 1; 2; x) = -log(1 - x) / x.
+        assert S.hyp2f1(1.0, 1.0, 2.0, x) == pytest.approx(-math.log1p(-x) / x, rel=1e-15)
+        # 2F1(a, b; b; x) = (1 - x)^-a.
+        assert S.hyp2f1(1.5, 2.0, 2.0, x) == pytest.approx((1 - x) ** -1.5, rel=1e-14)
+    for x in [0.1, 0.6, 0.95]:
+        # 2F1(1/2, 1/2; 3/2; x^2) = asin(x) / x.
+        assert S.hyp2f1(0.5, 0.5, 1.5, x * x) == pytest.approx(math.asin(x) / x, rel=1e-15)
+
+
+def test_hyp2f1_incomplete_beta():
+    # I_x(a, b) = x^a (1 - x)^b / (a B(a, b)) 2F1(a + b, 1; a + 1; x).
+    a, b, x = 2.5, 40.0, 0.3
+    value = x**a * (1 - x) ** b / (a * S.beta(a, b)) * S.hyp2f1(a + b, 1.0, a + 1.0, x)
+    assert value == pytest.approx(S.beta_inc(a, b, x), rel=1e-13)
+    # The same through Euler's form with the negative parameter 1 - b.
+    value = x**a / (a * S.beta(a, b)) * S.hyp2f1(a, 1.0 - b, a + 1.0, x)
+    assert value == pytest.approx(S.beta_inc(a, b, x), rel=1e-13)
+
+
+def test_hyp2f1_special_arguments():
+    assert S.hyp2f1(0.5, 1.5, 2.0, 0.0) == 1.0
+    with pyst.warnings.ignore(AccuracyWarning):
+        # Polynomials for non-positive integer a or b, at any x.
+        assert S.hyp2f1(-2.0, 1.0, 1.0, 3.0) == pytest.approx(1 - 6 + 9, rel=1e-15)
+        assert S.hyp2f1(-1.0, 2.0, -2.0, 0.5) == pytest.approx(1 + 0.5, rel=1e-15)
+        assert S.hyp2f1(1.0, 1.0, 2.0, 1.0) == math.inf
+    assert math.isnan(S.hyp2f1(0.5, 0.5, -1.0, 0.3))
+    assert math.isnan(S.hyp2f1(0.5, 0.5, 1.5, 1.5))
+    assert S.hyp2f1(0.5, 0.5, 1.5, -math.inf) == 0.0

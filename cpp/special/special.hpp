@@ -137,6 +137,9 @@ double airy(double x, bool second, bool derivative);
 /** Kummer's confluent hypergeometric function 1F1(a; b; x). */
 double hyp1f1(double a, double b, double x);
 
+/** The Gauss hypergeometric function 2F1(a, b; c; x) for real x < 1. */
+double hyp2f1(double a, double b, double c, double x);
+
 /** Owen's T function T(h, a). */
 double owens_t(double h, double a);
 

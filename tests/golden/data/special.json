@@ -1456,6 +1456,72 @@
    200000
   ]
  },
+ "hyp2f1": {
+  "head": [
+   {
+    "float": "0x1.00007cd594322p+0"
+   },
+   {
+    "float": "0x1.00007eb4ccd03p+0"
+   },
+   {
+    "float": "0x1.00008094058b1p+0"
+   },
+   {
+    "float": "0x1.000082733e62bp+0"
+   },
+   {
+    "float": "0x1.0000845277573p+0"
+   },
+   {
+    "float": "0x1.00008631b0687p+0"
+   },
+   {
+    "float": "0x1.00008810e9968p+0"
+   },
+   {
+    "float": "0x1.000089f022e15p+0"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "6ea09fa0be130b09179030a38119ce606cf4ec899151b3b15966d99b25f2acaa",
+  "shape": [
+   200000
+  ]
+ },
+ "hyp2f1 pfaff": {
+  "head": [
+   {
+    "float": "0x1.fb50afa5439c8p-1"
+   },
+   {
+    "float": "0x1.fb3edca70a039p-1"
+   },
+   {
+    "float": "0x1.fb2d0adb1457cp-1"
+   },
+   {
+    "float": "0x1.fb1b3a41438c6p-1"
+   },
+   {
+    "float": "0x1.fb096ad978995p-1"
+   },
+   {
+    "float": "0x1.faf79ca3947a7p-1"
+   },
+   {
+    "float": "0x1.fae5cf9f78301p-1"
+   },
+   {
+    "float": "0x1.fad403cd04beap-1"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "7f0786354a470ae131128b2cf7fa7ce572a65b450e29210e65e357481c5d2af9",
+  "shape": [
+   200000
+  ]
+ },
  "jacobi_elliptic": {
   "tuple": [
    {

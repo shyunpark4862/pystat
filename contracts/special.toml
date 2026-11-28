@@ -1988,3 +1988,346 @@ x = [-1e8, -1e-06]
 sampling = "log"
 points = 300
 sweep_points = 6000
+
+# 2F1 is guaranteed where one of its series forms has terms of one sign, c > 0: for 0 <= x <= 0.95
+# the direct series (a, b >= 0) or Euler's form (a, b <= c); for -30 <= x <= 0 Pfaff's form
+# (a >= 0 and b <= c, or exchanged). Staircases of boxes cover the conditions on the diagonal.
+[hyp2f1]
+function = "pystat.special.hyp2f1"
+reference = "arb"
+expression = "hypgeom_2f1(x, a, b, c)"
+inputs = ["a", "b", "c", "x"]
+tolerance_ulp = 1
+
+[[hyp2f1.domain]]
+a = [0.0, 50.0]
+b = [0.0, 50.0]
+c = [0.01, 50.0]
+x = [0.0, 0.95]
+sampling = "uniform"
+points = 1000
+sweep_points = 20000
+
+[[hyp2f1.domain]]
+a = [-50.0, 0.0]
+b = [-50.0, 0.0]
+c = [0.01, 50.0]
+x = [0.0, 0.95]
+sampling = "uniform"
+points = 300
+sweep_points = 6000
+
+[[hyp2f1.domain]]
+a = [0.0, 1.0]
+b = [-50.0, 0.0]
+c = [1.0, 50.0]
+x = [0.0, 0.95]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [-50.0, 0.0]
+b = [0.0, 1.0]
+c = [1.0, 50.0]
+x = [0.0, 0.95]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [0.0, 2.0]
+b = [-50.0, 0.0]
+c = [2.0, 50.0]
+x = [0.0, 0.95]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [-50.0, 0.0]
+b = [0.0, 2.0]
+c = [2.0, 50.0]
+x = [0.0, 0.95]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [0.0, 3.0]
+b = [-50.0, 0.0]
+c = [3.0, 50.0]
+x = [0.0, 0.95]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [-50.0, 0.0]
+b = [0.0, 3.0]
+c = [3.0, 50.0]
+x = [0.0, 0.95]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [0.0, 5.0]
+b = [-50.0, 0.0]
+c = [5.0, 50.0]
+x = [0.0, 0.95]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [-50.0, 0.0]
+b = [0.0, 5.0]
+c = [5.0, 50.0]
+x = [0.0, 0.95]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [0.0, 7.0]
+b = [-50.0, 0.0]
+c = [7.0, 50.0]
+x = [0.0, 0.95]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [-50.0, 0.0]
+b = [0.0, 7.0]
+c = [7.0, 50.0]
+x = [0.0, 0.95]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [0.0, 10.0]
+b = [-50.0, 0.0]
+c = [10.0, 50.0]
+x = [0.0, 0.95]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [-50.0, 0.0]
+b = [0.0, 10.0]
+c = [10.0, 50.0]
+x = [0.0, 0.95]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [0.0, 15.0]
+b = [-50.0, 0.0]
+c = [15.0, 50.0]
+x = [0.0, 0.95]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [-50.0, 0.0]
+b = [0.0, 15.0]
+c = [15.0, 50.0]
+x = [0.0, 0.95]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [0.0, 20.0]
+b = [-50.0, 0.0]
+c = [20.0, 50.0]
+x = [0.0, 0.95]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [-50.0, 0.0]
+b = [0.0, 20.0]
+c = [20.0, 50.0]
+x = [0.0, 0.95]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [0.0, 30.0]
+b = [-50.0, 0.0]
+c = [30.0, 50.0]
+x = [0.0, 0.95]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [-50.0, 0.0]
+b = [0.0, 30.0]
+c = [30.0, 50.0]
+x = [0.0, 0.95]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [0.0, 40.0]
+b = [-50.0, 0.0]
+c = [40.0, 50.0]
+x = [0.0, 0.95]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [-50.0, 0.0]
+b = [0.0, 40.0]
+c = [40.0, 50.0]
+x = [0.0, 0.95]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [0.0, 50.0]
+b = [-50.0, 0.0]
+c = [50.0, 50.0]
+x = [0.0, 0.95]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [-50.0, 0.0]
+b = [0.0, 50.0]
+c = [50.0, 50.0]
+x = [0.0, 0.95]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [0.0, 50.0]
+b = [-50.0, 0.0]
+c = [0.01, 50.0]
+x = [-30.0, 0.0]
+sampling = "uniform"
+points = 500
+sweep_points = 10000
+
+[[hyp2f1.domain]]
+a = [-50.0, 0.0]
+b = [0.0, 50.0]
+c = [0.01, 50.0]
+x = [-30.0, 0.0]
+sampling = "uniform"
+points = 500
+sweep_points = 10000
+
+[[hyp2f1.domain]]
+a = [0.0, 50.0]
+b = [0.0, 1.0]
+c = [1.0, 50.0]
+x = [-30.0, 0.0]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [0.0, 50.0]
+b = [0.0, 2.0]
+c = [2.0, 50.0]
+x = [-30.0, 0.0]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [0.0, 50.0]
+b = [0.0, 3.0]
+c = [3.0, 50.0]
+x = [-30.0, 0.0]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [0.0, 50.0]
+b = [0.0, 5.0]
+c = [5.0, 50.0]
+x = [-30.0, 0.0]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [0.0, 50.0]
+b = [0.0, 7.0]
+c = [7.0, 50.0]
+x = [-30.0, 0.0]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [0.0, 50.0]
+b = [0.0, 10.0]
+c = [10.0, 50.0]
+x = [-30.0, 0.0]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [0.0, 50.0]
+b = [0.0, 15.0]
+c = [15.0, 50.0]
+x = [-30.0, 0.0]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [0.0, 50.0]
+b = [0.0, 20.0]
+c = [20.0, 50.0]
+x = [-30.0, 0.0]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [0.0, 50.0]
+b = [0.0, 30.0]
+c = [30.0, 50.0]
+x = [-30.0, 0.0]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [0.0, 50.0]
+b = [0.0, 40.0]
+c = [40.0, 50.0]
+x = [-30.0, 0.0]
+sampling = "uniform"
+points = 60
+sweep_points = 1000
+
+[[hyp2f1.domain]]
+a = [0.0, 50.0]
+b = [0.0, 50.0]
+c = [50.0, 50.0]
+x = [-30.0, 0.0]
+sampling = "uniform"
+points = 60
+sweep_points = 1000

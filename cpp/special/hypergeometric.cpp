@@ -108,6 +108,42 @@ double hyp1f1_infinite(double a, double b, double x) {
     return a > 0 ? 0.0 : gamma_sign(b) * gamma_sign(b - a) * kInf;
 }
 
+/** sum_k (p)_k (q)_k / (c)_k z^k / k! = m 2^e in double-double, z exact in double-double; false
+ * if it did not converge. */
+bool series_2f1(DD p, DD q, double c, DD z, DD& m, int& e) {
+    DD t{1.0, 0.0};
+    DD s{1.0, 0.0};
+    e = 0;
+    for (double k = 0; k < kMaxTerms; ++k) {
+        DD pk = p + k;
+        DD qk = q + k;
+        if ((pk.hi == 0 && pk.lo == 0) || (qk.hi == 0 && qk.lo == 0)) {
+            m = s;
+            return true; // the series terminates
+        }
+        DD ck = two_sum(c, k);
+        t = t * pk * qk / (ck * (k + 1.0)) * z;
+        s = s + t;
+        bool decreasing =
+            std::fabs((pk.hi + 1.0) * (qk.hi + 1.0) * z.hi) < std::fabs((ck.hi + 1.0) * (k + 2.0));
+        if (decreasing && std::fabs(t.hi) <= 1e-33 * std::fabs(s.hi)) {
+            m = s;
+            return true;
+        }
+        if (std::fabs(s.hi) > 1e290) {
+            s = s * 0x1p-960;
+            t = t * 0x1p-960;
+            e += 960;
+        }
+    }
+    return false;
+}
+
+/** w^p = m 2^e for w > 0 in double-double. */
+DD pow_split(DD w, DD p, int& e) {
+    return exp_split(log_dd(w) * p, e);
+}
+
 } // namespace
 
 double hyp1f1(double a, double b, double x) {
@@ -171,6 +207,78 @@ double hyp1f1(double a, double b, double x) {
     int ex = 0;
     DD f = exp_split(DD{x, 0.0}, ex);
     return scaled_to_double(m * f, e + ex);
+}
+
+double hyp2f1(double a, double b, double c, double x) {
+    if (std::isnan(a) || std::isnan(b) || std::isnan(c) || std::isnan(x) || std::isinf(a) ||
+        std::isinf(b) || std::isinf(c)) {
+        return kNan;
+    }
+    // A polynomial when a or b is a non-positive integer: -m with the smaller m stops first.
+    double stop = -kInf;
+    if (is_nonpositive_integer(a)) {
+        stop = a;
+    }
+    if (is_nonpositive_integer(b)) {
+        stop = std::fmax(stop, b);
+    }
+    bool terminating = stop > -kInf;
+    if (is_nonpositive_integer(c) && !(terminating && stop >= c)) {
+        return kNan;
+    }
+    if (x == 0 || a == 0 || b == 0) {
+        return 1.0;
+    }
+    DD m{0.0, 0.0};
+    int e = 0;
+    if (terminating) {
+        if (std::isinf(x)) {
+            return kNan;
+        }
+        if (!series_2f1(DD{a, 0.0}, DD{b, 0.0}, c, DD{x, 0.0}, m, e)) {
+            return kNan;
+        }
+        return scaled_to_double(m, e);
+    }
+    if (!(x < 1.0)) {
+        // The series diverges at x = 1 when every term is positive; beyond 1 the value is complex.
+        return x == 1.0 && a > 0 && b > 0 && c > 0 && c - a - b <= 0 ? kInf : kNan;
+    }
+    if (x == -kInf) {
+        return a > 0 && b > 0 ? 0.0 : kNan;
+    }
+    DD cma = two_sum(c, -a);
+    DD cmb = two_sum(c, -b);
+    DD one_minus_x = two_sum(1.0, -x);
+    if (x > 0) {
+        // Direct series, or Euler's transformation (1 - x)^(c - a - b) 2F1(c - a, c - b; c; x),
+        // whichever has terms of one sign.
+        bool direct = (a > 0 && b > 0) || !(cma.hi > 0 && cmb.hi > 0);
+        if (direct) {
+            if (!series_2f1(DD{a, 0.0}, DD{b, 0.0}, c, DD{x, 0.0}, m, e)) {
+                return kNan;
+            }
+            return scaled_to_double(m, e);
+        }
+        if (!series_2f1(cma, cmb, c, DD{x, 0.0}, m, e)) {
+            return kNan;
+        }
+        int ep = 0;
+        DD f = pow_split(one_minus_x, cma - b, ep);
+        return scaled_to_double(m * f, e + ep);
+    }
+    // Pfaff's transformation (1 - x)^-a 2F1(a, c - b; c; x / (x - 1)), with a and b exchanged
+    // when that gives terms of one sign; z = x / (x - 1) lies in (0, 1) and is exact.
+    bool swap = !(a > 0 && cmb.hi >= 0) && (b > 0 && cma.hi >= 0);
+    DD p = swap ? DD{b, 0.0} : DD{a, 0.0};
+    DD q = swap ? cma : cmb;
+    DD z = DD{x, 0.0} / -one_minus_x;
+    if (!series_2f1(p, q, c, z, m, e)) {
+        return kNan;
+    }
+    int ep = 0;
+    DD f = pow_split(one_minus_x, -p, ep);
+    return scaled_to_double(m * f, e + ep);
 }
 
 } // namespace pyst::special
