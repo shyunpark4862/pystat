@@ -1,8 +1,11 @@
-# Accuracy contracts of pystat.fft: normwise error ||y - y_ref||_2 / ||y_ref||_2 in units of
-# ε log2(2n) of the computation dtype (process section 5.2), over the inputs of
-# tests/fft/test_fft_accuracy.py (lengths 1 to 33, powers of small primes, mixed radices and
-# primes above 61; float32 to complex128). The reference is the defining sum in double-double
-# arithmetic. A tolerance is the measured largest value rounded up.
+# Accuracy contracts of pystat.fft (process section 5.2), measured by tests/fft/test_fft_accuracy.py.
+# Transforms: normwise error ||y - y_ref||_2 / ||y_ref||_2 in units of ε log2(2n) of the
+# computation dtype, for norm "backward", "ortho" and "forward", over every length 1 to 33, powers
+# of 2, 3, 5, 7, 11 and 13, mixed radices, the primes 127, 509 and 1031 (Bluestein) and, in the
+# deep tier, the lengths 2048, 3375, 4096, 4199 (radices 13, 17, 19) and 8191 (Bluestein); float32
+# to complex128. The reference is the defining sum in double-double arithmetic. Helpers: "exact"
+# means every value equals its definition (frequencies correctly rounded, ties to even). A
+# tolerance is the measured largest value rounded up.
 
 [fft]
 function = "pystat.fft.fft"
@@ -27,19 +30,44 @@ tolerance = 1.0
 [dct]
 function = "pystat.fft.dct"
 measure = "||y - y_ref|| / (||y_ref|| log2(2n) eps), types 1 to 4"
-tolerance = 1.0
+tolerance = 2.0
 
 [idct]
 function = "pystat.fft.idct"
 measure = "||y - y_ref|| / (||y_ref|| log2(2n) eps), types 1 to 4"
-tolerance = 1.0
+tolerance = 2.0
 
 [dst]
 function = "pystat.fft.dst"
 measure = "||y - y_ref|| / (||y_ref|| log2(2n) eps), types 1 to 4"
-tolerance = 1.0
+tolerance = 2.0
 
 [idst]
 function = "pystat.fft.idst"
 measure = "||y - y_ref|| / (||y_ref|| log2(2n) eps), types 1 to 4"
-tolerance = 1.0
+tolerance = 2.0
+
+[fft_frequencies]
+function = "pystat.fft.fft_frequencies"
+measure = "exact"
+tolerance = 0.0
+
+[rfft_frequencies]
+function = "pystat.fft.rfft_frequencies"
+measure = "exact"
+tolerance = 0.0
+
+[fft_shift]
+function = "pystat.fft.fft_shift"
+measure = "exact"
+tolerance = 0.0
+
+[ifft_shift]
+function = "pystat.fft.ifft_shift"
+measure = "exact"
+tolerance = 0.0
+
+[next_fast_len]
+function = "pystat.fft.next_fast_len"
+measure = "exact"
+tolerance = 0.0

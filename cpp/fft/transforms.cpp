@@ -6,6 +6,7 @@
  */
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <complex>
 #include <limits>
@@ -145,20 +146,6 @@ void complex_lines(const NDArray& src, int axis, const NDArray& dst, std::int64_
 
 } // namespace
 
-Norm parse_norm(const std::string& name, const char* function) {
-    if (name == "backward") {
-        return Norm::Backward;
-    }
-    if (name == "ortho") {
-        return Norm::Ortho;
-    }
-    if (name == "forward") {
-        return Norm::Forward;
-    }
-    throw ValueError(std::string(function) +
-                     ": norm must be \"backward\", \"ortho\" or \"forward\"");
-}
-
 namespace detail {
 
 NDArray complex_axes(const NDArray& x_in, const AxesSpec& spec, Norm norm, bool inverse,
@@ -209,14 +196,112 @@ NDArray fft(const NDArray& x, const AxesSpec& spec, Norm norm, bool inverse) {
     return complex_axes(x, spec, norm, inverse, false);
 }
 
+namespace {
+
+/** The sign of j - (c + h)(p + e), exact: every product is split by a fused multiply-add into
+ * two doubles and the seven terms are summed as a nonoverlapping expansion (Shewchuk, Adaptive
+ * Precision Floating-Point Arithmetic, 1997, Grow-Expansion). */
+int residual_sign(double j, double c, double h, double p, double e) {
+    double terms[7];
+    double cp = c * p;
+    double ce = c * e;
+    terms[0] = j;
+    terms[1] = -cp;
+    terms[2] = -std::fma(c, p, -cp);
+    terms[3] = -ce;
+    terms[4] = -std::fma(c, e, -ce);
+    terms[5] = -h * p; // h is zero or a power of two: exact
+    terms[6] = -h * e;
+    double expansion[7];
+    int size = 0;
+    for (double t : terms) {
+        double q = t;
+        int kept = 0;
+        for (int i = 0; i < size; ++i) {
+            double sum = q + expansion[i];
+            double v = sum - q;
+            double err = (q - (sum - v)) + (expansion[i] - v);
+            q = sum;
+            if (err != 0) {
+                expansion[kept++] = err;
+            }
+        }
+        if (q != 0) {
+            expansion[kept++] = q;
+        }
+        size = kept;
+    }
+    return size == 0 ? 0 : (expansion[size - 1] > 0 ? 1 : -1);
+}
+
+/** The value of `rounded` (one of x and its neighbours) closest to the exact j / (p + e), with
+ * ties to even, deciding at the midpoints below and above x by residual_sign. `lo` and `hi` are
+ * the neighbours of x in the target precision, as doubles. */
+double nearest(double j, double p, double e, double x, double lo, double hi, bool even_x) {
+    // Midpoints in double-double: x + h with h half the gap (a power of two).
+    int above = residual_sign(j, x, (hi - x) / 2, p, e);
+    if (above > 0 || (above == 0 && !even_x)) {
+        return hi;
+    }
+    int below = residual_sign(j, x, (lo - x) / 2, p, e);
+    if (below < 0 || (below == 0 && !even_x)) {
+        return lo;
+    }
+    return x;
+}
+
+} // namespace
+
 NDArray frequencies(std::int64_t n, double spacing, DType d, bool real) {
     std::int64_t count = real ? n / 2 + 1 : n;
     NDArray out = NDArray::allocate(d, {count});
-    double scale = static_cast<double>(n) * spacing;
+    // k / (n spacing), correctly rounded: n spacing = p + e exactly, the quotient is corrected by
+    // its exact remainder k - q p and then checked against the midpoints next to it.
+    auto nd = static_cast<double>(n);
+    double p = nd * spacing;
+    double e = std::fma(nd, spacing, -p);
+    bool exact =
+        std::isnormal(p) && std::isfinite(e) && std::abs(p) < 0x1p1000 && std::abs(p) > 0x1p-900;
     std::int64_t positive = (n - 1) / 2 + 1; // 0 .. ceil(n/2) - 1, then -floor(n/2) .. -1
     for (std::int64_t k = 0; k < count; ++k) {
-        std::int64_t j = real || k < positive ? k : k - n;
-        double v = static_cast<double>(j) / scale;
+        std::int64_t i = real || k < positive ? k : k - n;
+        // The positive value; negative frequencies are its negation, rounded the same way.
+        auto j = static_cast<double>(i < 0 ? -i : i);
+        double v = j / p;
+        if (exact && j != 0) {
+            // v + r / p is the quotient to about 2^-105 relative; its rounding is in doubt only
+            // when that sum lies next to a midpoint, which the exact residual sign settles.
+            double r = std::fma(-v, p, j) - v * e;
+            double c = r / p;
+            double sum = v + c;
+            double t = c - (sum - v); // the rounding error of the sum (|c| < |v|)
+            v = sum;
+            double up = std::nextafter(v, INFINITY);
+            double down = std::nextafter(v, 0.0);
+            double gap = up - v;
+            if (d == DType::Float64) {
+                double side = t >= 0 ? gap : v - down;
+                if (std::abs(std::abs(t) - side / 2) < side * 0x1p-40) {
+                    std::uint64_t bits = std::bit_cast<std::uint64_t>(v);
+                    v = nearest(j, p, e, v, down, up, bits % 2 == 0);
+                }
+            } else {
+                auto f = static_cast<float>(v);
+                float f_up = std::nextafter(f, INFINITY);
+                float f_down = std::nextafter(f, 0.0F);
+                auto fd = static_cast<double>(f);
+                double half = (static_cast<double>(v >= fd ? f_up : f_down) - fd) / 2;
+                if (std::isfinite(f_up) &&
+                    std::abs(std::abs(v + t - fd) - std::abs(half)) < gap * 4) {
+                    std::uint32_t bits = std::bit_cast<std::uint32_t>(f);
+                    v = nearest(j, p, e, fd, static_cast<double>(f_down), static_cast<double>(f_up),
+                                bits % 2 == 0);
+                } else {
+                    v = fd;
+                }
+            }
+        }
+        v = i < 0 ? -v : v;
         if (d == DType::Float32) {
             reinterpret_cast<float*>(out.data())[k] = static_cast<float>(v);
         } else {

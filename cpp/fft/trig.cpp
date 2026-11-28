@@ -459,8 +459,8 @@ NDArray trig(const NDArray& x_in, const AxesSpec& spec, Norm norm, int type, boo
              bool inverse) {
     const char* function = sine ? (inverse ? "idst" : "dst") : (inverse ? "idct" : "dct");
     if (type < 1 || type > 4) {
-        throw ValueError(std::string(function) + ": type must be 1, 2, 3 or 4, got " +
-                         std::to_string(type));
+        throw ValueError(std::string(function) + ": unknown type " + std::to_string(type) +
+                         "; use 1, 2, 3 or 4");
     }
     bool complex = is_complex(x_in.dtype());
     bool single = is_single(x_in.dtype());
@@ -478,7 +478,7 @@ NDArray trig(const NDArray& x_in, const AxesSpec& spec, Norm norm, int type, boo
         std::int64_t n = length_for(spec, i, x);
         if (!sine && type == 1 && n < 2) {
             throw ValueError(std::string(function) + ": type 1 needs a length of at least 2, got " +
-                             std::to_string(n));
+                             std::to_string(n) + "; give n of at least 2 or use another type");
         }
         // N' of the scaling: n - 1 for DCT-I, n + 1 for DST-I, n otherwise.
         std::int64_t logical = type == 1 ? (sine ? n + 1 : n - 1) : n;

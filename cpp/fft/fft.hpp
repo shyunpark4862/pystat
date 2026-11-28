@@ -18,8 +18,6 @@ namespace pyst::fft {
 /** The norm option: which direction is scaled, by 1/N or by 1/√N both ways. */
 enum class Norm { Backward, Ortho, Forward };
 
-Norm parse_norm(const std::string& name, const char* function);
-
 /** Axes normalized and checked, and the transform length per axis (-1: the input length). */
 struct AxesSpec {
     std::vector<int> axes;

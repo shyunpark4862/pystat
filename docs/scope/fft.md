@@ -8,12 +8,12 @@ chirp-z and resampling are in `pyst.signal` (L2); FFT-based density estimation i
 `pyst.smooth` (L3).
 
 **Rules for this module.**
-- **One name per transform, any number of axes.** A transform takes `axes=` (an integer or a
-  tuple of integers) and `n=` (an integer, or a tuple of the same length as `axes`, for zero
+- **One name per transform, any number of axes.** A transform takes `axis=` (an integer or a
+  tuple of integers) and `n=` (an integer, or a tuple of the same length as `axis`, for zero
   padding or truncation). There are no separate 2-D and n-D names: a 2-D FFT is
-  `fft(x, axes=(-2, -1))`. Every function in the module defaults to `axes=-1`.
+  `fft(x, axis=(-2, -1))`. Every function in the module defaults to `axis=-1`.
 - **Forward and inverse are separate names** (`fft`/`ifft`, `rfft`/`irfft`, `dct`/`idct`,
-  `dst`/`idst`, `fftshift`/`ifftshift`): each pair is a map and its exact inverse under the same
+  `dst`/`idst`, `fft_shift`/`ifft_shift`): each pair is a map and its exact inverse under the same
   `norm`, `n` and `type`, so `ifft(fft(x)) == x` up to rounding for every option setting.
 - **`norm=`** is `"backward"` (default: forward unscaled, inverse divided by N), `"ortho"`
   (both scaled by 1/√N, the transform is unitary; for DCT and DST this includes the first and
@@ -40,20 +40,20 @@ chirp-z and resampling are in `pyst.signal` (L2); FFT-based density estimation i
 
 | Name | Decision | Reason | Cost | Depends on | Frames |
 |---|---|---|---|---|---|
-| `fft(x, *, n=None, axes=-1, norm="backward")` | include | The discrete Fourier transform over one or several axes: spectra, fast convolution, solving circulant and periodic problems. Any length (mixed radix, Bluestein for large primes) | L | complex arithmetic, thread pool | no |
-| `ifft(x, *, n=None, axes=-1, norm="backward")` | include | Exact inverse of `fft`: back to the time or space domain after filtering or multiplication of spectra | S | fft | no |
-| `rfft(x, *, n=None, axes=-1, norm="backward")` | include | Transform of real input returning the non-redundant half (`n//2 + 1` values along the last of `axes`): half the time and memory of `fft` on real data, which is almost all measured data | M | fft | no |
-| `irfft(x, *, n=None, axes=-1, norm="backward")` | include | Inverse of `rfft` giving real output; `n` fixes the output length along the last axis (needed because even and odd lengths share the half-spectrum size) | M | rfft | no |
-| `dct(x, *, type=2, n=None, axes=-1, norm="backward")` | include | Discrete cosine transform, types I–IV: spectral methods with even boundary conditions, Chebyshev coefficients from samples (`pyst.poly`), energy compaction for smoothing and compression, cepstral features | M | rfft | no |
-| `idct(x, *, type=2, n=None, axes=-1, norm="backward")` | include | Exact inverse of `dct` of the same type; avoids the user having to know the type duality and its scaling | S | dct | no |
-| `dst(x, *, type=2, n=None, axes=-1, norm="backward")` | include | Discrete sine transform, types I–IV: Dirichlet boundary problems (fast Poisson solvers), odd extensions | M | rfft | no |
-| `idst(x, *, type=2, n=None, axes=-1, norm="backward")` | include | Exact inverse of `dst` of the same type | S | dst | no |
-| `fftfreq(n, *, spacing=1.0, dtype="float64")` | include | The sample frequencies of an `fft` of length `n` in the transform's output order; needed to label any spectrum and to build frequency-domain filters | S | — | no |
-| `rfftfreq(n, *, spacing=1.0, dtype="float64")` | include | The frequencies of an `rfft` output (`n//2 + 1` non-negative values); the even/odd-length rule is easy to get wrong by hand | S | — | no |
-| `fftshift(x, *, axes=-1)` | include | Moves the zero frequency to the centre for display and for centred frequency-domain masks; the correct shift differs for odd lengths, which makes it a common source of errors | S | roll | no |
-| `ifftshift(x, *, axes=-1)` | include | Exact inverse of `fftshift` (differs from it for odd lengths); needed to put centred data into transform order | S | roll | no |
+| `fft(x, *, n=None, axis=-1, norm="backward")` | include | The discrete Fourier transform over one or several axes: spectra, fast convolution, solving circulant and periodic problems. Any length (mixed radix, Bluestein for large primes) | L | complex arithmetic, thread pool | no |
+| `ifft(x, *, n=None, axis=-1, norm="backward")` | include | Exact inverse of `fft`: back to the time or space domain after filtering or multiplication of spectra | S | fft | no |
+| `rfft(x, *, n=None, axis=-1, norm="backward")` | include | Transform of real input returning the non-redundant half (`n//2 + 1` values along the last of `axis`): half the time and memory of `fft` on real data, which is almost all measured data | M | fft | no |
+| `irfft(x, *, n=None, axis=-1, norm="backward")` | include | Inverse of `rfft` giving real output; `n` fixes the output length along the last axis (needed because even and odd lengths share the half-spectrum size) | M | rfft | no |
+| `dct(x, *, type=2, n=None, axis=-1, norm="backward")` | include | Discrete cosine transform, types I–IV: spectral methods with even boundary conditions, Chebyshev coefficients from samples (`pyst.poly`), energy compaction for smoothing and compression, cepstral features | M | rfft | no |
+| `idct(x, *, type=2, n=None, axis=-1, norm="backward")` | include | Exact inverse of `dct` of the same type; avoids the user having to know the type duality and its scaling | S | dct | no |
+| `dst(x, *, type=2, n=None, axis=-1, norm="backward")` | include | Discrete sine transform, types I–IV: Dirichlet boundary problems (fast Poisson solvers), odd extensions | M | rfft | no |
+| `idst(x, *, type=2, n=None, axis=-1, norm="backward")` | include | Exact inverse of `dst` of the same type | S | dst | no |
+| `fft_frequencies(n, *, spacing=1.0, dtype="float64")` | include | The sample frequencies of an `fft` of length `n` in the transform's output order; needed to label any spectrum and to build frequency-domain filters | S | — | no |
+| `rfft_frequencies(n, *, spacing=1.0, dtype="float64")` | include | The frequencies of an `rfft` output (`n//2 + 1` non-negative values); the even/odd-length rule is easy to get wrong by hand | S | — | no |
+| `fft_shift(x, *, axis=-1)` | include | Moves the zero frequency to the centre for display and for centred frequency-domain masks; the correct shift differs for odd lengths, which makes it a common source of errors | S | roll | no |
+| `ifft_shift(x, *, axis=-1)` | include | Exact inverse of `fft_shift` (differs from it for odd lengths); needed to put centred data into transform order | S | roll | no |
 | `next_fast_len(n, *, real=False)` | include | The smallest length ≥ `n` that the fast kernels handle well (products of small primes; even for `real=True`); padding to it speeds up convolution and spectral estimation | S | — | no |
-| `fft2`, `fftn`, `rfft2`, `rfftn` and inverses (separate names per dimension) | exclude | Near-duplicates of the 1-D names with `axes=` given; one feature, one name | — | — | no |
+| `fft2`, `fftn`, `rfft2`, `rfftn` and inverses (separate names per dimension) | exclude | Near-duplicates of the 1-D names with `axis=` given; one feature, one name | — | — | no |
 | `hfft`, `ihfft` (Hermitian-input transforms) | exclude | `hfft(x)` is `irfft(pyst.conj(x))` with the opposite `norm`, and `ihfft` the conjugate of `rfft` with the opposite `norm`: a renaming of existing transforms rather than a new map | S | — | no |
 | `prev_fast_len(n)` | exclude | Truncating to a fast length is rare compared with padding; the fast kernels handle any length anyway | S | — | no |
 | DCT and DST types V–VIII | exclude | Little use outside specialised spectral methods; types I–IV cover the common boundary conditions | M | — | no |
@@ -75,8 +75,8 @@ chirp-z and resampling are in `pyst.signal` (L2); FFT-based density estimation i
 - **L2 `pyst.signal`** (convolution via FFT, spectral estimation, STFT): `rfft`/`irfft` with
   `n=` padding and `next_fast_len(..., real=True)`; batched transforms along any axis with the
   other axes left alone; fast repeated transforms of one short length (STFT and Welch segments),
-  which needs a C++ plan interface and a cache that is cheap to look up; `fftfreq` and
-  `rfftfreq`; `float32`/`complex64` paths for audio; Bluestein inside `fft` for prime lengths.
+  which needs a C++ plan interface and a cache that is cheap to look up; `fft_frequencies` and
+  `rfft_frequencies`; `float32`/`complex64` paths for audio; Bluestein inside `fft` for prime lengths.
 - **L2 `pyst.poly`**: `dct` type I (Chebyshev coefficients from Chebyshev-extrema samples) and
   type II (from Chebyshev roots), with `norm` settings documented in terms of the coefficient
   scaling.
@@ -99,10 +99,12 @@ chirp-z and resampling are in `pyst.signal` (L2); FFT-based density estimation i
 
 **Decided**
 
-- One name per transform with `axes=`; no `fft2`, `fftn` and related names.
+- One name per transform with `axis=`; no `fft2`, `fftn` and related names.
 - Forward and inverse transforms are separate names; no `inverse=` option.
 - `hfft`, `ihfft`: excluded.
-- `fftshift`, `ifftshift`: included.
+- `fft_shift`, `ifft_shift`: included.
 - Fast Hankel transform (FFTLog): excluded.
 - Public plans: excluded.
-- `fftshift` defaults to `axes=-1`, like every function of the module.
+- `fft_shift` defaults to `axis=-1`, like every function of the module.
+- Helper names follow the Names rule of the conventions (section 7): `fft_frequencies`,
+  `rfft_frequencies`, `fft_shift`, `ifft_shift`; the transform names and `next_fast_len` stay.

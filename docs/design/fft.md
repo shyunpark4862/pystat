@@ -5,23 +5,35 @@ transforms and the algorithm of each kernel.
 
 ## 1. Call path
 
-- **Operands.** `x` is a `pyst.ndarray` of any numeric dtype; strings are a `TypeError`. `axes` is
-  an integer or a tuple of distinct integers (negative values count from the end); `n` is
-  `None`, a positive integer (one axis only) or a tuple with one length per axis. A length
-  shorter than the axis truncates, a longer one pads with zeros.
+- **Operands.** `x` is a `pyst.ndarray` of any numeric dtype; strings are a `TypeError`. `axis`
+  is an integer or a tuple of distinct integers (negative values count from the end; conventions
+  section 7, Axes); `n` is `None`, a positive integer (one axis only) or a tuple with one length
+  per axis. A length shorter than the axis truncates, a longer one pads with zeros. Options are
+  keyword-only; none of them depends on the value of another, so there are no options of one
+  mode. Values of the wrong type are a `TypeError` and values outside an option's set a
+  `ValueError`, both in the form `<function>: <what is wrong>; <how to fix it>`.
 - **Dtypes.** `float32` and `complex64` are computed in single precision, everything else in
   double; `bool` and integers become `float64`. The result dtype follows from the input dtype and
   the transform alone: complex for `fft`, `ifft` and `rfft`, real for `irfft`, and the input's
   kind (real or complex) for DCT and DST, which transform real and imaginary parts separately.
-- **Axes.** The transform runs over the axes in the order given, one axis at a time. For each
-  axis the data is brought into contiguous rows along that axis (the axis moved last, cast to the
-  computation dtype, padded or truncated); a contiguous input that already has that layout is
-  read in place. The result rows are moved back with one copy unless the axis is the last one.
-  `rfft` transforms the last of `axes` first (real to half spectrum) and the others as complex
-  FFTs; `irfft` does the complex inverses first and the real inverse along the last axis last.
-- **Threads.** The rows are independent and each is transformed on one thread, so blocks of rows
-  can follow the thread count (about four blocks per thread, at most 2¹⁶ values each) without
-  changing any result: every result is bit-identical for any thread count.
+- **Axes.** The transform runs over the axes in the order given, one axis at a time, on a
+  C-contiguous array of the computation dtype (the input itself when it already is one, else one
+  cast copy); nothing is transposed. Along the last axis each row is transformed in place of its
+  memory. Along any other axis the lines of one outer block that follow each other in memory are
+  taken up to 32 at a time: a plan executes such a block as interleaved columns, value j of
+  column b at j·inner + b, so its first Stockham stage reads the array and its last writes the
+  result directly, with one or two interleaved buffers in between (section 2). Padding, the real
+  and the trigonometric kernels go through a buffer of the block instead, whose pre- and
+  post-twiddles run across the lines of the block. Temporaries of a multi-axis call and copies
+  are transformed in place. `rfft` transforms the last of `axis` first (real to half spectrum)
+  and the others as complex FFTs; `irfft` does the complex inverses first and the real inverse
+  along the last axis last.
+- **Threads.** Lines are independent and every line gets the bits of a transform of that line
+  alone, whatever its layout, block width or position in a block (the lane operations of a
+  stage are the same for one and for many lines), so blocks of rows or lines can follow the
+  thread count (about four blocks per thread, at most 2¹⁶ values each) without changing any
+  result: every result is bit-identical for any thread count and along any axis. Calls on more
+  than 2¹⁴ values release the GIL.
 - **Norms.** `"backward"` scales the inverse by 1/N, `"forward"` the forward transform, `"ortho"`
   both by 1/√N; for DCT and DST, N is 2(n − 1) for DCT-I, 2(n + 1) for DST-I and 2n otherwise,
   and `"ortho"` also applies the end weights that make the matrix orthogonal (√2 on the first
@@ -39,6 +51,12 @@ transforms and the algorithm of each kernel.
   and m = n / (s r), reads the r values `src[q + s (p + t m)]`, transforms them and writes them
   times the twiddles ω_(m r)^(p u) to `dst[q + s (r p + u)]`. The first pass reads the input
   directly; the last has no twiddles (m = 1) and skips the products.
+- **Columns.** `count` interleaved columns (value j of column b at j·count + b) are one
+  transform whose every stride is `count` times larger: a stage of stride s runs s·count lanes of
+  stride 1, the same lane operations as for one row. Columns of a strided array (values `stride`
+  apart, the columns next to each other) keep the first stage reading the array and the last
+  writing the result at their strides, and alternate between two interleaved buffers in between;
+  Bluestein's chirp products read and write at the strides likewise.
 - **Radices.** Hard-coded butterflies for 2, 3, 4, 5, 7 and 8 (radix 8 is two radix-4 butterflies
   joined by the eighth roots of unity); 11 and 13 by a butterfly generated at compile time from
   the symmetric pairs a_t ± a_(r−t), which needs about r²/2 real multiplications per point instead
@@ -59,8 +77,10 @@ transforms and the algorithm of each kernel.
 ## 3. Real transforms
 
 - **Even lengths.** A real row of even length n is read as n/2 complex values z_j = x_(2j) +
-  i x_(2j+1) (no copy), transformed with the complex plan of length n/2, and separated:
-  E_k = (Z_k + conj Z_(n/2−k)) / 2, O_k = (Z_k − conj Z_(n/2−k)) / 2i, X_k = E_k + ω_n^k O_k,
+  i x_(2j+1) (no copy; interleaved columns are packed into pairs first), transformed with the
+  complex plan of length n/2, and separated:
+  E_k = Z_k/2 + conj Z_(n/2−k)/2, O_k = (Z_k/2 − conj Z_(n/2−k)/2) / i, X_k = E_k + ω_n^k O_k
+  (halved before adding, so that finite spectra up to the largest double do not overflow),
   with k and n/2 − k computed together in place. The inverse runs the same steps backwards:
   Z_k = (X_k + conj X_(n/2−k)) + i (X_k − conj X_(n/2−k)) conj(ω_n^k), whose inverse transform of
   length n/2 is n (x_(2j) + i x_(2j+1)), written straight into the real output.
@@ -92,18 +112,32 @@ O(n) twiddles:
 
 ## 5. Helpers
 
-- `fftfreq(n, spacing=, dtype=)` returns k / (n · spacing) with one rounding per value (k = 0 ..
-  ⌈n/2⌉ − 1, then −⌊n/2⌋ .. −1), `rfftfreq` the values for k ≤ n/2; `spacing` must be positive
-  and finite, `dtype` float32 or float64.
-- `fftshift` and `ifftshift` move each axis by ⌊n/2⌋ and n − ⌊n/2⌋ in one pass: every
+- `fft_frequencies(n, spacing=, dtype=)` returns k / (n · spacing) correctly rounded (ties to
+  even) to `dtype` (k = 0 .. ⌈n/2⌉ − 1, then −⌊n/2⌋ .. −1), `rfft_frequencies` the values for
+  k ≤ n/2: n · spacing is split exactly into two doubles by a fused multiply-add, the quotient is
+  corrected by its exact remainder, and a quotient next to a midpoint is settled by the exact sign
+  of the residual at that midpoint (an expansion sum). `spacing` must be positive and finite;
+  `dtype` is float32 or float64 (another dtype is a `ValueError`, as a value outside the option's
+  set).
+- `fft_shift` and `ifft_shift` move each axis by ⌊n/2⌋ and n − ⌊n/2⌋ in one pass: every
   combination of the two blocks per axis is one strided copy.
 - `next_fast_len(n, real=)` is the smallest length ≥ n with prime factors 2, 3, 5 and 7 (even for
-  `real=True`).
+  `real=True`; 1 for n = 1): each of the about 4000 products 3^b 5^c 7^d below 2⁶³ is raised to the
+  least sufficient power of two, so any n takes microseconds. An n whose answer would not fit in
+  int64 is a `ValueError` that names the largest accepted n.
 
 ## 6. Accuracy
 
 The contracts (contracts/fft.toml) bound the normwise error ‖y − y_ref‖₂ / ‖y_ref‖₂ in units of
-ε log₂(2n), against the defining sums in double-double arithmetic with twiddles from mpmath
-(tests/fft/test_fft_accuracy.py), over every length up to 33, powers of 2, 3, 5, 7, 11 and 13,
-mixed radices and the primes 127, 509 and 1031 (Bluestein), in single and double precision. The
-measured maximum is below 0.6 for every transform; each tolerance is 1.
+ε log₂(2n), against the defining sums in double-double arithmetic with twiddles from mpmath,
+summed pairwise (tests/fft/test_fft_accuracy.py), for the three norms (the scale and the
+orthonormal end weights applied in double-double), over every length up to 33, powers of 2, 3,
+5, 7, 11 and 13, mixed radices and the primes 127, 509 and 1031 (Bluestein), in single and
+double precision; the deep tier adds 2048, 3375, 4096, 4199 and 8191. The measured maximum is
+0.35 for the complex and real FFTs and 1.07 for DCT and DST (length 1 under `"ortho"`, whose
+scale and end weight are two roundings of one ε); the tolerances are 1 and 2. The helpers are
+exact: correctly rounded frequencies, permutations and integer lengths.
+
+Non-finite input gives non-finite output in the affected values, without a promise about which
+ones become `nan`: a separation step adds and subtracts values that may both be infinite, in the
+complex and in the real path.
