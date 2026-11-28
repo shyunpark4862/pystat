@@ -167,7 +167,9 @@ public:
                 if (gk == 0 && akk == 0) {
                     throw LinAlgError(std::string(function) +
                                       ": the matrix is singular (a zero pivot remains after "
-                                      "pivoting)");
+                                      "pivoting)" +
+                                      "; it has no unique solution, so for a least-squares "
+                                      "solution use iterative_least_squares");
                 }
                 if (akk >= alpha * gk) {
                     pivot1(k);

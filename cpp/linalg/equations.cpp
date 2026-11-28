@@ -424,7 +424,9 @@ NDArray solve_sylvester(const NDArray& a_in, const NDArray& b_in, const NDArray&
     std::int64_t n = rows(b_in);
     if (rows(c_in) != m || cols(c_in) != n) {
         throw ValueError("solve_sylvester: 'c' must be " + std::to_string(m) + " x " +
-                         std::to_string(n));
+                         std::to_string(n) + ", got " + std::to_string(rows(c_in)) + " x " +
+                         std::to_string(cols(c_in)) +
+                         "; pass 'c' with the rows of 'a' and the columns of 'b'");
     }
     DType d = promote(joint_dtype(a_in, b_in, name), compute_dtype(c_in.dtype(), name)).value();
     Shape batch = broadcast_shapes(batch_of(a_in, 2), batch_of(b_in, 2), name);
@@ -471,7 +473,8 @@ NDArray solve_lyapunov(const NDArray& a_in, const NDArray& q_in, bool discrete,
     need_square(q_in, name, "q");
     std::int64_t n = rows(a_in);
     if (rows(q_in) != n) {
-        throw ValueError("solve_lyapunov: 'a' and 'q' must have the same size");
+        throw ValueError("solve_lyapunov: 'a' and 'q' must have the same size; pass an n x n "
+                         "'q' for an n x n 'a'");
     }
     DType d = joint_dtype(a_in, q_in, name);
     Shape batch = broadcast_shapes(batch_of(a_in, 2), batch_of(q_in, 2), name);
@@ -505,13 +508,17 @@ NDArray solve_riccati(const NDArray& a_in, const NDArray& b_in, const NDArray& q
     std::int64_t m = rows(a_in);
     std::int64_t n = cols(b_in);
     if (rows(b_in) != m || rows(q_in) != m || rows(r_in) != n) {
-        throw ValueError("solve_riccati: a and q must be m x m, b m x n and r n x n");
+        throw ValueError("solve_riccati: a and q must be m x m, b m x n and r n x n; pass "
+                         "matrices of these sizes, with m the size of 'a' and n the columns of "
+                         "'b'");
     }
     if (s_in != nullptr && (rows(*s_in) != m || cols(*s_in) != n)) {
-        throw ValueError("solve_riccati: 's' must be m x n");
+        throw ValueError("solve_riccati: 's' must be m x n; pass an 's' of shape (" +
+                         std::to_string(m) + ", " + std::to_string(n) + ")");
     }
     if (e_in != nullptr && (rows(*e_in) != m || cols(*e_in) != m)) {
-        throw ValueError("solve_riccati: 'e' must be m x m");
+        throw ValueError("solve_riccati: 'e' must be m x m; pass an 'e' of shape (" +
+                         std::to_string(m) + ", " + std::to_string(m) + ")");
     }
     DType d = promote(joint_dtype(a_in, b_in, name), joint_dtype(q_in, r_in, name)).value();
     Shape batch = broadcast_shapes(batch_of(a_in, 2), batch_of(b_in, 2), name);

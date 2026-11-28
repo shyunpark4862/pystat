@@ -459,18 +459,20 @@ void eig(const NDArray& a_in, const NDArray* b_in, bool hermitian, bool vectors,
     std::int64_t n = rows(a_in);
     if ((range.by_index || range.by_value) && !hermitian) {
         throw ValueError("eig: index_range and value_range apply to structure=\"symmetric\" or "
-                         "\"hermitian\" only");
+                         "\"hermitian\" only; pass one of these structures or omit the range");
     }
     if (range.by_index && (range.first < 0 || range.last < range.first || range.last > n)) {
-        throw ValueError("eig: index_range must satisfy 0 <= first <= last <= " +
-                         std::to_string(n));
+        throw ValueError(
+            "eig: index_range must satisfy 0 <= first <= last <= " + std::to_string(n) +
+            "; pass index_range=(first, last) within these bounds");
     }
     DType d = compute_dtype(a_in.dtype(), name);
     Shape batch = batch_of(a_in, 2);
     if (b_in != nullptr) {
         need_square(*b_in, name, "b");
         if (rows(*b_in) != n) {
-            throw ValueError("eig: 'a' and 'b' must have the same size");
+            throw ValueError("eig: 'a' and 'b' must have the same size; pass an n x n 'b' for an "
+                             "n x n 'a'");
         }
         d = joint_dtype(a_in, *b_in, name);
         batch = broadcast_shapes(batch, batch_of(*b_in, 2), name);
@@ -1013,7 +1015,8 @@ NDArray cond(const NDArray& a_in, MatrixOrd ord, bool estimate) {
     const char* name = "cond";
     need_matrix(a_in, name, "a");
     if (ord == MatrixOrd::Nuc) {
-        throw ValueError("cond: ord must be 1, 2, inf or \"fro\"");
+        throw ValueError("cond: ord must be 1, 2, inf or \"fro\"; the nuclear norm is not "
+                         "available here, so pass one of these");
     }
     if (estimate && ord != MatrixOrd::One) {
         throw ValueError("cond: estimate=True gives the 1-norm condition number; use ord=1");
@@ -1098,7 +1101,8 @@ NDArray vector_norm(const NDArray& x_in, double p, const std::vector<int>& axes_
                     bool keepdims) {
     const char* name = "vector_norm";
     if (!(p > 0)) {
-        throw ValueError("vector_norm: ord must be positive (inf for the largest magnitude)");
+        throw ValueError("vector_norm: ord must be positive; pass ord > 0, or ord=inf for the "
+                         "largest magnitude");
     }
     int nd = x_in.ndim();
     std::vector<char> reduced(static_cast<std::size_t>(nd), all_axes ? 1 : 0);
@@ -1106,10 +1110,12 @@ NDArray vector_norm(const NDArray& x_in, double p, const std::vector<int>& axes_
         int a = ax < 0 ? ax + nd : ax;
         if (a < 0 || a >= nd) {
             throw ValueError("vector_norm: axis " + std::to_string(ax) + " is out of range for " +
-                             std::to_string(nd) + " dimensions");
+                             std::to_string(nd) + " dimensions; pass an axis in -" +
+                             std::to_string(nd) + " .. " + std::to_string(nd - 1));
         }
         if (reduced[static_cast<std::size_t>(a)] != 0) {
-            throw ValueError("vector_norm: axis " + std::to_string(ax) + " is repeated");
+            throw ValueError("vector_norm: axis " + std::to_string(ax) +
+                             " is repeated; name each axis once");
         }
         reduced[static_cast<std::size_t>(a)] = 1;
     }

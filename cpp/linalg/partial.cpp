@@ -170,7 +170,9 @@ template <class T>
 void start_vector(const PartialOptions& o, std::int64_t n, T* v) {
     if (o.v0.buffer()) {
         if (o.v0.ndim() != 1 || o.v0.size() != n) {
-            throw ValueError("v0 must be one-dimensional with " + std::to_string(n) + " values");
+            throw ValueError(std::string(o.function) + ": v0 must be one-dimensional with " +
+                             std::to_string(n) + " values; pass a vector of " + std::to_string(n) +
+                             " values or v0=None for a random start");
         }
         WarningFlags ignored;
         NDArray c = cast(o.v0.c_contiguous() ? o.v0 : o.v0.copy(), dtype_of<T>(), ignored);
@@ -188,7 +190,9 @@ void start_vector(const PartialOptions& o, std::int64_t n, T* v) {
     }
     double s = norm(v, n);
     if (s == 0) {
-        throw ValueError("v0 must not be zero");
+        throw ValueError(std::string(o.function) +
+                         ": v0 must not be zero; pass a nonzero vector or v0=None for a random "
+                         "start");
     }
     for (std::int64_t i = 0; i < n; ++i) {
         v[i] /= s;
@@ -198,7 +202,8 @@ void start_vector(const PartialOptions& o, std::int64_t n, T* v) {
 /** Eigen-decomposition of the m x m Hermitian matrix h (column-major): w ascending, s the
  * eigenvectors. */
 template <class T>
-void small_eigh(std::int64_t m, std::vector<T> h, std::vector<double>& w, std::vector<T>& s) {
+void small_eigh(std::int64_t m, std::vector<T> h, std::vector<double>& w, std::vector<T>& s,
+                const char* function) {
     Int nn = static_cast<Int>(m), info = 0, lwork = -1;
     w.assign(u(m), 0);
     char jobz = 'V', uplo = 'L';
@@ -217,7 +222,9 @@ void small_eigh(std::int64_t m, std::vector<T> h, std::vector<double>& w, std::v
         dsyev_(&jobz, &uplo, &nn, h.data(), &nn, w.data(), work.data(), &lwork, &info);
     }
     if (info != 0) {
-        throw LinAlgError("partial_eig: the projected eigenproblem did not converge");
+        throw LinAlgError(std::string(function) +
+                          ": the projected eigenproblem did not converge; check that the "
+                          "operator's products are finite");
     }
     s = std::move(h);
 }
@@ -348,7 +355,7 @@ PartialResult lanczos(const Operator& a, const PartialOptions& o, std::string wh
             }
         }
         // The projected matrix (the coupling of the last basis vector is beta).
-        small_eigh<T>(m, H, theta, S);
+        small_eigh<T>(m, H, theta, S, o.function);
         std::vector<C> z(theta.begin(), theta.end());
         order = wanted_order(z, which);
         double scale = 0;
@@ -479,7 +486,7 @@ bool complex_dtype(DType d) {
 void check_k(std::int64_t k, std::int64_t n, const char* function) {
     if (k < 1 || k > n) {
         throw ValueError(std::string(function) + ": k must be in 1 .. " + std::to_string(n) +
-                         ", got " + std::to_string(k));
+                         ", got " + std::to_string(k) + "; pass a k in this range");
     }
 }
 
@@ -487,14 +494,16 @@ void check_k(std::int64_t k, std::int64_t n, const char* function) {
 
 PartialResult partial_eigh(const Operator& a, const PartialOptions& o) {
     if (a.rows != a.cols) {
-        throw ValueError("partial_eig: the operator must be square");
+        throw ValueError("partial_eig: the operator must be square, got " + std::to_string(a.rows) +
+                         " x " + std::to_string(a.cols) +
+                         "; use partial_svd for a rectangular operator");
     }
     check_k(o.k, a.rows, "partial_eig");
     static const char* names[] = {"largest", "smallest", "largest_magnitude", "smallest_magnitude"};
     if (std::find(std::begin(names), std::end(names), o.which) == std::end(names)) {
         throw ValueError("partial_eig: which must be \"largest\", \"smallest\", "
                          "\"largest_magnitude\" or \"smallest_magnitude\", got \"" +
-                         o.which + "\"");
+                         o.which + "\"; pass one of these");
     }
     std::string which = o.shift_invert ? "largest_magnitude" : o.which;
     bool complex = complex_dtype(a.dtype) || (o.v0.buffer() && complex_dtype(o.v0.dtype()));
@@ -517,7 +526,8 @@ void small_schur(std::int64_t m, std::vector<C>& t, std::vector<C>& z) {
     zgees_(&jobvs, &sort, nullptr, &nn, t.data(), &nn, &sdim, w.data(), z.data(), &nn, work.data(),
            &lwork, rwork.data(), nullptr, &info);
     if (info != 0) {
-        throw LinAlgError("partial_eig: the projected Schur decomposition did not converge");
+        throw LinAlgError("partial_eig: the projected Schur decomposition did not converge; "
+                          "check that the operator's products are finite");
     }
 }
 
@@ -560,7 +570,9 @@ void triangular_vectors(std::int64_t m, std::vector<C> t, std::vector<C>& x) {
 
 PartialResult partial_eig(const Operator& a, const PartialOptions& o) {
     if (a.rows != a.cols) {
-        throw ValueError("partial_eig: the operator must be square");
+        throw ValueError("partial_eig: the operator must be square, got " + std::to_string(a.rows) +
+                         " x " + std::to_string(a.cols) +
+                         "; use partial_svd for a rectangular operator");
     }
     std::int64_t n = a.rows, k = o.k;
     check_k(k, n, "partial_eig");
@@ -570,7 +582,7 @@ PartialResult partial_eig(const Operator& a, const PartialOptions& o) {
         throw ValueError("partial_eig: which must be \"largest_magnitude\", "
                          "\"smallest_magnitude\", \"largest_real\", \"smallest_real\", "
                          "\"largest_imag\" or \"smallest_imag\", got \"" +
-                         o.which + "\"");
+                         o.which + "\"; pass one of these");
     }
     std::string which = o.shift_invert ? "largest_magnitude" : o.which;
     // The subspace: max(3k + 1, 30) vectors (measured on 2-D Laplacians to need no more
@@ -759,10 +771,11 @@ PartialResult partial_svd(const Operator& a, const PartialOptions& o, const std:
     check_k(k, std::min(rows, cols), "partial_svd");
     if (method != "lanczos" && method != "randomized") {
         throw ValueError("partial_svd: method must be \"lanczos\" or \"randomized\", got \"" +
-                         method + "\"");
+                         method + "\"; pass one of these");
     }
     if (!a.has_adjoint) {
-        throw TypeError("partial_svd: the operator needs its adjoint (rmatvec)");
+        throw TypeError("partial_svd: the operator needs its adjoint (rmatvec); give the "
+                        "LinearOperator an rmatvec, or pass a matrix");
     }
     bool complex = complex_dtype(a.dtype);
     PartialResult out;
@@ -833,9 +846,11 @@ PartialResult partial_svd(const Operator& a, const PartialOptions& o, const std:
         };
         PartialOptions eo = o;
         eo.which = "largest";
+        eo.function = "partial_svd";
         if (o.v0.buffer()) {
             if (o.v0.ndim() != 1 || o.v0.size() != cols) {
-                throw ValueError("partial_svd: v0 must have " + std::to_string(cols) + " values");
+                throw ValueError("partial_svd: v0 must have " + std::to_string(cols) +
+                                 " values; pass a vector with one value per column of 'a'");
             }
             NDArray start = NDArray::allocate(eo.v0.dtype(), {rows + cols}, true);
             WarningFlags ignored;
@@ -944,7 +959,8 @@ PartialResult partial_svd(const Operator& a, const PartialOptions& o, const std:
     // Randomized range finding with power iterations, re-orthonormalized by QR.
     std::int64_t l = std::min(std::min(rows, cols), k + std::max<std::int64_t>(0, oversamples));
     if (oversamples < 0 || power_iterations < 0) {
-        throw ValueError("partial_svd: oversamples and power_iterations must not be negative");
+        throw ValueError("partial_svd: oversamples and power_iterations must not be negative; "
+                         "pass values >= 0");
     }
     auto run = [&]<class T>() {
         Apply<T> op(a, true);
@@ -1006,7 +1022,8 @@ PartialResult partial_svd(const Operator& a, const PartialOptions& o, const std:
                     work.data(), &lwork, iwork.data(), &info);
         }
         if (info != 0) {
-            throw LinAlgError("partial_svd: the projected SVD did not converge");
+            throw LinAlgError("partial_svd: the projected SVD did not converge; check that the "
+                              "operator's products are finite");
         }
         // a's right singular vectors are uw (cols x l); left ones are Q (vz^H)^... : B = Z S W^H
         // with Z = vz^H, so u = Q Z.

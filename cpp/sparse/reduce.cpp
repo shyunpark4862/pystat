@@ -102,7 +102,8 @@ std::int64_t first_gap(const std::int32_t* idx, std::int64_t s, std::int64_t e,
 }
 
 [[noreturn]] void raise_nan(const std::string& name) {
-    throw ValueError(name + ": the input contains nan and nan=\"raise\"");
+    throw ValueError(name + ": the input contains nan and nan=\"raise\"; pass nan=\"omit\" to "
+                            "skip nan values");
 }
 
 /** The dtype of the dense reduction of an array of dtype d (one probe on a 1 x 1 array). */
@@ -150,7 +151,8 @@ NDArray reduce_lines(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int64
     case Reduce::Std: {
         bool mean_like = op != Reduce::Sum;
         if (mean_like && width == 0 && lines > 0) {
-            throw ValueError(name + ": the input is empty along the reduced axes");
+            throw ValueError(name + ": the input is empty along the reduced axes; "
+                                    "reduce over axes of nonzero length");
         }
         using M = std::conditional_t<kComplex, std::complex<double>, double>;
         std::vector<M> stats(static_cast<std::size_t>(lines));
@@ -198,7 +200,8 @@ NDArray reduce_lines(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int64
         });
         if (mean_like && width - ddof <= 0) {
             throw ValueError(name + ": needs more than ddof=" + std::to_string(ddof) +
-                             " observations, got " + std::to_string(width));
+                             " observations, got " + std::to_string(width) +
+                             "; pass a ddof below the number of observations");
         }
         DType compute = !mean_like ? (kComplex                      ? DType::Complex128
                                       : std::is_floating_point_v<T> ? DType::Float64
@@ -241,7 +244,8 @@ NDArray reduce_lines(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int64
     default: {
         {
             if (width == 0) {
-                throw ValueError(name + ": the input is empty along the reduced axes");
+                throw ValueError(name + ": the input is empty along the reduced axes; "
+                                        "reduce over axes of nonzero length");
             }
             bool largest = op == Reduce::Max || op == Reduce::ArgMax;
             bool arg = op == Reduce::ArgMin || op == Reduce::ArgMax;
@@ -313,7 +317,8 @@ NDArray whole_moments(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int6
     constexpr bool kComplex = requires(T z) { z.real(); };
     using M = std::conditional_t<kComplex, std::complex<double>, double>;
     if (a.rows == 0 || a.cols == 0) {
-        throw ValueError(name + ": the input is empty along the reduced axes");
+        throw ValueError(name + ": the input is empty along the reduced axes; "
+                                "reduce over axes of nonzero length");
     }
     const T* v = reinterpret_cast<const T*>(a.data.data());
     const std::int64_t* p = a.ptr();
@@ -360,7 +365,8 @@ NDArray whole_moments(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int6
         if (count - static_cast<double>(ddof) <= 0) {
             throw ValueError(name + ": needs more than ddof=" + std::to_string(ddof) +
                              " observations, got " +
-                             std::to_string(static_cast<std::int64_t>(count)));
+                             std::to_string(static_cast<std::int64_t>(count)) +
+                             "; pass a ddof below the number of observations");
         }
         auto square = [](M d) {
             if constexpr (kComplex) {
@@ -441,7 +447,8 @@ NDArray cross_moments(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int6
     }
     bool mean_like = op != Reduce::Sum;
     if (mean_like && lines == 0 && width > 0) {
-        throw ValueError(name + ": the input is empty along the reduced axes");
+        throw ValueError(name + ": the input is empty along the reduced axes; "
+                                "reduce over axes of nonzero length");
     }
     std::vector<std::int64_t> bounds = scatter_blocks(p, lines, width);
     std::int64_t blocks = static_cast<std::int64_t>(bounds.size()) - 1;
@@ -543,7 +550,8 @@ NDArray cross_moments(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int6
         } else {
             if (static_cast<double>(lines - ddof) <= 0 && width > 0) {
                 throw ValueError(name + ": needs more than ddof=" + std::to_string(ddof) +
-                                 " observations, got " + std::to_string(lines));
+                                 " observations, got " + std::to_string(lines) +
+                                 "; pass a ddof below the number of observations");
             }
             auto square = [](M d) -> M {
                 if constexpr (kComplex) {
@@ -669,7 +677,8 @@ NDArray reduce(const SparseMatrix& a, Reduce op, std::optional<int> axis, bool k
         // Min, Max, ArgMin, ArgMax: reduce rows (C order), then pick among the row results.
         SparseMatrix rows = c.csr ? c : asformat(c, true);
         if (rows.rows * rows.cols == 0) {
-            throw ValueError(name + ": the input is empty along the reduced axes");
+            throw ValueError(name + ": the input is empty along the reduced axes; "
+                                    "reduce over axes of nonzero length");
         }
         bool arg = op == Reduce::ArgMin || op == Reduce::ArgMax;
         NDArray value = visit_numeric(rows.dtype(), [&]<class T>() {

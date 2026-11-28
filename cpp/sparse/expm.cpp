@@ -388,10 +388,11 @@ bool complex_dtype(DType d) {
 double one_norm_estimate(const linalg::Operator& a, std::int64_t blocks) {
     if (blocks < 1) {
         throw ValueError("one_norm_estimate: blocks must be at least 1, got " +
-                         std::to_string(blocks));
+                         std::to_string(blocks) + "; pass blocks >= 1");
     }
     if (!a.has_adjoint) {
-        throw TypeError("one_norm_estimate: the LinearOperator needs its rmatvec");
+        throw TypeError("one_norm_estimate: the LinearOperator needs its rmatvec; give it an "
+                        "rmatvec, or pass a sparse matrix");
     }
     bool cx = complex_dtype(a.dtype);
     linalg::LinearMap map = a.realize(cx ? DType::Complex128 : DType::Float64, true);
@@ -411,22 +412,24 @@ NDArray expm_multiply(const linalg::Operator& a, const NDArray& b, double t,
                       const std::vector<double>* times, const ExpmShift& shift, DType out) {
     if (a.rows != a.cols) {
         throw ValueError("expm_multiply: a must be square, got (" + std::to_string(a.rows) + ", " +
-                         std::to_string(a.cols) + ")");
+                         std::to_string(a.cols) + "); pass an n x n operator");
     }
     if (b.ndim() != 1 && b.ndim() != 2) {
-        throw TypeError("expm_multiply: b must be a one- or two-dimensional pystat.ndarray");
+        throw TypeError("expm_multiply: b must be a one- or two-dimensional pystat.ndarray; pass "
+                        "b of shape (n,) or (n, k)");
     }
     if (b.shape()[0] != a.cols) {
         throw ValueError("expm_multiply: b has " + std::to_string(b.shape()[0]) + " rows, a has " +
-                         std::to_string(a.cols));
+                         std::to_string(a.cols) + "; pass b with " + std::to_string(a.cols) +
+                         " rows");
     }
     if (!std::isfinite(t) || (times && !std::all_of(times->begin(), times->end(),
                                                     [](double v) { return std::isfinite(v); }))) {
-        throw ValueError("expm_multiply: t must be finite");
+        throw ValueError("expm_multiply: t must be finite; pass finite times");
     }
     if (!shift.norm1 && !a.has_adjoint) {
         throw TypeError("expm_multiply: the LinearOperator needs its rmatvec (for the 1-norm "
-                        "estimate)");
+                        "estimate); give it an rmatvec, or pass a sparse matrix");
     }
     bool cx = complex_dtype(a.dtype) || complex_dtype(b.dtype()) || shift.mu.imag() != 0;
     return cx ? run<C>(a, b, t, times, shift, out) : run<double>(a, b, t, times, shift, out);

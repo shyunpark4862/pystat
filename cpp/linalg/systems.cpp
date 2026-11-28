@@ -334,7 +334,8 @@ NDArray solve(const NDArray& a_in, const NDArray& b_in, Structure structure, boo
     const char* name = "solve";
     need_square(a_in, name, "a");
     if (unit_diagonal && structure != Structure::Lower && structure != Structure::Upper) {
-        throw ValueError("solve: unit_diagonal=True needs structure=\"lower\" or \"upper\"");
+        throw ValueError("solve: unit_diagonal=True needs structure=\"lower\" or \"upper\"; "
+                         "pass one of these or omit unit_diagonal");
     }
     std::int64_t m = rows(a_in);
     bool vector = false;
@@ -575,11 +576,12 @@ NDArray lu_solve(const NDArray& lu_in, const NDArray& perm_in, const NDArray& b_
     std::int64_t m = rows(lu_in);
     DType pd = perm_in.dtype();
     if (pd != DType::Int64 && pd != DType::Int32 && pd != DType::UInt8) {
-        throw TypeError("lu_solve: 'permutation' must be an integer array, as returned by lu");
+        throw TypeError("lu_solve: 'permutation' must be an integer array; pass the "
+                        "permutation that lu returned");
     }
     if (perm_in.ndim() < 1 || perm_in.shape().back() != m) {
         throw ValueError("lu_solve: 'permutation' must have " + std::to_string(m) +
-                         " entries in its last axis");
+                         " entries in its last axis; pass the permutation that lu returned");
     }
     bool vector = false;
     NDArray b_mat = as_rhs(b_in, m, name, vector);
@@ -609,7 +611,8 @@ NDArray lu_solve(const NDArray& lu_in, const NDArray& perm_in, const NDArray& b_
                 for (std::int64_t i = 0; i < m; ++i) {
                     if (row[i] < 0 || row[i] >= m || seen[static_cast<std::size_t>(row[i])] != 0) {
                         throw ValueError("lu_solve: 'permutation' is not a permutation of 0 .. " +
-                                         std::to_string(m - 1));
+                                         std::to_string(m - 1) +
+                                         "; pass the permutation that lu returned");
                     }
                     seen[static_cast<std::size_t>(row[i])] = 1;
                 }

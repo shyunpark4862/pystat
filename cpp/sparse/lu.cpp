@@ -137,7 +137,9 @@ void factor_columns(const SparseMatrix& a, const T* av, const std::vector<std::i
         }
         if (ipiv < 0 || !(best > 0)) {
             throw LinAlgError(std::string(function) + ": the matrix is singular (column " +
-                              std::to_string(col) + " has no nonzero pivot after elimination)");
+                              std::to_string(col) + " has no nonzero pivot after elimination)" +
+                              "; it has no unique solution, so for a least-squares solution use "
+                              "iterative_least_squares");
         }
         T pivot = x[u(ipiv)];
         for (std::int64_t r = top; r < n; ++r) {

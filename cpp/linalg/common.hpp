@@ -37,7 +37,9 @@ inline DType compute_dtype(DType d, const char* function) {
     case DType::Complex128:
         return d;
     case DType::String:
-        throw TypeError(std::string(function) + ": linear algebra is not defined for strings");
+        throw TypeError(std::string(function) +
+                        ": linear algebra is not defined for strings; convert numbers stored as "
+                        "text with astype(pyst.float64)");
     default:
         return DType::Float64;
     }
@@ -54,7 +56,8 @@ inline void need_matrix(const NDArray& a, const char* function, const char* name
         throw ValueError(std::string(function) + ": '" + name +
                          "' must have at least two dimensions (a matrix or a stack of matrices), "
                          "got " +
-                         std::to_string(a.ndim()));
+                         std::to_string(a.ndim()) +
+                         "; reshape a vector of n values to (n, 1) or (1, n)");
     }
 }
 
@@ -70,7 +73,8 @@ inline void need_square(const NDArray& a, const char* function, const char* name
     need_matrix(a, function, name);
     if (rows(a) != cols(a)) {
         throw ValueError(std::string(function) + ": '" + name + "' must be square, got " +
-                         std::to_string(rows(a)) + " x " + std::to_string(cols(a)));
+                         std::to_string(rows(a)) + " x " + std::to_string(cols(a)) +
+                         "; pass an n x n matrix or a stack of them");
     }
 }
 
@@ -505,13 +509,16 @@ inline char trans_flag(bool transpose, bool complex) {
 /** Right-hand side b as a stack (..., M, K); `vector` when b has one dimension. */
 inline NDArray as_rhs(const NDArray& b, std::int64_t m, const char* function, bool& vector) {
     if (b.ndim() == 0) {
-        throw ValueError(std::string(function) + ": 'b' must have at least one dimension");
+        throw ValueError(std::string(function) +
+                         ": 'b' must have at least one dimension; pass an array of shape (n,) "
+                         "or (n, k)");
     }
     vector = b.ndim() == 1;
     NDArray r = vector ? b.reshaped({b.shape()[0], 1}) : b;
     if (rows(r) != m) {
         throw ValueError(std::string(function) + ": 'b' has " + std::to_string(rows(r)) +
-                         " rows where 'a' has " + std::to_string(m));
+                         " rows where 'a' has " + std::to_string(m) + "; pass 'b' with " +
+                         std::to_string(m) + " rows");
     }
     return r;
 }

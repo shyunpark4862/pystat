@@ -396,7 +396,7 @@ IterativeResult iterative_solve(const Operator& a, const NDArray& b, const Itera
     if (o.method != "cg" && o.method != "minres" && o.method != "gmres" && o.method != "bicgstab") {
         throw ValueError("iterative_solve: method must be \"cg\", \"minres\", \"gmres\" or "
                          "\"bicgstab\", got \"" +
-                         o.method + "\"");
+                         o.method + "\"; pass one of these");
     }
     if (a.rows != a.cols) {
         throw ValueError("iterative_solve: the operator must be square, got (" +
@@ -405,13 +405,17 @@ IterativeResult iterative_solve(const Operator& a, const NDArray& b, const Itera
     }
     if (b.ndim() != 1 || b.size() != a.rows) {
         throw ValueError("iterative_solve: b must be one-dimensional with " +
-                         std::to_string(a.rows) + " values");
+                         std::to_string(a.rows) +
+                         " values; pass one value per row of the operator, and solve for several "
+                         "right-hand sides one at a time");
     }
     if (o.restart && o.method != "gmres") {
-        throw ValueError("iterative_solve: restart applies to method=\"gmres\" only");
+        throw ValueError("iterative_solve: restart applies to method=\"gmres\" only; pass "
+                         "method=\"gmres\" or omit restart");
     }
     if (o.restart && *o.restart < 1) {
-        throw ValueError("iterative_solve: restart must be positive");
+        throw ValueError("iterative_solve: restart must be positive; pass restart >= 1 or "
+                         "None");
     }
     DType d = compute_dtype(a.dtype, b.dtype());
     if (o.preconditioner) {
@@ -420,14 +424,17 @@ IterativeResult iterative_solve(const Operator& a, const NDArray& b, const Itera
     std::int64_t n = a.rows;
     double rtol = o.rtol.value_or(default_rtol(d));
     if (!(rtol >= 0) || !(o.atol >= 0)) {
-        throw ValueError("iterative_solve: rtol and atol must be non-negative");
+        throw ValueError("iterative_solve: rtol and atol must be non-negative; pass values >= "
+                         "0");
     }
     std::int64_t max_iter = o.max_iter.value_or(std::max<std::int64_t>(1000, 10 * n));
     if (max_iter < 0) {
-        throw ValueError("iterative_solve: max_iter must not be negative");
+        throw ValueError("iterative_solve: max_iter must not be negative; pass max_iter >= 0 "
+                         "or None");
     }
     if (o.x0.buffer() && o.x0.size() != n) {
-        throw ValueError("iterative_solve: x0 must have " + std::to_string(n) + " values");
+        throw ValueError("iterative_solve: x0 must have " + std::to_string(n) +
+                         " values; pass one value per column of the operator, or x0=None");
     }
     IterativeResult out;
     linalg::LinearMap map = a.realize(d, false);
@@ -499,23 +506,26 @@ IterativeResult lsmr(const Operator& a, const NDArray& b, double damp,
     }
     if (b.ndim() != 1 || b.size() != a.rows) {
         throw ValueError("iterative_least_squares: b must be one-dimensional with " +
-                         std::to_string(a.rows) + " values");
+                         std::to_string(a.rows) +
+                         " values; pass one value per row of the operator");
     }
     if (!(damp >= 0)) {
-        throw ValueError("iterative_least_squares: damp must be non-negative");
+        throw ValueError("iterative_least_squares: damp must be non-negative; pass damp >= 0");
     }
     DType d = compute_dtype(a.dtype, b.dtype());
     // In Fong and Saunders' notation btol is rtol and atol is normal_rtol.
     double atol = normal_rtol_in.value_or(default_rtol(d));
     double btol = rtol_in.value_or(default_rtol(d));
     if (!(atol >= 0) || !(btol >= 0)) {
-        throw ValueError("iterative_least_squares: rtol and normal_rtol must be non-negative");
+        throw ValueError("iterative_least_squares: rtol and normal_rtol must be non-negative; "
+                         "pass values >= 0");
     }
     std::int64_t n = a.cols;
     std::int64_t max_iter =
         max_iter_in.value_or(std::max<std::int64_t>(1000, 10 * std::min(a.rows, a.cols)));
     if (x0.buffer() && x0.size() != n) {
-        throw ValueError("iterative_least_squares: x0 must have " + std::to_string(n) + " values");
+        throw ValueError("iterative_least_squares: x0 must have " + std::to_string(n) +
+                         " values; pass one value per column of the operator, or x0=None");
     }
     IterativeResult out;
     linalg::LinearMap map = a.realize(d, true);

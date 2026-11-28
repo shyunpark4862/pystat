@@ -57,7 +57,7 @@ void ilu0(const SparseMatrix& a, Factor& out, const char* function) {
         if (diag[u(i)] < 0) {
             throw LinAlgError(std::string(function) + ": row " + std::to_string(i) +
                               " has no stored diagonal entry; ILU(0) keeps a's pattern, so the "
-                              "diagonal must be stored");
+                              "store every diagonal entry of 'a'");
         }
     }
     std::vector<std::int64_t> where(u(n), -1);
@@ -70,7 +70,9 @@ void ilu0(const SparseMatrix& a, Factor& out, const char* function) {
             T pivot = v[u(diag[u(k)])];
             if (pivot == T{}) {
                 throw LinAlgError(std::string(function) + ": zero pivot at row " +
-                                  std::to_string(k) + " of ILU(0)");
+                                  std::to_string(k) +
+                                  " of ILU(0); shift the diagonal, or factor exactly with "
+                                  "factorize(a, kind=\"lu\"), which pivots");
             }
             v[u(t)] /= pivot;
             T lik = v[u(t)];
@@ -86,7 +88,8 @@ void ilu0(const SparseMatrix& a, Factor& out, const char* function) {
         }
         if (v[u(diag[u(i)])] == T{}) {
             throw LinAlgError(std::string(function) + ": zero pivot at row " + std::to_string(i) +
-                              " of ILU(0)");
+                              " of ILU(0); shift the diagonal, or factor exactly with "
+                              "factorize(a, kind=\"lu\"), which pivots");
         }
     }
     out.values = NDArray::allocate(out.dtype, {0});
@@ -116,7 +119,8 @@ void ic0(const SparseMatrix& a, Factor& out, const char* function) {
         }
         if (!has_diag) {
             throw LinAlgError(std::string(function) + ": row " + std::to_string(i) +
-                              " has no stored diagonal entry");
+                              " has no stored diagonal entry, and IC(0) keeps the pattern of 'a'; "
+                              "store every diagonal entry of 'a'");
         }
         ptr.push_back(static_cast<std::int64_t>(idx.size()));
     }

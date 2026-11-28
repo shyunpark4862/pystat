@@ -124,7 +124,8 @@ void LinearMap::check_type(std::size_t size, bool adjoint) const {
                          std::string(info(dtype).name));
     }
     if (adjoint && !adjoint_) {
-        throw TypeError("the operator's adjoint is not available");
+        throw TypeError("LinearOperator: the operator's adjoint is not available; give the "
+                        "LinearOperator an rmatvec");
     }
 }
 

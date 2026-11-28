@@ -35,9 +35,10 @@ public:
     Reader(const std::vector<NDArray>& arrays, std::size_t expected, const char* kind)
         : arrays_(arrays), kind_(kind) {
         if (arrays.size() != expected) {
-            throw ValueError(std::string("Factor: the saved state of a ") + kind_ + " factor has " +
-                             std::to_string(arrays.size()) + " arrays, expected " +
-                             std::to_string(expected));
+            throw ValueError(
+                std::string("Factor: the saved state of a ") + kind_ + " factor has " +
+                std::to_string(arrays.size()) + " arrays, expected " + std::to_string(expected) +
+                "; restore a Factor only from a state that pickling a Factor produced");
         }
     }
 
@@ -45,10 +46,11 @@ public:
     NDArray next(DType d) {
         const NDArray& a = arrays_[pos_];
         if (a.ndim() != 1 || a.dtype() != d) {
-            throw ValueError(std::string("Factor: array ") + std::to_string(pos_) +
-                             " of the saved state of a " + kind_ + " factor must be a 1-d " +
-                             std::string(info(d).name) + " array, got " + std::to_string(a.ndim()) +
-                             "-d " + std::string(info(a.dtype()).name));
+            throw ValueError(
+                std::string("Factor: array ") + std::to_string(pos_) + " of the saved state of a " +
+                kind_ + " factor must be a 1-d " + std::string(info(d).name) + " array, got " +
+                std::to_string(a.ndim()) + "-d " + std::string(info(a.dtype()).name) +
+                "; restore a Factor only from a state that pickling a Factor produced");
         }
         ++pos_;
         return a.c_contiguous() ? a : a.copy();
@@ -60,9 +62,10 @@ public:
         std::size_t at = pos_;
         NDArray a = next(d);
         if (a.size() != 1) {
-            throw ValueError(std::string("Factor: array ") + std::to_string(at) +
-                             " of the saved state of a " + kind_ +
-                             " factor must have one element, got " + std::to_string(a.size()));
+            throw ValueError(
+                std::string("Factor: array ") + std::to_string(at) + " of the saved state of a " +
+                kind_ + " factor must have one element, got " + std::to_string(a.size()) +
+                "; restore a Factor only from a state that pickling a Factor produced");
         }
         V v;
         std::memcpy(&v, a.data(), sizeof(V));

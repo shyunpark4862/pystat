@@ -188,7 +188,8 @@ DType promoted(const std::vector<SparseMatrix>& parts, const char* function) {
     for (const SparseMatrix& m : parts) {
         auto p = promote(d, m.dtype());
         if (!p) {
-            throw TypeError(std::string(function) + ": incompatible dtypes");
+            throw TypeError(std::string(function) +
+                            ": incompatible dtypes; convert the matrices to one dtype with astype");
         }
         d = *p;
     }
@@ -299,7 +300,8 @@ NDArray entry(const SparseMatrix& a, std::int64_t i, std::int64_t j) {
 
 SparseMatrix concat(const std::vector<SparseMatrix>& parts_in, int axis) {
     if (parts_in.empty()) {
-        throw ValueError("concat: needs at least one matrix");
+        throw ValueError("concat: needs at least one matrix; pass a non-empty list of "
+                         "matrices");
     }
     bool csr = parts_in[0].csr;
     DType d = promoted(parts_in, "concat");
@@ -313,13 +315,15 @@ SparseMatrix concat(const std::vector<SparseMatrix>& parts_in, int axis) {
     for (const SparseMatrix& m : parts) {
         if (axis == 0) {
             if (m.cols != parts[0].cols) {
-                throw ValueError("concat: the matrices have different numbers of columns");
+                throw ValueError("concat: the matrices have different numbers of columns; "
+                                 "stack along axis=0 only matrices with equal numbers of columns");
             }
             rows += m.rows;
             cols = m.cols;
         } else {
             if (m.rows != parts[0].rows) {
-                throw ValueError("concat: the matrices have different numbers of rows");
+                throw ValueError("concat: the matrices have different numbers of rows; "
+                                 "stack along axis=1 only matrices with equal numbers of rows");
             }
             cols += m.cols;
             rows = m.rows;
@@ -422,7 +426,8 @@ SparseMatrix kron(const SparseMatrix& a_in, const SparseMatrix& b_in) {
 
 SparseMatrix block_diag(const std::vector<SparseMatrix>& blocks_in) {
     if (blocks_in.empty()) {
-        throw ValueError("block_diag: needs at least one matrix");
+        throw ValueError("block_diag: needs at least one matrix; pass a non-empty list of "
+                         "matrices");
     }
     bool csr = blocks_in[0].csr;
     DType d = promoted(blocks_in, "block_diag");
@@ -522,7 +527,7 @@ NDArray diagonal(const SparseMatrix& a, std::int64_t k) {
 
 SparseMatrix drop_zeros(const SparseMatrix& a, double tol) {
     if (!(tol >= 0)) {
-        throw ValueError("drop_zeros: tol must be non-negative");
+        throw ValueError("drop_zeros: tol must be non-negative; pass tol >= 0");
     }
     std::vector<char> keep(static_cast<std::size_t>(a.nnz()));
     visit_numeric(a.dtype(), [&]<class T>() {

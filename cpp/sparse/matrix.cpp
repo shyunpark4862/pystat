@@ -50,12 +50,13 @@ void each_line(std::int64_t lines, std::int64_t nnz, F f) {
 NDArray int64_array(const NDArray& x, const char* function, const char* name) {
     if (x.ndim() != 1) {
         throw ValueError(std::string(function) + ": '" + name + "' must be one-dimensional, got " +
-                         std::to_string(x.ndim()) + " dimensions");
+                         std::to_string(x.ndim()) + " dimensions; pass a flat array of shape (k,)");
     }
     char kind = info(x.dtype()).kind;
     if (kind != 'i' && kind != 'u') {
         throw TypeError(std::string(function) + ": '" + name + "' must be an integer array, got " +
-                        std::string(info(x.dtype()).name));
+                        std::string(info(x.dtype()).name) + "; convert with " + name +
+                        ".astype(pyst.int64)");
     }
     WarningFlags ignored;
     return x.dtype() == DType::Int64 && x.c_contiguous() ? x : cast(x, DType::Int64, ignored);
@@ -70,11 +71,14 @@ T* as(const NDArray& a) {
 
 void check_shape(std::int64_t rows, std::int64_t cols, const char* function) {
     if (rows < 0 || cols < 0) {
-        throw ValueError(std::string(function) + ": the shape must not be negative");
+        throw ValueError(std::string(function) + ": the shape must not be negative, got (" +
+                         std::to_string(rows) + ", " + std::to_string(cols) +
+                         "); pass non-negative extents");
     }
     if (rows > kMaxExtent || cols > kMaxExtent) {
         throw ValueError(std::string(function) +
-                         ": sparse matrices have fewer than 2^31 rows and columns");
+                         ": sparse matrices have fewer than 2^31 rows and columns; split the "
+                         "problem into smaller matrices");
     }
 }
 
@@ -86,7 +90,7 @@ bool parse_format(const std::string& format, const char* function) {
         return false;
     }
     throw ValueError(std::string(function) + ": format must be \"csr\" or \"csc\", got \"" +
-                     format + "\"");
+                     format + "\"; pass one of these");
 }
 
 SparseMatrix allocate(std::int64_t rows, std::int64_t cols, bool csr, DType d, std::int64_t nnz) {
@@ -212,11 +216,14 @@ SparseMatrix from_coordinates(const NDArray& rows_in, const NDArray& cols_in,
     std::int64_t k = rows.size();
     if (cols.size() != k) {
         throw ValueError(std::string(function) + ": rows and cols have different lengths (" +
-                         std::to_string(k) + " and " + std::to_string(cols.size()) + ")");
+                         std::to_string(k) + " and " + std::to_string(cols.size()) +
+                         "); pass one row and one column index per stored value");
     }
     if (values_in.ndim() != 1 || (values_in.size() != k && values_in.size() != 1)) {
         throw ValueError(std::string(function) +
-                         ": values must be one-dimensional with one value per coordinate");
+                         ": values must be one-dimensional with one value per coordinate; pass "
+                         "an array of shape (" +
+                         std::to_string(k) + ",) or a single value");
     }
     const std::int64_t* r = as<std::int64_t>(rows);
     const std::int64_t* c = as<std::int64_t>(cols);
@@ -225,7 +232,7 @@ SparseMatrix from_coordinates(const NDArray& rows_in, const NDArray& cols_in,
             throw ValueError(std::string(function) + ": coordinate " + std::to_string(t) + " (" +
                              std::to_string(r[t]) + ", " + std::to_string(c[t]) +
                              ") is outside the shape (" + std::to_string(m) + ", " +
-                             std::to_string(n) + ")");
+                             std::to_string(n) + "); pass a larger shape or drop the coordinate");
         }
     }
     const std::int64_t* major = csr ? r : c;
@@ -301,7 +308,9 @@ SparseMatrix from_components(const NDArray& values, const NDArray& indices_in,
     const char* function = "from_components";
     check_shape(m, n, function);
     if (values.ndim() != 1) {
-        throw ValueError(std::string(function) + ": values must be one-dimensional");
+        throw ValueError(std::string(function) +
+                         ": values must be one-dimensional; pass the stored values as a flat "
+                         "array");
     }
     NDArray indices = int64_array(indices_in, function, "indices");
     NDArray indptr = int64_array(indptr_in, function, "indptr");
@@ -310,22 +319,27 @@ SparseMatrix from_components(const NDArray& values, const NDArray& indices_in,
     if (indptr.size() != lines + 1) {
         throw ValueError(std::string(function) + ": indptr must have " + std::to_string(lines + 1) +
                          " entries (one more than the " + (csr ? "rows" : "columns") + "), got " +
-                         std::to_string(indptr.size()));
+                         std::to_string(indptr.size()) +
+                         "; pass an indptr that matches the shape and format");
     }
     const std::int64_t* p = as<std::int64_t>(indptr);
     const std::int64_t* ix = as<std::int64_t>(indices);
     std::int64_t nnz = values.size();
     if (indices.size() != nnz) {
-        throw ValueError(std::string(function) + ": values and indices have different lengths");
+        throw ValueError(std::string(function) +
+                         ": values and indices have different lengths; pass one index per stored "
+                         "value");
     }
     if (p[0] != 0 || p[lines] != nnz) {
         throw ValueError(std::string(function) +
-                         ": indptr must start at 0 and end at the number of values");
+                         ": indptr must start at 0 and end at the number of values; pass "
+                         "indptr[0] = 0 and indptr[-1] = " +
+                         std::to_string(nnz));
     }
     for (std::int64_t i = 0; i < lines; ++i) {
         if (p[i + 1] < p[i]) {
             throw ValueError(std::string(function) + ": indptr must not decrease (at " +
-                             std::to_string(i) + ")");
+                             std::to_string(i) + "); pass offsets in non-decreasing order");
         }
     }
     for (std::int64_t i = 0; i < lines; ++i) {
@@ -333,7 +347,8 @@ SparseMatrix from_components(const NDArray& values, const NDArray& indices_in,
             if (ix[t] < 0 || ix[t] >= width) {
                 throw ValueError(std::string(function) + ": index " + std::to_string(ix[t]) +
                                  " at position " + std::to_string(t) + " is outside 0 .. " +
-                                 std::to_string(width - 1));
+                                 std::to_string(width - 1) +
+                                 "; pass indices within the shape, or a larger shape");
             }
             if (t > p[i] && ix[t] <= ix[t - 1]) {
                 throw ValueError(std::string(function) + ": indices of " +
@@ -361,7 +376,8 @@ SparseMatrix from_dense(const NDArray& x_in, bool csr) {
     const char* function = "from_dense";
     if (x_in.ndim() != 2) {
         throw ValueError(std::string(function) + ": x must be two-dimensional, got " +
-                         std::to_string(x_in.ndim()) + " dimensions");
+                         std::to_string(x_in.ndim()) +
+                         " dimensions; reshape a vector of n values to (n, 1) or (1, n)");
     }
     std::int64_t m = x_in.shape()[0];
     std::int64_t n = x_in.shape()[1];
@@ -462,7 +478,8 @@ SparseMatrix from_diagonals(const NDArray& diagonals_in, const NDArray& offsets_
     }
     if (diagonals.ndim() != 2 || diagonals.shape()[0] != k) {
         throw ValueError(std::string(function) +
-                         ": diagonals must have one row per offset (a 1-D array for one offset)");
+                         ": diagonals must have one row per offset; pass an array of shape "
+                         "(len(offsets), n), or a 1-D array for one offset");
     }
     if (!diagonals.c_contiguous()) {
         diagonals = diagonals.copy();
@@ -478,14 +495,15 @@ SparseMatrix from_diagonals(const NDArray& diagonals_in, const NDArray& offsets_
         std::int64_t d = off[order[static_cast<std::size_t>(t)]];
         if (t > 0 && d == off[order[static_cast<std::size_t>(t - 1)]]) {
             throw ValueError(std::string(function) + ": offset " + std::to_string(d) +
-                             " is repeated");
+                             " is repeated; give each offset once");
         }
         std::int64_t length = d >= 0 ? std::max<std::int64_t>(0, std::min(m, n - d))
                                      : std::max<std::int64_t>(0, std::min(m + d, n));
         if (length > width) {
             throw ValueError(std::string(function) + ": diagonal " + std::to_string(d) + " has " +
                              std::to_string(length) + " entries but its row holds " +
-                             std::to_string(width));
+                             std::to_string(width) + "; pass diagonals with at least " +
+                             std::to_string(length) + " columns");
         }
     }
     SparseMatrix result = visit_numeric(diagonals.dtype(), [&]<class T>() {
@@ -526,7 +544,8 @@ SparseMatrix random(std::int64_t m, std::int64_t n, double density, DType d, boo
     const char* function = "random";
     check_shape(m, n, function);
     if (!(density >= 0 && density <= 1)) {
-        throw ValueError(std::string(function) + ": density must be in [0, 1]");
+        throw ValueError(std::string(function) +
+                         ": density must be in [0, 1]; pass the fraction of entries to store");
     }
     if (d != DType::Float32 && d != DType::Float64 && d != DType::Complex64 &&
         d != DType::Complex128) {

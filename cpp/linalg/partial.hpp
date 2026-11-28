@@ -30,6 +30,8 @@ struct PartialOptions {
     // Shift-invert: the operator is (a - sigma I)^-1 and eigenvalues map back as sigma + 1/theta.
     bool shift_invert = false;
     std::complex<double> sigma = 0;
+    // The public function, for messages.
+    const char* function = "partial_eig";
 };
 
 struct PartialResult {

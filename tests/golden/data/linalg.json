@@ -6428,7 +6428,7 @@
  },
  "solve small batch": {
   "error": "ValueError",
-  "message": "solve: 'b' has 3000 rows where 'a' has 5"
+  "message": "solve: 'b' has 3000 rows where 'a' has 5; pass 'b' with 5 rows"
  },
  "solve symmetric": {
   "ndarray": "float64",

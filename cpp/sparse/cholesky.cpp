@@ -606,7 +606,10 @@ void numeric_of_kind(Factor& out, const SparseMatrix& a, const char* function) {
 void check_square(const SparseMatrix& a, const char* function) {
     if (a.rows != a.cols) {
         throw ValueError(std::string(function) + ": the matrix must be square, got (" +
-                         std::to_string(a.rows) + ", " + std::to_string(a.cols) + ")");
+                         std::to_string(a.rows) + ", " + std::to_string(a.cols) + ")" +
+                         (std::string(function) == "factorize"
+                              ? "; factor a rectangular matrix with kind=\"qr\""
+                              : "; pass a square matrix"));
     }
 }
 
@@ -643,7 +646,7 @@ Factor factorize(const SparseMatrix& a, const std::string& kind_name, const std:
         *parsed == FactorKind::IncompleteCholesky) {
         throw ValueError("factorize: kind must be \"cholesky\", \"ldlt\", \"lu\" or \"qr\", "
                          "got \"" +
-                         kind_name + "\"");
+                         kind_name + "\"; pass one of these, or use incomplete_factorize");
     }
     FactorKind kind = *parsed;
     bool lu = kind == FactorKind::Lu || kind == FactorKind::Qr;
@@ -651,7 +654,7 @@ Factor factorize(const SparseMatrix& a, const std::string& kind_name, const std:
         !(lu && ordering == "colamd")) {
         throw ValueError(std::string("factorize: ordering must be \"default\", \"amd\"") +
                          (lu ? ", \"colamd\"" : "") + " or \"natural\" for kind=\"" + kind_name +
-                         "\", got \"" + ordering + "\"");
+                         "\", got \"" + ordering + "\"; pass one of these");
     }
     if (kind != FactorKind::Qr) {
         check_square(a, function);
@@ -682,7 +685,7 @@ Factor incomplete_factorize(const SparseMatrix& a, const std::string& kind) {
     const char* function = "incomplete_factorize";
     if (kind != "lu" && kind != "cholesky") {
         throw ValueError("incomplete_factorize: kind must be \"lu\" or \"cholesky\", got \"" +
-                         kind + "\"");
+                         kind + "\"; pass one of these");
     }
     check_square(a, function);
     Factor out;
@@ -721,7 +724,8 @@ Factor refactorize(const Factor& f, const SparseMatrix& a) {
     if (out.dtype != f.dtype) {
         throw TypeError("refactorize: the values must keep the factor's dtype " +
                         std::string(info(f.dtype).name) + ", got " +
-                        std::string(info(a.dtype()).name));
+                        std::string(info(a.dtype()).name) +
+                        "; convert the values to the factor's dtype, or call factorize again");
     }
     numeric_of_kind(out, a, function);
     return out;
@@ -912,16 +916,17 @@ NDArray refine_ldlt(const Factor& f, const NDArray& b, NDArray x, bool transpose
 NDArray factor_solve(const Factor& f, const NDArray& b, bool transpose) {
     if (b.ndim() != 1 && b.ndim() != 2) {
         throw ValueError("factor_solve: b must have one or two dimensions, got " +
-                         std::to_string(b.ndim()));
+                         std::to_string(b.ndim()) + "; pass b of shape (n,) or (n, k)");
     }
     std::int64_t want = transpose ? f.cols : f.rows;
     if (b.shape()[0] != want) {
         throw ValueError("factor_solve: b has " + std::to_string(b.shape()[0]) + " rows, " +
                          (transpose ? "the transposed matrix " : "the factored matrix ") +
-                         std::to_string(want));
+                         std::to_string(want) + "; pass b with " + std::to_string(want) + " rows");
     }
     if (b.dtype() == DType::String) {
-        throw TypeError("factor_solve: b must be numeric");
+        throw TypeError("factor_solve: b must be numeric; convert numbers stored as text with "
+                        "b.astype(pyst.float64)");
     }
     NDArray x = solve_once(f, b, transpose);
     return f.kind == FactorKind::Ldlt ? refine_ldlt(f, b, x, transpose) : x;
@@ -1031,7 +1036,8 @@ void factor_logdet(const Factor& f, NDArray& sign, NDArray& logabsdet) {
         if (f.rows != f.cols) {
             throw ValueError("factor_logdet: the determinant needs a square matrix, the factored "
                              "one is (" +
-                             std::to_string(f.rows) + ", " + std::to_string(f.cols) + ")");
+                             std::to_string(f.rows) + ", " + std::to_string(f.cols) +
+                             "); factor a square matrix");
         }
         if (f.kind == FactorKind::Lu) {
             lu_logdet(f, total, phase);

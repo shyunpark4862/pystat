@@ -238,7 +238,7 @@ void need_finite_stack(const NDArray& a_in, const char* function) {
 void need_single(const NDArray& a, const char* function) {
     if (a.ndim() != 2) {
         throw ValueError(std::string(function) +
-                         " takes a single matrix, since the dimension of the result differs "
+                         ": takes a single matrix, since the dimension of the result differs "
                          "between matrices; loop over the batch");
     }
 }
@@ -260,7 +260,7 @@ SchurSort parse_sort(const std::string& name, const char* function) {
     }
     throw ValueError(std::string(function) +
                      ": sort must be None, \"left_half_plane\", \"right_half_plane\", "
-                     "\"inside_unit_circle\" or \"outside_unit_circle\"");
+                     "\"inside_unit_circle\" or \"outside_unit_circle\"; pass one of these");
 }
 
 void hessenberg(const NDArray& a_in, NDArray& h, NDArray& q) {
@@ -375,7 +375,8 @@ void qz(const NDArray& a_in, const NDArray& b_in, bool complex_output, SchurSort
     need_square(b_in, name, "b");
     std::int64_t n = rows(a_in);
     if (rows(b_in) != n) {
-        throw ValueError("qz: 'a' and 'b' must have the same size");
+        throw ValueError("qz: 'a' and 'b' must have the same size; pass an n x n 'b' for an "
+                         "n x n 'a'");
     }
     DType d = joint_dtype(a_in, b_in, name);
     bool input_complex = d == DType::Complex64 || d == DType::Complex128;
@@ -549,7 +550,8 @@ NDArray subspace_angles(const NDArray& a_in, const NDArray& b_in) {
     need_single(a_in, name);
     need_single(b_in, name);
     if (rows(a_in) != rows(b_in)) {
-        throw ValueError("subspace_angles: 'a' and 'b' must have the same number of rows");
+        throw ValueError("subspace_angles: 'a' and 'b' must have the same number of rows; "
+                         "pass bases of subspaces of the same space");
     }
     DType d = joint_dtype(a_in, b_in, name);
     need_finite_stack(a_in, name);
@@ -618,20 +620,23 @@ void eig_tridiagonal(const NDArray& d_in, const NDArray& e_in, bool vectors, con
                      NDArray& w, NDArray& v) {
     const char* name = "eig_tridiagonal";
     if (d_in.ndim() < 1 || e_in.ndim() < 1) {
-        throw ValueError("eig_tridiagonal: 'd' and 'e' must have at least one axis");
+        throw ValueError("eig_tridiagonal: 'd' and 'e' must have at least one axis; pass the "
+                         "diagonal and off-diagonal as arrays of shape (n,) and (n - 1,)");
     }
     std::int64_t n = d_in.shape().back();
     if (e_in.shape().back() != std::max<std::int64_t>(n - 1, 0)) {
-        throw ValueError("eig_tridiagonal: 'e' must have one entry fewer than 'd'");
+        throw ValueError("eig_tridiagonal: 'e' must have one entry fewer than 'd'; pass "
+                         "the n - 1 off-diagonal entries");
     }
     DType d = joint_dtype(d_in, e_in, name);
     if (d == DType::Complex64 || d == DType::Complex128) {
         throw TypeError("eig_tridiagonal: takes the real diagonals of a symmetric tridiagonal "
-                        "matrix");
+                        "matrix; for a Hermitian one use eig with structure=\"hermitian\"");
     }
     if (range.by_index && (range.first < 0 || range.last < range.first || range.last > n)) {
-        throw ValueError("eig_tridiagonal: index_range must satisfy 0 <= first <= last <= " +
-                         std::to_string(n));
+        throw ValueError(
+            "eig_tridiagonal: index_range must satisfy 0 <= first <= last <= " + std::to_string(n) +
+            "; pass index_range=(first, last) within these bounds");
     }
     Shape batch = broadcast_shapes(Shape(d_in.shape().begin(), d_in.shape().end() - 1),
                                    Shape(e_in.shape().begin(), e_in.shape().end() - 1), name);

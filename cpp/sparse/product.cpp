@@ -160,17 +160,20 @@ void csc_times(const SparseMatrix& a, const C* v, const C* x, std::int64_t k, C*
 
 NDArray times_dense(const SparseMatrix& a, const NDArray& x) {
     if (x.ndim() != 1 && x.ndim() != 2) {
-        throw ValueError("matmul: a sparse matrix multiplies one- or two-dimensional arrays, got " +
-                         std::to_string(x.ndim()) + " dimensions");
+        throw ValueError(
+            "__matmul__: a sparse matrix multiplies one- or two-dimensional arrays, got " +
+            std::to_string(x.ndim()) + " dimensions; multiply each matrix of a stack separately");
     }
     if (x.shape()[0] != a.cols) {
-        throw ValueError("matmul: shapes (" + std::to_string(a.rows) + ", " +
+        throw ValueError("__matmul__: shapes (" + std::to_string(a.rows) + ", " +
                          std::to_string(a.cols) + ") and (" + std::to_string(x.shape()[0]) +
                          (x.ndim() == 2 ? ", " + std::to_string(x.shape()[1]) : std::string(",")) +
-                         ") do not match");
+                         ") do not match; the operand needs " + std::to_string(a.cols) +
+                         " rows, one per column of the matrix");
     }
     if (x.dtype() == DType::String) {
-        throw TypeError("matmul: not defined for strings");
+        throw TypeError("__matmul__: not defined for strings; convert numbers stored as text with "
+                        "astype(pyst.float64)");
     }
     std::int64_t k = x.ndim() == 2 ? x.shape()[1] : 1;
     DType result = product_dtype(a.dtype(), x.dtype());
@@ -215,13 +218,15 @@ NDArray times_dense(const SparseMatrix& a, const NDArray& x) {
 
 NDArray dense_times(const NDArray& x, const SparseMatrix& a) {
     if (x.ndim() != 1 && x.ndim() != 2) {
-        throw ValueError("matmul: a sparse matrix multiplies one- or two-dimensional arrays, got " +
-                         std::to_string(x.ndim()) + " dimensions");
+        throw ValueError(
+            "__matmul__: a sparse matrix multiplies one- or two-dimensional arrays, got " +
+            std::to_string(x.ndim()) + " dimensions; multiply each matrix of a stack separately");
     }
     if (x.shape().back() != a.rows) {
-        throw ValueError("matmul: the dense operand's last axis has length " +
+        throw ValueError("__matmul__: the dense operand's last axis has length " +
                          std::to_string(x.shape().back()) + ", the sparse matrix " +
-                         std::to_string(a.rows) + " rows");
+                         std::to_string(a.rows) + " rows; pass an operand with " +
+                         std::to_string(a.rows) + " columns");
     }
     if (x.ndim() == 1) {
         return times_dense(a.transposed(), x);
@@ -233,9 +238,11 @@ NDArray dense_times(const NDArray& x, const SparseMatrix& a) {
 
 SparseMatrix times_sparse(const SparseMatrix& a_in, const SparseMatrix& b_in) {
     if (a_in.cols != b_in.rows) {
-        throw ValueError("matmul: shapes (" + std::to_string(a_in.rows) + ", " +
+        throw ValueError("__matmul__: shapes (" + std::to_string(a_in.rows) + ", " +
                          std::to_string(a_in.cols) + ") and (" + std::to_string(b_in.rows) + ", " +
-                         std::to_string(b_in.cols) + ") do not match");
+                         std::to_string(b_in.cols) +
+                         ") do not match; the columns of the first must equal the rows of the "
+                         "second");
     }
     if (!a_in.csr) {
         // (a b)^T = b^T a^T, a CSR product when a is CSC and b is CSC.

@@ -23,8 +23,11 @@ SparseMatrix with_values(const SparseMatrix& a, const NDArray& values);
 void align(const SparseMatrix& a, const SparseMatrix& b, bool intersect, SparseMatrix& pattern,
            NDArray& va, NDArray& vb);
 
-/** The values of x (broadcasting to a's shape) at the stored positions of a, in storage order. */
-NDArray gather(const SparseMatrix& a, const NDArray& x);
+/**
+ * The values of x (broadcasting to a's shape) at the stored positions of a, in storage order;
+ * `function` names the operation in messages.
+ */
+NDArray gather(const SparseMatrix& a, const NDArray& x, const char* function = "sparse");
 
 /** True when every element of x is zero (False for bool). */
 bool all_zero(const NDArray& x);

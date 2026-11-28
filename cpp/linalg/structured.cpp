@@ -31,7 +31,8 @@ T* at(const NDArray& a) {
 
 void need_vector(const NDArray& a, const char* function, const char* name) {
     if (a.ndim() < 1) {
-        throw ValueError(std::string(function) + ": '" + name + "' must have at least one axis");
+        throw ValueError(std::string(function) + ": '" + name +
+                         "' must have at least one axis; pass an array of shape (n,)");
     }
 }
 
@@ -276,11 +277,13 @@ NDArray cross(const NDArray& a_in, const NDArray& b_in, int axis) {
     int nd = static_cast<int>(shape.size());
     int ax = axis < 0 ? axis + nd : axis;
     if (ax < 0 || ax >= nd) {
-        throw ValueError("cross: axis " + std::to_string(axis) + " is out of range");
+        throw ValueError("cross: axis " + std::to_string(axis) + " is out of range for " +
+                         std::to_string(nd) + " dimensions; pass an axis in -" +
+                         std::to_string(nd) + " .. " + std::to_string(nd - 1));
     }
     if (shape[static_cast<std::size_t>(ax)] != 3) {
         throw ValueError("cross: the vectors along axis " + std::to_string(axis) +
-                         " must have 3 components");
+                         " must have 3 components; name the axis of length 3 with axis=");
     }
     // Move the component axis last: then every vector is three contiguous values.
     std::vector<int> order;
@@ -357,7 +360,8 @@ NDArray kron(const NDArray& a_in, const NDArray& b_in) {
 NDArray block_diag(const std::vector<NDArray>& blocks) {
     const char* name = "block_diag";
     if (blocks.empty()) {
-        throw ValueError("block_diag: give at least one matrix");
+        throw ValueError("block_diag: give at least one matrix; pass a non-empty list of "
+                         "matrices");
     }
     DType d = DType::Bool;
     Shape batch;
@@ -648,7 +652,8 @@ NDArray cholesky_update(const NDArray& c_in, const NDArray& v_in, bool downdate,
     need_vector(v_in, name, "v");
     std::int64_t n = rows(c_in);
     if (v_in.shape().back() != n) {
-        throw ValueError("cholesky_update: 'v' must have " + std::to_string(n) + " entries");
+        throw ValueError("cholesky_update: 'v' must have " + std::to_string(n) +
+                         " entries; pass one entry per row of the factor");
     }
     DType d = joint_dtype(c_in, v_in, name);
     Shape batch = broadcast_shapes(batch_of(c_in, 2), batch_of_vector(v_in), name);
@@ -720,7 +725,7 @@ NDArray solve_banded(const NDArray& ab_in, const NDArray& b_in, std::int64_t low
     need_matrix(ab_in, name, "ab");
     if (lower < 0 || upper < 0) {
         throw ValueError("solve_banded: 'lower_bandwidth' and 'upper_bandwidth' must be "
-                         "non-negative");
+                         "non-negative; pass the number of bands below and above the diagonal");
     }
     std::int64_t bands = rows(ab_in);
     std::int64_t n = cols(ab_in);
@@ -728,7 +733,8 @@ NDArray solve_banded(const NDArray& ab_in, const NDArray& b_in, std::int64_t low
         throw ValueError(std::string("solve_banded: 'ab' must have ") +
                          (positive_definite ? "lower_bandwidth + 1 = "
                                             : "lower_bandwidth + upper_bandwidth + 1 = ") +
-                         std::to_string(lower + upper + 1) + " rows, got " + std::to_string(bands));
+                         std::to_string(lower + upper + 1) + " rows, got " + std::to_string(bands) +
+                         "; pass bandwidths that match 'ab', one row of 'ab' per band");
     }
     bool vector = false;
     NDArray b_mat = as_rhs(b_in, n, name, vector);
@@ -904,7 +910,8 @@ NDArray solve_toeplitz(const NDArray& c_in, const NDArray& r_in, const NDArray& 
     need_vector(r_in, name, "r");
     std::int64_t n = c_in.shape().back();
     if (r_in.shape().back() != n) {
-        throw ValueError("solve_toeplitz: 'c' and 'r' must have the same length");
+        throw ValueError("solve_toeplitz: 'c' and 'r' must have the same length; pass the "
+                         "first column and the first row of the n x n matrix");
     }
     bool vector = false;
     NDArray b_mat = as_rhs(b_in, n, name, vector);

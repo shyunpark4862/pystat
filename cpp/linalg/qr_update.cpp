@@ -420,7 +420,8 @@ void check_factors(const NDArray& q, const NDArray& r, const char* function) {
                          ": q and r must be the factors of qr(a) (mode \"reduced\" or "
                          "\"complete\"): q is " +
                          std::to_string(m) + " x " + std::to_string(kq) + ", r " +
-                         std::to_string(rows(r)) + " x " + std::to_string(n));
+                         std::to_string(rows(r)) + " x " + std::to_string(n) +
+                         "; pass the q and r that qr returned");
     }
 }
 
@@ -486,7 +487,9 @@ void qr_update(const NDArray& q_in, const NDArray& r_in, const NDArray& u_in, co
     if (u_in.ndim() < 1 || u_in.shape().back() != m || v_in.ndim() < 1 ||
         v_in.shape().back() != n) {
         throw ValueError("qr_update: 'u' must have " + std::to_string(m) + " and 'v' " +
-                         std::to_string(n) + " entries in their last axis");
+                         std::to_string(n) +
+                         " entries in their last axis; pass 'u' with one entry per row of q and "
+                         "'v' with one per column of r");
     }
     DType d = promote(joint_dtype(q_in, r_in, name), joint_dtype(u_in, v_in, name)).value();
     Shape batch = broadcast_shapes(batch_of(q_in, 2), batch_of(r_in, 2), name);
@@ -507,11 +510,13 @@ void qr_insert(const NDArray& q_in, const NDArray& r_in, const NDArray& x_in, st
     std::int64_t m = rows(q_in);
     std::int64_t n = cols(r_in);
     if (axis != 0 && axis != 1) {
-        throw ValueError("qr_insert: axis must be 0 (rows) or 1 (columns)");
+        throw ValueError("qr_insert: axis must be 0 (rows) or 1 (columns); pass axis=0 or "
+                         "axis=1");
     }
     std::int64_t limit = axis == 0 ? m : n;
     if (k < 0 || k > limit) {
-        throw ValueError("qr_insert: k must lie in 0 .. " + std::to_string(limit));
+        throw ValueError("qr_insert: k must lie in 0 .. " + std::to_string(limit) +
+                         "; pass a k in this range");
     }
     // x: one row (n,) or column (m,), or a stack (p, n) of rows / (m, p) of columns.
     std::int64_t length = axis == 0 ? n : m;
@@ -521,9 +526,11 @@ void qr_insert(const NDArray& q_in, const NDArray& r_in, const NDArray& x_in, st
         x = axis == 0 ? x_in.reshaped({1, length}) : x_in.reshaped({length, 1});
     }
     if (x.ndim() < 2 || (axis == 0 ? cols(x) : rows(x)) != length) {
-        throw ValueError(std::string("qr_insert: 'x' must hold ") +
-                         (axis == 0 ? "rows of " : "columns of ") + std::to_string(length) +
-                         " entries");
+        throw ValueError(
+            std::string("qr_insert: 'x' must hold ") + (axis == 0 ? "rows of " : "columns of ") +
+            std::to_string(length) + " entries; pass " +
+            (axis == 0 ? "a row (n,) or rows (p, n)" : "a column (m,) or columns (m, p)") +
+            " that match the factored matrix");
     }
     std::int64_t p = axis == 0 ? rows(x) : cols(x);
     DType d = promote(joint_dtype(q_in, r_in, name), compute_dtype(x.dtype(), name)).value();
@@ -558,12 +565,14 @@ void qr_delete(const NDArray& q_in, const NDArray& r_in, std::int64_t k, std::in
     std::int64_t m = rows(q_in);
     std::int64_t n = cols(r_in);
     if (axis != 0 && axis != 1) {
-        throw ValueError("qr_delete: axis must be 0 (rows) or 1 (columns)");
+        throw ValueError("qr_delete: axis must be 0 (rows) or 1 (columns); pass axis=0 or "
+                         "axis=1");
     }
     std::int64_t limit = axis == 0 ? m : n;
     if (count < 1 || k < 0 || k + count > limit) {
         throw ValueError("qr_delete: rows or columns k .. k + count - 1 must exist (0 .. " +
-                         std::to_string(limit - 1) + ")");
+                         std::to_string(limit - 1) +
+                         "); pass count >= 1 and k with k + count <= " + std::to_string(limit));
     }
     DType d = joint_dtype(q_in, r_in, name);
     Shape batch = broadcast_shapes(batch_of(q_in, 2), batch_of(r_in, 2), name);

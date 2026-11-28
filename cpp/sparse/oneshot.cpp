@@ -62,7 +62,9 @@ void substitute(const SparseMatrix& t, const T* tv, T* x, std::int64_t k, bool l
             throw LinAlgError(std::string(function) +
                               ": the triangular matrix is singular (zero "
                               "diagonal entry at " +
-                              std::to_string(i) + ")");
+                              std::to_string(i) +
+                              "); it has no unique solution, so for a least-squares solution use "
+                              "iterative_least_squares");
         }
         if (!unit) {
             for (std::int64_t c = 0; c < k; ++c) {
@@ -98,14 +100,17 @@ NDArray triangular(const SparseMatrix& a, const NDArray& b, bool lower, bool tra
 void check_b(const SparseMatrix& a, const NDArray& b, std::int64_t rows, const char* function) {
     if (b.ndim() != 1 && b.ndim() != 2) {
         throw ValueError(std::string(function) + ": b must have one or two dimensions, got " +
-                         std::to_string(b.ndim()));
+                         std::to_string(b.ndim()) + "; pass b of shape (n,) or (n, k)");
     }
     if (b.shape()[0] != rows) {
         throw ValueError(std::string(function) + ": b has " + std::to_string(b.shape()[0]) +
-                         " rows, a has " + std::to_string(rows));
+                         " rows, a has " + std::to_string(rows) + "; pass b with " +
+                         std::to_string(rows) + " rows");
     }
     if (b.dtype() == DType::String) {
-        throw TypeError(std::string(function) + ": b must be numeric");
+        throw TypeError(std::string(function) +
+                        ": b must be numeric; convert numbers stored as text with "
+                        "b.astype(pyst.float64)");
     }
     (void)a;
 }
@@ -125,7 +130,8 @@ NDArray solve(const SparseMatrix& a, const NDArray& b, linalg::Structure structu
         return triangular(a, b, structure == Structure::Lower, transpose, unit_diagonal);
     }
     if (unit_diagonal) {
-        throw ValueError("solve: unit_diagonal applies to structure=\"lower\" or \"upper\" only");
+        throw ValueError("solve: unit_diagonal applies to structure=\"lower\" or \"upper\" "
+                         "only; pass one of these or omit unit_diagonal");
     }
     bool complex = a.dtype() == DType::Complex64 || a.dtype() == DType::Complex128;
     std::string kind = "lu";
@@ -148,7 +154,7 @@ NDArray least_squares(const SparseMatrix& a, const NDArray& b) {
 void logdet(const SparseMatrix& a, NDArray& sign, NDArray& logabsdet) {
     if (a.rows != a.cols) {
         throw ValueError("logdet: a must be square, got (" + std::to_string(a.rows) + ", " +
-                         std::to_string(a.cols) + ")");
+                         std::to_string(a.cols) + "); pass an n x n matrix");
     }
     try {
         Factor f = factorize(a, "lu", "default", "logdet");

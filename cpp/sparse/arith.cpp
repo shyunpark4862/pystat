@@ -118,10 +118,12 @@ void align(const SparseMatrix& a, const SparseMatrix& b, bool intersect, SparseM
     });
 }
 
-NDArray gather(const SparseMatrix& a, const NDArray& x) {
+NDArray gather(const SparseMatrix& a, const NDArray& x, const char* function) {
     if (x.ndim() > 2) {
-        throw ValueError("the dense operand has " + std::to_string(x.ndim()) +
-                         " dimensions; a sparse matrix broadcasts with at most two");
+        throw ValueError(std::string(function) + ": the dense operand has " +
+                         std::to_string(x.ndim()) +
+                         " dimensions, but a sparse matrix broadcasts with at most two; pass a "
+                         "one- or two-dimensional array");
     }
     // Strides of x broadcast to (rows, cols).
     Shape shape = x.shape();
@@ -138,9 +140,11 @@ NDArray gather(const SparseMatrix& a, const NDArray& x) {
         } else if (shape[static_cast<std::size_t>(d)] == 1) {
             step[d] = 0;
         } else {
-            throw ValueError("the dense operand of shape (" + std::to_string(shape[0]) + ", " +
-                             std::to_string(shape[1]) + ") does not broadcast to (" +
-                             std::to_string(a.rows) + ", " + std::to_string(a.cols) + ")");
+            throw ValueError(std::string(function) + ": the dense operand of shape (" +
+                             std::to_string(shape[0]) + ", " + std::to_string(shape[1]) +
+                             ") does not broadcast to (" + std::to_string(a.rows) + ", " +
+                             std::to_string(a.cols) + "); pass an array whose extents are 1 or " +
+                             "those of the matrix");
         }
     }
     NDArray out = NDArray::allocate(x.dtype(), {a.nnz()});
