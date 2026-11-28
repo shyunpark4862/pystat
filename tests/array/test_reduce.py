@@ -150,8 +150,10 @@ def test_options_are_keyword_only():
 def test_out_argument():
     x = pyst.arange(0, 6.0).reshape((2, 3))
     out = pyst.zeros(3)
-    pyst.sum(x, axis=0, out=out)
+    assert pyst.sum(x, axis=0, out=out) is out
     assert values(out) == [3.0, 5.0, 7.0]
+    scanned = pyst.zeros((2, 3))
+    assert pyst.cumsum(x, out=scanned) is scanned
     with pytest.raises(ValueError, match="out must have"):
         pyst.sum(x, axis=0, out=pyst.zeros(2))
 

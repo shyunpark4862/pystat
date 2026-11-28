@@ -69,13 +69,13 @@ def test_out_that_is_an_input():
     b = pyst.asarray(values("float64", N, 5))
     expected = a + b
     x = abs(a)
-    pyst.sqrt(x, out=x)
+    assert pyst.sqrt(x, out=x) is x
     same(x, pyst.sqrt(abs(a)))
     y = b.astype("float64")
     y += a
     same(y, expected)
     z = b.astype("float64")
-    pyst.maximum(a, z, out=z)
+    assert pyst.maximum(a, z, out=z) is z
     same(z, pyst.maximum(a, b))
 
 

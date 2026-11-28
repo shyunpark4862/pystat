@@ -207,7 +207,7 @@ result type never depends on input shape: scalars give scalars, arrays give arra
 | Matrix structure | The assumed structure of a matrix argument is `structure="general" \| "symmetric" \| "hermitian" \| "positive_definite" \| "lower" \| "upper"` (each function accepts the subset it uses); there are no booleans per structure (`hermitian=`) |
 | Axes | `axis` is an int or a tuple of ints everywhere (`axes=` does not exist). Functions that keep the axis they work along (cumulative operations, `roll`, `repeat`, `flip`, `sort`, transforms) default to `axis=-1`; only reductions read `axis=None` as all axes |
 | Data arguments | A data argument accepts one kind of value: an int is never read as `range(n)` (write `pyst.arange(0, n)`), and a parameter's meaning never depends on how many arguments are given |
-| `out=` | Element-wise functions and reductions take `out=`; other functions do not. An `out` that overlaps an input gives the same result as a separate array |
+| `out=` | Element-wise functions and reductions take `out=`; other functions do not. An `out` that overlaps an input gives the same result as a separate array. A call with `out` returns that `out` object |
 | Defaults and dtypes | Every default is valid for every accepted dtype (`output=None` follows the input). An option value that conflicts with the input's dtype is a `TypeError`; a value outside the option's set is a `ValueError` |
 | Several arrays | A data argument holding several arrays is one list or tuple (`concat(arrays)`, `block_diag(arrays)`); there are no variadic array arguments |
 | Singular problems | An exactly singular matrix or equation (solve, inverses, Sylvester, Lyapunov, Riccati) raises `pyst.LinAlgError`; a nearly singular one gives a `ConditioningWarning` |

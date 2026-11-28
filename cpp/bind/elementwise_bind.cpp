@@ -181,7 +181,9 @@ nb::object inplace_operator(Binary op, nb::handle self, const NDArray& a, nb::ha
 nb::object unary_function(Unary op, nb::handle x, nb::handle out, const char* name) {
     if (const NDArray* xa = array_ptr(x)) {
         const NDArray* o = out_arg(out, name);
-        return to_python(maybe_without_gil(xa->size(), [&] { return unary(op, *xa, o, name); }));
+        NDArray r = maybe_without_gil(xa->size(), [&] { return unary(op, *xa, o, name); });
+        // A call with out returns out itself.
+        return o != nullptr ? nb::borrow(out) : to_python(std::move(r));
     }
     PyScalar kind = scalar_kind(x);
     if (kind == PyScalar::None) {
@@ -268,8 +270,9 @@ nb::object binary_function(Binary op, nb::handle a, nb::handle b, nb::handle out
     flags.total = 1;
     warn_cast(name, flags);
     const NDArray* o = out_arg(out, name);
-    return to_result(maybe_without_gil(std::max(x->size(), y->size()),
-                                       [&] { return binary(op, *x, *y, o, name, nan); }));
+    NDArray r = maybe_without_gil(std::max(x->size(), y->size()),
+                                  [&] { return binary(op, *x, *y, o, name, nan); });
+    return o != nullptr ? nb::borrow(out) : to_result(std::move(r));
 }
 
 NanPolicy nan_arg(const std::string& value, const char* name) {

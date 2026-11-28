@@ -123,7 +123,9 @@ nb::object run(Reduce op, nb::handle x, nb::handle axis, nb::handle keepdims,
     o.ddof = ddof.is_none() ? 0 : index_arg(ddof, name, "ddof");
     o.weights = optional_array(weights, name, "weights");
     o.out = optional_array(out, name, "out");
-    return result(maybe_without_gil(a.size(), [&] { return reduce(op, a, o, name); }));
+    NDArray r = maybe_without_gil(a.size(), [&] { return reduce(op, a, o, name); });
+    // A call with out returns out itself.
+    return o.out != nullptr ? nb::borrow(out) : result(std::move(r));
 }
 
 } // namespace
@@ -229,11 +231,14 @@ void bind_reduce(nb::module_& m) {
         const char* name = e.name;
         m.def(
             name,
-            [op, name](nb::handle x, nb::handle axis, const std::string& nan, nb::handle out) {
+            [op, name](nb::handle x, nb::handle axis, const std::string& nan,
+                       nb::handle out) -> nb::object {
                 NDArray a = array_arg(x, name);
                 std::optional<int> ax =
                     normalize_axes({index_arg(axis, name, "axis")}, a.ndim(), name)[0];
-                return scan(op, a, ax, nan_arg(nan, name), optional_array(out, name, "out"), name);
+                const NDArray* o = optional_array(out, name, "out");
+                NDArray r = scan(op, a, ax, nan_arg(nan, name), o, name);
+                return o != nullptr ? nb::borrow(out) : nb::cast(std::move(r));
             },
             nb::arg("x"), nb::kw_only(), nb::arg("axis") = -1, nb::arg("nan") = "propagate",
             nb::arg("out") = nb::none(), e.doc);
