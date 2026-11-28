@@ -224,21 +224,63 @@ Shape broadcast_strides(const NDArray& array, const Shape& target) {
 
 void copy_into(const NDArray& source, const NDArray& target) {
     if (target.dtype() == DType::String && source.strings() != target.strings()) {
-        // Elements of another heap are rebuilt in the target's heap.
+        // Elements of another heap are rebuilt in the target's heap. Inline strings are copied
+        // as they are; long ones are appended per block, so the layout of the target's heap does
+        // not depend on the thread count.
         StringHeap* heap = target.strings().get();
         const StringHeap* from = source.strings().get();
         std::array<char*, 2> base{target.data(), source.data()};
         std::array<Shape, 2> strides{target.strides(), broadcast_strides(source, target.shape())};
+        if (target.size() < kSerialElements) {
+            // One block on the calling thread: appending directly keeps small assignments from
+            // creating a heap block each.
+            strided_loop<2>(target.shape(), base, strides,
+                            [&](std::int64_t, std::array<char*, 2> p, std::array<std::int64_t, 2> s,
+                                std::int64_t n) {
+                                for (std::int64_t i = 0; i < n; ++i) {
+                                    StringElement e;
+                                    std::memcpy(&e, p[1] + i * s[1], sizeof(e));
+                                    if (e.length > kInlineBytes) {
+                                        e = heap->make(from->view(e));
+                                    }
+                                    std::memcpy(p[0] + i * s[0], &e, sizeof(e));
+                                }
+                            });
+            return;
+        }
+        StringAppender out(*heap, loop_blocks_upper_bound(target.shape()));
         strided_loop<2>(target.shape(), base, strides,
-                        [&](std::int64_t, std::array<char*, 2> p, std::array<std::int64_t, 2> s,
-                            std::int64_t n) {
+                        [&](std::int64_t block, std::array<char*, 2> p,
+                            std::array<std::int64_t, 2> s, std::int64_t n) {
+                            if (s[1] == 0) {
+                                // A broadcast source element is stored once per run.
+                                StringElement e;
+                                std::memcpy(&e, p[1], sizeof(e));
+                                if (e.length > kInlineBytes) {
+                                    e = out.make(block, from->view(e));
+                                }
+                                for (std::int64_t i = 0; i < n; ++i) {
+                                    std::memcpy(p[0] + i * s[0], &e, sizeof(e));
+                                }
+                                return;
+                            }
+                            std::size_t bytes = 0;
+                            for (std::int64_t i = 0; i < n; ++i) {
+                                std::uint32_t length;
+                                std::memcpy(&length, p[1] + i * s[1], sizeof(length));
+                                bytes += length > kInlineBytes ? length : 0;
+                            }
+                            out.reserve(block, bytes);
                             for (std::int64_t i = 0; i < n; ++i) {
                                 StringElement e;
                                 std::memcpy(&e, p[1] + i * s[1], sizeof(e));
-                                StringElement r = heap->make(string_of(e, from));
-                                std::memcpy(p[0] + i * s[0], &r, sizeof(r));
+                                if (e.length > kInlineBytes) {
+                                    e = out.make(block, from->view(e));
+                                }
+                                std::memcpy(p[0] + i * s[0], &e, sizeof(e));
                             }
                         });
+        out.publish();
         return;
     }
     std::int64_t item = target.itemsize();

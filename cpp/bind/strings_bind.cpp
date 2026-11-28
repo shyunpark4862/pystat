@@ -598,6 +598,25 @@ void bind_strings(nb::module_& parent) {
         nb::arg("values"), nb::arg("offsets"), nb::kw_only(), nb::arg("separator") = "",
         "Join segments values[offsets[i]:offsets[i + 1]] into one string each, the inverse of "
         "split.");
+
+    m.def(
+        "_layout",
+        [](const NDArray& x) {
+            if (x.dtype() != DType::String) {
+                throw TypeError("_layout: x must be a string array");
+            }
+            // Elements in C order, then the written bytes of every heap block.
+            NDArray c = x.copy();
+            nb::bytes elements(c.data(),
+                               static_cast<std::size_t>(c.size()) * sizeof(StringElement));
+            nb::list blocks;
+            for (std::string_view b : c.strings()->contents()) {
+                blocks.append(nb::bytes(b.data(), b.size()));
+            }
+            return nb::make_tuple(elements, blocks);
+        },
+        nb::arg("x"),
+        "The element bytes and heap blocks of a string array, for checks of the heap layout.");
 }
 
 } // namespace pyst::bind

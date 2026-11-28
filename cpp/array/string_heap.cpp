@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstring>
 #include <limits>
+#include <utility>
 
 #include "base/error.hpp"
 
@@ -18,63 +19,154 @@ namespace {
 
 constexpr std::size_t kBlockBytes = std::size_t{1} << 20;
 
-} // namespace
+/** Start of the published blocks that hold no bytes. */
+const char kNoBytes[1] = {};
 
-StringElement StringHeap::make(std::string_view text) {
-    if (text.size() > std::numeric_limits<std::uint32_t>::max()) {
+void check_length(std::size_t bytes) {
+    if (bytes > std::numeric_limits<std::uint32_t>::max()) {
         throw ValueError("string: a string is longer than 4 GiB");
     }
+}
+
+/** An element for a string of at most kInlineBytes bytes. */
+StringElement inline_element(std::string_view text) {
     StringElement e{};
     e.length = static_cast<std::uint32_t>(text.size());
-    if (e.length <= kInlineBytes) {
-        // The 12 bytes after `length` hold the string itself.
-        std::memcpy(reinterpret_cast<char*>(&e) + 4, text.data(), text.size());
-        return e;
-    }
-    std::memcpy(e.prefix, text.data(), 4);
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (blocks_.empty() || used_ + text.size() > blocks_.back()->size()) {
-        blocks_.push_back(Buffer::allocate(std::max(kBlockBytes, text.size()), false));
-        used_ = 0;
-    }
-    if (blocks_.size() > std::numeric_limits<std::uint32_t>::max()) {
-        throw ValueError("string: too many string blocks");
-    }
-    std::memcpy(static_cast<char*>(blocks_.back()->data()) + used_, text.data(), text.size());
-    e.buffer = static_cast<std::uint32_t>(blocks_.size() - 1);
-    e.offset = static_cast<std::uint32_t>(used_);
-    used_ += text.size();
+    // The 12 bytes after `length` hold the string itself.
+    std::memcpy(reinterpret_cast<char*>(&e) + 4, text.data(), text.size());
     return e;
 }
 
-std::string_view StringHeap::view(const StringElement& e) const {
-    if (e.length <= kInlineBytes) {
-        return {reinterpret_cast<const char*>(&e) + 4, e.length};
+} // namespace
+
+std::uint32_t StringHeap::reserve_locked(std::uint64_t count) {
+    std::uint64_t first = owners_.size();
+    if (first + count > std::uint64_t{std::numeric_limits<std::uint32_t>::max()} + 1) {
+        throw ValueError("string: too many string blocks");
     }
-    std::lock_guard<std::mutex> lock(mutex_);
-    const char* base = static_cast<const char*>(blocks_[e.buffer]->data());
-    return {base + e.offset, e.length};
-}
-
-std::uint32_t StringHeap::blocks() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return static_cast<std::uint32_t>(blocks_.size());
-}
-
-std::uint32_t StringHeap::adopt(const StringHeap& other) {
-    std::scoped_lock lock(mutex_, other.mutex_);
-    auto first = static_cast<std::uint32_t>(blocks_.size());
-    blocks_.insert(blocks_.end(), other.blocks_.begin(), other.blocks_.end());
-    // New strings go to a fresh block, so the adopted blocks stay unchanged.
-    used_ = blocks_.empty() ? 0 : blocks_.back()->size();
-    return first;
-}
-
-std::string_view string_of(const StringElement& e, const StringHeap* heap) {
-    if (e.length <= kInlineBytes) {
-        return {reinterpret_cast<const char*>(&e) + 4, e.length};
+    // Segments are allocated once and never move, so readers index them without the mutex.
+    for (int s = 0; s < kSegments; ++s) {
+        std::uint64_t start = kFirstSegment * ((std::uint64_t{1} << s) - 1);
+        if (start >= first + count) {
+            break;
+        }
+        if (!segment_memory_[static_cast<std::size_t>(s)]) {
+            std::size_t entries = kFirstSegment << s;
+            segment_memory_[static_cast<std::size_t>(s)] = std::make_unique<const char*[]>(entries);
+            segments_[static_cast<std::size_t>(s)].store(
+                segment_memory_[static_cast<std::size_t>(s)].get(), std::memory_order_release);
+        }
     }
-    return heap->view(e);
+    owners_.resize(first + count);
+    used_.resize(first + count, 0);
+    open_ = false;
+    return static_cast<std::uint32_t>(first);
+}
+
+void StringHeap::set_locked(std::uint32_t index, std::shared_ptr<Buffer> block, std::size_t used) {
+    std::uint64_t q = index / kFirstSegment + 1;
+    int s = std::bit_width(q) - 1;
+    const char* data = block ? static_cast<const char*>(block->data()) : kNoBytes;
+    segment_memory_[static_cast<std::size_t>(s)]
+                   [index - kFirstSegment * ((std::uint64_t{1} << s) - 1)] = data;
+    owners_[index] = std::move(block);
+    used_[index] = used;
+}
+
+StringElement StringHeap::make(std::string_view text) {
+    check_length(text.size());
+    if (text.size() <= kInlineBytes) {
+        return inline_element(text);
+    }
+    StringElement e{};
+    e.length = static_cast<std::uint32_t>(text.size());
+    std::memcpy(e.prefix, text.data(), 4);
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!open_ || used_.back() + text.size() > owners_.back()->size()) {
+        std::uint32_t index = reserve_locked(1);
+        set_locked(index, Buffer::allocate(std::max(kBlockBytes, text.size()), false), 0);
+        open_ = true;
+    }
+    auto index = static_cast<std::uint32_t>(owners_.size() - 1);
+    // Bytes past `used` are not visible to readers yet, so writing them needs no ordering.
+    std::memcpy(static_cast<char*>(owners_.back()->data()) + used_.back(), text.data(),
+                text.size());
+    e.buffer = index;
+    e.offset = static_cast<std::uint32_t>(used_.back());
+    used_.back() += text.size();
+    return e;
+}
+
+std::vector<std::string_view> StringHeap::contents() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<std::string_view> out;
+    out.reserve(owners_.size());
+    for (std::size_t k = 0; k < owners_.size(); ++k) {
+        const char* data = owners_[k] ? static_cast<const char*>(owners_[k]->data()) : kNoBytes;
+        out.emplace_back(data, used_[k]);
+    }
+    return out;
+}
+
+StringAppender::StringAppender(StringHeap& heap, std::int64_t n_blocks)
+    : heap_(heap), local_(static_cast<std::size_t>(std::max<std::int64_t>(n_blocks, 0))) {
+    std::lock_guard<std::mutex> lock(heap_.mutex_);
+    first_ = heap_.reserve_locked(local_.size());
+}
+
+StringAppender::~StringAppender() {
+    if (!published_) {
+        try {
+            publish();
+        } catch (...) {
+            // Only an allocation failure gets here; the elements of unpublished blocks are lost
+            // together with the result they belong to.
+        }
+    }
+}
+
+void StringAppender::reserve(std::int64_t block, std::size_t bytes) {
+    std::vector<char>& v = local_[static_cast<std::size_t>(block)].bytes;
+    if (v.size() + bytes > v.capacity()) {
+        v.reserve(std::max(v.size() + bytes, v.capacity() + v.capacity() / 2));
+    }
+}
+
+StringElement StringAppender::make(std::int64_t block, std::string_view text) {
+    check_length(text.size());
+    if (text.size() <= kInlineBytes) {
+        return inline_element(text);
+    }
+    std::vector<char>& v = local_[static_cast<std::size_t>(block)].bytes;
+    if (v.size() + text.size() > std::numeric_limits<std::uint32_t>::max()) {
+        throw ValueError("string: the strings of one block exceed 4 GiB");
+    }
+    StringElement e{};
+    e.length = static_cast<std::uint32_t>(text.size());
+    std::memcpy(e.prefix, text.data(), 4);
+    e.buffer = first_ + static_cast<std::uint32_t>(block);
+    e.offset = static_cast<std::uint32_t>(v.size());
+    v.insert(v.end(), text.begin(), text.end());
+    return e;
+}
+
+void StringAppender::publish() {
+    published_ = true;
+    std::lock_guard<std::mutex> lock(heap_.mutex_);
+    for (std::size_t b = 0; b < local_.size(); ++b) {
+        std::vector<char>& v = local_[b].bytes;
+        std::shared_ptr<Buffer> block;
+        std::size_t used = v.size();
+        if (used > 0) {
+            if (v.capacity() > used + used / 4) {
+                v.shrink_to_fit();
+            }
+            // The buffer takes over the vector's memory; the bytes are not copied.
+            auto owned = std::make_shared<std::vector<char>>(std::move(v));
+            block = Buffer::wrap(owned->data(), used, false, [owned]() mutable { owned.reset(); });
+        }
+        heap_.set_locked(first_ + static_cast<std::uint32_t>(b), std::move(block), used);
+    }
 }
 
 } // namespace pyst
