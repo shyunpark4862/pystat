@@ -110,6 +110,7 @@ __all__ = [
     "pochhammer",
     "polygamma",
     "reciprocal_gamma",
+    "results",
     "si",
     "softplus",
     "x_log1p_y",

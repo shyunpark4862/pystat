@@ -305,4 +305,4 @@ def test_every_public_function_is_covered():
     S = pyst.special
     called = {k[0].rsplit(".", 1)[1] for k in GROUPS if k[0].startswith("pystat.special.")}
     called |= {"elliptic_k", "elliptic_e", "elliptic_pi", "zeta"}  # also through _contract
-    assert set(S.__all__) - called == {"gcd", "lcm"}
+    assert set(S.__all__) - called == {"gcd", "lcm", "results"}

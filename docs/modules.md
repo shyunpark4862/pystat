@@ -13,6 +13,7 @@ on lower layers; a test enforces this for C++ includes and Python imports.
 | `pyst.linalg.results` | the named-tuple results of `pyst.linalg` |
 | `pyst.sparse.results` | the results of `pyst.sparse`: iterative methods (named tuples) and the `Factor` of a factorization |
 | `pyst.sparse` | CSR and CSC matrices, operations, direct and iterative solvers, matrix-free linear operators, the action of the matrix exponential |
+| `pyst.special.results` | the named-tuple results of `pyst.special` (`LogGamma`) |
 | `pyst.special` | gamma, beta, error functions, incomplete functions, Bessel, hypergeometric and related functions; combinatorial and integer functions |
 | `pyst.random` | the Philox generator, basic sampling (uniform, integers, shuffling, choice), quasi-random sequences (Sobol, Halton, Latin hypercube) |
 | `pyst.fft` | complex and real FFT, DCT, DST |
