@@ -122,12 +122,16 @@ public:
     void run(Job& job) {
         // Jobs from different Python threads queue here; one loop uses the pool at a time.
         std::lock_guard<std::mutex> submit(submit_mutex_);
-        job_.store(&job);
-        remaining_.store(job.workers);
-        generation_.fetch_add(1);
-        if (sleepers_.load() > 0) {
+        {
+            // The job and its generation change together under the mutex, so a worker always
+            // reads a matching pair.
             std::lock_guard<std::mutex> lock(mutex_);
-            wake_.notify_all();
+            job_ = &job;
+            remaining_.store(job.workers);
+            generation_.fetch_add(1);
+            if (sleepers_.load() > 0) {
+                wake_.notify_all();
+            }
         }
         {
             ParallelScope scope;
@@ -137,7 +141,8 @@ public:
             std::unique_lock<std::mutex> lock(mutex_);
             done_.wait(lock, [this] { return remaining_.load() == 0; });
         }
-        job_.store(nullptr);
+        std::lock_guard<std::mutex> lock(mutex_);
+        job_ = nullptr;
     }
 
 private:
@@ -172,11 +177,15 @@ private:
             if (stopping_.load()) {
                 return;
             }
-            seen = generation_.load();
-            // A worker that does not take part in a loop may look after the loop finished and
-            // its job was cleared; it only records the generation.
-            Job* job = job_.load();
-            if (job == nullptr || index >= job->workers) {
+            Job* job = nullptr;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                seen = generation_.load();
+                // A worker that does not take part in a loop may look after the loop finished
+                // and its job was cleared; it only records the generation.
+                job = job_ != nullptr && index < job_->workers ? job_ : nullptr;
+            }
+            if (job == nullptr) {
                 continue;
             }
             {
@@ -197,7 +206,7 @@ private:
     std::condition_variable done_;
     // Sequentially consistent atomics: a worker that is about to sleep and a caller that
     // publishes a job see each other (sleepers_ against generation_).
-    std::atomic<Job*> job_{nullptr};
+    Job* job_ = nullptr; ///< guarded by mutex_
     std::atomic<int> remaining_{0};
     std::atomic<int> sleepers_{0};
     std::atomic<std::uint64_t> generation_{0};
