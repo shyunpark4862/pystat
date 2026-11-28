@@ -632,6 +632,10 @@ double discrepancy(nb::handle x, const std::string& method) {
 
 } // namespace
 
+random::Generator& generator_arg(nb::handle rng, const char* function) {
+    return rng_arg(rng, function);
+}
+
 void bind_random(nb::module_& parent) {
     nb::module_ m = parent.def_submodule("random", "Random numbers and quasi-random points.");
 

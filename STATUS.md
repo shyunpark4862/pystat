@@ -11,13 +11,13 @@
 | Module | State |
 |---|---|
 | foundation (buffers, dtypes, thread pool, errors, warnings) | implemented |
-| `pyst` array core | implemented: creation, casting, printing, basic and array indexing, operators, element-wise functions, reductions, cumulative operations, shape functions, sorting, sets, counting, histograms, quantiles, `@`, einsum, the string dtype. Open: DLPack import, `unique(axis=)`, frame arguments |
+| `pyst` array core | implemented: creation, casting, printing, basic and array indexing, operators, element-wise functions, reductions, cumulative operations, shape functions, sorting, sets, counting, histograms, quantiles, `@`, einsum, the string dtype, pickling (protocol 5 buffers out of band). Open: DLPack import, `unique(axis=)`, frame arguments |
 | `pyst.strings` | implemented |
 | `pyst.random` | implemented: Generator, seed, spawn, uniform, integers, permutation, choice, sobol, halton, latin_hypercube, discrepancy; internal normal, exponential and gamma kernels |
 | `pyst.special` | in progress: call path, AccuracyWarning from the contract, coefficient generator; logistic, logit, softplus, log_add_exp, log_sub_exp, xlogy, xlog1py, gcd, lcm, erf, erfc, dawson, erfinv, erfcinv, gamma, log_gamma, reciprocal_gamma, polygamma, zeta, pochhammer, beta, log_beta, binomial (real arguments), gamma_inc, gamma_inc_inv, beta_inc, beta_inc_inv, ei, en, si, ci, fresnel, lambert_w, carlson_rf, carlson_rd, carlson_rj, carlson_rg, elliptic_k, elliptic_e, elliptic_pi, jacobi_elliptic, owens_t, bessel_i, bessel_k, bessel_j, bessel_y, airy_ai, airy_bi, hyp1f1, hyp2f1; complex gamma, log_gamma, erf, erfc. Next: the rest of L0 (linalg, fft, sparse) |
 | `pyst.linalg` | in progress: call path (batches, column-major buffers, LinAlgError naming the matrix, ConditioningWarning from probe columns), named-tuple results; solve, inv, det, logdet, lu, lu_solve, cholesky (also pivoted), cholesky_solve, trace, qr, svd, eig (Hermitian, general, generalized), least_squares, rank, pinv, matrix_norm, vector_norm, cond, cross, kron, block_diag, toeplitz, circulant, hankel, matrix_power, ldl, cholesky_update, solve_banded, solve_toeplitz, qr_update, qr_insert, qr_delete, hessenberg, schur, qz, polar, null_space, column_space, subspace_angles, eig_tridiagonal, expm, sqrtm, logm, solve_sylvester, solve_lyapunov, solve_riccati. Left: partial_svd, partial_eigh, partial_eig, after pyst.sparse (design section 9) |
 | `pyst.fft` | implemented: call path (axes and lengths, rows read in place, blocks by thread count), plan cache; fft, ifft, rfft, irfft, dct, idct, dst, idst (types 1 to 4), fftfreq, rfftfreq, fftshift, ifftshift, next_fast_len |
-| `pyst.sparse` | not started |
+| `pyst.sparse` | in progress: SparseMatrix (CSR/CSC, canonical form, views, state protocol), from_coordinates, from_components, from_dense, to_dense, coordinates, from_diagonals, random. Next: arithmetic, reductions and indexing (design section 3), then products, factorizations, iterative methods |
 
 ## Findings to carry into later steps
 - Calling a scalar function through the binding layer costs about 40 ns, against about 31 ns for
@@ -84,5 +84,9 @@
   against 375 microseconds, rfft level, dct float32 1.3 times slower: the O(n) pre- and
   post-twiddle loops run one row at a time while scipy vectorizes across rows). A single long
   transform runs on one thread; the four-step split of the scope is a step-6 option.
+- `pyst.sparse` construction against scipy.sparse (2 million entries, 10 threads):
+  from_coordinates 3.6 times faster, to_dense 2 to 3 times, from_dense 25 times, coordinates 3.5
+  times, random 1.2 times; asformat (the storage transposition, serial) 1.15 times slower
+  (step 6: a parallel counting sort with per-block histograms).
 - `bessel_j`, `bessel_y` and the Airy functions on the negative axis call J and Y twice where
   one continued fraction would give both orders.

@@ -26,6 +26,8 @@
 
 namespace pyst::bind {
 
+using namespace nb::literals;
+
 namespace {
 
 std::string python_type_name(nb::handle value) {
@@ -758,6 +760,70 @@ void bind_array(nb::module_& m) {
             throw TypeError("an array does not convert to complex; use x.item()");
         });
     cls.attr("__hash__") = nb::none();
+
+    // State protocol: dtype name, shape and the C-order bytes; protocol 5 passes the bytes as an
+    // out-of-band PickleBuffer. String arrays travel as a list of str.
+    cls.def(
+        "__reduce_ex__",
+        [](const NDArray& a, int protocol) {
+            nb::object core = nb::module_::import_("pystat._state");
+            nb::tuple shape = shape_tuple(a.shape());
+            if (a.dtype() == DType::String) {
+                NDArray flat = a.reshaped({a.size()});
+                nb::list items;
+                for (std::int64_t i = 0; i < flat.size(); ++i) {
+                    items.append(first_to_python(flat.with_geometry(
+                        flat.offset() + i * flat.strides()[0], {1}, {flat.strides()[0]})));
+                }
+                return nb::make_tuple(core.attr("array_from_strings"),
+                                      nb::make_tuple(items, shape));
+            }
+            NDArray c = a.c_contiguous() ? a : a.copy();
+            nb::object view = nb::steal(PyMemoryView_FromObject(nb::cast(c).ptr()));
+            if (!view.is_valid()) {
+                throw nb::python_error();
+            }
+            nb::object payload = protocol >= 5
+                                     ? nb::module_::import_("pickle").attr("PickleBuffer")(view)
+                                     : nb::steal(PyBytes_FromObject(view.ptr()));
+            return nb::make_tuple(
+                core.attr("array_from_bytes"),
+                nb::make_tuple(payload, std::string(info(a.dtype()).name), shape));
+        },
+        nb::arg("protocol"));
+    cls.def("__copy__", &NDArray::copy);
+    cls.def("__deepcopy__", [](const NDArray& a, nb::handle) { return a.copy(); }, nb::arg("memo"));
+    m.def(
+        "_array_from_bytes",
+        [](nb::handle payload, const std::string& dtype_name, nb::handle shape_value) {
+            auto d = dtype_from_name(dtype_name);
+            if (!d || *d == DType::String) {
+                throw ValueError("ndarray: unrecognized saved dtype \"" + dtype_name + "\"");
+            }
+            Shape shape = shape_arg(shape_value, "ndarray");
+            NDArray out = NDArray::allocate(*d, shape);
+            Py_buffer view;
+            if (PyObject_GetBuffer(payload.ptr(), &view, PyBUF_C_CONTIGUOUS) != 0) {
+                throw nb::python_error();
+            }
+            auto want = static_cast<Py_ssize_t>(out.size() * out.itemsize());
+            if (view.len != want) {
+                PyBuffer_Release(&view);
+                throw ValueError("ndarray: the saved data has the wrong size");
+            }
+            std::memcpy(out.data(), view.buf, static_cast<std::size_t>(want));
+            PyBuffer_Release(&view);
+            return out;
+        },
+        "Rebuild an array from its saved state (internal).");
+    m.def(
+        "_array_from_strings",
+        [](nb::handle items, nb::handle shape_value) {
+            nb::object array = nb::module_::import_("pystat").attr("array");
+            NDArray flat = nb::cast<NDArray>(array(items, "dtype"_a = "string"));
+            return flat.reshaped(shape_arg(shape_value, "ndarray"));
+        },
+        "Rebuild a string array from its saved state (internal).");
     cls.attr("__array_ufunc__") = nb::none();
 
     m.def("array", &array_from_python, nb::arg("obj"), nb::arg("dtype") = nb::none(),

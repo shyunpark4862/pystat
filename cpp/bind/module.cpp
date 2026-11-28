@@ -69,5 +69,6 @@ NB_MODULE(_core, m) {
     pyst::bind::bind_special(m);
     pyst::bind::bind_linalg(m);
     pyst::bind::bind_fft(m);
+    pyst::bind::bind_sparse(m);
     pyst::bind::bind_probe(m);
 }

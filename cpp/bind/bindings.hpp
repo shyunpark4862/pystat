@@ -13,6 +13,7 @@
 
 #include "base/dtype.hpp"
 #include "base/warnings.hpp"
+#include "random/generator.hpp"
 
 namespace pyst::bind {
 
@@ -50,6 +51,14 @@ void bind_linalg(nb::module_& m);
 
 /** Register the pystat.fft submodule. */
 void bind_fft(nb::module_& m);
+
+/** Register the pystat.sparse submodule. */
+void bind_sparse(nb::module_& m);
+
+/** The generator of an `rng=` argument: the process-wide default for None.
+ *
+ * @throws TypeError for anything but a pystat.random.Generator. */
+random::Generator& generator_arg(nb::handle rng, const char* function);
 
 /** Register the internal probe kernel. */
 void bind_probe(nb::module_& m);

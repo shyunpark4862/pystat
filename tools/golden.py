@@ -59,6 +59,14 @@ def encode(value: object) -> object:
         out["head"] = [encode(flat[i]) for i in range(INLINE_HEAD)]
         out["sha256"] = hashlib.sha256(_array_bytes(flat)).hexdigest()
         return out
+    if type(value).__module__.startswith("pystat") and type(value).__name__ == "SparseMatrix":
+        return {
+            "SparseMatrix": value.format,
+            "shape": list(value.shape),
+            "data": encode(value.data),
+            "indices": encode(value.indices),
+            "indptr": encode(value.indptr),
+        }
     to_golden = getattr(value, "_golden", None)
     if callable(to_golden):
         return {"object": type(value).__qualname__, "state": encode(to_golden())}

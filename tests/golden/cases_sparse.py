@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: MIT
+"""Golden cases of pystat.sparse: bits of every function on fixed random matrices."""
+
+import pystat as pyst
+
+S = pyst.sparse
+
+
+def _ints(n, high, seed):
+    return pyst.random.integers(0, high, n, rng=pyst.random.Generator(seed))
+
+
+def cases():
+    # Large enough to be split over threads.
+    m, n, k = 3000, 2000, 400_000
+    rows, cols = _ints(k, m, 1), _ints(k, n, 2)
+    values = pyst.random.uniform(k, rng=pyst.random.Generator(3)) - 0.5
+    a = S.from_coordinates(rows, cols, values, (m, n))
+    yield "from_coordinates", lambda: a
+    yield (
+        "from_coordinates csc",
+        lambda: S.from_coordinates(rows, cols, values, (m, n), format="csc"),
+    )
+    yield (
+        "from_coordinates int32 scalar",
+        lambda: S.from_coordinates(rows, cols, 1, (m, n)).astype(pyst.int32),
+    )
+    yield "asformat", lambda: a.asformat("csc")
+    yield "astype float32", lambda: a.astype(pyst.float32)
+    yield (
+        "to_dense",
+        lambda: S.to_dense(
+            S.from_coordinates(_ints(5000, 300, 4), _ints(5000, 200, 5), 1.5, (300, 200))
+        ),
+    )
+    yield (
+        "from_dense",
+        lambda: S.from_dense(
+            S.to_dense(S.random((500, 400), 0.05, rng=pyst.random.Generator(6))), format="csc"
+        ),
+    )
+    yield "coordinates", lambda: S.coordinates(a.asformat("csc"))
+    yield (
+        "from_components",
+        lambda: S.from_components(a.data, a.indices, a.indptr, (m, n), format="csr"),
+    )
+    d = pyst.random.uniform((3, 1000), rng=pyst.random.Generator(7))
+    yield "from_diagonals", lambda: S.from_diagonals(d, pyst.array([-1, 0, 2]), (1000, 1000))
+    yield "random", lambda: S.random((4000, 3000), 0.01, rng=pyst.random.Generator(8))
+    yield (
+        "random complex csc",
+        lambda: S.random(
+            (300, 200), 0.1, dtype="complex64", format="csc", rng=pyst.random.Generator(9)
+        ),
+    )
