@@ -1,0 +1,160 @@
+{
+  "dawson": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 3000,
+    "key": "faea96e1c18e7aa7"
+  },
+  "dawson_large": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1000,
+    "key": "bd99747c669afce2"
+  },
+  "erf": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 3000,
+    "key": "b751c6390814bcc3"
+  },
+  "erfc": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 3000,
+    "key": "4a17ece12e946f94"
+  },
+  "erfc_scaled": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 3000,
+    "key": "bb1b94031a22dd5d"
+  },
+  "erfc_scaled_large": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 500,
+    "key": "e485a5f31beed8ef"
+  },
+  "erfcinv": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 3000,
+    "key": "f2ee22f4f0863062"
+  },
+  "erfinv": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 3000,
+    "key": "713ee3de78637811"
+  },
+  "log_add_exp": {
+    "columns": [
+      "x",
+      "y",
+      "reference"
+    ],
+    "count": 5000,
+    "key": "03b61661b3539489"
+  },
+  "log_sub_exp": {
+    "columns": [
+      "x",
+      "y",
+      "reference"
+    ],
+    "count": 2000,
+    "key": "781e401ed7679fbd"
+  },
+  "logistic": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1000,
+    "key": "70d7ec395edf76fb"
+  },
+  "logistic_large": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 200,
+    "key": "0cbb9afe5943dabe"
+  },
+  "logit": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 2000,
+    "key": "31ac52610b397b80"
+  },
+  "softplus": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1000,
+    "key": "c942b0d67f1b794a"
+  },
+  "softplus_large": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 200,
+    "key": "d9ee4ff63b2dbbed"
+  },
+  "xlog1py": {
+    "columns": [
+      "x",
+      "y",
+      "reference"
+    ],
+    "count": 1000,
+    "key": "bec5c8ae68745a79"
+  },
+  "xlog1py_zero": {
+    "columns": [
+      "x",
+      "y",
+      "reference"
+    ],
+    "count": 50,
+    "key": "32db9b978fce757c"
+  },
+  "xlogy": {
+    "columns": [
+      "x",
+      "y",
+      "reference"
+    ],
+    "count": 1000,
+    "key": "004116d95503fa61"
+  },
+  "xlogy_zero": {
+    "columns": [
+      "x",
+      "y",
+      "reference"
+    ],
+    "count": 50,
+    "key": "f79c67a92b365ebc"
+  }
+}

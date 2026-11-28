@@ -9,6 +9,7 @@ import math as _math  # noqa: E402
 
 from pystat import (  # noqa: E402  (submodules after the core is loaded)
     random,
+    special,
     strings,
     tqdm,
     warnings,
@@ -260,6 +261,7 @@ __all__ = [
     "std",
     "string",
     "random",
+    "special",
     "strings",
     "sum",
     "take_along_axis",

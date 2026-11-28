@@ -1,0 +1,361 @@
+# Accuracy contract of pyst.special. Each table is one function entry (format: contracts/probe.toml);
+# `options` are keyword arguments passed with every call; `extends` names the entry whose domain
+# the boxes of this entry enlarge (used where the reference needs another expression). The union of an entry's domain boxes is
+# the function's guaranteed domain: tests and sweeps measure it, and the kernels emit
+# AccuracyWarning outside it (tools/contract_domains.py). The integer functions gcd and lcm are
+# exact and have no entry.
+
+[logistic]
+function = "pystat.special.logistic"
+reference = "arb"
+expression = "1 / (1 + exp(-x))"
+inputs = ["x"]
+tolerance_ulp = 2
+
+[[logistic.domain]]
+x = [-700.0, 700.0]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 100000
+
+# Beyond 700 the value 1 - exp(-x) rounds to 1, which ball arithmetic cannot reach through exp.
+[logistic_large]
+function = "pystat.special.logistic"
+extends = "logistic"
+reference = "arb"
+expression = "1 + 0 * x"
+inputs = ["x"]
+tolerance_ulp = 2
+
+[[logistic_large.domain]]
+x = [700.0, 1e300]
+sampling = "log"
+points = 200
+sweep_points = 10000
+
+[logit]
+function = "pystat.special.logit"
+reference = "arb"
+expression = "log(x / (1 - x))"
+inputs = ["x"]
+tolerance_ulp = 2
+
+[[logit.domain]]
+x = [1e-300, 0.5]
+sampling = "log"
+points = 1000
+sweep_points = 100000
+
+[[logit.domain]]
+x = [0.5, 0.9999999999999999]
+sampling = "uniform"
+points = 1000
+sweep_points = 100000
+
+[softplus]
+function = "pystat.special.softplus"
+reference = "arb"
+expression = "log(1 + exp(x))"
+inputs = ["x"]
+tolerance_ulp = 2
+
+[[softplus.domain]]
+x = [-700.0, 700.0]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 100000
+
+# Beyond 700 the value x + log1p(exp(-x)) rounds to x.
+[softplus_large]
+function = "pystat.special.softplus"
+extends = "softplus"
+reference = "arb"
+expression = "x"
+inputs = ["x"]
+tolerance_ulp = 2
+
+[[softplus_large.domain]]
+x = [700.0, 1e300]
+sampling = "log"
+points = 200
+sweep_points = 10000
+
+# The result has no relative accuracy where it crosses zero (max(x, y) between -1 and 0), so the
+# guaranteed domain leaves that region out.
+[log_add_exp]
+function = "pystat.special.log_add_exp"
+reference = "arb"
+expression = "log(exp(x) + exp(y))"
+inputs = ["x", "y"]
+tolerance_ulp = 2
+
+[[log_add_exp.domain]]
+x = [0.0, 700.0]
+y = [-700.0, 700.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 50000
+
+[[log_add_exp.domain]]
+x = [-700.0, 700.0]
+y = [0.0, 700.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 50000
+
+[[log_add_exp.domain]]
+x = [-700.0, -1.0]
+y = [-700.0, -1.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 50000
+
+[[log_add_exp.domain]]
+x = [0.0, 20.0]
+y = [0.0, 20.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 50000
+
+[[log_add_exp.domain]]
+x = [-20.0, -1.0]
+y = [-20.0, -1.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 50000
+
+[log_sub_exp]
+function = "pystat.special.log_sub_exp"
+reference = "arb"
+expression = "log(exp(x) - exp(y))"
+inputs = ["x", "y"]
+tolerance_ulp = 2
+
+[[log_sub_exp.domain]]
+x = [-700.0, 0.0]
+y = [-700.0, 0.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 50000
+
+[[log_sub_exp.domain]]
+x = [-5.0, 0.0]
+y = [-5.0, 0.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 50000
+
+[xlogy]
+function = "pystat.special.xlogy"
+reference = "arb"
+expression = "x * log(y)"
+inputs = ["x", "y"]
+tolerance_ulp = 2
+
+[[xlogy.domain]]
+x = [-1e300, 1e300]
+y = [1e-300, 1e300]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 50000
+
+# x = 0 gives 0 for every y that is not nan, including y = 0.
+[xlogy_zero]
+function = "pystat.special.xlogy"
+extends = "xlogy"
+reference = "arb"
+expression = "0 * x"
+inputs = ["x", "y"]
+tolerance_ulp = 0
+
+[[xlogy_zero.domain]]
+x = [0.0, 0.0]
+y = [0.0, 1e300]
+sampling = "uniform"
+points = 50
+sweep_points = 1000
+
+[xlog1py]
+function = "pystat.special.xlog1py"
+reference = "arb"
+expression = "x * log1p(y)"
+inputs = ["x", "y"]
+tolerance_ulp = 2
+
+[[xlog1py.domain]]
+x = [-1e300, 1e300]
+y = [-0.9999999999999999, 1e300]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 50000
+
+# x = 0 gives 0 for every y that is not nan, including y = -1.
+[xlog1py_zero]
+function = "pystat.special.xlog1py"
+extends = "xlog1py"
+reference = "arb"
+expression = "0 * x"
+inputs = ["x", "y"]
+tolerance_ulp = 0
+
+[[xlog1py_zero.domain]]
+x = [0.0, 0.0]
+y = [-1.0, 1e300]
+sampling = "uniform"
+points = 50
+sweep_points = 1000
+
+[erf]
+function = "pystat.special.erf"
+reference = "arb"
+expression = "erf(x)"
+inputs = ["x"]
+tolerance_ulp = 2
+
+[[erf.domain]]
+x = [-1e300, 1e300]
+sampling = "log-symmetric"
+points = 2000
+sweep_points = 200000
+
+[[erf.domain]]
+x = [-6.0, 6.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 100000
+
+# Results below about 1e-300 lose relative accuracy as subnormal numbers.
+[erfc]
+function = "pystat.special.erfc"
+reference = "arb"
+expression = "erfc(x)"
+inputs = ["x"]
+tolerance_ulp = 4  # measured; the product of exp(-x^2) and erfcx in the tail
+
+[[erfc.domain]]
+x = [-1e300, 26.2]
+sampling = "log-symmetric"
+points = 2000
+sweep_points = 200000
+
+[[erfc.domain]]
+x = [-6.0, 26.2]
+sampling = "uniform"
+points = 1000
+sweep_points = 100000
+
+# Results above about -26.5 overflow.
+[erfc_scaled]
+function = "pystat.special.erfc"
+options = { scaled = true }
+reference = "arb"
+expression = "exp(x * x) * erfc(x)"
+inputs = ["x"]
+tolerance_ulp = 2
+
+[[erfc_scaled.domain]]
+x = [-26.5, 1e20]
+sampling = "log-symmetric"
+points = 2000
+sweep_points = 200000
+
+[[erfc_scaled.domain]]
+x = [-26.5, 30.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 100000
+
+# Ball arithmetic cannot evaluate exp(x^2) erfc(x) beyond about 1e20; there the first two terms of
+# the asymptotic series are the reference (the next term is below 1e-80 relative).
+[erfc_scaled_large]
+function = "pystat.special.erfc"
+options = { scaled = true }
+extends = "erfc_scaled"
+reference = "arb"
+expression = "1 / (x * sqrt(pi)) * (1 - 1 / (2 * x * x))"
+inputs = ["x"]
+tolerance_ulp = 2
+
+[[erfc_scaled_large.domain]]
+x = [1e20, 1e300]
+sampling = "log"
+points = 500
+sweep_points = 20000
+
+[dawson]
+function = "pystat.special.dawson"
+reference = "arb"
+expression = "sqrt(pi) / 2 * exp(-x * x) * erfi(x)"
+inputs = ["x"]
+tolerance_ulp = 2
+
+[[dawson.domain]]
+x = [-1e20, 1e20]
+sampling = "log-symmetric"
+points = 2000
+sweep_points = 200000
+
+[[dawson.domain]]
+x = [-20.0, 20.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 100000
+
+# As for erfc_scaled, the asymptotic series is the reference beyond 1e20.
+[dawson_large]
+function = "pystat.special.dawson"
+extends = "dawson"
+reference = "arb"
+expression = "1 / (2 * x) * (1 + 1 / (2 * x * x))"
+inputs = ["x"]
+tolerance_ulp = 2
+
+[[dawson_large.domain]]
+x = [1e20, 1e300]
+sampling = "log"
+points = 500
+sweep_points = 20000
+
+[[dawson_large.domain]]
+x = [-1e300, -1e20]
+sampling = "log"
+points = 500
+sweep_points = 20000
+
+[erfinv]
+function = "pystat.special.erfinv"
+reference = "arb"
+expression = "erfinv(x)"
+inputs = ["x"]
+tolerance_ulp = 3  # measured
+
+[[erfinv.domain]]
+x = [-0.9999999999999999, 0.9999999999999999]
+sampling = "log-symmetric"
+points = 2000
+sweep_points = 200000
+
+[[erfinv.domain]]
+x = [0.5, 0.9999999999999999]
+sampling = "uniform"
+points = 1000
+sweep_points = 100000
+
+[erfcinv]
+function = "pystat.special.erfcinv"
+reference = "arb"
+expression = "erfcinv(x)"
+inputs = ["x"]
+tolerance_ulp = 3  # measured
+
+[[erfcinv.domain]]
+x = [1e-300, 1.9999999999999998]
+sampling = "log"
+points = 2000
+sweep_points = 200000
+
+[[erfcinv.domain]]
+x = [0.5, 1.9999999999999998]
+sampling = "uniform"
+points = 1000
+sweep_points = 100000

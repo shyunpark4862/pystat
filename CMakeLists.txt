@@ -38,7 +38,17 @@ add_custom_command(
           "${CMAKE_SOURCE_DIR}/third_party/joe_kuo/new-joe-kuo-6.21201"
   COMMENT "Generating the Sobol direction-number table")
 
-nanobind_add_module(_core NB_STATIC NOMINSIZE ${PYSTAT_SOURCES} "${PYSTAT_SOBOL_TABLE}")
+# Guaranteed domains of the special functions, taken from their accuracy contract.
+set(PYSTAT_SPECIAL_DOMAINS "${CMAKE_BINARY_DIR}/generated/special/domains.inc")
+add_custom_command(
+  OUTPUT "${PYSTAT_SPECIAL_DOMAINS}"
+  COMMAND "${Python_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tools/contract_domains.py"
+          "${CMAKE_SOURCE_DIR}/contracts/special.toml" "${PYSTAT_SPECIAL_DOMAINS}"
+  DEPENDS "${CMAKE_SOURCE_DIR}/tools/contract_domains.py" "${CMAKE_SOURCE_DIR}/contracts/special.toml"
+  COMMENT "Generating the special-function domains")
+
+nanobind_add_module(_core NB_STATIC NOMINSIZE ${PYSTAT_SOURCES} "${PYSTAT_SOBOL_TABLE}"
+                    "${PYSTAT_SPECIAL_DOMAINS}")
 target_include_directories(_core PRIVATE "${CMAKE_SOURCE_DIR}/cpp" "${CMAKE_BINARY_DIR}/generated")
 
 # The library is built for this machine only.

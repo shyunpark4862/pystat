@@ -1,0 +1,337 @@
+// SPDX-License-Identifier: MIT
+/**
+ * @file
+ * The `pystat.special` submodule: the shared element-wise call path of docs/design/special.md
+ * section 1 and the registration of every function.
+ */
+
+#include <array>
+#include <cmath>
+#include <string>
+#include <tuple>
+#include <vector>
+
+#include <nanobind/nanobind.h>
+
+#include "array/cast.hpp"
+#include "array/iterate.hpp"
+#include "array/ndarray.hpp"
+#include "base/error.hpp"
+#include "bind/bindings.hpp"
+#include "bind/convert.hpp"
+#include "special/domains.hpp"
+#include "special/special.hpp"
+
+namespace pyst::bind {
+
+namespace {
+
+/** Above this many elements a kernel runs without the GIL. */
+constexpr std::int64_t kReleaseElements = 1 << 14;
+
+const std::array<WarningText, kNumWarnings>& special_warning_text() {
+    static const std::array<WarningText, kNumWarnings> text = [] {
+        std::array<WarningText, kNumWarnings> t{};
+        t[static_cast<std::size_t>(Warning::Cast)] = {kCastWhat, kCastHandled};
+        t[static_cast<std::size_t>(Warning::Accuracy)] = {
+            "values lay outside the guaranteed accuracy domain", "and may be less accurate"};
+        return t;
+    }();
+    return text;
+}
+
+[[noreturn]] void bad_argument(const char* name, nb::handle value, const char* what) {
+    throw TypeError(
+        std::string(name) + ": expected " + what + ", got " +
+        (nb::isinstance<NDArray>(value)
+             ? "an array of dtype " + std::string(info(nb::cast<NDArray>(value).dtype()).name)
+             : std::string(nb::type_name(value.type()).c_str())));
+}
+
+/** True for a real dtype (bool, integer or float). */
+bool real_dtype(DType d) {
+    return d != DType::Complex64 && d != DType::Complex128 && d != DType::String;
+}
+
+bool integer_dtype(DType d) {
+    return d == DType::UInt8 || d == DType::Int32 || d == DType::Int64;
+}
+
+const NDArray* out_arg(nb::handle out, const char* name) {
+    if (out.is_none()) {
+        return nullptr;
+    }
+    if (!nb::isinstance<NDArray>(out)) {
+        throw TypeError(std::string(name) + ": out must be a pystat.ndarray, got " +
+                        nb::type_name(out.type()).c_str());
+    }
+    return nb::inst_ptr<NDArray>(out);
+}
+
+/** The output array: `out` checked against shape and dtype, or a new one. */
+NDArray result_array(const NDArray* out, DType d, const Shape& shape, const char* name) {
+    if (out == nullptr) {
+        return NDArray::allocate(d, shape);
+    }
+    if (!out->writeable()) {
+        throw ValueError(std::string(name) + ": out is read-only");
+    }
+    if (out->shape() != shape || out->dtype() != d) {
+        throw ValueError(std::string(name) + ": out must have the result's shape and dtype " +
+                         std::string(info(d).name));
+    }
+    return *out;
+}
+
+/** One argument of an array call, as float64 values with broadcast strides. */
+NDArray real_operand(nb::handle v, WarningFlags& flags, const char* name) {
+    if (nb::isinstance<NDArray>(v)) {
+        NDArray a = nb::cast<NDArray>(v);
+        return a.dtype() == DType::Float64 ? a : cast(a, DType::Float64, flags);
+    }
+    NDArray one = scalar_array(v, DType::Float64, flags, name);
+    return one.with_geometry(one.offset(), {}, {});
+}
+
+/**
+ * Call the real kernel `f` of N arguments element-wise (docs/design/special.md section 1):
+ * Python numbers give a Python float, arrays an array of the promoted float dtype.
+ */
+template <std::size_t N, std::size_t M, class F>
+nb::object real_call(const char* name, const std::array<nb::handle, N>& args, nb::handle out,
+                     const std::array<special::Box<N>, M>& domain, F f) {
+    bool any_array = false;
+    DType promoted = DType::Bool;
+    for (nb::handle v : args) {
+        if (nb::isinstance<NDArray>(v)) {
+            DType d = nb::cast<NDArray>(v).dtype();
+            if (!real_dtype(d)) {
+                bad_argument(name, v, "a real number or a real array");
+            }
+            promoted = any_array ? promote(promoted, d).value() : d;
+            any_array = true;
+        } else {
+            PyScalar k = scalar_kind(v);
+            if (k != PyScalar::Bool && k != PyScalar::Int && k != PyScalar::Float) {
+                bad_argument(name, v, "a real number or a real array");
+            }
+        }
+    }
+    WarningFlags flags;
+    const NDArray* target = out_arg(out, name);
+    if (!any_array && target == nullptr) {
+        std::array<double, N> x{};
+        for (std::size_t i = 0; i < N; ++i) {
+            store_scalar(args[i], DType::Float64, reinterpret_cast<char*>(&x[i]), flags, name);
+        }
+        double r = std::apply(f, x);
+        bool finite = true;
+        for (double v : x) {
+            finite = finite && std::isfinite(v);
+        }
+        if (finite && std::isfinite(r) && !special::inside(domain, x)) {
+            flags.add(Warning::Accuracy);
+        }
+        flags.total = 1;
+        emit_warnings(name, flags, special_warning_text());
+        return nb::float_(r);
+    }
+    DType result = promoted == DType::Float32 ? DType::Float32 : DType::Float64;
+    std::array<NDArray, N> ops;
+    Shape shape;
+    for (std::size_t i = 0; i < N; ++i) {
+        ops[i] = real_operand(args[i], flags, name);
+        shape = i == 0 ? ops[i].shape() : broadcast_shapes(shape, ops[i].shape(), name);
+    }
+    NDArray r = result_array(target, result, shape, name);
+    std::array<char*, N + 1> base{};
+    std::array<Shape, N + 1> strides;
+    for (std::size_t i = 0; i < N; ++i) {
+        base[i] = ops[i].data();
+        strides[i] = broadcast_strides(ops[i], shape);
+    }
+    base[N] = r.data();
+    strides[N] = r.strides();
+    std::vector<WarningFlags> blocks(static_cast<std::size_t>(loop_blocks_upper_bound(shape)));
+    auto loop = [&] {
+        strided_loop<static_cast<int>(N + 1)>(
+            shape, base, strides,
+            [&](std::int64_t block, const std::array<char*, N + 1>& p,
+                const std::array<std::int64_t, N + 1>& step, std::int64_t n) {
+                std::int64_t outside = 0;
+                for (std::int64_t k = 0; k < n; ++k) {
+                    std::array<double, N> x{};
+                    bool finite = true;
+                    for (std::size_t i = 0; i < N; ++i) {
+                        x[i] = *reinterpret_cast<const double*>(p[i] + k * step[i]);
+                        finite = finite && std::isfinite(x[i]);
+                    }
+                    double v = std::apply(f, x);
+                    if (finite && std::isfinite(v) && !special::inside(domain, x)) {
+                        ++outside;
+                    }
+                    char* o = p[N] + k * step[N];
+                    if (result == DType::Float64) {
+                        *reinterpret_cast<double*>(o) = v;
+                    } else {
+                        *reinterpret_cast<float*>(o) = static_cast<float>(v);
+                    }
+                }
+                blocks[static_cast<std::size_t>(block)].add(Warning::Accuracy, outside);
+            });
+    };
+    if (r.size() >= kReleaseElements) {
+        nb::gil_scoped_release release;
+        loop();
+    } else {
+        loop();
+    }
+    WarningFlags counts;
+    for (const WarningFlags& b : blocks) {
+        counts.merge(b);
+    }
+    flags.add(Warning::Accuracy, counts.count(Warning::Accuracy));
+    flags.total = r.size();
+    emit_warnings(name, flags, special_warning_text());
+    return target != nullptr ? nb::borrow(out) : nb::cast(r);
+}
+
+/** gcd or lcm element-wise over integer arguments; results wrap to the promoted dtype. */
+template <class F>
+nb::object integer_call(const char* name, nb::handle a, nb::handle b, nb::handle out, F f) {
+    std::array<nb::handle, 2> args{a, b};
+    bool any_array = false;
+    DType promoted = DType::Int64;
+    for (nb::handle v : args) {
+        if (nb::isinstance<NDArray>(v)) {
+            DType d = nb::cast<NDArray>(v).dtype();
+            if (!integer_dtype(d)) {
+                bad_argument(name, v, "an int or an integer array");
+            }
+            promoted = any_array ? promote(promoted, d).value() : d;
+            any_array = true;
+        } else if (scalar_kind(v) != PyScalar::Int) {
+            bad_argument(name, v, "an int or an integer array");
+        }
+    }
+    const NDArray* target = out_arg(out, name);
+    if (!any_array && target == nullptr) {
+        return nb::int_(f(index_arg(a, name, "a"), index_arg(b, name, "b")));
+    }
+    WarningFlags flags;
+    std::array<NDArray, 2> ops;
+    for (std::size_t i = 0; i < 2; ++i) {
+        if (nb::isinstance<NDArray>(args[i])) {
+            NDArray x = nb::cast<NDArray>(args[i]);
+            ops[i] = x.dtype() == DType::Int64 ? x : cast(x, DType::Int64, flags);
+        } else {
+            NDArray one = NDArray::allocate(DType::Int64, {1});
+            *reinterpret_cast<std::int64_t*>(one.data()) = index_arg(args[i], name, "a");
+            ops[i] = one.with_geometry(one.offset(), {}, {});
+        }
+    }
+    Shape shape = broadcast_shapes(ops[0].shape(), ops[1].shape(), name);
+    NDArray r = result_array(target, promoted, shape, name);
+    std::array<char*, 3> base{ops[0].data(), ops[1].data(), r.data()};
+    std::array<Shape, 3> strides{broadcast_strides(ops[0], shape), broadcast_strides(ops[1], shape),
+                                 r.strides()};
+    strided_loop<3>(shape, base, strides,
+                    [&](std::int64_t, const std::array<char*, 3>& p,
+                        const std::array<std::int64_t, 3>& step, std::int64_t n) {
+                        for (std::int64_t k = 0; k < n; ++k) {
+                            std::int64_t v =
+                                f(*reinterpret_cast<const std::int64_t*>(p[0] + k * step[0]),
+                                  *reinterpret_cast<const std::int64_t*>(p[1] + k * step[1]));
+                            char* o = p[2] + k * step[2];
+                            if (promoted == DType::Int64) {
+                                *reinterpret_cast<std::int64_t*>(o) = v;
+                            } else if (promoted == DType::Int32) {
+                                *reinterpret_cast<std::int32_t*>(o) = static_cast<std::int32_t>(v);
+                            } else {
+                                *reinterpret_cast<std::uint8_t*>(o) = static_cast<std::uint8_t>(v);
+                            }
+                        }
+                    });
+    return target != nullptr ? nb::borrow(out) : nb::cast(r);
+}
+
+bool flag_arg(nb::handle value, const char* name, const char* parameter) {
+    if (!PyBool_Check(value.ptr())) {
+        throw TypeError(std::string(name) + ": '" + parameter + "' must be True or False");
+    }
+    return value.ptr() == Py_True;
+}
+
+} // namespace
+
+void bind_special(nb::module_& parent) {
+    namespace sp = pyst::special;
+    nb::module_ m = parent.def_submodule("special", "Special functions.");
+    auto out = nb::arg("out").none() = nb::none();
+
+    // Real functions of one argument.
+#define PYST_UNARY(fn, domain, doc)                                                                \
+    m.def(                                                                                         \
+        #fn,                                                                                       \
+        [](nb::handle x, nb::handle o) {                                                           \
+            return real_call<1>(#fn, {x}, o, sp::domain, [](double a) { return sp::fn(a); });      \
+        },                                                                                         \
+        nb::arg("x"), nb::kw_only(), out, doc)
+#define PYST_BINARY(fn, p, q, domain, doc)                                                         \
+    m.def(                                                                                         \
+        #fn,                                                                                       \
+        [](nb::handle x, nb::handle y, nb::handle o) {                                             \
+            return real_call<2>(#fn, {x, y}, o, sp::domain,                                        \
+                                [](double a, double b) { return sp::fn(a, b); });                  \
+        },                                                                                         \
+        nb::arg(p), nb::arg(q), nb::kw_only(), out, doc)
+
+    PYST_UNARY(logistic, kDomainLogistic, "Return the logistic function 1 / (1 + exp(-x)).");
+    PYST_UNARY(logit, kDomainLogit, "Return the log-odds log(p / (1 - p)); nan outside [0, 1].");
+    PYST_UNARY(softplus, kDomainSoftplus, "Return log(1 + exp(x)) without overflow.");
+    PYST_BINARY(log_add_exp, "x", "y", kDomainLogAddExp, "Return log(exp(x) + exp(y)).");
+    PYST_BINARY(log_sub_exp, "x", "y", kDomainLogSubExp,
+                "Return log(exp(x) - exp(y)); nan where x < y.");
+    PYST_BINARY(xlogy, "x", "y", kDomainXlogy, "Return x * log(y), with 0 where x is 0.");
+    PYST_BINARY(xlog1py, "x", "y", kDomainXlog1py, "Return x * log(1 + y), with 0 where x is 0.");
+    PYST_UNARY(erf, kDomainErf, "Return the error function.");
+    PYST_UNARY(dawson, kDomainDawson,
+               "Return Dawson's integral exp(-x**2) * integral of exp(t**2) "
+               "from 0 to x.");
+    PYST_UNARY(erfinv, kDomainErfinv, "Return the inverse of erf; nan outside [-1, 1].");
+    PYST_UNARY(erfcinv, kDomainErfcinv, "Return the inverse of erfc; nan outside [0, 2].");
+#undef PYST_UNARY
+#undef PYST_BINARY
+
+    m.def(
+        "erfc",
+        [](nb::handle x, nb::handle scaled, nb::handle o) {
+            if (flag_arg(scaled, "erfc", "scaled")) {
+                return real_call<1>("erfc", {x}, o, sp::kDomainErfcScaled,
+                                    [](double a) { return sp::erfcx(a); });
+            }
+            return real_call<1>("erfc", {x}, o, sp::kDomainErfc,
+                                [](double a) { return sp::erfc(a); });
+        },
+        nb::arg("x"), nb::kw_only(), nb::arg("scaled") = false, out,
+        "Return the complementary error function 1 - erf(x); `scaled=True` gives "
+        "exp(x**2) * erfc(x).");
+    m.def(
+        "gcd",
+        [](nb::handle a, nb::handle b, nb::handle o) {
+            return integer_call("gcd", a, b, o,
+                                [](std::int64_t x, std::int64_t y) { return sp::gcd(x, y); });
+        },
+        nb::arg("a"), nb::arg("b"), nb::kw_only(), out,
+        "Return the greatest common divisor of integers (non-negative).");
+    m.def(
+        "lcm",
+        [](nb::handle a, nb::handle b, nb::handle o) {
+            return integer_call("lcm", a, b, o,
+                                [](std::int64_t x, std::int64_t y) { return sp::lcm(x, y); });
+        },
+        nb::arg("a"), nb::arg("b"), nb::kw_only(), out,
+        "Return the least common multiple of integers (non-negative, 0 when either is 0).");
+}
+
+} // namespace pyst::bind

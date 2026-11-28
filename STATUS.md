@@ -14,7 +14,7 @@
 | `pyst` array core | implemented: creation, casting, printing, basic and array indexing, operators, element-wise functions, reductions, cumulative operations, shape functions, sorting, sets, counting, histograms, quantiles, `@`, einsum, the string dtype. Open: DLPack import, `unique(axis=)`, frame arguments |
 | `pyst.strings` | implemented |
 | `pyst.random` | implemented: Generator, seed, spawn, uniform, integers, permutation, choice, sobol, halton, latin_hypercube, discrepancy; internal normal, exponential and gamma kernels |
-| `pyst.special` | not started |
+| `pyst.special` | in progress: call path, AccuracyWarning from the contract, coefficient generator; logistic, logit, softplus, log_add_exp, log_sub_exp, xlogy, xlog1py, gcd, lcm, erf, erfc, dawson, erfinv, erfcinv. Next: the gamma family |
 | `pyst.linalg` | not started |
 | `pyst.fft` | not started |
 | `pyst.sparse` | not started |
@@ -32,3 +32,7 @@
   2 to 7 times faster than numpy, weighted `choice` 65 times. `permutation` is level with numpy,
   and `choice(replace=False)` for k above n/16 is 1.5 to 2 times slower (serial partial
   Fisher–Yates); both are for step 6.
+- `strided_loop` now splits long rows into parallel segments; one-dimensional element-wise loops
+  were serial before (10 million `exp` went from 45 ms to 6 ms on 10 threads).
+- `pyst.special` kernels are scalar: about 11 ns per element for `erf` on one thread. Step 6
+  vectorizes them (the polynomial pieces suit NEON) and removes the per-element dispatch.

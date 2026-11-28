@@ -51,10 +51,11 @@ def measure(entry: refs.Entry, jobs: int) -> Result:
         refs.generate(entry, sweep=True, jobs=jobs)
     inputs, reference = refs.load(entry.module, entry.name, sweep=True)
     function = resolve(entry.table["function"])
+    options = entry.table.get("options", {})
     errors = []
     worst, worst_index = -1.0, 0
     for i in range(len(reference)):
-        value = function(*(column[i] for column in inputs))
+        value = function(*(column[i] for column in inputs), **options)
         error = ulp_error(value, reference[i])
         errors.append(error)
         if error > worst:

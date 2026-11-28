@@ -1,0 +1,170 @@
+# SPDX-License-Identifier: MIT
+"""Generate polynomial approximations for the special-function kernels.
+
+Usage: .venv/bin/python tools/approx.py [--check]
+
+Reads ``cpp/special/approx.toml`` and writes ``cpp/special/approx.inc``. Each entry approximates a
+function f on consecutive intervals of a variable t:
+
+    f        expression in x, evaluated with ball arithmetic (functions are flint.arb methods)
+    x        expression giving x in terms of t (default "t")
+    breaks   interval end points in t; each interval gets one polynomial
+    tolerance  largest relative error of the polynomial before its coefficients are rounded to
+             float64 (the rounded error is reported in the output)
+
+On an interval [a, b] the polynomial is in s = (t - mid) * scale with mid = (a + b) / 2 and
+scale = 2 / (b - a), so that s lies in [-1, 1]. It is the Chebyshev interpolant at the smallest
+degree that meets the tolerance on a dense check grid, converted to the monomial basis in s and
+rounded to float64; all pieces of an entry share that degree. ``--check`` exits with status 1 when
+the committed file differs from what the specification gives.
+"""
+
+import argparse
+import sys
+import tomllib
+
+import _cli
+import flint
+
+SPEC = _cli.ROOT / "cpp" / "special" / "approx.toml"
+OUTPUT = _cli.ROOT / "cpp" / "special" / "approx.inc"
+PRECISION = 320
+MAX_DEGREE = 40
+CHECK_POINTS = 600
+
+
+class _Namespace(dict):
+    def __missing__(self, key: str) -> object:
+        if hasattr(flint.arb, key):
+            return lambda value, *rest: getattr(flint.arb(value), key)(*rest)
+        raise NameError(key)
+
+
+def _namespace(**values: object) -> _Namespace:
+    space = _Namespace()
+    space["pi"] = flint.arb.pi()
+    space.update(values)
+    return space
+
+
+def _evaluate(expression: str, **values: object) -> flint.arb:
+    result = eval(expression, {"__builtins__": {}}, _namespace(**values))
+    if not result.is_finite() or result.rel_accuracy_bits() < 120:
+        raise ArithmeticError(f"{expression} at {values} is not accurate enough")
+    return result
+
+
+def _chebyshev_to_monomial(coefficients: list[flint.arb]) -> list[flint.arb]:
+    n = len(coefficients)
+    out = [flint.arb(0)] * n
+    previous, current = [flint.arb(1)], [flint.arb(0), flint.arb(1)]
+    for k, a in enumerate(coefficients):
+        if k == 0:
+            basis = previous
+        elif k == 1:
+            basis = current
+        else:
+            following = [flint.arb(0)] * (k + 1)
+            for i, c in enumerate(current):
+                following[i + 1] += 2 * c
+            for i, c in enumerate(previous):
+                following[i] -= c
+            previous, current = current, following
+            basis = current
+        for i, c in enumerate(basis):
+            out[i] += a * c
+    return out
+
+
+def _fit(entry: dict, a: float, b: float, degree: int) -> tuple[list[float], float, float]:
+    mid, scale = (a + b) / 2, 2 / (b - a)
+    x_of = entry.get("x", "t")
+    nodes = degree + 1
+    values = []
+    for j in range(nodes):
+        s = (flint.arb.pi() * (2 * j + 1) / (2 * nodes)).cos()
+        t = flint.arb(mid) + s / flint.arb(scale)
+        values.append((s, _evaluate(entry["f"], x=_evaluate(x_of, t=t))))
+    cheb = []
+    for k in range(nodes):
+        total = flint.arb(0)
+        for s, f in values:
+            total += f * (flint.arb(k) * s.acos()).cos()
+        cheb.append(total * 2 / nodes / (2 if k == 0 else 1))
+    exact = _chebyshev_to_monomial(cheb)
+    coefficients = [float(c.mid()) for c in exact]
+    worst = 0.0
+    rounded = 0.0
+    # Interior points only (end points may be removable singularities of f), plus two points
+    # just inside the ends.
+    edge = flint.arb(1) - flint.arb(2) ** -40
+    grid = [flint.arb(-1) + flint.arb(2 * i + 1) / CHECK_POINTS for i in range(CHECK_POINTS)]
+    for s in [-edge, *grid, edge]:
+        t = flint.arb(mid) + s / flint.arb(scale)
+        f = _evaluate(entry["f"], x=_evaluate(x_of, t=t))
+        p = flint.arb(0)
+        for c in reversed(exact):
+            p = p * s + c
+        q = flint.arb(0)
+        for c in reversed(coefficients):
+            q = q * s + flint.arb(c)
+        worst = max(worst, float(abs((p - f) / f).mid()))
+        rounded = max(rounded, float(abs((q - f) / f).mid()))
+    return coefficients, worst, rounded
+
+
+def _generate(name: str, entry: dict) -> tuple[str, int, float]:
+    breaks = [float(v) for v in entry["breaks"]]
+    tolerance = float(entry["tolerance"])
+    for degree in range(1, MAX_DEGREE + 1):
+        fits = [_fit(entry, a, b, degree) for a, b in zip(breaks, breaks[1:], strict=False)]
+        worst = max(error for _, error, _ in fits)
+        if worst <= tolerance:
+            break
+    else:
+        raise ArithmeticError(f"{name}: no degree up to {MAX_DEGREE} meets the tolerance")
+    pieces = []
+    rounded = max(error for _, _, error in fits)
+    for (a, b), (coefficients, _, _) in zip(
+        zip(breaks, breaks[1:], strict=False), fits, strict=True
+    ):
+        text = ", ".join(c.hex() for c in coefficients)
+        pieces.append(f"        {{{(a + b) / 2!r}, {2 / (b - a)!r}, {{{text}}}}},")
+    count, size = len(breaks) - 1, degree + 1
+    ident = "k" + "".join(part.capitalize() for part in name.split("_"))
+    breaks_text = ", ".join(repr(v) for v in breaks)
+    text = (
+        f"// {name}: {entry['f']} with x = {entry.get('x', 't')}; "
+        f"degree {degree}, relative error {worst:.2e} ({rounded:.2e} with float64 coefficients).\n"
+        f"inline constexpr Piecewise<{count}, {size}> {ident}{{\n"
+        f"    {{{breaks_text}}},\n"
+        f"    {{{{\n" + "\n".join(pieces) + "\n    }},\n};\n"
+    )
+    return text, degree, rounded
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+    flint.ctx.prec = PRECISION
+    with SPEC.open("rb") as stream:
+        spec = tomllib.load(stream)
+    parts = ["// Generated by tools/approx.py from approx.toml; do not edit.\n"]
+    for name, entry in spec.items():
+        text, degree, worst = _generate(name, entry)
+        print(f"{name}: degree {degree}, relative error {worst:.2e}", file=sys.stderr)
+        parts.append(text)
+    output = "\n".join(parts)
+    if args.check:
+        current = OUTPUT.read_text() if OUTPUT.exists() else ""
+        if current != output:
+            print("approx.inc is not current; run tools/approx.py", file=sys.stderr)
+            return 1
+        return 0
+    OUTPUT.write_text(output)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

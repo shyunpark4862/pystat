@@ -82,6 +82,9 @@ def _seed(entry: Entry, index: int, sweep: bool) -> int:
 def _sample_interval(rng: random.Random, low: float, high: float, rule: str) -> float:
     if rule == "uniform":
         return rng.uniform(low, high)
+    if rule in ("log", "log-symmetric") and high <= 0.0:
+        # A negative interval: magnitudes log-uniform in [|high|, |low|].
+        return -_sample_interval(rng, -high, -low, rule)
     if rule in ("log", "log-symmetric"):
         sign = 1.0
         if rule == "log-symmetric" and low < 0.0 < high:
@@ -123,9 +126,7 @@ def _arb_namespace(flint_module: object) -> dict:
                 return lambda value, *rest: getattr(value, key)(*rest)
             raise NameError(key)
 
-    namespace = Methods()
-    namespace["pi"] = arb.pi
-    return namespace
+    return Methods()
 
 
 def evaluate(expression: str, inputs: list[str], point: tuple[float, ...]) -> float:
@@ -136,6 +137,7 @@ def evaluate(expression: str, inputs: list[str], point: tuple[float, ...]) -> fl
     bits = START_BITS
     while bits <= MAX_BITS:
         flint.ctx.prec = bits
+        namespace["pi"] = flint.arb.pi()
         for name, value in zip(inputs, point, strict=True):
             namespace[name] = flint.arb(value)
         result = eval(expression, {"__builtins__": {}}, namespace)
