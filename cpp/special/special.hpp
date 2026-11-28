@@ -66,6 +66,9 @@ double pochhammer(double x, double m);
 
 double beta(double a, double b);
 
+/** log B(a, b) for a, b > 0 in double-double. */
+DD log_beta_dd(double a, double b);
+
 /** log |B(a, b)|. */
 double log_beta(double a, double b);
 
@@ -76,5 +79,11 @@ double gamma_inc(double a, double x, bool upper);
 
 /** The x with P(a, x) = p, or Q(a, x) = p when `upper`. */
 double gamma_inc_inv(double a, double p, bool upper);
+
+/** The regularized incomplete beta function I_x(a, b), or 1 - I_x(a, b) when `upper`. */
+double beta_inc(double a, double b, double x, bool upper);
+
+/** The x with I_x(a, b) = p, or 1 - I_x(a, b) = p when `upper`. */
+double beta_inc_inv(double a, double b, double p, bool upper);
 
 } // namespace pyst::special

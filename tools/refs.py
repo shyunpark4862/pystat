@@ -9,7 +9,8 @@ then rounded to float64. An entry with ``reference = "arb-root"`` describes an i
 ``expression`` is the forward function, monotone in the input named by ``unknown`` (a positive
 number), and ``target`` names the input that holds the forward value. The reference is the
 float64 nearest to the root, found by bisection over the float64 bit patterns with the sign of
-``expression - target`` decided in ball arithmetic.
+``expression - target`` decided in ball arithmetic; ``bracket = [low, high]`` limits the search
+(for example to (0, 1)).
 
 The small set (``points``) is stored in ``refs/data`` and committed; the sweep set
 (``sweep_points``, ``--sweep``) goes to ``refs/cache`` and is not committed. Entries whose
@@ -72,11 +73,12 @@ def load_contracts(modules: list[str]) -> list[Entry]:
 # refactoring this file must not invalidate the stored sets, so the file contents are not hashed.
 GENERATOR_VERSION = 2
 # Only these contract fields influence the stored values; tolerances and paths do not.
-VALUE_FIELDS = ("reference", "expression", "inputs", "domain", "unknown", "target")
+VALUE_FIELDS = ("reference", "expression", "inputs", "domain", "unknown", "target", "bracket")
 
 
 def entry_key(entry: Entry, sweep: bool) -> str:
-    fields = {name: entry.table.get(name) for name in VALUE_FIELDS}
+    # Absent optional fields are left out, so adding a new optional field keeps existing keys.
+    fields = {name: entry.table[name] for name in VALUE_FIELDS if name in entry.table}
     text = json.dumps([GENERATOR_VERSION, fields, sweep], sort_keys=True)
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
@@ -153,20 +155,27 @@ def _gamma_p(a: object, x: object) -> object:
     return (a * x.log() - x - (a + 1).lgamma()).exp() * total
 
 
-def _beta_i(x: object, a: object, b: object) -> object:
-    """Regularized incomplete beta I_x(a, b), never asking flint for an argument close to 1.
+def _beta_small_side_lower(x: object, a: object, b: object) -> bool:
+    """True when I_x(a, b) is the smaller side (x below the mean a / (a + b))."""
+    return float(x.mid()) < float((a / (a + b)).mid())
 
-    flint's beta_lower is slow and can fail near z = 1; I_x(a, b) = 1 - I_(1-x)(b, a) moves the
-    argument below 1/2, and ball arithmetic absorbs the subtraction.
+
+def _beta_i(x: object, a: object, b: object) -> object:
+    """Regularized incomplete beta I_x(a, b) for the reference values.
+
+    The smaller of I and 1 - I is evaluated directly by flint (I_x(a, b), or I_(1-x)(b, a) for the
+    complement) and the larger one as 1 minus it: subtracting a tiny value from 1 is cheap in ball
+    arithmetic, while recovering a tiny value from 1 minus something close to 1 needs as many bits
+    as the value has leading zeros.
     """
-    if float(x.mid()) <= 0.5:
+    if _beta_small_side_lower(x, a, b):
         return x.beta_lower(a, b, 1)
     return 1 - (1 - x).beta_lower(b, a, 1)
 
 
 def _beta_j(x: object, a: object, b: object) -> object:
     """1 - I_x(a, b), likewise."""
-    if float(x.mid()) <= 0.5:
+    if _beta_small_side_lower(x, a, b):
         return 1 - x.beta_lower(a, b, 1)
     return (1 - x).beta_lower(b, a, 1)
 
@@ -255,7 +264,12 @@ def evaluate_root(table: dict, point: tuple[float, ...]) -> float:
     def from_bits(b: int) -> float:
         return struct.unpack("<d", struct.pack("<Q", b))[0]
 
-    low, high = 1, 0x7FEFFFFFFFFFFFFF
+    def to_bits(v: float) -> int:
+        return struct.unpack("<Q", struct.pack("<d", v))[0]
+
+    # The search runs over the positive doubles inside `bracket` (default: all of them).
+    bracket = table.get("bracket", [5e-324, 1.7976931348623157e308])
+    low, high = to_bits(float(bracket[0])), to_bits(float(bracket[1]))
     s_low, s_high = sign_at(from_bits(low)), sign_at(from_bits(high))
     if s_low is None or s_high is None or s_low == 0 or s_high == 0 or s_low == s_high:
         return math.nan

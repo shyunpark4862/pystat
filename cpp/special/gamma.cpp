@@ -481,6 +481,11 @@ DD log_abs_beta_dd(double a, double b, double& sign) {
 
 } // namespace
 
+DD log_beta_dd(double a, double b) {
+    double sign = 0;
+    return log_abs_beta_dd(a, b, sign);
+}
+
 double beta(double a, double b) {
     if (std::isnan(a) || std::isnan(b)) {
         return kNan;

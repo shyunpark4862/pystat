@@ -44,4 +44,7 @@ def cases():
     yield "gamma_inc upper", lambda: S.gamma_inc(a, 10.0, upper=True)
     yield "gamma_inc_inv", lambda: S.gamma_inc_inv(a, 0.25)
     yield "gamma_inc_inv upper", lambda: S.gamma_inc_inv(2.5, p * 0.5 + 1e-300, upper=True)
+    yield "beta_inc", lambda: S.beta_inc(a, 4.5, p)
+    yield "beta_inc upper", lambda: S.beta_inc(2.5, a, p, upper=True)
+    yield "beta_inc_inv", lambda: S.beta_inc_inv(a, 3.0, 0.3)
     yield "gcd", lambda: S.gcd(pyst.arange(100_000), 360)

@@ -133,3 +133,23 @@ function. Functions are added in dependency order; each section is written when 
 - References: P comes from a certified series in the reference generator (flint's lower
   incomplete gamma is unreliable for large a); inverses are `arb-root` references, the float64
   nearest to the root found by bisection over float64 bit patterns.
+
+## 7. Incomplete beta
+
+- The prefix `xᵃ (1 − x)ᵇ / (a B(a, b))` is a double-double exponential of
+  `a log x + b log(1 − x) − log a − log B(a, b)`, with `1 − x` formed exactly by `two_sum`.
+- `beta_inc(a, b, x)` evaluates the continued fraction of I (modified Lentz in double-double) for
+  x below the mean a/(a + b), and 1 − I from it; above, the same fraction for
+  `I_(1−x)(b, a) = 1 − I_x(a, b)` with `1 − x` exact, and I = 1 minus it. For very small a the
+  median lies far below the mean and 1 − I loses a few bits (5 ULP); DiDonato and Morris's
+  small-a expansions would recover them.
+- `beta_inc_inv(a, b, p)` solves `I_z(α, β) = t` with `t ≤ 1/2`, where `z = x` or, through the
+  symmetry, `z = 1 − x` with the parameters swapped. The unknown is z when the root is at most
+  1/2 (I at 1/2 is at least t) and `w = 1 − z` otherwise, so it is never close to 1. The start is
+  the lower-tail term `z^α / (α B)` in double-double when it is small (it is returned as the answer
+  below the normal range), else Majumder and Bhattacharjee (AS 109) for α, β > 1; then Newton's
+  method on `log F` against `log u` inside a bracket, bisecting where the derivative underflows,
+  with double-double residuals as for the incomplete gamma.
+- References come from flint's regularized `beta_lower`, evaluated on the smaller side (the
+  larger one is 1 minus it): recovering a tiny value as 1 minus something close to 1 would need
+  as many bits as it has leading zeros. Inverse references search the bracket [0, 1].

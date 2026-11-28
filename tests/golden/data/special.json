@@ -32,6 +32,105 @@
    200000
   ]
  },
+ "beta_inc": {
+  "head": [
+   {
+    "float": "0x0.0p+0"
+   },
+   {
+    "float": "0x1.cd6c937931213p-1"
+   },
+   {
+    "float": "0x1.d0041d16e16cep-1"
+   },
+   {
+    "float": "0x1.d1518ff8ad68bp-1"
+   },
+   {
+    "float": "0x1.d219680f5f7d4p-1"
+   },
+   {
+    "float": "0x1.d298fe9e7fd9bp-1"
+   },
+   {
+    "float": "0x1.d2eb852d1294ep-1"
+   },
+   {
+    "float": "0x1.d31f68d5a7487p-1"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "b72f4a219ab6d7788d857bb520d5b993629f92c10b3faea9fc52c703991fa871",
+  "shape": [
+   200000
+  ]
+ },
+ "beta_inc upper": {
+  "head": [
+   {
+    "float": "0x1.0000000000000p+0"
+   },
+   {
+    "float": "0x1.ffffffffffffep-1"
+   },
+   {
+    "float": "0x1.ffffffffffff4p-1"
+   },
+   {
+    "float": "0x1.fffffffffffdfp-1"
+   },
+   {
+    "float": "0x1.fffffffffffbbp-1"
+   },
+   {
+    "float": "0x1.fffffffffff85p-1"
+   },
+   {
+    "float": "0x1.fffffffffff3cp-1"
+   },
+   {
+    "float": "0x1.ffffffffffedbp-1"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "34790685f1239160bf7b7218d8a0679c57a4d94332ff5c4f54b223aa175e532b",
+  "shape": [
+   200000
+  ]
+ },
+ "beta_inc_inv": {
+  "head": [
+   {
+    "float": "0x1.1bba301e13452p-176"
+   },
+   {
+    "float": "0x1.a41b101035710p-174"
+   },
+   {
+    "float": "0x1.27521960c79cdp-171"
+   },
+   {
+    "float": "0x1.8b202d6909302p-169"
+   },
+   {
+    "float": "0x1.f8284fe1ea1cep-167"
+   },
+   {
+    "float": "0x1.33570f5bf726ap-164"
+   },
+   {
+    "float": "0x1.66bb369936f96p-162"
+   },
+   {
+    "float": "0x1.9190f77293f48p-160"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "bf324133a7a3e159c9512e11dfe5ba99d3cbca4fecfc6868097724dcc8d45e7b",
+  "shape": [
+   200000
+  ]
+ },
  "binomial": {
   "head": [
    {

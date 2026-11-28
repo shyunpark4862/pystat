@@ -370,6 +370,36 @@ void bind_special(nb::module_& parent) {
         nb::arg("a"), nb::arg("p"), nb::kw_only(), nb::arg("upper") = false, out,
         "Return the x with gamma_inc(a, x) = p (with `upper=True`, the x with Q(a, x) = p).");
     m.def(
+        "beta_inc",
+        [](nb::handle a, nb::handle b, nb::handle x, nb::handle upper, nb::handle o) {
+            if (flag_arg(upper, "beta_inc", "upper")) {
+                return real_call<3>(
+                    "beta_inc", {a, b, x}, o, sp::kDomainBetaIncUpper,
+                    [](double s, double t, double u) { return sp::beta_inc(s, t, u, true); });
+            }
+            return real_call<3>(
+                "beta_inc", {a, b, x}, o, sp::kDomainBetaInc,
+                [](double s, double t, double u) { return sp::beta_inc(s, t, u, false); });
+        },
+        nb::arg("a"), nb::arg("b"), nb::arg("x"), nb::kw_only(), nb::arg("upper") = false, out,
+        "Return the regularized incomplete beta function I_x(a, b); `upper=True` gives "
+        "1 - I_x(a, b) without cancellation.");
+    m.def(
+        "beta_inc_inv",
+        [](nb::handle a, nb::handle b, nb::handle p, nb::handle upper, nb::handle o) {
+            if (flag_arg(upper, "beta_inc_inv", "upper")) {
+                return real_call<3>(
+                    "beta_inc_inv", {a, b, p}, o, sp::kDomainBetaIncInvUpper,
+                    [](double s, double t, double u) { return sp::beta_inc_inv(s, t, u, true); });
+            }
+            return real_call<3>(
+                "beta_inc_inv", {a, b, p}, o, sp::kDomainBetaIncInv,
+                [](double s, double t, double u) { return sp::beta_inc_inv(s, t, u, false); });
+        },
+        nb::arg("a"), nb::arg("b"), nb::arg("p"), nb::kw_only(), nb::arg("upper") = false, out,
+        "Return the x with beta_inc(a, b, x) = p (with `upper=True`, the x with "
+        "1 - I_x(a, b) = p).");
+    m.def(
         "erfc",
         [](nb::handle x, nb::handle scaled, nb::handle o) {
             if (flag_arg(scaled, "erfc", "scaled")) {

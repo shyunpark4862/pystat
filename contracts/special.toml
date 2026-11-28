@@ -796,3 +796,91 @@ p = [1e-3, 1.0]
 sampling = "log"
 points = 200
 sweep_points = 3000
+
+# --- incomplete beta -----------------------------------------------------------------------------
+
+# beta_i and beta_j are the reference generator's forms of I and 1 - I: flint evaluates the
+# smaller side directly.
+[beta_inc]
+function = "pystat.special.beta_inc"
+reference = "arb"
+expression = "beta_i(x, a, b)"
+inputs = ["a", "b", "x"]
+tolerance_ulp = 2
+
+[[beta_inc.domain]]
+a = [1e-2, 1e6]
+b = [1e-2, 1e6]
+x = [0.0, 1.0]
+sampling = "log"
+points = 1000
+sweep_points = 30000
+
+[[beta_inc.domain]]
+a = [0.1, 50.0]
+b = [0.1, 50.0]
+x = [0.0, 1.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 30000
+
+[beta_inc_upper]
+function = "pystat.special.beta_inc"
+options = { upper = true }
+reference = "arb"
+expression = "beta_j(x, a, b)"
+inputs = ["a", "b", "x"]
+tolerance_ulp = 5
+
+[[beta_inc_upper.domain]]
+a = [1e-2, 1e6]
+b = [1e-2, 1e6]
+x = [0.0, 1.0]
+sampling = "log"
+points = 1000
+sweep_points = 30000
+
+[[beta_inc_upper.domain]]
+a = [0.1, 50.0]
+b = [0.1, 50.0]
+x = [0.0, 1.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 30000
+
+[beta_inc_inv]
+function = "pystat.special.beta_inc_inv"
+reference = "arb-root"
+expression = "beta_i(x, a, b)"
+unknown = "x"
+target = "p"
+bracket = [0.0, 1.0]
+inputs = ["a", "b", "p"]
+tolerance_ulp = 1
+
+[[beta_inc_inv.domain]]
+a = [0.5, 1e5]
+b = [0.5, 1e5]
+p = [0.0, 1.0]
+sampling = "log"
+points = 200
+sweep_points = 2000
+
+[beta_inc_inv_upper]
+function = "pystat.special.beta_inc_inv"
+options = { upper = true }
+reference = "arb-root"
+expression = "beta_j(x, a, b)"
+unknown = "x"
+target = "p"
+bracket = [0.0, 1.0]
+inputs = ["a", "b", "p"]
+tolerance_ulp = 1
+
+[[beta_inc_inv_upper.domain]]
+a = [0.5, 1e5]
+b = [0.5, 1e5]
+p = [0.0, 1.0]
+sampling = "log"
+points = 200
+sweep_points = 2000

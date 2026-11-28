@@ -12,6 +12,8 @@ from pystat import _core
 _impl = _core.special
 
 beta = _impl.beta
+beta_inc = _impl.beta_inc
+beta_inc_inv = _impl.beta_inc_inv
 binomial = _impl.binomial
 dawson = _impl.dawson
 erf = _impl.erf
@@ -39,6 +41,8 @@ zeta = _impl.zeta
 
 __all__ = [
     "beta",
+    "beta_inc",
+    "beta_inc_inv",
     "binomial",
     "dawson",
     "erf",
