@@ -130,12 +130,23 @@ so each one names the measurement that confirms it in step 6 of the layer cycle.
 
 Measured in P1: a scalar call through the binding library costs about 40 ns, against about 31 ns
 for the interpreter's own built-in functions. Small calls decide comparisons for small inputs.
+nanobind 3 functions are vectorcall entries themselves: a call with one float argument costs
+about 22 ns, against 19 ns for `math.erf`, so functions keep nanobind's entry and the work goes
+into what runs behind it.
 
-- Most functions are bound with nanobind.
-- Hot entry points (element-wise functions, basic reductions, indexing, arithmetic operators) get
-  a hand-written fast path through the CPython vectorcall protocol: argument parsing without
-  keyword dictionaries, scalar inputs computed without allocating an array, and dispatch through
-  the table of section 3. This is still C++; it only bypasses the generic binding machinery.
+- Functions are bound with nanobind. The ndarray operators, comparisons, indexing, assignment,
+  `len` and the properties `shape`, `dtype`, `ndim`, `size` and `T` are type slots and C getters
+  of the ndarray type, which CPython calls directly instead of looking up a special method.
+- Python numbers are computed without an array: the number is read into an element on the stack,
+  and `unary_element` and `binary_element` run the same strided loop with zero steps and the
+  same cast on load that a zero-dimensional array runs, so results, dtypes, warnings and errors
+  are those of the array path. A number that is an operand of an array operation enters the
+  kernel as a borrowed zero-dimensional array over that element.
+- Arrays are borrowed from their Python objects, never copied, and results move into instances
+  of the ndarray type, which nanobind keeps in a pool. A new array costs one allocation, its
+  buffer (section 1).
+- Kernels allocate nothing else on the small-call path: shapes, strides and axis lists are small
+  vectors, and `parallel_for` takes a reference to its body.
 - Argument checks (no implicit array coercion, dtype checks, frame acceptance) happen in C++.
   There is no Python wrapper around compute functions.
 - Target, measured in step 6: the overhead of a scalar call is at most that of the interpreter's
