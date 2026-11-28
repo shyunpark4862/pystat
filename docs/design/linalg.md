@@ -14,16 +14,38 @@ lands.
 - **Dtypes.** `bool` and integer input is widened to `float64`; `float32`, `float64`,
   `complex64` and `complex128` are computed in their own precision. Several matrix arguments
   promote as in arithmetic.
-- **Layout.** LAPACK is column-major. A C-order matrix read column-major is its transpose, so
-  where the transpose serves as well it is factored as it lies, with one contiguous copy: `solve`
-  and `inv` in the general structure factor `aᵀ` and solve with the transposed operator, `det`
-  and `logdet` use `det(aᵀ) = det(a)`, and `cholesky` reads the lower triangle of a as the upper
-  triangle of `conj(a)`, whose factor read back in C order is the lower factor of a. Elsewhere
-  each matrix is copied into a column-major buffer and back.
-- **Batches** run one matrix after another through Accelerate (BLAS and LAPACK), outside pystat's
-  parallel regions (conventions section 8), so results do not depend on pystat's thread count.
-- **Errors.** An exactly singular matrix, or one that is not positive definite where that is
-  required, raises `pyst.LinAlgError`. In a batch the message names the matrix:
+- **Layout.** LAPACK is column-major. A C-order matrix read column-major is its transpose F = aᵀ,
+  so where the transpose serves as well it is factored as it lies: `solve` and `inv` factor F in
+  every structure (general: `getrf` of F and the transposed operator; symmetric, Hermitian and
+  positive definite: the lower triangle of a is the upper triangle of F, which is a or, for
+  Hermitian input, conj(a), solved on conjugated right-hand sides; lower and upper: the other
+  triangle of F, used in place without a copy); `lu_solve` and `cholesky_solve` use the C-order
+  factors in place the same way; `det` and `logdet` use `det(aᵀ) = det(a)`; `cholesky` reads the
+  lower triangle of a as the upper triangle of `conj(a)`. Positive definite solves below order
+  1024 copy instead and factor the lower triangle, which Accelerate does faster there. Elsewhere
+  each matrix is copied into a column-major buffer and back by one transpose kernel (32 x 32
+  tiles of 8 x 8 register blocks, walked by destination panels, parallel above 2¹⁸ elements;
+  about 6 times faster than the naive loop at 4096²).
+- **Batches.** Matrices up to order 64 run in parallel blocks of about 2¹⁴ elements (the block
+  size depends on n only); there Accelerate runs on the calling thread, and every matrix is
+  computed by the same calls as in a serial loop, so the bits do not depend on the thread count.
+  Larger matrices run one after another, with Accelerate's own threads, outside pystat's
+  parallel regions (conventions section 8). An error names the lowest failing matrix of the
+  batch, as in a serial loop.
+- **GIL.** Every binding releases the GIL when its arrays hold 1024 elements or more.
+- **Empty input** (0 x 0 matrices, empty batches) returns empty results without calling LAPACK
+  or BLAS; `det` of an empty matrix is 1, `logdet` (1, 0) and `cond` 0 for every `ord` (both
+  norms are 0).
+- **Non-finite input.** A matrix argument that is factored, decomposed or solved with must be
+  finite (the part that is read: a triangle for the structured solves): nan or inf raises
+  `LinAlgError` naming the function, `solve: the matrix has nan or inf entries, which this
+  function does not take; replace them with finite values first`. The scan precedes the
+  factorization, since inf can give finite but meaningless results (a zero for an infinite
+  pivot). Functions on given factors (`lu_solve`, `cholesky_solve`, the QR updates), products
+  (`matrix_power` with n >= 0, `kron`), builders, norms and `trace` propagate nan as arithmetic
+  does; so does a right-hand side.
+- **Errors.** An exactly singular matrix or equation, or a matrix that is not positive definite
+  where that is required, raises `pyst.LinAlgError` (conventions section 7, singular problems). In a batch the message names the matrix:
   `solve: matrix 3 of the batch is singular (U[2, 2] is zero); ...`.
 - **ConditioningWarning.** A solve appends two probe vectors to the right-hand side (all ones and
   Higham's `(-1)^i (1 + i/(n − 1))`), which costs no extra pass over the factor:
@@ -43,15 +65,17 @@ lands.
   arrays. A result of shape `()` is a Python scalar.
 - **Accuracy.** Linear algebra is held to normwise backward error (process section 5.2):
   `‖A x − b‖ / ((‖A‖ ‖x‖ + ‖b‖) n ε)` for solves and `‖A − F‖ / (‖A‖ n ε)` for a factorization
-  F. `contracts/linalg.toml` states the bound of each function, and tests/linalg/test_accuracy.py
+  F. `contracts/linalg.toml` states the bound of each function, and tests/linalg/test_linalg_accuracy.py
   checks it on random matrices of several sizes, conditionings and dtypes.
 
 ## 2. Square systems, inverses, determinants and the LU and Cholesky factors
 
-- `solve(a, b, *, structure, transpose, unit_diagonal)`: `"general"` is LU with partial pivoting
+- `solve(a, b, *, structure="general", transpose=False, unit_diagonal=None)`: `"general"` is LU
+  with partial pivoting
   (`getrf`, `getrs`); `"symmetric"` and `"hermitian"` are Bunch–Kaufman (`sytrf`/`hetrf`; for real
   input both are `sytrf`); `"positive_definite"` is Cholesky (`potrf`); `"lower"` and `"upper"`
-  are triangular solves (`trtrs`), with `unit_diagonal=True` taking the diagonal as ones.
+  are triangular solves (`trtrs`), with `unit_diagonal=True` taking the diagonal as ones;
+  `unit_diagonal` applies to the triangular structures only (options of one mode).
   Structured matrices read the lower triangle only (symmetric, Hermitian, positive definite) or
   the named triangle. `transpose=True` solves with `aᵀ`, or `aᴴ` for complex input.
 - `inv(a, *, structure)` uses the same factorizations: the general inverse solves `aᵀ` with the
@@ -60,20 +84,23 @@ lands.
   triangle so that it is exactly symmetric.
 - `det(a)` is the product of U's diagonal with the sign of the permutation, accumulated as a
   mantissa and a binary exponent so that it overflows only when the determinant does; a singular
-  matrix gives 0. `logdet(a)` returns `LogDet(sign, logabsdet)`: the sign is ±1 (a unit complex
+  matrix gives 0. `logdet(a)` returns `LogDet(sign, log_abs_det)`: the sign is ±1 (a unit complex
   number for complex input) and `(0, -inf)` for a singular matrix.
-- `lu(a, *, packed)` factors rectangular matrices as `a[perm] = l @ u` with l unit lower
+- `lu(a, *, packed)` factors rectangular matrices as `a[permutation] = l @ u` with l unit lower
   trapezoidal (M × K) and u upper trapezoidal (K × N), K = min(M, N); `packed=True` returns
-  `LUPacked(lu, perm)` with both factors in one M × N array, for `lu_solve`. A zero pivot is not
+  `LUPacked(lu, permutation)` with both factors in one M × N array, for `lu_solve`. A zero pivot is not
   an error for `lu`: the factorization exists.
-- `lu_solve(lu, perm, b, *, transpose)` permutes b and runs the two triangular solves; `perm` must
-  be a permutation of `0 .. M-1`.
-- `cholesky(a, *, upper, pivoting)`: `potrf` on the lower triangle; the other triangle of the
-  result is zero. `pivoting=True` is `pstrf` for positive semidefinite input and returns
-  `CholeskyPivoted(c, perm, rank)` with `a[perm][:, perm] = c @ cᴴ` restricted to the leading
-  `rank` columns of c, its tolerance n ε max(diag a).
-- `cholesky_solve(c, b, *, upper)`: `potrs` with the factor.
-- `trace(a, *, offset)` sums a diagonal in the order of its index.
+- `lu_solve(lu, permutation, b, *, transpose)` permutes b and runs the two triangular solves
+  (right-hand sides padded to 8 columns, as in `solve`); `permutation` must be a permutation of
+  `0 .. M-1`.
+- `cholesky(a, *, output="lower", pivoting=False)`: `potrf` on the lower triangle; `output`
+  chooses the returned factor, lower (`a = c cᴴ`) or upper (`a = cᴴ c`), and the other triangle
+  of the result is zero. `pivoting=True` is `pstrf` for positive semidefinite input and returns
+  `CholeskyPivoted(c, permutation, rank)` with `a[permutation][:, permutation] = c @ cᴴ`
+  restricted to the leading `rank` columns of c, its tolerance n ε max(diag a).
+- `cholesky_solve(c, b, *, structure="lower")`: `potrs` with the factor, whose triangle
+  `structure` names (`"lower"` or `"upper"`, the matrix structure rule).
+- `trace(a, *, k=0)` sums diagonal k (as `pyst.diagonal(x, k=)`) in the order of its index.
 
 ## 3. Decompositions, least squares and derived quantities
 
@@ -81,16 +108,17 @@ lands.
   entry of largest magnitude (the first on ties) is real and positive; for the SVD the factor is
   applied to the column of u and its inverse to the row of vh. Results then do not depend on the
   sign choices inside LAPACK.
-- `qr(a, *, mode, pivoting)`: `geqrf` (or `geqp3` with pivoting, `a[:, perm] = q @ r`) and
+- `qr(a, *, mode, pivoting)`: `geqrf` (or `geqp3` with pivoting, `a[:, permutation] = q @ r`) and
   `orgqr`/`ungqr` for the thin (`"reduced"`) or square (`"complete"`) Q; `mode="r"` returns r,
-  or `RPivoted(r, perm)` with pivoting. LAPACK's signs of the diagonal of r are kept.
-- `svd(a, *, full, vectors)`: divide and conquer (`gesdd`), QR iteration (`gesvd`) if it does
+  or `RPivoted(r, permutation)` with pivoting. LAPACK's signs of the diagonal of r are kept.
+- `svd(a, *, full=None, vectors=True)`: `full` applies with vectors only; divide and conquer (`gesdd`), QR iteration (`gesvd`) if it does
   not converge. Accelerate is about 10% faster on tall matrices, so the tall orientation is
   factored: a wide matrix through `aᵀ`, which is its C-order data read column-major and whose
   factors read back in C order are vh and u. The workspace size is reused for a batch of equal
   shapes. Non-finite input is a `LinAlgError`.
-- `eig(a, b=None, *, hermitian, vectors, index_range, value_range)`: Hermitian problems read
-  the lower triangle; the whole spectrum is divide and conquer (`syevd`/`heevd`, whose vectors
+- `eig(a, *, b=None, structure="general", vectors, index_range, value_range)`: `structure`
+  `"symmetric"` (real input) or `"hermitian"` reads the lower triangle (`"symmetric"` with complex
+  input, a complex symmetric matrix, is a `TypeError`); the whole spectrum is divide and conquer (`syevd`/`heevd`, whose vectors
   stay orthogonal where `syevr` loses up to 50 n ε on clustered eigenvalues), a subset is
   `syevr`/`heevr`: `index_range=(i, j)` is the half-open range of ascending positions, as a
   slice, and `value_range=(lo, hi)` the eigenvalues in `(lo, hi]`, for a single matrix only (the
@@ -102,12 +130,15 @@ lands.
   column pivoting (`gelsy`), `"svd"` is `gelsd`; both return the minimum-norm solution and the
   effective rank. The default `rtol` of every rank decision (`least_squares`, `rank`, `pinv`)
   is `max(M, N) ε`.
-- `rank`, `pinv`: from singular values, or eigenvalues with `hermitian=True` (`syevd`); `pinv`
+- `rank`, `pinv`: from singular values, or eigenvalues with `structure="symmetric"` or
+  `"hermitian"` (`syevd`); `pinv`
   forms `vh_rᴴ diag(1/s_r) u_rᴴ` with one `gemm`.
 - `matrix_norm(a, *, ord, keepdims)`: `"fro"` (as `vector_norm` of the matrix), `"nuc"` and 2
-  from singular values, 1 and inf as the largest column and row sums. `cond(a, *, ord,
-  estimate)`: 2 from singular values (rectangular allowed), 1, inf and `"fro"` exactly from the
-  inverse, `estimate=True` the LAPACK 1-norm estimate after LU; a singular matrix gives inf.
+  from singular values, 1 and inf as the largest column and row sums. `cond(a, *, ord=2,
+  estimate=None)`: 2 from singular values (rectangular allowed), 1, inf and `"fro"` exactly from
+  the inverse, `ord=1, estimate=True` the LAPACK 1-norm estimate after LU (`estimate` applies to
+  ord 1 only); a singular matrix gives inf. An `ord` outside the set, of any type, is a
+  `ValueError` in all three norm functions.
 - `vector_norm(x, *, ord, axis, keepdims)`: any `ord > 0` or inf, over all axes or the given
   ones (moved last and made contiguous). Sums of squares use Accelerate's dot products for
   float64 and complex128 and pystat's blocks of `kBlockElements` with eight double accumulators
@@ -116,26 +147,28 @@ lands.
 
 ## 4. Builders, powers, LDL, Cholesky updates, banded and Toeplitz systems
 
-- Builders write each row as one contiguous copy: `toeplitz(c, r=None)` (first column c, first
+- Builders write each row as one contiguous copy: `toeplitz(c, *, r=None)` (first column c, first
   row r with r[0] not read; without r the first row is `conj(c)`, a Hermitian Toeplitz matrix),
-  `hankel(c, r=None)` (first column c, last row r with r[0] not read, zeros without r) and
-  `circulant(c)` (first column c) from one auxiliary vector; `kron` and `block_diag` (at least
-  one matrix, leading axes broadcast) and `cross` (3-vectors along `axis`) broadcast as usual.
+  `hankel(c, *, r=None)` (first column c, last row r with r[0] not read, zeros without r) and
+  `circulant(c)` (first column c) from one auxiliary vector; `kron`, `block_diag(arrays)` (a list or tuple of
+  at least one matrix, leading axes broadcast) and `cross` (3-vectors along `axis`) broadcast as usual.
 - `matrix_power(a, n)`: repeated squaring with `gemm`, `n < 0` through `inv` (so a singular
-  matrix raises and a nearly singular one warns).
-- `ldl(a, *, hermitian=True)`: Bunch–Kaufman (`sytrf`/`hetrf`) on the lower triangle; the factor
+  matrix raises and a nearly singular one warns); an empty matrix makes no products.
+- `ldl(a, *, structure="hermitian")` (`"symmetric"` for complex symmetric input): Bunch–Kaufman (`sytrf`/`hetrf`) on the lower triangle; the factor
   is `L = P(1) L(1) P(2) L(2) ...`, and with q the composition of the interchanges `L[q]` is unit
   lower triangular: column k of it holds the multipliers of step k permuted by the interchanges
-  of all later steps, applied in O(n²). Returns `LDL(l, d, perm)` with
-  `a[perm][:, perm] = l @ d @ lᴴ` (`lᵀ` for complex symmetric input), d with 1 × 1 and 2 × 2
+  of all later steps, applied in O(n²). Returns `LDL(l, d, permutation)` with
+  `a[permutation][:, permutation] = l @ d @ lᴴ` (`lᵀ` for complex symmetric input), d with 1 × 1 and 2 × 2
   blocks, so its inertia is that of a.
-- `cholesky_update(c, v, *, downdate, upper)`: for each column the rotation (update) or
+- `cholesky_update(c, v, *, downdate=False, structure="lower")` (the triangle of c and of the
+  result): for each column the rotation (update) or
   hyperbolic rotation (downdate) `a' = c a ± s̄ x`, `x' = c x − s a` with
   `c = L[k, k]/r`, `s = x[k]/r`, `r = √(L[k, k]² ± |x[k]|²)`; a downdate that leaves the matrix
   not positive definite raises `LinAlgError`.
-- `solve_banded(ab, b, *, lower, upper, structure)`: LAPACK band storage
-  `ab[upper + i − j, j] = a[i, j]` (`structure="positive_definite"` reads the lower band, upper
-  = 0). General bands use `gbtrf`/`gbtrs`, positive definite bands `pbtrf`/`pbtrs`. Tridiagonal
+- `solve_banded(ab, b, *, lower_bandwidth, upper_bandwidth=None, structure="general")`: LAPACK
+  band storage `ab[upper_bandwidth + i − j, j] = a[i, j]`; `structure="positive_definite"` reads
+  the lower band `ab[i − j, j]`, and `upper_bandwidth` applies to the general structure only
+  (options of one mode). General bands use `gbtrf`/`gbtrs`, positive definite bands `pbtrf`/`pbtrs`. Tridiagonal
   matrices are solved by pystat in two passes, factor and forward elimination of all columns
   together, then back substitution, with gttrf's pivoting (and pttrf's L D Lᴴ for the positive
   definite case): LAPACK's tridiagonal factorization takes about 5 ns per row, as long as a whole
@@ -170,15 +203,18 @@ lands.
 ## 6. Hessenberg, Schur and QZ forms, polar decomposition, subspaces, tridiagonal eigenproblems
 
 - `hessenberg(a)`: `gehrd` and `orghr`/`unghr`, `Hessenberg(h, q)` with `a = q h qᴴ`.
-- `schur(a, *, output, sort)` (`gees`) and `qz(a, b, *, output, sort)` (`gges`) return
+- `schur(a, *, output=None, sort=None)` (`gees`) and `qz(a, b, *, output=None, sort=None)`
+  (`gges`) return
   `Schur(t, z, count)` and `QZ(aa, bb, q, z, count)`: `a = z t zᴴ`, `a = q aa zᴴ`,
   `b = q bb zᴴ`. `sort` is one of `"left_half_plane"` (Re λ < 0), `"right_half_plane"`,
   `"inside_unit_circle"` (|λ| < 1) and `"outside_unit_circle"`; the selected eigenvalues come
   first and `count` says how many (0 without sorting), so `z[:, :count]` spans their invariant or
   deflating subspace. For a pencil the tests are made on α and β without division (an infinite
   eigenvalue lies outside the unit circle and in neither half plane). The selection reaches
-  LAPACK's callbacks through a thread-local value. `output="real"` gives the quasi-triangular
-  real form and is refused for complex input.
+  LAPACK's callbacks through a thread-local value, set by every block of a parallel batch.
+  `output=None` follows the input (the quasi-triangular real form for real input, the complex form
+  for complex input); `"complex"` gives the complex form of real input, and `"real"` with complex
+  input is a `TypeError`.
 - `polar(a, *, side)`: from the thin SVD, `u = U Vh` and `p = Vhᴴ S Vh` (right, `a = u p`) or
   `p = U S Uᴴ` (left, `a = p u`), each one `gemm`.
 - `null_space(a, *, rtol)`, `column_space(a, *, rtol)`: the rows of vh beyond the rank,
@@ -193,38 +229,43 @@ lands.
 
 ## 7. Matrix functions
 
-- `expm(a, *, hermitian)`: scaling and squaring with Padé approximants of degree 3, 5, 7, 9 or
+- `expm(a, *, structure="general")`: scaling and squaring with Padé approximants of degree 3, 5, 7, 9 or
   13 (Al-Mohy and Higham, 2009, algorithm 6.1): the degree and the scaling 2^−s follow from
   `‖aᵏ‖^(1/k)`, exact for k = 4, 6 and estimated (Hager on the operator) for 8 and 10, and the
   correction ℓ(a, m), which adds steps when `‖|a|^(2m+1)‖` (exact through `1ᵀ |a|^p`, with
   gemv) signals non-normality. `(V − U)⁻¹ (V + U)` by LU, then s squarings. float32 uses degrees
   up to 7 with the single-precision θ.
-- `sqrtm(a, *, hermitian)`: Schur methods. Real input uses the real Schur form (Higham): 1 × 1
+- `sqrtm(a, *, structure="general")`: Schur methods. Real input uses the real Schur form (Higham): 1 × 1
   blocks take the square root, a 2 × 2 block with eigenvalues θ ± iμ becomes
   `αI + (B − θI)/(2α)`, `α = √((θ + |λ|)/2)`, and off-diagonal blocks solve small Sylvester
   equations; complex input uses the complex Schur form with the scalar recurrence. Above 64
   columns the triangle is halved (at a 2 × 2 block boundary) and the halves coupled by one
   `trsyl`. A negative real eigenvalue of a real matrix has no real root: the result is `nan`.
-- `logm(a, *, hermitian)`: inverse scaling and squaring on the complex Schur form: square roots
+- `logm(a, *, structure="general")`: inverse scaling and squaring on the complex Schur form: square roots
   until `‖T − I‖₁ ≤ 0.288`, the θ₇ of Al-Mohy and Higham, then the [7/7] Padé approximant of
   `log(1 + x)` as 7-point Gauss–Legendre partial fractions, each a triangular solve, times 2^s.
   A real input keeps the real part and gives `nan` with an eigenvalue on the negative real axis.
-- `hermitian=True`: `v f(w) vᴴ` from `syevd`.
+- `structure="symmetric"` or `"hermitian"`: `v f(w) vᴴ` from `syevd` of the lower triangle.
 - Contracts: expm against mpmath, normalized by `max(1, ‖a‖)`; sqrtm by the residual
   `‖x² − a‖ / ‖x‖²`; logm by `‖exp(l) − a‖` with the exponential in mpmath.
 
 ## 8. Matrix equations
 
 - `solve_sylvester(a, b, c)`: Bartels–Stewart. Schur forms `a = u tₐ uᴴ`, `b = v t_b vᴴ` (real
-  quasi-triangular for real input), `tₐ y + y t_b = uᴴ c v` by `trsyl`, `x = u y vᴴ`. When a and
-  −b (nearly) share an eigenvalue, LAPACK perturbs them and the call warns
-  (`ConditioningWarning`).
+  quasi-triangular for real input), `tₐ y + y t_b = uᴴ c v` by `trsyl`, `x = u y vᴴ`. The
+  separation `min |λᵢ + μⱼ|` of the eigenvalues of the Schur forms decides (conventions section
+  7, singular problems): exactly zero (a and −b share a computed eigenvalue) raises
+  `LinAlgError`; below ε relative to the largest eigenvalue modulus, or where `trsyl` perturbed
+  the forms, the result comes with a `ConditioningWarning` naming the smallest relative
+  separation.
 - `solve_lyapunov(a, q, *, discrete)`: the continuous equation `a x + x aᴴ + q = 0` with one
   Schur form and `trsyl(tₐ, tₐᴴ)`. The discrete equation `a x aᴴ − x + q = 0` maps to the
   continuous one by the bilinear transform: with `m = a + I`, `bᴴ = m⁻¹ (a − I)` and
   `c = 2 m⁻¹ q m⁻ᴴ`, `bᴴ x + x b + c = 0`. When m is nearly singular (rcond below √ε, an
   eigenvalue near −1) the equation is solved directly on the complex Schur form, column by
   column from the last: `(conj(t_jj) t − I) y_j = −f_j − t Σ_(l>j) y_l conj(t_jl)`.
+  The separations `min |λᵢ + conj(λⱼ)|` (continuous, and the bilinear image) and
+  `min |λᵢ conj(λⱼ) − 1|` (direct discrete) raise and warn as for Sylvester.
 - `solve_riccati(a, b, q, r, *, discrete, s, e)`: the stabilizing solution of
   `aᴴ x e + eᴴ x a − (eᴴ x b + s) r⁻¹ (bᴴ x e + sᴴ) + q = 0` or of
   `aᴴ x a − eᴴ x e − (aᴴ x b + s)(r + bᴴ x b)⁻¹ (bᴴ x a + sᴴ) + q = 0` (e = I and s = 0 by
@@ -232,25 +273,26 @@ lands.
   factors of its last n columns (all rows of both matrices: the discrete pencil has −bᴴ in its
   last rows), its stable eigenvalues (left half plane, inside the unit circle) are ordered first
   by `qz`, and `x = u₁₀ u₀₀⁻¹` from the basis of their subspace (re-orthonormalized with e),
-  symmetrized. An eigenvalue count other than m, a nearly singular u₀₀ or a non-Hermitian
-  `u₀₀ᴴ u₁₀` (eigenvalues on or near the boundary) raise `LinAlgError`. scipy's balancing of the
+  symmetrized. An eigenvalue count other than m, an exactly singular u₀₀ or a non-Hermitian
+  `u₀₀ᴴ u₁₀` (eigenvalues on or near the boundary) raise `LinAlgError`; a nearly singular u₀₀
+  (reciprocal condition number below ε) gives a `ConditioningWarning`. scipy's balancing of the
   pencil is not done.
 - Contracts: residuals in their natural scale, in units of n ε.
 
 ## 9. Partial decompositions
 
-`partial_eig` (with `hermitian=`) and `partial_svd` accept dense arrays (batches give one result per
+`partial_eig` (with `structure=`) and `partial_svd` accept dense arrays (batches give one result per
 matrix), `SparseMatrix` and `LinearOperator`; every input becomes one `sparse::Operator`, whose
 sparse products run inline. Results are `PartialEig(w, v, converged)` and
 `PartialSVD(u, s, vh, converged)` in `pyst.linalg.results`.
 
-- `which` with `hermitian=True`: `"largest"` (default), `"smallest"`, `"largest_magnitude"`,
+- `which` with `structure="hermitian"`: `"largest"` (default), `"smallest"`, `"largest_magnitude"`,
   `"smallest_magnitude"`; otherwise `"largest_magnitude"` (default),
   `"smallest_magnitude"`, `"largest_real"`, `"smallest_real"`, `"largest_imag"`,
   `"smallest_imag"`. With `sigma` the eigenvalues nearest the shift are found; `which` given
   together with `sigma` is a `ValueError` (conventions section 7, options of one mode). With
-  `hermitian=True`, `sigma` must be real.
-- Output order: with `hermitian=True` eigenvalues come in ascending order, otherwise the most
+  `structure="hermitian"`, `sigma` must be real.
+- Output order: with `structure="hermitian"` eigenvalues come in ascending order, otherwise the most
   wanted first, `partial_svd` singular values in descending order. Every vector has unit norm
   and its entry of largest magnitude real and positive (`partial_svd`: the left singular
   vector, with v following).
@@ -262,13 +304,13 @@ sparse products run inline. Results are `PartialEig(w, v, converged)` and
 
 Algorithms:
 
-- `hermitian=True`: thick-restart Lanczos (Wu and Simon 2000) with full reorthogonalization by
+- `structure="hermitian"`: thick-restart Lanczos (Wu and Simon 2000) with full reorthogonalization by
   classical Gram-Schmidt applied twice as BLAS gemv. The subspace has max(3k + 1, 30) vectors and
   a restart keeps the k wanted Ritz vectors and half of the rest. The projected matrix holds only
   the Lanczos coefficients and the restart's arrow: the reorthogonalization coefficients are
   rounding noise, and storing them couples converged pairs back in, so residual estimates
   stall above eps ||a|| (measured: five times the products on a 2-D Laplacian).
-- `hermitian=False`: Krylov-Schur (Stewart 2001) on the complex Schur form of the projected
+- `structure="general"`: Krylov-Schur (Stewart 2001) on the complex Schur form of the projected
   Hessenberg matrix (zgees), reordered by ztrsen in two passes (the wanted k first, since ztrsen
   keeps relative order), eigenvectors by ztrevc. Real input gives complex eigenpairs.
 - `converged` means that the k returned pairs have residual estimates below `tol`. For the

@@ -18,6 +18,17 @@ def cases():
     m = _matrices((20, 20), 3)
     spd = m @ m.T + 20.0 * pyst.eye(20)
     c = (_matrices((20, 20), 4) + 1j * _matrices((20, 20), 5)).astype(pyst.complex128)
+    # Batches of small matrices run in parallel blocks: the bits must not depend on the threads.
+    small = _matrices((3000, 5, 5), 40) + 3.0 * pyst.eye(5)
+    # Diagonally dominant: its lower triangle is a positive definite symmetric matrix.
+    yield "solve small batch", lambda: L.solve(small, _matrices((3000, 5), 41))
+    yield "inv small batch", lambda: L.inv(small)
+    yield "det small batch", lambda: L.det(small)
+    yield "cholesky small batch", lambda: L.cholesky(small)
+    yield "eig small batch", lambda: L.eig(small, structure="symmetric")
+    yield "svd small batch", lambda: L.svd(small)
+    yield "schur small batch", lambda: L.schur(small, sort="left_half_plane")
+    yield "expm small batch", lambda: L.expm(small * 0.1)
     yield "solve", lambda: L.solve(a, b)
     yield "solve float32", lambda: L.solve(a.astype(pyst.float32), b.astype(pyst.float32))
     yield (

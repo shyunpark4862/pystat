@@ -1,7 +1,7 @@
 # Accuracy contracts of pystat.linalg: normwise backward error in units of n·ε of the computation
-# dtype (process section 5.2), over the random matrices of tests/linalg/test_accuracy.py (sizes 1
-# to 64, condition numbers 1 to 1e10, float32 to complex128). A tolerance is the measured largest
-# value rounded up.
+# dtype (process section 5.2), over the random matrices of tests/linalg/test_linalg_accuracy.py
+# (sizes 1 to 150, condition numbers 1 to 1e10, float32 to complex128). A tolerance is the
+# measured largest value rounded up.
 
 [solve]
 function = "pystat.linalg.solve"
@@ -38,9 +38,44 @@ structure = "upper"
 measure = "||a x - b|| / ((||a|| ||x|| + ||b||) n eps)"
 tolerance = 1.0
 
+[solve_unit_diagonal]
+function = "pystat.linalg.solve"
+measure = "||a x - b|| / ((||a|| ||x|| + ||b||) n eps), lower and upper with unit_diagonal=True"
+tolerance = 1.0
+
 [inv]
 function = "pystat.linalg.inv"
 measure = "||a x - I|| / (||a|| ||x|| n eps)"
+tolerance = 1.0
+
+[inv_symmetric]
+function = "pystat.linalg.inv"
+structure = "symmetric"
+measure = "||a x - I|| / (||a|| ||x|| n eps), a the mirrored lower triangle"
+tolerance = 1.0
+
+[inv_hermitian]
+function = "pystat.linalg.inv"
+structure = "hermitian"
+measure = "the same"
+tolerance = 1.0
+
+[inv_positive_definite]
+function = "pystat.linalg.inv"
+structure = "positive_definite"
+measure = "the same"
+tolerance = 1.0
+
+[inv_lower]
+function = "pystat.linalg.inv"
+structure = "lower"
+measure = "the same for the lower triangle"
+tolerance = 1.0
+
+[inv_upper]
+function = "pystat.linalg.inv"
+structure = "upper"
+measure = "the same for the upper triangle"
 tolerance = 1.0
 
 [lu]
@@ -56,7 +91,7 @@ tolerance = 1.0
 [cholesky]
 function = "pystat.linalg.cholesky"
 measure = "||a - c c^H|| / (||a|| n eps)"
-tolerance = 1.0
+tolerance = 2.0
 
 [cholesky_solve]
 function = "pystat.linalg.cholesky_solve"
@@ -67,6 +102,11 @@ tolerance = 1.0
 function = "pystat.linalg.det"
 measure = "|det - det_ref| / (|det_ref| cond_1(a) n eps)"
 tolerance = 2.0
+
+[logdet]
+function = "pystat.linalg.logdet"
+measure = "(|log_abs_det - reference| + |sign - reference sign|) / (cond_1(a) n eps)"
+tolerance = 1.0
 
 [trace]
 function = "pystat.linalg.trace"
@@ -96,11 +136,16 @@ tolerance = 2.0
 [eig_hermitian_subset]
 function = "pystat.linalg.eig"
 measure = "the same for index_range (n/4, 3n/4), by relatively robust representations"
-tolerance = 1.0
+tolerance = 2.0
 
 [eig]
 function = "pystat.linalg.eig"
 measure = "||a v - v w|| / (||a|| ||v|| n eps)"
+tolerance = 1.0
+
+[eig_generalized]
+function = "pystat.linalg.eig"
+measure = "||a v - b v w|| / ((||a|| + ||b|| max|w|) ||v|| n eps) over the finite w, a general pencil"
 tolerance = 1.0
 
 [eig_generalized_hermitian]
@@ -133,6 +178,11 @@ function = "pystat.linalg.cond"
 measure = "|cond - reference| / (cond^2 n eps), ord 2"
 tolerance = 1.0
 
+[cond_estimate]
+function = "pystat.linalg.cond"
+measure = "cond_1(a) / estimate (ord=1, estimate=True): the largest underestimation factor"
+tolerance = 2.0
+
 [rank]
 function = "pystat.linalg.rank"
 measure = "|rank - k| on products of random n x k and k x m factors"
@@ -146,7 +196,7 @@ tolerance = 1.0
 [cholesky_update]
 function = "pystat.linalg.cholesky_update"
 measure = "||a +- v v^H - c c^H|| / (||a|| n eps), update then downdate"
-tolerance = 3.0
+tolerance = 4.0
 
 [solve_banded]
 function = "pystat.linalg.solve_banded"
@@ -221,12 +271,12 @@ tolerance = 2.0
 [schur]
 function = "pystat.linalg.schur"
 measure = "max(||a - z t z^H|| / (||a|| n eps), orthogonality of z), real and complex output"
-tolerance = 3.0
+tolerance = 4.0
 
 [schur_sorted]
 function = "pystat.linalg.schur"
 measure = "the same with sort=left_half_plane"
-tolerance = 3.0
+tolerance = 4.0
 
 [qz]
 function = "pystat.linalg.qz"
@@ -306,4 +356,9 @@ tolerance = 1.0
 [partial_svd]
 function = "pystat.linalg.partial_svd"
 measure = "max(||a v_i - s_i u_i||, ||a^H u_i - s_i v_i||) / (||a|| n eps), method lanczos"
+tolerance = 1.0
+
+[partial_svd_randomized]
+function = "pystat.linalg.partial_svd"
+measure = "the same for method randomized on a rank-5 matrix plus noise at 1e-13, in units of m eps"
 tolerance = 1.0

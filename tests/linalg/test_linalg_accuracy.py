@@ -18,7 +18,7 @@ L = pyst.linalg
 CONTRACT = tomllib.loads(
     (pathlib.Path(__file__).resolve().parents[2] / "contracts" / "linalg.toml").read_text()
 )
-SIZES = [1, 2, 5, 17, 64]
+SIZES = [1, 2, 5, 17, 64, 150]
 CONDITIONS = [1.0, 1e4, 1e10]
 DTYPES = [np.float32, np.float64, np.complex64, np.complex128]
 
@@ -108,7 +108,24 @@ def measure(name: str) -> float:
     rng = np.random.default_rng(11)
     structure = CONTRACT[name].get("structure")
     with pyst.warnings.ignore(pyst.warnings.ConditioningWarning):
-        if name == "solve" or structure is not None:
+        if name.startswith("inv"):
+            kind = structure or "general"
+            for dtype, n, a in cases(kind):
+                x = L.inv(pyst.asarray(a), structure=kind).to_numpy()
+                m = read_matrix(a, kind).astype(complex)
+                residual = norm(m @ x - np.eye(n))
+                worst = max(worst, residual / (norm(m) * norm(x) * n * eps(dtype)))
+        elif name.startswith("solve_unit_diagonal"):
+            for kind in ("lower", "upper"):
+                for dtype, n, a in cases(kind):
+                    b = rng.standard_normal((n, 3)).astype(dtype)
+                    x = L.solve(
+                        pyst.asarray(a), pyst.asarray(b), structure=kind, unit_diagonal=True
+                    )
+                    m = read_matrix(a, kind).astype(complex)
+                    np.fill_diagonal(m, 1.0)
+                    worst = max(worst, solve_error(m, x.to_numpy(), b, n, dtype))
+        elif name == "solve" or (structure is not None and name.startswith("solve")):
             kind = structure or "general"
             for dtype, n, a in cases(kind):
                 b = rng.standard_normal((n, 3)).astype(dtype)
@@ -120,11 +137,35 @@ def measure(name: str) -> float:
                     if transpose:
                         m = m.conj().T if np.dtype(dtype).kind == "c" else m.T
                     worst = max(worst, solve_error(m, x.to_numpy(), b, n, dtype))
-        elif name == "inv":
+        elif name == "logdet":
             for dtype, n, a in cases():
-                x = L.inv(pyst.asarray(a)).to_numpy()
-                residual = norm(a.astype(complex) @ x - np.eye(n))
-                worst = max(worst, residual / (norm(a) * norm(x) * n * eps(dtype)))
+                ac = a.astype(np.complex128)
+                with np.errstate(all="ignore"):
+                    ref_sign, ref = np.linalg.slogdet(ac)
+                if not np.isfinite(ref):
+                    continue
+                sign, got = L.logdet(pyst.asarray(a))
+                cond = np.linalg.cond(ac, 1)
+                # An error in log |det| is a relative error of det, bounded by cond n eps.
+                err = abs(got - ref) + abs(complex(sign) - ref_sign)
+                worst = max(worst, err / (cond * n * eps(dtype)))
+        elif name == "eig_generalized":
+            for dtype, n, a in cases():
+                b = matrix(rng, n, 10.0, dtype)
+                w, v = L.eig(pyst.asarray(a), b=pyst.asarray(b))
+                w, v = w.to_numpy(), v.to_numpy().astype(complex)
+                ac, bc = a.astype(complex), b.astype(complex)
+                finite = np.isfinite(w)
+                residual = norm((ac @ v - (bc @ v) * w)[:, finite])
+                scale = (norm(ac) + norm(bc) * float(np.max(np.abs(w[finite])))) * norm(v)
+                worst = max(worst, residual / (scale * n * eps(dtype)))
+        elif name == "cond_estimate":
+            # The estimate is a lower bound of the 1-norm condition number: the measure is the
+            # largest underestimation factor.
+            for _, _, a in cases():
+                exact = np.linalg.cond(a.astype(np.complex128), 1)
+                got = L.cond(pyst.asarray(a), ord=1, estimate=True)
+                worst = max(worst, exact / got)
         elif name == "lu":
             for dtype, n, a in cases():
                 l, u, perm = L.lu(pyst.asarray(a))
@@ -745,6 +786,28 @@ def _as_pyst(kind, m):
 def partial_measure(name):
     worst = 0.0
     gen = pyst.random.Generator(5)
+    if name == "partial_svd_randomized":
+        # A matrix of rank 5 plus noise at 1e-13: the randomized range finder captures the
+        # leading 5 triplets to the noise level.
+        r = np.random.default_rng(23)
+        for complex_input in (False, True):
+            u0 = r.standard_normal((300, 5)) + (
+                1j * r.standard_normal((300, 5)) if complex_input else 0
+            )
+            v0 = r.standard_normal((5, 120)) + (
+                1j * r.standard_normal((5, 120)) if complex_input else 0
+            )
+            dense = u0 @ np.diag([10.0, 8.0, 6.0, 4.0, 2.0]) @ v0
+            dense = dense + 1e-13 * r.standard_normal(dense.shape)
+            res = L.partial_svd(pyst.asarray(dense), 5, method="randomized", rng=gen)
+            u, s, vh = res.u.to_numpy(), res.s.to_numpy(), res.vh.to_numpy()
+            a_norm = norm(dense)
+            for i in range(5):
+                v = vh[i].conj()
+                e1 = np.linalg.norm(dense @ v - s[i] * u[:, i])
+                e2 = np.linalg.norm(dense.conj().T @ u[:, i] - s[i] * v)
+                worst = max(worst, max(e1, e2) / (a_norm * 300 * eps(np.float64)))
+        return worst
     if name == "partial_svd":
         import scipy.sparse as ss
 

@@ -52,8 +52,13 @@
   double-double terms per halving of 1 - z. The 1 - z transformation (with its limit forms where
   c - a - b is near an integer) is the step-6 speed-up.
 - `pyst.linalg` against numpy (best of 30, 10 threads): `solve` and `inv` level at n = 500 and
-  1.2 to 1.6 times faster at n = 1000 and for batches of 4 x 4; `cholesky` of batches of small
-  matrices is 1.2 times slower and `det`/`logdet` 5 to 10% slower at n = 1000 (step 6).
+  1.2 to 1.6 times faster at n = 1000; batches of matrices up to order 64 run in parallel
+  blocks: 10^5 4 x 4 matrices solve 10 times, invert 11 times and factor (cholesky, eig, svd,
+  qr) 7 to 10 times faster than numpy (6 to 10 times faster than one thread). Solves on the
+  C-order storage (review 1): `solve(structure="lower")` 1.8 times and `lu_solve` 2 times
+  faster than scipy at n = 4096 (were 18 and 13 times slower), `cholesky_solve` 3.9 times,
+  symmetric and positive definite solves 1.6 and 3 times faster at n = 2000; `cholesky` of
+  single small matrices is 1.2 times slower than numpy (the upper factor of the transpose).
 - `pyst.linalg` decompositions against numpy: qr, svd, eig, pinv, rank and cond within 3% or
   faster (wide SVDs 7 to 10% faster); `least_squares` 2.8 times faster with the default pivoted
   QR. `vector_norm` of 10^6 float32 values takes 33 microseconds against numpy's 10 (float64
@@ -78,7 +83,7 @@
   degree are the step-6 remedy), much faster for small n.
 - `pyst.linalg` partial decompositions against scipy's ARPACK (best of 5, 2-D Laplacian of
   40000 rows, random sparse matrices of 20000 rows): `partial_eig` 2.5 times faster;
-  `partial_eig(hermitian=True)` level (1050 against 1069 ms); shift-invert 1.8 times slower
+  `partial_eig(structure="hermitian")` level (1050 against 1069 ms); shift-invert 1.8 times slower
   (the factorization, and a solve per step that now includes the LDLᵀ refinement's residual);
   `partial_svd` 1.5 times slower (Lanczos on the dilation of size rows + cols, where svds works
   on a^H a of size cols). Step 6.
