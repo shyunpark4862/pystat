@@ -50,6 +50,31 @@ def elementwise_cases():
     yield "maximum omit", lambda: pyst.maximum(x, 0.0, nan="omit")
     yield "bit_count", lambda: pyst.bit_count(i)
     yield "zero division", lambda: i // 0
+    yield from complex_inverse_cases()
+
+
+def complex_inverse_cases():
+    inf, nan = math.inf, math.nan
+    values = [
+        0.5 + 0.25j,
+        -3.0 + 1e-20j,
+        2.0 - 0.0j,
+        complex(-2.0, 0.0),
+        complex(-0.0, 1.5),
+        1e-300 + 1e-300j,
+        1e8 + 0j,
+        -1e300 + 1e300j,
+        complex(1.0, 0.0),
+        complex(inf, nan),
+        complex(-inf, 2.0),
+        complex(nan, inf),
+    ]
+    for dtype in (pyst.complex128, pyst.complex64):
+        for name in ("asin", "acos", "asinh", "acosh", "atan", "atanh", "sqrt"):
+            yield (
+                f"{name} {dtype.name}",
+                lambda name=name, dtype=dtype: getattr(pyst, name)(pyst.array(values, dtype=dtype)),
+            )
 
 
 def reduction_cases():

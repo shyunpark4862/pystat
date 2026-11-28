@@ -1,0 +1,122 @@
+{
+  "acos": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1550,
+    "key": "dbe77a156519443c"
+  },
+  "acos_imag": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1550,
+    "key": "3e4113f0e06081f6"
+  },
+  "acosh": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1550,
+    "key": "6487525f53d60658"
+  },
+  "acosh_imag": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1550,
+    "key": "9cb9124b807402f8"
+  },
+  "asin": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1550,
+    "key": "172176a03602908c"
+  },
+  "asin_imag": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1550,
+    "key": "f948c1629a7ab803"
+  },
+  "asinh": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1550,
+    "key": "57cb27d1870e5c39"
+  },
+  "asinh_imag": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1550,
+    "key": "ab5c690c42605170"
+  },
+  "atan": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1550,
+    "key": "b4b2e013ec1a79b8"
+  },
+  "atan_imag": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1550,
+    "key": "92036a632d6dac5b"
+  },
+  "atanh": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1550,
+    "key": "5be4f2cf5f9eaad4"
+  },
+  "atanh_imag": {
+    "columns": [
+      "x",
+      "y",
+      "reference",
+      "envelope"
+    ],
+    "count": 1550,
+    "key": "255145d2f4fc04c0"
+  }
+}

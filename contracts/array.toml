@@ -1,0 +1,835 @@
+# Accuracy contract of the element-wise functions of the top level whose results are not
+# correctly rounded by construction: the complex inverse trigonometric and inverse hyperbolic
+# functions. Format: contracts/probe.toml, with `argument`, `output` and `envelope` as in
+# contracts/special.toml.
+#
+# Complex results are measured normwise (process section 5.2): each part's error is in ULP of the
+# modulus of the reference (the `envelope`), so one entry per part. The pair x, y is the argument
+# x + iy. `tolerance_ulp` is for complex128, in float64 ULP; `tolerance_ulp_complex64` is for
+# complex64, in float32 ULP, measured by tests/array/test_complex_math.py at the same points
+# rounded to float32 (against mpmath). A tolerance is the measured largest error over the sweep
+# rounded up to a whole ULP.
+#
+# The domain boxes cover |x| and |y| log-uniformly from 1e-300 to 1e300 in all four quadrants, the
+# square [-3, 3]^2 (densely where |z| < 2, which holds the largest errors), both sides of the
+# branch cuts down to a distance of 1e-300, and the neighbourhoods of the branch points. Points
+# exactly on a cut are not sampled, since ball arithmetic does not carry the sign of zero;
+# tests/array/test_complex_math.py checks them.
+#
+# The references of acos, asin and asinh are written through acosh, whose ball evaluation stays
+# finite for every |z| (that of asin does not beyond |z| ~ 1e150): acos z = -+i acosh z for
+# Im z > 0 and < 0, asin z = pi/2 - acos z, and asinh z = -i asin(iz).
+#
+# asin, acos, asinh and acosh share one kernel and one tolerance. Its largest errors, about 2.6
+# ULP before the reference is rounded, occur in the imaginary part of asin for |z| < 2 at roughly
+# one point in 10^5 there; most of the domain stays within 1 ULP.
+
+[asin]
+function = "pystat.asin"
+argument = "complex"
+output = "real"
+reference = "arb"
+expression = "re(pi / 2 - (cx(0, -1) if y > 0 else cx(0, 1)) * acosh(cx(x, y)))"
+envelope = "abs(pi / 2 - (cx(0, -1) if y > 0 else cx(0, 1)) * acosh(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 3
+tolerance_ulp_complex64 = 2
+
+[[asin.domain]]
+x = [-1e300, 1e300]
+y = [-1e300, 1e300]
+sampling = "log-symmetric"
+points = 400
+sweep_points = 40000
+
+[[asin.domain]]
+x = [-3.0, 3.0]
+y = [-3.0, 3.0]
+sampling = "uniform"
+points = 300
+sweep_points = 100000
+
+[[asin.domain]]
+x = [-1.2, 1.2]
+y = [-1.6, 1.6]
+sampling = "uniform"
+points = 100
+sweep_points = 400000
+
+[[asin.domain]]
+x = [1.0, 1e300]
+y = [-1e-10, 1e-10]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[asin.domain]]
+x = [-1e300, -1.0]
+y = [-1e-10, 1e-10]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[asin.domain]]
+x = [-1.0, 1.0]
+y = [-1e-10, 1e-10]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[asin.domain]]
+x = [0.999999, 1.000001]
+y = [-0.001, 0.001]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[asin.domain]]
+x = [-1.000001, -0.999999]
+y = [-0.001, 0.001]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[asin_imag]
+function = "pystat.asin"
+extends = "asin"
+argument = "complex"
+output = "imag"
+reference = "arb"
+expression = "im(pi / 2 - (cx(0, -1) if y > 0 else cx(0, 1)) * acosh(cx(x, y)))"
+envelope = "abs(pi / 2 - (cx(0, -1) if y > 0 else cx(0, 1)) * acosh(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 3
+tolerance_ulp_complex64 = 2
+
+[[asin_imag.domain]]
+x = [-1e300, 1e300]
+y = [-1e300, 1e300]
+sampling = "log-symmetric"
+points = 400
+sweep_points = 40000
+
+[[asin_imag.domain]]
+x = [-3.0, 3.0]
+y = [-3.0, 3.0]
+sampling = "uniform"
+points = 300
+sweep_points = 100000
+
+[[asin_imag.domain]]
+x = [-1.2, 1.2]
+y = [-1.6, 1.6]
+sampling = "uniform"
+points = 100
+sweep_points = 400000
+
+[[asin_imag.domain]]
+x = [1.0, 1e300]
+y = [-1e-10, 1e-10]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[asin_imag.domain]]
+x = [-1e300, -1.0]
+y = [-1e-10, 1e-10]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[asin_imag.domain]]
+x = [-1.0, 1.0]
+y = [-1e-10, 1e-10]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[asin_imag.domain]]
+x = [0.999999, 1.000001]
+y = [-0.001, 0.001]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[asin_imag.domain]]
+x = [-1.000001, -0.999999]
+y = [-0.001, 0.001]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[acos]
+function = "pystat.acos"
+argument = "complex"
+output = "real"
+reference = "arb"
+expression = "re((cx(0, -1) if y > 0 else cx(0, 1)) * acosh(cx(x, y)))"
+envelope = "abs((cx(0, -1) if y > 0 else cx(0, 1)) * acosh(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 3
+tolerance_ulp_complex64 = 2
+
+[[acos.domain]]
+x = [-1e300, 1e300]
+y = [-1e300, 1e300]
+sampling = "log-symmetric"
+points = 400
+sweep_points = 40000
+
+[[acos.domain]]
+x = [-3.0, 3.0]
+y = [-3.0, 3.0]
+sampling = "uniform"
+points = 300
+sweep_points = 100000
+
+[[acos.domain]]
+x = [-1.2, 1.2]
+y = [-1.6, 1.6]
+sampling = "uniform"
+points = 100
+sweep_points = 400000
+
+[[acos.domain]]
+x = [1.0, 1e300]
+y = [-1e-10, 1e-10]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[acos.domain]]
+x = [-1e300, -1.0]
+y = [-1e-10, 1e-10]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[acos.domain]]
+x = [-1.0, 1.0]
+y = [-1e-10, 1e-10]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[acos.domain]]
+x = [0.999999, 1.000001]
+y = [-0.001, 0.001]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[acos.domain]]
+x = [-1.000001, -0.999999]
+y = [-0.001, 0.001]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[acos_imag]
+function = "pystat.acos"
+extends = "acos"
+argument = "complex"
+output = "imag"
+reference = "arb"
+expression = "im((cx(0, -1) if y > 0 else cx(0, 1)) * acosh(cx(x, y)))"
+envelope = "abs((cx(0, -1) if y > 0 else cx(0, 1)) * acosh(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 3
+tolerance_ulp_complex64 = 2
+
+[[acos_imag.domain]]
+x = [-1e300, 1e300]
+y = [-1e300, 1e300]
+sampling = "log-symmetric"
+points = 400
+sweep_points = 40000
+
+[[acos_imag.domain]]
+x = [-3.0, 3.0]
+y = [-3.0, 3.0]
+sampling = "uniform"
+points = 300
+sweep_points = 100000
+
+[[acos_imag.domain]]
+x = [-1.2, 1.2]
+y = [-1.6, 1.6]
+sampling = "uniform"
+points = 100
+sweep_points = 400000
+
+[[acos_imag.domain]]
+x = [1.0, 1e300]
+y = [-1e-10, 1e-10]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[acos_imag.domain]]
+x = [-1e300, -1.0]
+y = [-1e-10, 1e-10]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[acos_imag.domain]]
+x = [-1.0, 1.0]
+y = [-1e-10, 1e-10]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[acos_imag.domain]]
+x = [0.999999, 1.000001]
+y = [-0.001, 0.001]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[acos_imag.domain]]
+x = [-1.000001, -0.999999]
+y = [-0.001, 0.001]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[asinh]
+function = "pystat.asinh"
+argument = "complex"
+output = "real"
+reference = "arb"
+expression = "re(cx(0, -1) * (pi / 2 - (cx(0, -1) if x > 0 else cx(0, 1)) * acosh(cx(-y, x))))"
+envelope = "abs(cx(0, -1) * (pi / 2 - (cx(0, -1) if x > 0 else cx(0, 1)) * acosh(cx(-y, x))))"
+inputs = ["x", "y"]
+tolerance_ulp = 3
+tolerance_ulp_complex64 = 2
+
+[[asinh.domain]]
+x = [-1e300, 1e300]
+y = [-1e300, 1e300]
+sampling = "log-symmetric"
+points = 400
+sweep_points = 40000
+
+[[asinh.domain]]
+x = [-3.0, 3.0]
+y = [-3.0, 3.0]
+sampling = "uniform"
+points = 300
+sweep_points = 100000
+
+[[asinh.domain]]
+x = [-1.6, 1.6]
+y = [-1.2, 1.2]
+sampling = "uniform"
+points = 100
+sweep_points = 400000
+
+[[asinh.domain]]
+x = [-1e-10, 1e-10]
+y = [1.0, 1e300]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[asinh.domain]]
+x = [-1e-10, 1e-10]
+y = [-1e300, -1.0]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[asinh.domain]]
+x = [-1e-10, 1e-10]
+y = [-1.0, 1.0]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[asinh.domain]]
+x = [-0.001, 0.001]
+y = [0.999999, 1.000001]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[asinh.domain]]
+x = [-0.001, 0.001]
+y = [-1.000001, -0.999999]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[asinh_imag]
+function = "pystat.asinh"
+extends = "asinh"
+argument = "complex"
+output = "imag"
+reference = "arb"
+expression = "im(cx(0, -1) * (pi / 2 - (cx(0, -1) if x > 0 else cx(0, 1)) * acosh(cx(-y, x))))"
+envelope = "abs(cx(0, -1) * (pi / 2 - (cx(0, -1) if x > 0 else cx(0, 1)) * acosh(cx(-y, x))))"
+inputs = ["x", "y"]
+tolerance_ulp = 3
+tolerance_ulp_complex64 = 2
+
+[[asinh_imag.domain]]
+x = [-1e300, 1e300]
+y = [-1e300, 1e300]
+sampling = "log-symmetric"
+points = 400
+sweep_points = 40000
+
+[[asinh_imag.domain]]
+x = [-3.0, 3.0]
+y = [-3.0, 3.0]
+sampling = "uniform"
+points = 300
+sweep_points = 100000
+
+[[asinh_imag.domain]]
+x = [-1.6, 1.6]
+y = [-1.2, 1.2]
+sampling = "uniform"
+points = 100
+sweep_points = 400000
+
+[[asinh_imag.domain]]
+x = [-1e-10, 1e-10]
+y = [1.0, 1e300]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[asinh_imag.domain]]
+x = [-1e-10, 1e-10]
+y = [-1e300, -1.0]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[asinh_imag.domain]]
+x = [-1e-10, 1e-10]
+y = [-1.0, 1.0]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[asinh_imag.domain]]
+x = [-0.001, 0.001]
+y = [0.999999, 1.000001]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[asinh_imag.domain]]
+x = [-0.001, 0.001]
+y = [-1.000001, -0.999999]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[acosh]
+function = "pystat.acosh"
+argument = "complex"
+output = "real"
+reference = "arb"
+expression = "re(acosh(cx(x, y)))"
+envelope = "abs(acosh(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 3
+tolerance_ulp_complex64 = 2
+
+[[acosh.domain]]
+x = [-1e300, 1e300]
+y = [-1e300, 1e300]
+sampling = "log-symmetric"
+points = 400
+sweep_points = 40000
+
+[[acosh.domain]]
+x = [-3.0, 3.0]
+y = [-3.0, 3.0]
+sampling = "uniform"
+points = 300
+sweep_points = 100000
+
+[[acosh.domain]]
+x = [-1.2, 1.2]
+y = [-1.6, 1.6]
+sampling = "uniform"
+points = 100
+sweep_points = 400000
+
+[[acosh.domain]]
+x = [1.0, 1e300]
+y = [-1e-10, 1e-10]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[acosh.domain]]
+x = [-1e300, -1.0]
+y = [-1e-10, 1e-10]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[acosh.domain]]
+x = [-1.0, 1.0]
+y = [-1e-10, 1e-10]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[acosh.domain]]
+x = [0.999999, 1.000001]
+y = [-0.001, 0.001]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[acosh.domain]]
+x = [-1.000001, -0.999999]
+y = [-0.001, 0.001]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[acosh_imag]
+function = "pystat.acosh"
+extends = "acosh"
+argument = "complex"
+output = "imag"
+reference = "arb"
+expression = "im(acosh(cx(x, y)))"
+envelope = "abs(acosh(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 3
+tolerance_ulp_complex64 = 2
+
+[[acosh_imag.domain]]
+x = [-1e300, 1e300]
+y = [-1e300, 1e300]
+sampling = "log-symmetric"
+points = 400
+sweep_points = 40000
+
+[[acosh_imag.domain]]
+x = [-3.0, 3.0]
+y = [-3.0, 3.0]
+sampling = "uniform"
+points = 300
+sweep_points = 100000
+
+[[acosh_imag.domain]]
+x = [-1.2, 1.2]
+y = [-1.6, 1.6]
+sampling = "uniform"
+points = 100
+sweep_points = 400000
+
+[[acosh_imag.domain]]
+x = [1.0, 1e300]
+y = [-1e-10, 1e-10]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[acosh_imag.domain]]
+x = [-1e300, -1.0]
+y = [-1e-10, 1e-10]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[acosh_imag.domain]]
+x = [-1.0, 1.0]
+y = [-1e-10, 1e-10]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[acosh_imag.domain]]
+x = [0.999999, 1.000001]
+y = [-0.001, 0.001]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[acosh_imag.domain]]
+x = [-1.000001, -0.999999]
+y = [-0.001, 0.001]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[atan]
+function = "pystat.atan"
+argument = "complex"
+output = "real"
+reference = "arb"
+expression = "re(atan(cx(x, y)))"
+envelope = "abs(atan(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 2
+tolerance_ulp_complex64 = 2
+
+[[atan.domain]]
+x = [-1e300, 1e300]
+y = [-1e300, 1e300]
+sampling = "log-symmetric"
+points = 400
+sweep_points = 40000
+
+[[atan.domain]]
+x = [-3.0, 3.0]
+y = [-3.0, 3.0]
+sampling = "uniform"
+points = 300
+sweep_points = 100000
+
+[[atan.domain]]
+x = [-1.6, 1.6]
+y = [-1.2, 1.2]
+sampling = "uniform"
+points = 100
+sweep_points = 400000
+
+[[atan.domain]]
+x = [-1e-10, 1e-10]
+y = [1.0, 1e300]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[atan.domain]]
+x = [-1e-10, 1e-10]
+y = [-1e300, -1.0]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[atan.domain]]
+x = [-1e-10, 1e-10]
+y = [-1.0, 1.0]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[atan.domain]]
+x = [-0.001, 0.001]
+y = [0.999999, 1.000001]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[atan.domain]]
+x = [-0.001, 0.001]
+y = [-1.000001, -0.999999]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[atan_imag]
+function = "pystat.atan"
+extends = "atan"
+argument = "complex"
+output = "imag"
+reference = "arb"
+expression = "im(atan(cx(x, y)))"
+envelope = "abs(atan(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 2
+tolerance_ulp_complex64 = 2
+
+[[atan_imag.domain]]
+x = [-1e300, 1e300]
+y = [-1e300, 1e300]
+sampling = "log-symmetric"
+points = 400
+sweep_points = 40000
+
+[[atan_imag.domain]]
+x = [-3.0, 3.0]
+y = [-3.0, 3.0]
+sampling = "uniform"
+points = 300
+sweep_points = 100000
+
+[[atan_imag.domain]]
+x = [-1.6, 1.6]
+y = [-1.2, 1.2]
+sampling = "uniform"
+points = 100
+sweep_points = 400000
+
+[[atan_imag.domain]]
+x = [-1e-10, 1e-10]
+y = [1.0, 1e300]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[atan_imag.domain]]
+x = [-1e-10, 1e-10]
+y = [-1e300, -1.0]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[atan_imag.domain]]
+x = [-1e-10, 1e-10]
+y = [-1.0, 1.0]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[atan_imag.domain]]
+x = [-0.001, 0.001]
+y = [0.999999, 1.000001]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[atan_imag.domain]]
+x = [-0.001, 0.001]
+y = [-1.000001, -0.999999]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[atanh]
+function = "pystat.atanh"
+argument = "complex"
+output = "real"
+reference = "arb"
+expression = "re(atanh(cx(x, y)))"
+envelope = "abs(atanh(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 2
+tolerance_ulp_complex64 = 2
+
+[[atanh.domain]]
+x = [-1e300, 1e300]
+y = [-1e300, 1e300]
+sampling = "log-symmetric"
+points = 400
+sweep_points = 40000
+
+[[atanh.domain]]
+x = [-3.0, 3.0]
+y = [-3.0, 3.0]
+sampling = "uniform"
+points = 300
+sweep_points = 100000
+
+[[atanh.domain]]
+x = [-1.2, 1.2]
+y = [-1.6, 1.6]
+sampling = "uniform"
+points = 100
+sweep_points = 400000
+
+[[atanh.domain]]
+x = [1.0, 1e300]
+y = [-1e-10, 1e-10]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[atanh.domain]]
+x = [-1e300, -1.0]
+y = [-1e-10, 1e-10]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[atanh.domain]]
+x = [-1.0, 1.0]
+y = [-1e-10, 1e-10]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[atanh.domain]]
+x = [0.999999, 1.000001]
+y = [-0.001, 0.001]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[atanh.domain]]
+x = [-1.000001, -0.999999]
+y = [-0.001, 0.001]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[atanh_imag]
+function = "pystat.atanh"
+extends = "atanh"
+argument = "complex"
+output = "imag"
+reference = "arb"
+expression = "im(atanh(cx(x, y)))"
+envelope = "abs(atanh(cx(x, y)))"
+inputs = ["x", "y"]
+tolerance_ulp = 2
+tolerance_ulp_complex64 = 2
+
+[[atanh_imag.domain]]
+x = [-1e300, 1e300]
+y = [-1e300, 1e300]
+sampling = "log-symmetric"
+points = 400
+sweep_points = 40000
+
+[[atanh_imag.domain]]
+x = [-3.0, 3.0]
+y = [-3.0, 3.0]
+sampling = "uniform"
+points = 300
+sweep_points = 100000
+
+[[atanh_imag.domain]]
+x = [-1.2, 1.2]
+y = [-1.6, 1.6]
+sampling = "uniform"
+points = 100
+sweep_points = 400000
+
+[[atanh_imag.domain]]
+x = [1.0, 1e300]
+y = [-1e-10, 1e-10]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[atanh_imag.domain]]
+x = [-1e300, -1.0]
+y = [-1e-10, 1e-10]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[atanh_imag.domain]]
+x = [-1.0, 1.0]
+y = [-1e-10, 1e-10]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[atanh_imag.domain]]
+x = [0.999999, 1.000001]
+y = [-0.001, 0.001]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
+
+[[atanh_imag.domain]]
+x = [-1.000001, -0.999999]
+y = [-0.001, 0.001]
+sampling = "log-symmetric"
+points = 150
+sweep_points = 10000
