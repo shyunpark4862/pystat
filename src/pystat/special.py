@@ -15,15 +15,20 @@ beta = _impl.beta
 beta_inc = _impl.beta_inc
 beta_inc_inv = _impl.beta_inc_inv
 binomial = _impl.binomial
+ci = _impl.ci
 dawson = _impl.dawson
+ei = _impl.ei
+en = _impl.en
 erf = _impl.erf
 erfc = _impl.erfc
 erfcinv = _impl.erfcinv
 erfinv = _impl.erfinv
+fresnel = _impl.fresnel
 gamma = _impl.gamma
 gamma_inc = _impl.gamma_inc
 gamma_inc_inv = _impl.gamma_inc_inv
 gcd = _impl.gcd
+lambert_w = _impl.lambert_w
 lcm = _impl.lcm
 log_add_exp = _impl.log_add_exp
 log_beta = _impl.log_beta
@@ -34,6 +39,7 @@ logit = _impl.logit
 pochhammer = _impl.pochhammer
 polygamma = _impl.polygamma
 reciprocal_gamma = _impl.reciprocal_gamma
+si = _impl.si
 softplus = _impl.softplus
 xlog1py = _impl.xlog1py
 xlogy = _impl.xlogy
@@ -44,15 +50,20 @@ __all__ = [
     "beta_inc",
     "beta_inc_inv",
     "binomial",
+    "ci",
     "dawson",
+    "ei",
+    "en",
     "erf",
     "erfc",
     "erfcinv",
     "erfinv",
+    "fresnel",
     "gamma",
     "gamma_inc",
     "gamma_inc_inv",
     "gcd",
+    "lambert_w",
     "lcm",
     "log_add_exp",
     "log_beta",
@@ -63,6 +74,7 @@ __all__ = [
     "pochhammer",
     "polygamma",
     "reciprocal_gamma",
+    "si",
     "softplus",
     "xlog1py",
     "xlogy",

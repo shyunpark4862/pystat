@@ -41,6 +41,10 @@ double erfcinv(double q);
 double sinpi(double x);
 double cospi(double x);
 
+/** sin(pi z) and cos(pi z) for z = hi + lo, reduced exactly. */
+double sinpi_dd(DD z);
+double cospi_dd(DD z);
+
 /** log Gamma(z) for z > 0 in double-double. */
 DD lgamma_dd(DD z);
 
@@ -85,5 +89,22 @@ double beta_inc(double a, double b, double x, bool upper);
 
 /** The x with I_x(a, b) = p, or 1 - I_x(a, b) = p when `upper`. */
 double beta_inc_inv(double a, double b, double p, bool upper);
+
+/** The exponential integral Ei(x). */
+double ei(double x);
+
+/** The generalized exponential integral E_n(x) for integer n >= 0 and x >= 0. */
+double en(double n, double x);
+
+/** The sine integral Si(x) and the cosine integral Ci(x) (x > 0). */
+double si(double x);
+double ci(double x);
+
+/** The Fresnel integrals S(x) and C(x) with kernel sin(pi t^2 / 2) and cos(pi t^2 / 2). */
+double fresnel_s(double x);
+double fresnel_c(double x);
+
+/** Lambert W on branch 0 or -1 (`branch` is 0 or -1). */
+double lambert_w(double x, double branch);
 
 } // namespace pyst::special

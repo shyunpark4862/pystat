@@ -399,6 +399,42 @@ void bind_special(nb::module_& parent) {
         nb::arg("a"), nb::arg("b"), nb::arg("p"), nb::kw_only(), nb::arg("upper") = false, out,
         "Return the x with beta_inc(a, b, x) = p (with `upper=True`, the x with "
         "1 - I_x(a, b) = p).");
+    PYST_UNARY(ei, kDomainEi, "Return the exponential integral Ei(x).");
+    PYST_BINARY(en, "n", "x", kDomainEn,
+                "Return the generalized exponential integral E_n(x) for integer n >= 0 and "
+                "x >= 0.");
+    PYST_UNARY(si, kDomainSi, "Return the sine integral Si(x).");
+    PYST_UNARY(ci, kDomainCi, "Return the cosine integral Ci(x); nan for x < 0.");
+    m.def(
+        "fresnel",
+        [](nb::handle x, nb::handle o) -> nb::object {
+            if (!o.is_none()) {
+                throw ValueError("fresnel: 'out' is not supported for a pair of results");
+            }
+            nb::object s = real_call<1>("fresnel", {x}, nb::none(), sp::kDomainFresnelS,
+                                        [](double a) { return sp::fresnel_s(a); });
+            nb::object c = real_call<1>("fresnel", {x}, nb::none(), sp::kDomainFresnelC,
+                                        [](double a) { return sp::fresnel_c(a); });
+            return nb::make_tuple(s, c);
+        },
+        nb::arg("x"), nb::kw_only(), out,
+        "Return the Fresnel integrals (S(x), C(x)) of sin(pi t**2 / 2) and cos(pi t**2 / 2).");
+    m.def(
+        "lambert_w",
+        [](nb::handle x, nb::handle branch, nb::handle o) {
+            std::int64_t k = index_arg(branch, "lambert_w", "branch");
+            if (k != 0 && k != -1) {
+                throw ValueError("lambert_w: 'branch' must be 0 or -1, got " + std::to_string(k));
+            }
+            if (k == 0) {
+                return real_call<1>("lambert_w", {x}, o, sp::kDomainLambertW,
+                                    [](double a) { return sp::lambert_w(a, 0.0); });
+            }
+            return real_call<1>("lambert_w", {x}, o, sp::kDomainLambertWMinusOne,
+                                [](double a) { return sp::lambert_w(a, -1.0); });
+        },
+        nb::arg("x"), nb::kw_only(), nb::arg("branch") = 0, out,
+        "Return Lambert W on branch 0 (x >= -1/e) or -1 (-1/e <= x < 0).");
     m.def(
         "erfc",
         [](nb::handle x, nb::handle scaled, nb::handle o) {

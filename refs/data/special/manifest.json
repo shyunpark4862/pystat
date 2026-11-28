@@ -57,6 +57,15 @@
     "count": 2000,
     "key": "5b6869762ebf5e49"
   },
+  "ci": {
+    "columns": [
+      "x",
+      "reference",
+      "envelope"
+    ],
+    "count": 2000,
+    "key": "291e26c404299b58"
+  },
   "dawson": {
     "columns": [
       "x",
@@ -72,6 +81,23 @@
     ],
     "count": 1000,
     "key": "c57b66ab51fc3b90"
+  },
+  "ei": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 2000,
+    "key": "78754a0d64e33884"
+  },
+  "en": {
+    "columns": [
+      "n",
+      "x",
+      "reference"
+    ],
+    "count": 1600,
+    "key": "babcc333334c4178"
   },
   "erf": {
     "columns": [
@@ -121,6 +147,38 @@
     "count": 3000,
     "key": "41c30cf5188c3b26"
   },
+  "fresnel_c": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 2000,
+    "key": "1610c4c6f6a09708"
+  },
+  "fresnel_c_large": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 600,
+    "key": "15f2e5b1bb91214c"
+  },
+  "fresnel_s": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 2000,
+    "key": "3c9624b561c55619"
+  },
+  "fresnel_s_large": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 600,
+    "key": "aa13f238771cd99f"
+  },
   "gamma": {
     "columns": [
       "x",
@@ -164,6 +222,22 @@
     ],
     "count": 2300,
     "key": "f2af130c5b760021"
+  },
+  "lambert_w": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 2000,
+    "key": "d3e4d2ca9bc0310e"
+  },
+  "lambert_w_minus_one": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 2000,
+    "key": "b5be6e0a385260f1"
   },
   "log_add_exp": {
     "columns": [
@@ -266,6 +340,14 @@
     ],
     "count": 3,
     "key": "0c2edea430a1f9c5"
+  },
+  "si": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 2000,
+    "key": "9da3b92265b2871e"
   },
   "softplus": {
     "columns": [

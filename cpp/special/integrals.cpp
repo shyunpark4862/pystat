@@ -1,0 +1,363 @@
+// SPDX-License-Identifier: MIT
+/**
+ * @file
+ * Exponential, sine, cosine and Fresnel integrals (docs/design/special.md section 8).
+ */
+
+#include <cmath>
+#include <cstddef>
+#include <limits>
+#include <numbers>
+
+#include "special/approx.hpp"
+#include "special/double_double.hpp"
+#include "special/special.hpp"
+
+namespace pyst::special {
+
+namespace {
+
+constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
+constexpr double kInf = std::numeric_limits<double>::infinity();
+constexpr double kEuler = 0x1.2788cfc6fb619p-1;
+constexpr double kHalfPi = 0x1.921fb54442d18p0;
+constexpr double kPi = 0x1.921fb54442d18p1;
+constexpr double kTiny = 1e-300;
+
+/** sum_{n <= 22} n! u^n, or with alternating signs: the asymptotic series of Ei and E1. */
+double factorial_series(double u, bool alternating) {
+    double v = alternating ? -u : u;
+    double r = kFactorials[kFactorials.size() - 1];
+    for (std::size_t n = kFactorials.size() - 1; n-- > 0;) {
+        r = std::fma(r, v, kFactorials[n]);
+    }
+    return r;
+}
+
+/** E1(x) for x > 0. */
+double e1(double x) {
+    if (x < 0.5) {
+        return -kEuler - std::log(x) + x * kE1Small(x);
+    }
+    if (x < 64.0) {
+        return std::exp(-x) / x * kE1Scaled(x);
+    }
+    if (x > 746.0) {
+        return 0.0;
+    }
+    // 22 terms of sum (-1)^n n! / x^n reach 2e-19 at x = 64.
+    return std::exp(-x) / x * factorial_series(1.0 / x, true);
+}
+
+/** E_n(x) for integer n >= 2 and 0 < x <= 1: the power series, in double-double. */
+double en_series(double n, double x) {
+    DD sum = DD{1.0, 0.0} / (n - 1.0);
+    DD factor{1.0, 0.0};
+    for (double i = 1; i < 1000; ++i) {
+        factor = factor * (-x) / i;
+        DD term{0.0, 0.0};
+        if (i != n - 1.0) {
+            term = -(factor / (i - n + 1.0));
+        } else {
+            DD psi{-kEuler, 0.0};
+            for (double k = 1; k < n; ++k) {
+                psi = psi + DD{1.0, 0.0} / k;
+            }
+            term = factor * (psi - log_dd(x));
+        }
+        sum = sum + term;
+        if (std::fabs(term.hi) <= 1e-20 * std::fabs(sum.hi)) {
+            break;
+        }
+    }
+    return to_double(sum);
+}
+
+/** E_n(x) for integer n >= 1 and x > 1: the continued fraction (modified Lentz, double-double). */
+double en_fraction(double n, double x) {
+    DD one{1.0, 0.0};
+    DD b = DD{x, 0.0} + n;
+    DD c{1.0 / kTiny, 0.0};
+    DD d = one / b;
+    DD h = d;
+    for (double i = 1; i < 100000; ++i) {
+        DD a = -((DD{n - 1.0, 0.0} + i) * i);
+        b = b + 2.0;
+        d = a * d + b;
+        d = std::fabs(d.hi) < kTiny ? DD{kTiny, 0.0} : d;
+        c = b + a / c;
+        c = std::fabs(c.hi) < kTiny ? DD{kTiny, 0.0} : c;
+        d = one / d;
+        DD delta = c * d;
+        h = h * delta;
+        if (std::fabs((delta - 1.0).hi) < 1e-20) {
+            break;
+        }
+    }
+    return to_double(exp_dd(log_dd(h) - x));
+}
+
+/** The auxiliary functions f, g of Si and Ci for x >= 2. */
+void sici_auxiliary(double x, double& f, double& g) {
+    if (x < 64.0) {
+        f = kSiciF(x) / x;
+        g = kSiciG(x) / (x * x);
+        return;
+    }
+    // f ~ (1/x) sum (-1)^n (2n)! / x^2n, g ~ (1/x^2) sum (-1)^n (2n + 1)! / x^2n; at x = 64 the
+    // 21st terms are below 1e-24.
+    double w = -1.0 / (x * x);
+    double sf = kEvenFactorials[kEvenFactorials.size() - 1];
+    double sg = kOddFactorials[kOddFactorials.size() - 1];
+    for (std::size_t n = kEvenFactorials.size() - 1; n-- > 0;) {
+        sf = std::fma(sf, w, kEvenFactorials[n]);
+        sg = std::fma(sg, w, kOddFactorials[n]);
+    }
+    f = sf / x;
+    g = -sg * w;
+}
+
+/** The auxiliary functions f, g of the Fresnel integrals for x >= 2. */
+void fresnel_auxiliary(double x, double& f, double& g) {
+    if (x < 64.0) {
+        f = kFresnelF(x) / x;
+        g = kFresnelG(x) / (x * x * x);
+        return;
+    }
+    // f ~ 1/(pi x) sum (-1)^n (4n - 1)!! / (pi x^2)^2n, g ~ 1/(pi^2 x^3) sum (-1)^n (4n + 1)!! /
+    // (pi x^2)^2n; at x = 64 seven terms reach 1e-38.
+    constexpr double kF[] = {1.0, 3.0, 105.0, 10395.0, 2027025.0, 654729075.0, 316234143225.0};
+    constexpr double kG[] = {1.0,        15.0,          945.0,          135135.0,
+                             34459425.0, 13749310575.0, 7905853580625.0};
+    double p = kPi * x * x;
+    double w = -1.0 / (p * p);
+    double sf = kF[6];
+    double sg = kG[6];
+    for (int n = 5; n >= 0; --n) {
+        sf = std::fma(sf, w, kF[n]);
+        sg = std::fma(sg, w, kG[n]);
+    }
+    f = sf / (kPi * x);
+    g = sg / (kPi * p * x);
+}
+
+/** Fresnel S and C for x >= 0. */
+void fresnel_pair(double x, double& s, double& c) {
+    if (x < 2.0) {
+        // x^3 and x^4 formed in double-double, so that only the polynomial rounds.
+        DD x2 = two_prod(x, x);
+        DD x3 = x2 * x;
+        double t = to_double(x2 * x2);
+        s = to_double(x3 * kFresnelSSmall(t));
+        c = to_double(two_prod(x, kFresnelCSmall(t)));
+        return;
+    }
+    if (x > 0x1p60) {
+        // f and g are below 1e-19: S = C = 1/2 to float64 precision.
+        s = 0.5;
+        c = 0.5;
+        return;
+    }
+    double f = 0;
+    double g = 0;
+    fresnel_auxiliary(x, f, g);
+    // theta / pi = x^2 / 2, formed exactly.
+    DD half_square = two_prod(x, x) * 0.5;
+    double sin_theta = sinpi_dd(half_square);
+    double cos_theta = cospi_dd(half_square);
+    s = 0.5 - f * cos_theta - g * sin_theta;
+    c = 0.5 + f * sin_theta - g * cos_theta;
+}
+
+} // namespace
+
+double ei(double x) {
+    if (std::isnan(x)) {
+        return x;
+    }
+    if (x == 0) {
+        return -kInf;
+    }
+    if (x < 0) {
+        return -e1(-x);
+    }
+    if (x < 0.25) {
+        return kEuler + std::log(x) + x * kEiSmall(x);
+    }
+    if (x < 0.5) {
+        double d = (x - kEiRoot.hi) - kEiRoot.lo;
+        return d * kEiNearRoot(x);
+    }
+    if (x < 64.0) {
+        return std::exp(x) / x * kEiScaled(x);
+    }
+    if (x > 720.0) {
+        return kInf;
+    }
+    // 22 terms of sum n! / x^n reach 2e-19 at x = 64; e^x / x in double-double avoids the
+    // intermediate overflow of e^x beyond 709.
+    return to_double(exp_dd(DD{x, 0.0} - log_dd(x)) * factorial_series(1.0 / x, false));
+}
+
+double en(double n, double x) {
+    if (std::isnan(n) || std::isnan(x) || n < 0 || n != std::floor(n) || x < 0) {
+        return kNan;
+    }
+    if (x == kInf) {
+        return 0.0;
+    }
+    if (n == 0) {
+        return x == 0 ? kInf : std::exp(-x) / x;
+    }
+    if (n == 1) {
+        return x == 0 ? kInf : e1(x);
+    }
+    if (x == 0) {
+        return 1.0 / (n - 1.0);
+    }
+    if (x <= 1.0) {
+        return en_series(n, x);
+    }
+    return en_fraction(n, x);
+}
+
+double si(double x) {
+    if (std::isnan(x)) {
+        return x;
+    }
+    double a = std::fabs(x);
+    if (a == kInf) {
+        return std::copysign(kHalfPi, x);
+    }
+    if (a < 2.0) {
+        return x * kSiSmall(x * x);
+    }
+    double f = 0;
+    double g = 0;
+    sici_auxiliary(a, f, g);
+    return std::copysign(kHalfPi - f * std::cos(a) - g * std::sin(a), x);
+}
+
+double ci(double x) {
+    if (std::isnan(x) || x < 0) {
+        return kNan;
+    }
+    if (x == 0) {
+        return -kInf;
+    }
+    if (x == kInf) {
+        return 0.0;
+    }
+    if (x < 2.0) {
+        return kEuler + std::log(x) + x * x * kCiSmall(x * x);
+    }
+    double f = 0;
+    double g = 0;
+    sici_auxiliary(x, f, g);
+    return f * std::sin(x) - g * std::cos(x);
+}
+
+double fresnel_s(double x) {
+    if (std::isnan(x)) {
+        return x;
+    }
+    if (std::isinf(x)) {
+        return std::copysign(0.5, x);
+    }
+    double s = 0;
+    double c = 0;
+    fresnel_pair(std::fabs(x), s, c);
+    return std::copysign(s, x);
+}
+
+double fresnel_c(double x) {
+    if (std::isnan(x)) {
+        return x;
+    }
+    if (std::isinf(x)) {
+        return std::copysign(0.5, x);
+    }
+    double s = 0;
+    double c = 0;
+    fresnel_pair(std::fabs(x), s, c);
+    return std::copysign(c, x);
+}
+
+double lambert_w(double x, double branch) {
+    if (std::isnan(x)) {
+        return x;
+    }
+    // d = x + 1/e in double-double: the distance to the branch point.
+    DD d = two_sum(x, kInvE.hi) + kInvE.lo;
+    if (d.hi < 0) {
+        return kNan;
+    }
+    bool lower = branch < 0;
+    if (lower && x >= 0) {
+        return x == 0 ? -kInf : kNan;
+    }
+    if (d.hi == 0) {
+        return -1.0;
+    }
+    if (!lower && (x == 0 || x == kInf)) {
+        return x;
+    }
+    double q = to_double(d * kEDd); // e x + 1, exact to double-double accuracy
+    double p = std::sqrt(2.0 * q);
+    if (lower) {
+        p = -p;
+    }
+    if (std::fabs(p) < 0.5) {
+        // Near the branch point: W = -1 + v with f(v) = (v - 1) e^v + 1 = e x + 1 = q, solved by
+        // Newton's method from the series in p. f is a power series without constant or linear
+        // term, so v keeps its relative accuracy where 1 + W is small.
+        double v = p * (1.0 + p * (-1.0 / 3.0 + p * (11.0 / 72.0 +
+                                                     p * (-43.0 / 540.0 + p * (769.0 / 17280.0)))));
+        for (int iteration = 0; iteration < 4; ++iteration) {
+            // f(v) = sum_{k >= 2} (k - 1) v^k / k!.
+            double term = v * v / 2.0;
+            double f = term;
+            for (int k = 3; k < 30; ++k) {
+                term *= v / k;
+                double add = term * (k - 1);
+                f += add;
+                if (std::fabs(add) <= 1e-18 * std::fabs(f)) {
+                    break;
+                }
+            }
+            double step = (f - q) / (v * std::exp(v));
+            v -= step;
+            if (std::fabs(step) <= 1e-17 * std::fabs(v)) {
+                break;
+            }
+        }
+        return -1.0 + v;
+    }
+    double w = 0;
+    if (!lower && std::fabs(x) < 0.25) {
+        w = x * (1.0 + x * (-1.0 + x * (1.5 + x * (-8.0 / 3.0 + x * (125.0 / 24.0)))));
+        if (std::fabs(x) < 1e-4) {
+            // The next term, -54/5 x^6, is below 1e-19 relative.
+            return w;
+        }
+    } else if (!lower && x < 3.0) {
+        w = 0.5 * std::log1p(x) + 0.3 * x / (1.0 + x);
+    } else {
+        double l1 = lower ? std::log(-x) : std::log(x);
+        double l2 = std::log(lower ? -l1 : l1);
+        w = l1 - l2 + l2 / l1;
+    }
+    // Fritsch, Shafer and Crowley's iteration: third-order convergence.
+    for (int iteration = 0; iteration < 6; ++iteration) {
+        double z = std::log(x / w) - w;
+        double r = 2.0 * (1.0 + w) * (1.0 + w + 2.0 * z / 3.0);
+        double e = z / (1.0 + w) * (r - z) / (r - 2.0 * z);
+        w += w * e;
+        if (std::fabs(e) < 1e-17) {
+            break;
+        }
+    }
+    return w;
+}
+
+} // namespace pyst::special

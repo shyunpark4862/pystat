@@ -137,3 +137,113 @@ tolerance = 1e-18
 f = "(rgamma(1 + x) - 1) / (x * (1 - x))"
 breaks = [0.0, 0.5, 1.0]
 tolerance = 1e-18
+
+# --- exponential, sine, cosine and Fresnel integrals --------------------------------------------
+
+[ei_root]
+value = "arb('0.3725074107813666344619918665801191335356894977716540515556574352422001206362018543849260499515489424')"
+split = true
+
+# Ei(x) = euler + log x + x P(x) for 0 < x < 1/4.
+[ei_small]
+f = "(ei(x) - euler - log(x)) / x"
+breaks = [0.0, 0.25]
+tolerance = 1e-18
+
+# Ei(x) = (x - x0) P(x) around its zero x0.
+[ei_near_root]
+f = "ei(x) / (x - arb('0.3725074107813666344619918665801191335356894977716540515556574352422001206362018543849260499515489424'))"
+breaks = [0.25, 0.375, 0.5]
+tolerance = 1e-18
+
+# Ei(x) = e^x / x * P(x) for 1/2 <= x < 64; beyond, the asymptotic series.
+[ei_scaled]
+f = "x * exp(-x) * ei(x)"
+breaks = [0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0]
+tolerance = 1e-18
+
+# E1(x) = -euler - log x + x P(x) for 0 < x < 1/2.
+[e1_small]
+f = "(expint(x, 1) + euler + log(x)) / x"
+breaks = [0.0, 0.5]
+tolerance = 1e-18
+
+# E1(x) = e^-x / x * P(x) for 1/2 <= x < 64; beyond, the asymptotic series.
+[e1_scaled]
+f = "x * exp(x) * expint(x, 1)"
+breaks = [0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0]
+tolerance = 1e-18
+
+# Si(x) = x P(x^2) and Ci(x) = euler + log x + x^2 P(x^2) for |x| < 2.
+[si_small]
+f = "si(x) / x"
+x = "sqrt(t)"
+breaks = [0.0, 1.0, 2.0, 4.0]
+tolerance = 1e-18
+
+[ci_small]
+f = "(ci(x) - euler - log(x)) / (x * x)"
+x = "sqrt(t)"
+breaks = [0.0, 1.0, 2.0, 4.0]
+tolerance = 1e-18
+
+[ci_root]
+value = "arb('0.6165054856207162337971104041001727475394958981816653305721207211247531597749540339561645616903403013')"
+split = true
+
+# The auxiliary functions of Si and Ci for 2 <= x < 64 (from 2 on, so that the zero of Ci at 3.38
+# is not inside the cancelling small-x form): Si = pi/2 - f cos x - g sin x,
+# Ci = f sin x - g cos x, with x f(x) and x^2 g(x) fitted; beyond, their asymptotic series.
+[sici_f]
+f = "x * (ci(x) * sin(x) + (pi / 2 - si(x)) * cos(x))"
+breaks = [2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0, 64.0]
+tolerance = 1e-18
+
+[sici_g]
+f = "x * x * (-ci(x) * cos(x) + (pi / 2 - si(x)) * sin(x))"
+breaks = [2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0, 64.0]
+tolerance = 1e-18
+
+# Fresnel S(x) = x^3 P(x^4) and C(x) = x P(x^4) for |x| < 2.
+[fresnel_s_small]
+f = "fresnel_s(x) / (x * x * x)"
+x = "sqrt(sqrt(t))"
+breaks = [0.0, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0]
+tolerance = 1e-18
+
+[fresnel_c_small]
+f = "fresnel_c(x) / x"
+x = "sqrt(sqrt(t))"
+breaks = [0.0, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0]
+tolerance = 1e-18
+
+# The auxiliary functions for 2 <= x < 64, with theta = pi x^2 / 2:
+# C = 1/2 + f sin(theta) - g cos(theta), S = 1/2 - f cos(theta) - g sin(theta); x f and x^3 g fitted.
+[fresnel_f]
+f = "x * ((fresnel_c(x) - 0.5) * sin(pi * x * x / 2) - (fresnel_s(x) - 0.5) * cos(pi * x * x / 2))"
+breaks = [2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0, 64.0]
+tolerance = 1e-18
+
+[fresnel_g]
+f = "x * x * x * (-(fresnel_c(x) - 0.5) * cos(pi * x * x / 2) - (fresnel_s(x) - 0.5) * sin(pi * x * x / 2))"
+breaks = [2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0, 64.0]
+tolerance = 1e-18
+
+# (2k)! and (2k + 1)! for the asymptotic series of the sine and cosine integrals.
+[even_factorials]
+values = "gamma(2 * k + 1)"
+k = [0, 20]
+
+[odd_factorials]
+values = "gamma(2 * k + 2)"
+k = [0, 20]
+
+# 1 / e as a double-double, for the branch point of Lambert W.
+[inv_e]
+value = "exp(-1)"
+split = true
+
+# e as a double-double.
+[e_dd]
+value = "exp(1)"
+split = true

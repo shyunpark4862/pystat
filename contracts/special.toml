@@ -884,3 +884,224 @@ p = [0.0, 1.0]
 sampling = "log"
 points = 200
 sweep_points = 2000
+
+# --- exponential, sine, cosine and Fresnel integrals, Lambert W -----------------------------------
+
+[ei]
+function = "pystat.special.ei"
+reference = "arb"
+expression = "ei(x)"
+inputs = ["x"]
+tolerance_ulp = 4
+
+[[ei.domain]]
+x = [-700.0, -1e-300]
+sampling = "log"
+points = 500
+sweep_points = 50000
+
+[[ei.domain]]
+x = [1e-300, 700.0]
+sampling = "log"
+points = 500
+sweep_points = 50000
+
+[[ei.domain]]
+x = [-5.0, -1e-300]
+sampling = "uniform"
+points = 500
+sweep_points = 50000
+
+[[ei.domain]]
+x = [1e-300, 5.0]
+sampling = "uniform"
+points = 500
+sweep_points = 50000
+
+[en]
+function = "pystat.special.en"
+reference = "arb"
+expression = "expint(x, n)"
+inputs = ["n", "x"]
+tolerance_ulp = 2
+
+[[en.domain]]
+n = [0.0, 1.0]
+x = [1e-300, 690.0]
+sampling = "log"
+integers = ["n"]
+points = 600
+sweep_points = 20000
+
+[[en.domain]]
+n = [2.0, 50.0]
+x = [0.0, 690.0]
+sampling = "log"
+integers = ["n"]
+points = 1000
+sweep_points = 40000
+
+[si]
+function = "pystat.special.si"
+reference = "arb"
+expression = "si(x)"
+inputs = ["x"]
+tolerance_ulp = 2
+
+[[si.domain]]
+x = [-1e300, 1e300]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 100000
+
+[[si.domain]]
+x = [-100.0, 100.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 100000
+
+# Ci oscillates: its error is measured against the envelope |Ci(x)| + 1 / (1 + x).
+[ci]
+function = "pystat.special.ci"
+reference = "arb"
+expression = "ci(x)"
+envelope = "abs(ci(x)) + 1 / (1 + x)"
+inputs = ["x"]
+tolerance_ulp = 3
+
+[[ci.domain]]
+x = [1e-300, 1e300]
+sampling = "log"
+points = 1000
+sweep_points = 100000
+
+[[ci.domain]]
+x = [1e-300, 100.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 100000
+
+# Beyond |x| = 1e4 ball arithmetic cannot evaluate the integral; there the leading terms of the
+# asymptotic expansion are the reference (the rest is below 1e-21).
+[fresnel_s_large]
+function = "pystat.special.fresnel"
+output = 0
+extends = "fresnel_s"
+reference = "arb"
+expression = "0.5 * sgn(x) - cos(pi * x * x / 2) / (pi * x) - sin(pi * x * x / 2) / (pi * pi * x * x * x)"
+inputs = ["x"]
+tolerance_ulp = 2
+
+[[fresnel_s_large.domain]]
+x = [1e4, 1e300]
+sampling = "log"
+points = 300
+sweep_points = 20000
+
+[[fresnel_s_large.domain]]
+x = [-1e300, -1e4]
+sampling = "log"
+points = 300
+sweep_points = 20000
+
+[fresnel_s]
+function = "pystat.special.fresnel"
+output = 0
+reference = "arb"
+expression = "fresnel_s(x)"
+inputs = ["x"]
+tolerance_ulp = 2
+
+[[fresnel_s.domain]]
+x = [-1e4, 1e4]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 100000
+
+[[fresnel_s.domain]]
+x = [-20.0, 20.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 100000
+
+# Beyond |x| = 1e4 ball arithmetic cannot evaluate the integral; there the leading terms of the
+# asymptotic expansion are the reference (the rest is below 1e-21).
+[fresnel_c_large]
+function = "pystat.special.fresnel"
+output = 1
+extends = "fresnel_c"
+reference = "arb"
+expression = "0.5 * sgn(x) + sin(pi * x * x / 2) / (pi * x) - cos(pi * x * x / 2) / (pi * pi * x * x * x)"
+inputs = ["x"]
+tolerance_ulp = 2
+
+[[fresnel_c_large.domain]]
+x = [1e4, 1e300]
+sampling = "log"
+points = 300
+sweep_points = 20000
+
+[[fresnel_c_large.domain]]
+x = [-1e300, -1e4]
+sampling = "log"
+points = 300
+sweep_points = 20000
+
+[fresnel_c]
+function = "pystat.special.fresnel"
+output = 1
+reference = "arb"
+expression = "fresnel_c(x)"
+inputs = ["x"]
+tolerance_ulp = 2
+
+[[fresnel_c.domain]]
+x = [-1e4, 1e4]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 100000
+
+[[fresnel_c.domain]]
+x = [-20.0, 20.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 100000
+
+[lambert_w]
+function = "pystat.special.lambert_w"
+reference = "arb"
+expression = "lambertw(x)"
+inputs = ["x"]
+tolerance_ulp = 2
+
+[[lambert_w.domain]]
+x = [-0.3678794411714423, 1e300]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 100000
+
+[[lambert_w.domain]]
+x = [-0.3678794411714423, 5.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 100000
+
+[lambert_w_minus_one]
+function = "pystat.special.lambert_w"
+options = { branch = -1 }
+reference = "arb"
+expression = "lambertw_m1(x)"
+inputs = ["x"]
+tolerance_ulp = 2
+
+[[lambert_w_minus_one.domain]]
+x = [-0.3678794411714423, -1e-300]
+sampling = "log"
+points = 1000
+sweep_points = 100000
+
+[[lambert_w_minus_one.domain]]
+x = [-0.3678794411714423, -0.001]
+sampling = "uniform"
+points = 1000
+sweep_points = 100000

@@ -32,13 +32,15 @@ class Result:
     passed: bool
 
 
-def ulp_error(value: float, reference: float) -> float:
-    """Error of `value` in ULP of `reference`; nan and inf count as exact only when both agree."""
+def ulp_error(value: float, reference: float, envelope: float | None = None) -> float:
+    """Error of `value` in ULP of `reference`, or of the envelope of an oscillating function when
+    it is larger; nan and inf count as exact only when both agree."""
     if math.isnan(reference) or math.isnan(value):
         return 0.0 if math.isnan(reference) and math.isnan(value) else math.inf
     if math.isinf(reference) or math.isinf(value):
         return 0.0 if value == reference else math.inf
-    return abs(value - reference) / math.ulp(reference)
+    scale = reference if envelope is None else max(abs(envelope), abs(reference))
+    return abs(value - reference) / math.ulp(scale)
 
 
 def resolve(path: str) -> object:
@@ -46,15 +48,21 @@ def resolve(path: str) -> object:
     return getattr(importlib.import_module(module), name)
 
 
-def evaluate_all(function: object, inputs: list, options: dict) -> list[float]:
+def evaluate_all(
+    function: object, inputs: list, options: dict, output: int | None = None
+) -> list[float]:
     """The function at every point: one call on float64 arrays when it is element-wise (pystat's
     element-wise functions give the same bits for arrays and scalars, and run on all threads),
-    otherwise one call per point."""
+    otherwise one call per point. `output` selects one element of a tuple result."""
     import pystat
 
     count = len(inputs[0])
+
+    def pick(value: object) -> object:
+        return value if output is None else value[output]
+
     try:
-        result = function(*(pystat.array(list(column)) for column in inputs), **options)
+        result = pick(function(*(pystat.array(list(column)) for column in inputs), **options))
     except TypeError:
         result = None
     if (
@@ -63,7 +71,7 @@ def evaluate_all(function: object, inputs: list, options: dict) -> list[float]:
         and (result.dtype == pystat.float64)
     ):
         return list(memoryview(result))
-    return [function(*(column[i] for column in inputs), **options) for i in range(count)]
+    return [pick(function(*(column[i] for column in inputs), **options)) for i in range(count)]
 
 
 def measure(entry: refs.Entry, jobs: int) -> Result:
@@ -72,11 +80,12 @@ def measure(entry: refs.Entry, jobs: int) -> Result:
     inputs, reference = refs.load(entry.module, entry.name, sweep=True)
     function = resolve(entry.table["function"])
     options = entry.table.get("options", {})
-    values = evaluate_all(function, inputs, options)
+    values = evaluate_all(function, inputs, options, entry.table.get("output"))
+    envelope = refs.load_envelope(entry.module, entry.name, sweep=True)
     errors = []
     worst, worst_index = -1.0, 0
     for i in range(len(reference)):
-        error = ulp_error(values[i], reference[i])
+        error = ulp_error(values[i], reference[i], None if envelope is None else envelope[i])
         errors.append(error)
         if error > worst:
             worst, worst_index = error, i

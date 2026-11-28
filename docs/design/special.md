@@ -153,3 +153,26 @@ function. Functions are added in dependency order; each section is written when 
 - References come from flint's regularized `beta_lower`, evaluated on the smaller side (the
   larger one is 1 minus it): recovering a tiny value as 1 minus something close to 1 would need
   as many bits as it has leading zeros. Inverse references search the bracket [0, 1].
+
+## 8. Exponential, sine, cosine and Fresnel integrals, Lambert W
+
+- `ei(x)`: `γ + log x + x P(x)` below 1/4, `(x − x₀) P(x)` around the zero `x₀` (a
+  double-double), `eˣ/x · P(x)` up to 64 and the asymptotic series `eˣ/x Σ n!/xⁿ` (22 terms)
+  beyond, with `eˣ/x` in double-double above 700. For x < 0, `−E₁(−x)`.
+- `en(n, x)`: `E₀ = e⁻ˣ/x`; E₁ by `−γ − log x + x P(x)` below 1/2, `e⁻ˣ/x · P(x)` up to 64 and
+  its asymptotic series; for n ≥ 2 the power series in double-double for x ≤ 1 and the
+  continued fraction (modified Lentz, double-double) above.
+- `si`, `ci`: `x P(x²)` and `γ + log x + x² P(x²)` below 2; from 2 on the auxiliary functions,
+  `Si = π/2 − f cos x − g sin x` and `Ci = f sin x − g cos x`, with `x f` and `x² g` fitted up to
+  64 and their asymptotic series beyond. Starting at 2 keeps the zero of Ci at 3.38 out of the
+  cancelling small-x form. Ci oscillates, so its contract measures the error against the
+  envelope `|Ci(x)| + 1/(1 + x)`.
+- `fresnel(x)` returns (S, C): `x³ P(x⁴)` and `x P(x⁴)` below 2 (powers in double-double), then
+  the auxiliary functions with θ = πx²/2: `S = 1/2 − f cos θ − g sin θ`,
+  `C = 1/2 + f sin θ − g cos θ`. `x²/2` is formed exactly and `sin(πz)`, `cos(πz)` of a
+  double-double are reduced exactly, including the parity of integer parts between 2⁵² and 2⁵³.
+- `lambert_w(x, branch=0)`: near the branch point (`|p| < 1/2`, `p = ±sqrt(2(e x + 1))` with
+  `e x + 1` in double-double) the unknown is `v = 1 + W`, solved by Newton's method on
+  `(v − 1) eᵛ + 1 = e x + 1`, a series without constant or linear term, so v keeps its relative
+  accuracy; elsewhere the series in x near 0, a logarithmic start and the third-order iteration of
+  Fritsch, Shafer and Crowley.

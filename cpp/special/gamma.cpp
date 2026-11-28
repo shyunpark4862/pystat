@@ -46,8 +46,11 @@ double cospi_reduced(double r) {
 
 /** sin(pi z) and cos(pi z) of z = hi + lo, reduced exactly to |r| <= 1/4 and a quadrant. */
 double trig_pi(DD z, bool cosine) {
+    double parity = 1.0;
     if (std::fabs(z.hi) >= 0x1p52) {
-        // hi is an integer; lo carries the fraction if any.
+        // hi is an integer: sin(pi (hi + lo)) = (-1)^hi sin(pi lo), likewise for cos; lo carries
+        // the fraction if any.
+        parity = std::fmod(z.hi, 2.0) != 0 ? -1.0 : 1.0;
         z = {z.lo, 0};
     }
     double n = std::nearbyint(2 * z.hi);
@@ -55,7 +58,7 @@ double trig_pi(DD z, bool cosine) {
     auto q = static_cast<std::int64_t>(std::fmod(n, 4.0));
     q = (q + (cosine ? 1 : 0) + 4) % 4;
     double v = (q & 1) != 0 ? cospi_reduced(r) : sinpi_reduced(r);
-    return (q & 2) != 0 ? -v : v;
+    return parity * ((q & 2) != 0 ? -v : v);
 }
 
 /** Gamma(x) for 0 < x, without the double-double path where a polynomial suffices. */
@@ -196,6 +199,14 @@ double exact_binomial(double n, double k) {
 }
 
 } // namespace
+
+double sinpi_dd(DD z) {
+    return trig_pi(z, false);
+}
+
+double cospi_dd(DD z) {
+    return trig_pi(z, true);
+}
 
 double sinpi(double x) {
     return std::isfinite(x) ? trig_pi({x, 0}, false) : kNan;

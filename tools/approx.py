@@ -49,6 +49,7 @@ def _namespace(**values: object) -> _Namespace:
     space = _Namespace()
     space["pi"] = flint.arb.pi()
     space["arb"] = flint.arb
+    space["euler"] = flint.arb.const_euler()
     space["bernoulli"] = lambda n: flint.arb.bernoulli(int(n.unique_fmpz()))
     space.update(values)
     return space

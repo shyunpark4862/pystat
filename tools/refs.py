@@ -10,7 +10,8 @@ then rounded to float64. An entry with ``reference = "arb-root"`` describes an i
 number), and ``target`` names the input that holds the forward value. The reference is the
 float64 nearest to the root, found by bisection over the float64 bit patterns with the sign of
 ``expression - target`` decided in ball arithmetic; ``bracket = [low, high]`` limits the search
-(for example to (0, 1)).
+(for example to (0, 1)). An entry with ``envelope`` (an expression) also stores the envelope of
+an oscillating function, so that its error can be measured against the envelope.
 
 The small set (``points``) is stored in ``refs/data`` and committed; the sweep set
 (``sweep_points``, ``--sweep``) goes to ``refs/cache`` and is not committed. Entries whose
@@ -73,7 +74,16 @@ def load_contracts(modules: list[str]) -> list[Entry]:
 # refactoring this file must not invalidate the stored sets, so the file contents are not hashed.
 GENERATOR_VERSION = 2
 # Only these contract fields influence the stored values; tolerances and paths do not.
-VALUE_FIELDS = ("reference", "expression", "inputs", "domain", "unknown", "target", "bracket")
+VALUE_FIELDS = (
+    "reference",
+    "expression",
+    "inputs",
+    "domain",
+    "unknown",
+    "target",
+    "bracket",
+    "envelope",
+)
 
 
 def entry_key(entry: Entry, sweep: bool) -> str:
@@ -123,8 +133,16 @@ def sample_points(entry: Entry, sweep: bool) -> list[tuple[float, ...]]:
                 if low <= value <= high:
                     specials.append((value,))
         points += specials
+        integers = domain.get("integers", [])
         for _ in range(max(0, count - len(specials))):
-            points.append(tuple(_sample_interval(rng, *domain[name], rule) for name in inputs))
+            point = (_sample_interval(rng, *domain[name], rule) for name in inputs)
+            # Inputs listed in `integers` (orders, degrees) are rounded to whole numbers.
+            points.append(
+                tuple(
+                    float(round(v)) if name in integers else v
+                    for name, v in zip(inputs, point, strict=True)
+                )
+            )
     return points
 
 
@@ -193,6 +211,8 @@ def _arb_namespace(flint_module: object) -> dict:
     namespace["gamma_p"] = _gamma_p
     namespace["beta_i"] = _beta_i
     namespace["beta_j"] = _beta_j
+    namespace["lambertw_m1"] = lambda x: x.lambertw(-1)
+    namespace["abs"] = abs
     return namespace
 
 
@@ -205,6 +225,7 @@ def evaluate(expression: str, inputs: list[str], point: tuple[float, ...]) -> fl
     while bits <= MAX_BITS:
         flint.ctx.prec = bits
         namespace["pi"] = flint.arb.pi()
+        namespace["euler"] = flint.arb.const_euler()
         for name, value in zip(inputs, point, strict=True):
             namespace[name] = flint.arb(value)
         result = eval(expression, {"__builtins__": {}}, namespace)
@@ -234,6 +255,7 @@ def _sign(expression: str, values: dict[str, object], target: float) -> int | No
     while bits <= MAX_BITS:
         flint.ctx.prec = bits
         namespace["pi"] = flint.arb.pi()
+        namespace["euler"] = flint.arb.const_euler()
         for name, value in values.items():
             namespace[name] = flint.arb(value)
         difference = eval(expression, {"__builtins__": {}}, namespace) - flint.arb(target)
@@ -319,6 +341,14 @@ def generate(entry: Entry, sweep: bool, jobs: int) -> pathlib.Path:
     values = [v for part in results for v in part]
     columns = [array.array("d", (p[i] for p in points)) for i in range(len(inputs))]
     columns.append(array.array("d", values))
+    names = [*inputs, "reference"]
+    if "envelope" in entry.table:
+        # The local envelope of an oscillating function, against which its error is measured.
+        table = {"reference": "arb", "expression": entry.table["envelope"], "inputs": inputs}
+        with multiprocessing.Pool(jobs) as pool:
+            parts = list(pool.imap(_evaluate_chunk, [(table, c) for c in _chunks(points, chunk)]))
+        columns.append(array.array("d", [v for part in parts for v in part]))
+        names.append("envelope")
     directory = (CACHE if sweep else DATA) / entry.module
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{entry.name}.f64"
@@ -332,7 +362,7 @@ def generate(entry: Entry, sweep: bool, jobs: int) -> pathlib.Path:
     manifest[entry.name] = {
         "key": entry_key(entry, sweep),
         "count": len(points),
-        "columns": [*inputs, "reference"],
+        "columns": names,
     }
     manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     return path
@@ -354,9 +384,25 @@ def load(module: str, name: str, *, sweep: bool = False) -> tuple[list[array.arr
     data.frombytes((directory / f"{name}.f64").read_bytes())
     if sys.byteorder != "little":
         data.byteswap()
-    count, ncols = record["count"], len(record["columns"])
-    columns = [data[i * count : (i + 1) * count] for i in range(ncols)]
-    return columns[:-1], columns[-1]
+    count, names = record["count"], record["columns"]
+    parts = (data[i * count : (i + 1) * count] for i in range(len(names)))
+    columns = dict(zip(names, parts, strict=True))
+    inputs = [columns[n] for n in names if n not in ("reference", "envelope")]
+    return inputs, columns["reference"]
+
+
+def load_envelope(module: str, name: str, *, sweep: bool = False) -> array.array | None:
+    """The envelope column of an entry that has one, else None."""
+    directory = (CACHE if sweep else DATA) / module
+    record = json.loads((directory / "manifest.json").read_text())[name]
+    if "envelope" not in record["columns"]:
+        return None
+    data = array.array("d")
+    data.frombytes((directory / f"{name}.f64").read_bytes())
+    if sys.byteorder != "little":
+        data.byteswap()
+    index = record["columns"].index("envelope")
+    return data[index * record["count"] : (index + 1) * record["count"]]
 
 
 def main() -> int:

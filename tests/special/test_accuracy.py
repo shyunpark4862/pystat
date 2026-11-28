@@ -14,11 +14,14 @@ ENTRIES = [
 @pytest.mark.parametrize("entry", ENTRIES, ids=[e.name for e in ENTRIES])
 def test_meets_the_contract_on_the_reference_set(entry):
     inputs, reference = refs.load(entry.module, entry.name)
+    envelope = refs.load_envelope(entry.module, entry.name)
     function = accuracy.resolve(entry.table["function"])
-    options = entry.table.get("options", {})
+    values = accuracy.evaluate_all(
+        function, inputs, entry.table.get("options", {}), entry.table.get("output")
+    )
     tolerance = float(entry.table["tolerance_ulp"])
     worst = 0.0
     for i in range(len(reference)):
-        value = function(*(c[i] for c in inputs), **options)
-        worst = max(worst, accuracy.ulp_error(value, reference[i]))
+        scale = None if envelope is None else envelope[i]
+        worst = max(worst, accuracy.ulp_error(values[i], reference[i], scale))
     assert worst <= tolerance
