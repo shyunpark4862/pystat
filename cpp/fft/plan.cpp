@@ -202,73 +202,93 @@ inline Pack<T, L> twiddle(Pack<T, L> z, const Twiddle<T, L>& w) {
 }
 
 /**
+ * Where a stage finds its values: for the Stockham index i = q + s (p + t m) of the stage
+ * stride s, lane l < w of value i is src[i ls + l], and likewise dst[i ld + l] for the output
+ * index. A single row runs with s = 1 and w = ls = ld = the stage stride (every q is a lane);
+ * `count` interleaved columns run the same way with w = ls = ld = stride count; the first and
+ * last stages of strided columns keep s and use the array strides as ls and ld.
+ */
+struct Geo {
+    std::int64_t s;
+    std::int64_t w;
+    std::int64_t ls;
+    std::int64_t ld;
+};
+
+/**
  * One Stockham stage of radix R (2, 3, 4 or 5): for p < m, q < s, the R values
  * src[q + s (p + t m)] are transformed and written, times the twiddles w^(p u), to
- * dst[q + s (R p + u)]. `sign` is -1 forward, +1 inverse.
+ * dst[q + s (R p + u)], each value being g.w lanes placed as Geo describes. `sign` is -1
+ * forward, +1 inverse.
  */
 template <class V, bool Tw, int R, class C, class T>
-void stage_small(const C* __restrict src, C* __restrict dst, std::int64_t m, std::int64_t s,
+void stage_small(const C* __restrict src, C* __restrict dst, std::int64_t m, const Geo& g,
                  const C* tw, T sign) {
+    const std::int64_t s = g.s;
+    const std::int64_t sm = s * m * g.ls;
+    const std::int64_t so = s * g.ld;
     for (std::int64_t p = 0; p < m; ++p) {
         Twiddle<T, V::lanes> w[R > 1 ? R - 1 : 1];
         for (int u = 1; u < R; ++u) {
             w[u - 1] = Twiddle<T, V::lanes>(tw[p * (R - 1) + (u - 1)]);
         }
-        const C* in = src + s * p;
-        C* out = dst + s * R * p;
-        for (std::int64_t q = 0; q < s; q += V::lanes) {
-            if constexpr (R == 2) {
-                V a0 = V::load(in + q);
-                V a1 = V::load(in + q + s * m);
-                store(out + q, a0 + a1);
-                store(out + q + s, twiddle<Tw>(a0 - a1, w[0]));
-            } else if constexpr (R == 3) {
-                const T h = static_cast<T>(0.86602540378443864676); // √3 / 2
-                V a0 = V::load(in + q);
-                V a1 = V::load(in + q + s * m);
-                V a2 = V::load(in + q + 2 * s * m);
-                V t1 = a1 + a2;
-                V m1 = a0 - t1 * T(0.5);
-                V m2 = rotate(a1 - a2, sign) * h;
-                store(out + q, a0 + t1);
-                store(out + q + s, twiddle<Tw>(m1 + m2, w[0]));
-                store(out + q + 2 * s, twiddle<Tw>(m1 - m2, w[1]));
-            } else if constexpr (R == 4) {
-                V a0 = V::load(in + q);
-                V a1 = V::load(in + q + s * m);
-                V a2 = V::load(in + q + 2 * s * m);
-                V a3 = V::load(in + q + 3 * s * m);
-                V t0 = a0 + a2;
-                V t1 = a0 - a2;
-                V t2 = a1 + a3;
-                V t3 = rotate(a1 - a3, sign);
-                store(out + q, t0 + t2);
-                store(out + q + s, twiddle<Tw>(t1 + t3, w[0]));
-                store(out + q + 2 * s, twiddle<Tw>(t0 - t2, w[1]));
-                store(out + q + 3 * s, twiddle<Tw>(t1 - t3, w[2]));
-            } else {
-                const T c1 = static_cast<T>(0.30901699437494742410);  // cos 2π/5
-                const T c2 = static_cast<T>(-0.80901699437494742410); // cos 4π/5
-                const T s1 = static_cast<T>(0.95105651629515357212);  // sin 2π/5
-                const T s2 = static_cast<T>(0.58778525229247312917);  // sin 4π/5
-                V a0 = V::load(in + q);
-                V a1 = V::load(in + q + s * m);
-                V a2 = V::load(in + q + 2 * s * m);
-                V a3 = V::load(in + q + 3 * s * m);
-                V a4 = V::load(in + q + 4 * s * m);
-                V t1 = a1 + a4;
-                V t2 = a2 + a3;
-                V t3 = a1 - a4;
-                V t4 = a2 - a3;
-                V m1 = a0 + t1 * c1 + t2 * c2;
-                V m2 = a0 + t1 * c2 + t2 * c1;
-                V n1 = rotate(t3 * s1 + t4 * s2, sign);
-                V n2 = rotate(t3 * s2 - t4 * s1, sign);
-                store(out + q, a0 + t1 + t2);
-                store(out + q + s, twiddle<Tw>(m1 + n1, w[0]));
-                store(out + q + 2 * s, twiddle<Tw>(m2 + n2, w[1]));
-                store(out + q + 3 * s, twiddle<Tw>(m2 - n2, w[2]));
-                store(out + q + 4 * s, twiddle<Tw>(m1 - n1, w[3]));
+        for (std::int64_t q0 = 0; q0 < s; ++q0) {
+            const C* in = src + (s * p + q0) * g.ls;
+            C* out = dst + (s * R * p + q0) * g.ld;
+            for (std::int64_t q = 0; q < g.w; q += V::lanes) {
+                if constexpr (R == 2) {
+                    V a0 = V::load(in + q);
+                    V a1 = V::load(in + q + sm);
+                    store(out + q, a0 + a1);
+                    store(out + q + so, twiddle<Tw>(a0 - a1, w[0]));
+                } else if constexpr (R == 3) {
+                    const T h = static_cast<T>(0.86602540378443864676); // √3 / 2
+                    V a0 = V::load(in + q);
+                    V a1 = V::load(in + q + sm);
+                    V a2 = V::load(in + q + 2 * sm);
+                    V t1 = a1 + a2;
+                    V m1 = a0 - t1 * T(0.5);
+                    V m2 = rotate(a1 - a2, sign) * h;
+                    store(out + q, a0 + t1);
+                    store(out + q + so, twiddle<Tw>(m1 + m2, w[0]));
+                    store(out + q + 2 * so, twiddle<Tw>(m1 - m2, w[1]));
+                } else if constexpr (R == 4) {
+                    V a0 = V::load(in + q);
+                    V a1 = V::load(in + q + sm);
+                    V a2 = V::load(in + q + 2 * sm);
+                    V a3 = V::load(in + q + 3 * sm);
+                    V t0 = a0 + a2;
+                    V t1 = a0 - a2;
+                    V t2 = a1 + a3;
+                    V t3 = rotate(a1 - a3, sign);
+                    store(out + q, t0 + t2);
+                    store(out + q + so, twiddle<Tw>(t1 + t3, w[0]));
+                    store(out + q + 2 * so, twiddle<Tw>(t0 - t2, w[1]));
+                    store(out + q + 3 * so, twiddle<Tw>(t1 - t3, w[2]));
+                } else {
+                    const T c1 = static_cast<T>(0.30901699437494742410);  // cos 2π/5
+                    const T c2 = static_cast<T>(-0.80901699437494742410); // cos 4π/5
+                    const T s1 = static_cast<T>(0.95105651629515357212);  // sin 2π/5
+                    const T s2 = static_cast<T>(0.58778525229247312917);  // sin 4π/5
+                    V a0 = V::load(in + q);
+                    V a1 = V::load(in + q + sm);
+                    V a2 = V::load(in + q + 2 * sm);
+                    V a3 = V::load(in + q + 3 * sm);
+                    V a4 = V::load(in + q + 4 * sm);
+                    V t1 = a1 + a4;
+                    V t2 = a2 + a3;
+                    V t3 = a1 - a4;
+                    V t4 = a2 - a3;
+                    V m1 = a0 + t1 * c1 + t2 * c2;
+                    V m2 = a0 + t1 * c2 + t2 * c1;
+                    V n1 = rotate(t3 * s1 + t4 * s2, sign);
+                    V n2 = rotate(t3 * s2 - t4 * s1, sign);
+                    store(out + q, a0 + t1 + t2);
+                    store(out + q + so, twiddle<Tw>(m1 + n1, w[0]));
+                    store(out + q + 2 * so, twiddle<Tw>(m2 + n2, w[1]));
+                    store(out + q + 3 * so, twiddle<Tw>(m2 - n2, w[2]));
+                    store(out + q + 4 * so, twiddle<Tw>(m1 - n1, w[3]));
+                }
             }
         }
     }
@@ -289,93 +309,101 @@ inline void dft4(V& a0, V& a1, V& a2, V& a3, T sign) {
 
 /** A Stockham stage of radix 8: two DFTs of 4 points joined by the eighth roots of unity. */
 template <class V, bool Tw, class C, class T>
-void stage8(const C* __restrict src, C* __restrict dst, std::int64_t m, std::int64_t s, const C* tw,
+void stage8(const C* __restrict src, C* __restrict dst, std::int64_t m, const Geo& g, const C* tw,
             T sign) {
+    const std::int64_t s = g.s;
+    const std::int64_t sm = s * m * g.ls;
+    const std::int64_t so = s * g.ld;
     const T h = static_cast<T>(0.70710678118654752440); // 1 / √2
     for (std::int64_t p = 0; p < m; ++p) {
         Twiddle<T, V::lanes> w[7];
         for (int u = 0; u < 7; ++u) {
             w[u] = Twiddle<T, V::lanes>(tw[p * 7 + u]);
         }
-        const C* in = src + s * p;
-        C* out = dst + s * 8 * p;
-        std::int64_t sm = s * m;
-        for (std::int64_t q = 0; q < s; q += V::lanes) {
-            V e0 = V::load(in + q);
-            V o0 = V::load(in + q + sm);
-            V e1 = V::load(in + q + 2 * sm);
-            V o1 = V::load(in + q + 3 * sm);
-            V e2 = V::load(in + q + 4 * sm);
-            V o2 = V::load(in + q + 5 * sm);
-            V e3 = V::load(in + q + 6 * sm);
-            V o3 = V::load(in + q + 7 * sm);
-            dft4(e0, e1, e2, e3, sign);
-            dft4(o0, o1, o2, o3, sign);
-            // o_u times ω_8^u: (1 + sign i)/√2, sign i, (-1 + sign i)/√2.
-            o1 = (o1 + rotate(o1, sign)) * h;
-            o2 = rotate(o2, sign);
-            o3 = (rotate(o3, sign) - o3) * h;
-            store(out + q, e0 + o0);
-            store(out + q + s, twiddle<Tw>(e1 + o1, w[0]));
-            store(out + q + 2 * s, twiddle<Tw>(e2 + o2, w[1]));
-            store(out + q + 3 * s, twiddle<Tw>(e3 + o3, w[2]));
-            store(out + q + 4 * s, twiddle<Tw>(e0 - o0, w[3]));
-            store(out + q + 5 * s, twiddle<Tw>(e1 - o1, w[4]));
-            store(out + q + 6 * s, twiddle<Tw>(e2 - o2, w[5]));
-            store(out + q + 7 * s, twiddle<Tw>(e3 - o3, w[6]));
+        for (std::int64_t q0 = 0; q0 < s; ++q0) {
+            const C* in = src + (s * p + q0) * g.ls;
+            C* out = dst + (s * 8 * p + q0) * g.ld;
+            for (std::int64_t q = 0; q < g.w; q += V::lanes) {
+                V e0 = V::load(in + q);
+                V o0 = V::load(in + q + sm);
+                V e1 = V::load(in + q + 2 * sm);
+                V o1 = V::load(in + q + 3 * sm);
+                V e2 = V::load(in + q + 4 * sm);
+                V o2 = V::load(in + q + 5 * sm);
+                V e3 = V::load(in + q + 6 * sm);
+                V o3 = V::load(in + q + 7 * sm);
+                dft4(e0, e1, e2, e3, sign);
+                dft4(o0, o1, o2, o3, sign);
+                // o_u times ω_8^u: (1 + sign i)/√2, sign i, (-1 + sign i)/√2.
+                o1 = (o1 + rotate(o1, sign)) * h;
+                o2 = rotate(o2, sign);
+                o3 = (rotate(o3, sign) - o3) * h;
+                store(out + q, e0 + o0);
+                store(out + q + so, twiddle<Tw>(e1 + o1, w[0]));
+                store(out + q + 2 * so, twiddle<Tw>(e2 + o2, w[1]));
+                store(out + q + 3 * so, twiddle<Tw>(e3 + o3, w[2]));
+                store(out + q + 4 * so, twiddle<Tw>(e0 - o0, w[3]));
+                store(out + q + 5 * so, twiddle<Tw>(e1 - o1, w[4]));
+                store(out + q + 6 * so, twiddle<Tw>(e2 - o2, w[5]));
+                store(out + q + 7 * so, twiddle<Tw>(e3 - o3, w[6]));
+            }
         }
     }
 }
 
 /** A Stockham stage of radix 7 in real arithmetic, by the symmetric pairs a_k ± a_(7-k). */
 template <class V, bool Tw, class C, class T>
-void stage7(const C* __restrict src, C* __restrict dst, std::int64_t m, std::int64_t s, const C* tw,
+void stage7(const C* __restrict src, C* __restrict dst, std::int64_t m, const Geo& g, const C* tw,
             T sign) {
+    const std::int64_t s = g.s;
+    const std::int64_t sm = s * m * g.ls;
+    const std::int64_t so = s * g.ld;
     const T c1 = static_cast<T>(0.62348980185873353053);  // cos 2π/7
     const T c2 = static_cast<T>(-0.22252093395631440429); // cos 4π/7
     const T c3 = static_cast<T>(-0.90096886790241912624); // cos 6π/7
     const T s1 = static_cast<T>(0.78183148246802980871) * sign;
     const T s2 = static_cast<T>(0.97492791218182360702) * sign;
     const T s3 = static_cast<T>(0.43388373911755812048) * sign;
-    std::int64_t sm = s * m;
     for (std::int64_t p = 0; p < m; ++p) {
         Twiddle<T, V::lanes> w[6];
         for (int u = 0; u < 6; ++u) {
             w[u] = Twiddle<T, V::lanes>(tw[p * 6 + u]);
         }
-        const C* in = src + s * p;
-        C* out = dst + s * 7 * p;
-        for (std::int64_t q = 0; q < s; q += V::lanes) {
-            V a0 = V::load(in + q);
-            V x1 = V::load(in + q + sm);
-            V x2 = V::load(in + q + 2 * sm);
-            V x3 = V::load(in + q + 3 * sm);
-            V x4 = V::load(in + q + 4 * sm);
-            V x5 = V::load(in + q + 5 * sm);
-            V x6 = V::load(in + q + 6 * sm);
-            V t1 = x1 + x6;
-            V t2 = x2 + x5;
-            V t3 = x3 + x4;
-            V d1 = x1 - x6;
-            V d2 = x2 - x5;
-            V d3 = x3 - x4;
-            store(out + q, a0 + t1 + t2 + t3);
-            V r1 = a0 + t1 * c1 + t2 * c2 + t3 * c3;
-            V r2 = a0 + t1 * c2 + t2 * c3 + t3 * c1;
-            V r3 = a0 + t1 * c3 + t2 * c1 + t3 * c2;
-            // i sign (d1 sin θ1 + ...): the sines of 2π u k / 7 for k = 1, 2, 3.
-            V i1 = d1 * s1 + d2 * s2 + d3 * s3;
-            V i2 = d1 * s2 - d2 * s3 - d3 * s1;
-            V i3 = d1 * s3 - d2 * s1 + d3 * s2;
-            V j1 = rotate(i1, T(1));
-            V j2 = rotate(i2, T(1));
-            V j3 = rotate(i3, T(1));
-            store(out + q + s, twiddle<Tw>(r1 + j1, w[0]));
-            store(out + q + 2 * s, twiddle<Tw>(r2 + j2, w[1]));
-            store(out + q + 3 * s, twiddle<Tw>(r3 + j3, w[2]));
-            store(out + q + 4 * s, twiddle<Tw>(r3 - j3, w[3]));
-            store(out + q + 5 * s, twiddle<Tw>(r2 - j2, w[4]));
-            store(out + q + 6 * s, twiddle<Tw>(r1 - j1, w[5]));
+        for (std::int64_t q0 = 0; q0 < s; ++q0) {
+            const C* in = src + (s * p + q0) * g.ls;
+            C* out = dst + (s * 7 * p + q0) * g.ld;
+            for (std::int64_t q = 0; q < g.w; q += V::lanes) {
+                V a0 = V::load(in + q);
+                V x1 = V::load(in + q + sm);
+                V x2 = V::load(in + q + 2 * sm);
+                V x3 = V::load(in + q + 3 * sm);
+                V x4 = V::load(in + q + 4 * sm);
+                V x5 = V::load(in + q + 5 * sm);
+                V x6 = V::load(in + q + 6 * sm);
+                V t1 = x1 + x6;
+                V t2 = x2 + x5;
+                V t3 = x3 + x4;
+                V d1 = x1 - x6;
+                V d2 = x2 - x5;
+                V d3 = x3 - x4;
+                store(out + q, a0 + t1 + t2 + t3);
+                V r1 = a0 + t1 * c1 + t2 * c2 + t3 * c3;
+                V r2 = a0 + t1 * c2 + t2 * c3 + t3 * c1;
+                V r3 = a0 + t1 * c3 + t2 * c1 + t3 * c2;
+                // i sign (d1 sin θ1 + ...): the sines of 2π u k / 7 for k = 1, 2, 3.
+                V i1 = d1 * s1 + d2 * s2 + d3 * s3;
+                V i2 = d1 * s2 - d2 * s3 - d3 * s1;
+                V i3 = d1 * s3 - d2 * s1 + d3 * s2;
+                V j1 = rotate(i1, T(1));
+                V j2 = rotate(i2, T(1));
+                V j3 = rotate(i3, T(1));
+                store(out + q + so, twiddle<Tw>(r1 + j1, w[0]));
+                store(out + q + 2 * so, twiddle<Tw>(r2 + j2, w[1]));
+                store(out + q + 3 * so, twiddle<Tw>(r3 + j3, w[2]));
+                store(out + q + 4 * so, twiddle<Tw>(r3 - j3, w[3]));
+                store(out + q + 5 * so, twiddle<Tw>(r2 - j2, w[4]));
+                store(out + q + 6 * so, twiddle<Tw>(r1 - j1, w[5]));
+            }
         }
     }
 }
@@ -386,10 +414,12 @@ void stage7(const C* __restrict src, C* __restrict dst, std::int64_t m, std::int
  * cos(2π j/R) and `sn` sin(2π j/R) for j < R.
  */
 template <class V, bool Tw, int R, class C, class T>
-void stage_odd(const C* __restrict src, C* __restrict dst, std::int64_t m, std::int64_t s,
+void stage_odd(const C* __restrict src, C* __restrict dst, std::int64_t m, const Geo& g,
                const C* tw, T sign, const T* cs, const T* sn) {
+    const std::int64_t s = g.s;
+    const std::int64_t sm = s * m * g.ls;
+    const std::int64_t so = s * g.ld;
     constexpr int H = (R - 1) / 2;
-    std::int64_t sm = s * m;
     T c[H][H];
     T d[H][H];
     for (int u = 1; u <= H; ++u) {
@@ -403,31 +433,33 @@ void stage_odd(const C* __restrict src, C* __restrict dst, std::int64_t m, std::
         for (int u = 0; u < R - 1; ++u) {
             w[u] = Twiddle<T, V::lanes>(tw[p * (R - 1) + u]);
         }
-        const C* in = src + s * p;
-        C* out = dst + s * R * p;
-        for (std::int64_t q = 0; q < s; q += V::lanes) {
-            V a0 = V::load(in + q);
-            V sum[H];
-            V dif[H];
-            V total = a0;
-            for (int k = 1; k <= H; ++k) {
-                V x = V::load(in + q + k * sm);
-                V y = V::load(in + q + (R - k) * sm);
-                sum[k - 1] = x + y;
-                dif[k - 1] = x - y;
-                total += sum[k - 1];
-            }
-            store(out + q, total);
-            for (int u = 1; u <= H; ++u) {
-                V re = a0;
-                V im{};
+        for (std::int64_t q0 = 0; q0 < s; ++q0) {
+            const C* in = src + (s * p + q0) * g.ls;
+            C* out = dst + (s * R * p + q0) * g.ld;
+            for (std::int64_t q = 0; q < g.w; q += V::lanes) {
+                V a0 = V::load(in + q);
+                V sum[H];
+                V dif[H];
+                V total = a0;
                 for (int k = 1; k <= H; ++k) {
-                    re += sum[k - 1] * c[u - 1][k - 1];
-                    im += dif[k - 1] * d[u - 1][k - 1];
+                    V x = V::load(in + q + k * sm);
+                    V y = V::load(in + q + (R - k) * sm);
+                    sum[k - 1] = x + y;
+                    dif[k - 1] = x - y;
+                    total += sum[k - 1];
                 }
-                V rot = rotate(im, sign);
-                store(out + q + u * s, twiddle<Tw>(re + rot, w[u - 1]));
-                store(out + q + (R - u) * s, twiddle<Tw>(re - rot, w[R - u - 1]));
+                store(out + q, total);
+                for (int u = 1; u <= H; ++u) {
+                    V re = a0;
+                    V im{};
+                    for (int k = 1; k <= H; ++k) {
+                        re += sum[k - 1] * c[u - 1][k - 1];
+                        im += dif[k - 1] * d[u - 1][k - 1];
+                    }
+                    V rot = rotate(im, sign);
+                    store(out + q + u * so, twiddle<Tw>(re + rot, w[u - 1]));
+                    store(out + q + (R - u) * so, twiddle<Tw>(re - rot, w[R - u - 1]));
+                }
             }
         }
     }
@@ -436,10 +468,12 @@ void stage_odd(const C* __restrict src, C* __restrict dst, std::int64_t m, std::
 /** A Stockham stage of an odd radix r known only at run time (up to kLargestRadix), by the same
  * symmetric pairs as stage_odd. */
 template <class V, bool Tw, class C, class T>
-void stage_generic(const C* __restrict src, C* __restrict dst, int r, std::int64_t m,
-                   std::int64_t s, const C* tw, T sign, const T* cs, const T* sn) {
+void stage_generic(const C* __restrict src, C* __restrict dst, int r, std::int64_t m, const Geo& g,
+                   const C* tw, T sign, const T* cs, const T* sn) {
+    const std::int64_t s = g.s;
+    const std::int64_t sm = s * m * g.ls;
+    const std::int64_t so = s * g.ld;
     const int h = (r - 1) / 2;
-    std::int64_t sm = s * m;
     V sum[kLargestRadix / 2];
     V dif[kLargestRadix / 2];
     for (std::int64_t p = 0; p < m; ++p) {
@@ -447,34 +481,36 @@ void stage_generic(const C* __restrict src, C* __restrict dst, int r, std::int64
         for (int u = 0; u < r - 1; ++u) {
             w[u] = Twiddle<T, V::lanes>(tw[p * (r - 1) + u]);
         }
-        const C* in = src + s * p;
-        C* out = dst + s * r * p;
-        for (std::int64_t q = 0; q < s; q += V::lanes) {
-            V a0 = V::load(in + q);
-            V total = a0;
-            for (int k = 1; k <= h; ++k) {
-                V x = V::load(in + q + k * sm);
-                V y = V::load(in + q + (r - k) * sm);
-                sum[k - 1] = x + y;
-                dif[k - 1] = x - y;
-                total += sum[k - 1];
-            }
-            store(out + q, total);
-            for (int u = 1; u <= h; ++u) {
-                V re = a0;
-                V im{};
-                int idx = 0;
+        for (std::int64_t q0 = 0; q0 < s; ++q0) {
+            const C* in = src + (s * p + q0) * g.ls;
+            C* out = dst + (s * r * p + q0) * g.ld;
+            for (std::int64_t q = 0; q < g.w; q += V::lanes) {
+                V a0 = V::load(in + q);
+                V total = a0;
                 for (int k = 1; k <= h; ++k) {
-                    idx += u;
-                    if (idx >= r) {
-                        idx -= r;
-                    }
-                    re += sum[k - 1] * cs[idx];
-                    im += dif[k - 1] * sn[idx];
+                    V x = V::load(in + q + k * sm);
+                    V y = V::load(in + q + (r - k) * sm);
+                    sum[k - 1] = x + y;
+                    dif[k - 1] = x - y;
+                    total += sum[k - 1];
                 }
-                V rot = rotate(im, sign);
-                store(out + q + u * s, twiddle<Tw>(re + rot, w[u - 1]));
-                store(out + q + (r - u) * s, twiddle<Tw>(re - rot, w[r - u - 1]));
+                store(out + q, total);
+                for (int u = 1; u <= h; ++u) {
+                    V re = a0;
+                    V im{};
+                    int idx = 0;
+                    for (int k = 1; k <= h; ++k) {
+                        idx += u;
+                        if (idx >= r) {
+                            idx -= r;
+                        }
+                        re += sum[k - 1] * cs[idx];
+                        im += dif[k - 1] * sn[idx];
+                    }
+                    V rot = rotate(im, sign);
+                    store(out + q + u * so, twiddle<Tw>(re + rot, w[u - 1]));
+                    store(out + q + (r - u) * so, twiddle<Tw>(re - rot, w[r - u - 1]));
+                }
             }
         }
     }
@@ -570,114 +606,179 @@ Plan<T>::Plan(std::int64_t n) : n_(n) {
 
 template <class T>
 template <class V, bool Tw>
-void Plan<T>::run_pack(const Stage& st, const C* src, C* dst, const C* tw, T sign) {
+void Plan<T>::run_pack(const Stage& st, const Lanes& l, const C* src, C* dst, const C* tw, T sign) {
+    Geo g{l.s, l.w, l.ls, l.ld};
     switch (st.radix) {
     case 2:
-        stage_small<V, Tw, 2>(src, dst, st.m, st.s, tw, sign);
+        stage_small<V, Tw, 2>(src, dst, st.m, g, tw, sign);
         break;
     case 3:
-        stage_small<V, Tw, 3>(src, dst, st.m, st.s, tw, sign);
+        stage_small<V, Tw, 3>(src, dst, st.m, g, tw, sign);
         break;
     case 4:
-        stage_small<V, Tw, 4>(src, dst, st.m, st.s, tw, sign);
+        stage_small<V, Tw, 4>(src, dst, st.m, g, tw, sign);
         break;
     case 5:
-        stage_small<V, Tw, 5>(src, dst, st.m, st.s, tw, sign);
+        stage_small<V, Tw, 5>(src, dst, st.m, g, tw, sign);
         break;
     case 7:
-        stage7<V, Tw>(src, dst, st.m, st.s, tw, sign);
+        stage7<V, Tw>(src, dst, st.m, g, tw, sign);
         break;
     case 8:
-        stage8<V, Tw>(src, dst, st.m, st.s, tw, sign);
+        stage8<V, Tw>(src, dst, st.m, g, tw, sign);
         break;
     case 11:
-        stage_odd<V, Tw, 11>(src, dst, st.m, st.s, tw, sign, st.cs.data(), st.sn.data());
+        stage_odd<V, Tw, 11>(src, dst, st.m, g, tw, sign, st.cs.data(), st.sn.data());
         break;
     case 13:
-        stage_odd<V, Tw, 13>(src, dst, st.m, st.s, tw, sign, st.cs.data(), st.sn.data());
+        stage_odd<V, Tw, 13>(src, dst, st.m, g, tw, sign, st.cs.data(), st.sn.data());
         break;
     default:
-        stage_generic<V, Tw>(src, dst, st.radix, st.m, st.s, tw, sign, st.cs.data(), st.sn.data());
+        stage_generic<V, Tw>(src, dst, st.radix, st.m, g, tw, sign, st.cs.data(), st.sn.data());
         break;
     }
 }
 
 template <class T>
-template <bool Tw>
-void Plan<T>::run_stage(const Stage& st, const C* src, C* dst, const C* tw, T sign) {
-    // Single precision runs two values per register where the stride allows.
+void Plan<T>::run_stage(const Stage& st, const Lanes& l, const C* src, C* dst, bool inverse) {
+    const C* tw = inverse ? st.inverse.data() : st.twiddle.data();
+    T sign = inverse ? T(1) : T(-1);
+    // Single precision runs two values per register where the lanes allow. The last stage has
+    // no twiddles (they are all 1).
     if constexpr (sizeof(T) == 4) {
-        if (st.s % 2 == 0) {
-            run_pack<Pack<T, 2>, Tw>(st, src, dst, tw, sign);
+        if (l.w % 2 == 0) {
+            if (st.m == 1) {
+                run_pack<Pack<T, 2>, false>(st, l, src, dst, tw, sign);
+            } else {
+                run_pack<Pack<T, 2>, true>(st, l, src, dst, tw, sign);
+            }
             return;
         }
     }
-    run_pack<Pack<T, 1>, Tw>(st, src, dst, tw, sign);
+    if (st.m == 1) {
+        run_pack<Pack<T, 1>, false>(st, l, src, dst, tw, sign);
+    } else {
+        run_pack<Pack<T, 1>, true>(st, l, src, dst, tw, sign);
+    }
 }
 
 template <class T>
-void Plan<T>::stockham(const C* in, C* out, bool inverse, C* work) const {
-    std::int64_t n = n_;
-    std::size_t count = stages_.size();
-    T sign = inverse ? T(1) : T(-1);
-    // Stages alternate between `out` and `work`. The first reads `in` directly and is aimed so
-    // that the last one writes `out`, unless `in` is `out`: then it is first copied to `work`.
-    const C* src = in;
-    C* dst = count % 2 == 1 ? out : work;
-    if (in == out) {
-        std::copy(in, in + n, work);
-        src = work;
-        dst = out;
-    }
-    for (std::size_t si = 0; si < count; ++si) {
-        const Stage& st = stages_[si];
-        const C* tw = inverse ? st.inverse.data() : st.twiddle.data();
-        if (st.m == 1) {
-            run_stage<false>(st, src, dst, tw, sign);
-        } else {
-            run_stage<true>(st, src, dst, tw, sign);
+void Plan<T>::stockham(const C* in, std::int64_t in_stride, C* out, std::int64_t out_stride,
+                       std::int64_t count, bool inverse, C* work) const {
+    // `count` interleaved columns are one transform whose strides are all `count` times larger:
+    // value j of column b at j count + b is lane q count + b of a stage of stride s, so a stage
+    // between interleaved buffers runs s count lanes of stride 1. The first stage (s = 1) reads
+    // values in_stride apart and the last writes them out_stride apart.
+    std::int64_t n = n_ * count;
+    std::size_t stages = stages_.size();
+    auto lanes = [&](std::size_t si, std::int64_t ls, std::int64_t ld) {
+        std::int64_t s = stages_[si].s;
+        if (ls == count && ld == count) {
+            return Lanes{1, s * count, s * count, s * count};
         }
-        src = dst;
-        dst = dst == out ? work : out;
+        return Lanes{s, count, ls, ld};
+    };
+    if (out_stride == count) {
+        // Interleaved output: the stages alternate between `out` and `work`, the first aimed so
+        // that the last one writes `out`, unless `in` is `out`: then it is first copied.
+        const C* src = in;
+        std::int64_t ls = in_stride;
+        C* dst = stages % 2 == 1 ? out : work;
+        if (in == out) {
+            std::copy(in, in + n, work);
+            src = work;
+            dst = out;
+        }
+        for (std::size_t si = 0; si < stages; ++si) {
+            run_stage(stages_[si], lanes(si, ls, count), src, dst, inverse);
+            src = dst;
+            ls = count;
+            dst = dst == out ? work : out;
+        }
+        if (src != out) {
+            std::copy(src, src + n, out);
+        }
+        return;
     }
-    if (src != out) {
-        std::copy(src, src + n, out);
+    // Strided output: the stages between the first and the last alternate between two
+    // interleaved buffers.
+    C* buffer[2] = {work, work + n};
+    const C* src = in;
+    std::int64_t ls = in_stride;
+    if (stages == 1 && in == out) {
+        for (std::int64_t j = 0; j < n_; ++j) {
+            std::copy(in + j * in_stride, in + j * in_stride + count, work + j * count);
+        }
+        src = work;
+        ls = count;
+    }
+    for (std::size_t si = 0; si < stages; ++si) {
+        bool last = si + 1 == stages;
+        C* dst = last ? out : buffer[si % 2];
+        run_stage(stages_[si], lanes(si, ls, last ? out_stride : count), src, dst, inverse);
+        src = dst;
+        ls = count;
     }
 }
 
 template <class T>
-void Plan<T>::execute(const C* in, C* out, bool inverse, C* work) const {
+void Plan<T>::execute(const C* in, C* out, bool inverse, C* work, std::int64_t count) const {
+    execute_strided(in, count, out, count, count, inverse, work);
+}
+
+template <class T>
+void Plan<T>::execute_strided(const C* in, std::int64_t in_stride, C* out, std::int64_t out_stride,
+                              std::int64_t count, bool inverse, C* work) const {
     std::int64_t n = n_;
-    if (n == 0) {
+    if (n == 0 || count == 0) {
         return;
     }
     if (n == 1) {
-        out[0] = in[0];
+        std::copy(in, in + count, out);
         return;
     }
     if (!bluestein_) {
-        stockham(in, out, inverse, work);
+        stockham(in, in_stride, out, out_stride, count, inverse, work);
         return;
     }
     // Bluestein: X_j = w_j sum_k (x_k w_k) conj(w_(j-k)), a circular convolution of m points.
+    std::int64_t m = m_;
     C* a = work;
-    C* fa = work + m_;
-    C* inner_work = work + 2 * m_;
+    C* fa = work + m * count;
+    C* inner_work = work + 2 * m * count;
     for (std::int64_t k = 0; k < n; ++k) {
-        C xk = inverse ? std::conj(in[k]) : in[k];
-        a[k] = mul(xk, chirp_[static_cast<std::size_t>(k)]);
+        C w = chirp_[static_cast<std::size_t>(k)];
+        const C* x = in + k * in_stride;
+        C* to = a + k * count;
+        for (std::int64_t b = 0; b < count; ++b) {
+            C xk = inverse ? std::conj(x[b]) : x[b];
+            to[b] = mul(xk, w);
+        }
     }
-    std::fill(a + n, a + m_, C(0));
-    inner_->execute(a, fa, false, inner_work);
-    for (std::int64_t k = 0; k < m_; ++k) {
-        fa[k] = mul(fa[k], kernel_[static_cast<std::size_t>(k)]);
+    std::fill(a + n * count, a + m * count, C(0));
+    inner_->execute(a, fa, false, inner_work, count);
+    for (std::int64_t k = 0; k < m; ++k) {
+        C w = kernel_[static_cast<std::size_t>(k)];
+        for (std::int64_t b = k * count; b < (k + 1) * count; ++b) {
+            fa[b] = mul(fa[b], w);
+        }
     }
-    inner_->execute(fa, a, true, inner_work);
-    T scale = T(1) / static_cast<T>(m_);
+    inner_->execute(fa, a, true, inner_work, count);
+    T scale = T(1) / static_cast<T>(m);
     for (std::int64_t j = 0; j < n; ++j) {
-        C v = mul(a[j], chirp_[static_cast<std::size_t>(j)]) * scale;
-        out[j] = inverse ? std::conj(v) : v;
+        C w = chirp_[static_cast<std::size_t>(j)];
+        const C* from = a + j * count;
+        C* y = out + j * out_stride;
+        for (std::int64_t b = 0; b < count; ++b) {
+            C v = mul(from[b], w) * scale;
+            y[b] = inverse ? std::conj(v) : v;
+        }
     }
+}
+
+template <class T>
+std::int64_t Plan<T>::strided_work_size() const {
+    return bluestein_ ? work_ : 2 * n_;
 }
 
 template <class T>
@@ -709,71 +810,111 @@ RealPlan<T>::RealPlan(std::int64_t n) : n_(n) {
     for (std::int64_t k = 0; k <= h; ++k) {
         twiddle_[static_cast<std::size_t>(k)] = narrow<T>(unit_root(k, n));
     }
-    work_ = h + complex_->work_size();
+    // The packed input and the packed output of the half-length transform, then its workspace.
+    work_ = 2 * h + complex_->work_size();
 }
 
 template <class T>
-void RealPlan<T>::forward(const T* in, C* out, C* work) const {
+void RealPlan<T>::forward(const T* in, C* out, C* work, std::int64_t count) const {
     std::int64_t n = n_;
     if (n % 2 == 1) {
-        for (std::int64_t j = 0; j < n; ++j) {
-            work[j] = C(in[j], T(0));
+        for (std::int64_t i = 0; i < n * count; ++i) {
+            work[i] = C(in[i], T(0));
         }
-        complex_->execute(work, work, false, work + n);
-        std::copy(work, work + n / 2 + 1, out);
+        complex_->execute(work, work, false, work + n * count, count);
+        std::copy(work, work + (n / 2 + 1) * count, out);
         return;
     }
     // z_j = x_(2j) + i x_(2j+1); with Z its transform of length h, the even and odd halves are
     // E_k = (Z_k + conj Z_(h-k)) / 2 and O_k = (Z_k - conj Z_(h-k)) / 2i, X_k = E_k + w^k O_k.
+    // A single row is read as complex values in place; columns are packed first.
     std::int64_t h = n / 2;
-    complex_->execute(reinterpret_cast<const C*>(in), out, false, work);
-    C z0 = out[0];
-    out[0] = C(z0.real() + z0.imag(), T(0));
-    out[h] = C(z0.real() - z0.imag(), T(0));
+    const C* z = reinterpret_cast<const C*>(in);
+    if (count > 1) {
+        for (std::int64_t j = 0; j < h; ++j) {
+            const T* even = in + 2 * j * count;
+            const T* odd = even + count;
+            for (std::int64_t c = 0; c < count; ++c) {
+                work[j * count + c] = C(even[c], odd[c]);
+            }
+        }
+        z = work;
+    }
+    complex_->execute(z, out, false, work + 2 * h * count, count);
+    for (std::int64_t c = 0; c < count; ++c) {
+        C z0 = out[c];
+        out[c] = C(z0.real() + z0.imag(), T(0));
+        out[h * count + c] = C(z0.real() - z0.imag(), T(0));
+    }
     for (std::int64_t k = 1; 2 * k <= h; ++k) {
         std::int64_t j = h - k;
-        C a = out[k];
-        C b = std::conj(out[j]);
-        C e = (a + b) * T(0.5);
-        C d = (a - b) * T(0.5);
-        C o(d.imag(), -d.real()); // d / i
-        C wo = mul(o, twiddle_[static_cast<std::size_t>(k)]);
-        out[k] = e + wo;
-        // E_(h-k) = conj E_k, O_(h-k) = conj O_k and w^(h-k) = -conj w^k.
-        if (j != k) {
-            out[j] = std::conj(e - wo);
+        C w = twiddle_[static_cast<std::size_t>(k)];
+        C* xk = out + k * count;
+        C* xj = out + j * count;
+        for (std::int64_t c = 0; c < count; ++c) {
+            C a = xk[c];
+            C b = std::conj(xj[c]);
+            // Halved before the sum: a + b overflows for finite spectra near the largest value.
+            C e = a * T(0.5) + b * T(0.5);
+            C d = a * T(0.5) - b * T(0.5);
+            C o(d.imag(), -d.real()); // d / i
+            C wo = mul(o, w);
+            xk[c] = e + wo;
+            // E_(h-k) = conj E_k, O_(h-k) = conj O_k and w^(h-k) = -conj w^k.
+            if (j != k) {
+                xj[c] = std::conj(e - wo);
+            }
         }
     }
 }
 
 template <class T>
-void RealPlan<T>::inverse(const C* in, T* out, C* work) const {
+void RealPlan<T>::inverse(const C* in, T* out, C* work, std::int64_t count) const {
     std::int64_t n = n_;
     if (n % 2 == 1) {
         std::int64_t h = n / 2;
-        work[0] = C(in[0].real(), T(0));
-        for (std::int64_t k = 1; k <= h; ++k) {
-            work[k] = in[k];
-            work[n - k] = std::conj(in[k]);
+        for (std::int64_t c = 0; c < count; ++c) {
+            work[c] = C(in[c].real(), T(0));
         }
-        complex_->execute(work, work, true, work + n);
-        for (std::int64_t j = 0; j < n; ++j) {
-            out[j] = work[j].real();
+        for (std::int64_t k = 1; k <= h; ++k) {
+            for (std::int64_t c = 0; c < count; ++c) {
+                work[k * count + c] = in[k * count + c];
+                work[(n - k) * count + c] = std::conj(in[k * count + c]);
+            }
+        }
+        complex_->execute(work, work, true, work + n * count, count);
+        for (std::int64_t i = 0; i < n * count; ++i) {
+            out[i] = work[i].real();
         }
         return;
     }
     // Z_k = (X_k + conj X_(h-k)) + i (X_k - conj X_(h-k)) conj(w^k), whose inverse transform of
-    // length h is n (x_(2j) + i x_(2j+1)).
+    // length h is n (x_(2j) + i x_(2j+1)): written straight into a single real row, unpacked
+    // for columns.
     std::int64_t h = n / 2;
-    C x0(in[0].real(), T(0));
-    C xh(in[h].real(), T(0));
     for (std::int64_t k = 0; k < h; ++k) {
-        C a = k == 0 ? x0 : in[k];
-        C b = std::conj(k == 0 ? xh : in[h - k]);
-        C d = mul(a - b, std::conj(twiddle_[static_cast<std::size_t>(k)]));
-        work[k] = (a + b) + C(-d.imag(), d.real());
+        C w = std::conj(twiddle_[static_cast<std::size_t>(k)]);
+        for (std::int64_t c = 0; c < count; ++c) {
+            C a = k == 0 ? C(in[c].real(), T(0)) : in[k * count + c];
+            C b = std::conj(k == 0 ? C(in[h * count + c].real(), T(0)) : in[(h - k) * count + c]);
+            C d = mul(a - b, w);
+            work[k * count + c] = (a + b) + C(-d.imag(), d.real());
+        }
     }
-    complex_->execute(work, reinterpret_cast<C*>(out), true, work + h);
+    if (count == 1) {
+        complex_->execute(work, reinterpret_cast<C*>(out), true, work + 2 * h);
+        return;
+    }
+    C* z = work + h * count;
+    complex_->execute(work, z, true, work + 2 * h * count, count);
+    for (std::int64_t j = 0; j < h; ++j) {
+        T* even = out + 2 * j * count;
+        T* odd = even + count;
+        for (std::int64_t c = 0; c < count; ++c) {
+            even[c] = z[j * count + c].real();
+            odd[c] = z[j * count + c].imag();
+        }
+    }
 }
 
 template <class T>

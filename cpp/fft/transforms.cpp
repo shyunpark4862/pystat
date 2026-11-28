@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <limits>
 #include <numeric>
 #include <string>
 #include <vector>
@@ -24,57 +25,45 @@ namespace pyst::fft {
 
 namespace detail {
 
-/** x with `axis` moved last, as a C-contiguous array of dtype d whose last axis has length n:
- * truncated, or padded with zeros. */
-NDArray rows_along(const NDArray& x, int axis, std::int64_t n, DType d) {
-    int nd = x.ndim();
-    std::vector<int> order;
-    for (int i = 0; i < nd; ++i) {
-        if (i != axis) {
-            order.push_back(i);
-        }
-    }
-    order.push_back(axis);
-    NDArray moved = x.transposed(order);
-    Shape shape = moved.shape();
+NDArray last_rows(const NDArray& x, std::int64_t n, DType d) {
+    Shape shape = x.shape();
     std::int64_t have = shape.back();
+    if (have == n && x.dtype() == d && x.c_contiguous()) {
+        return x;
+    }
     Shape target = shape;
     target.back() = n;
     WarningFlags ignored;
     if (have == n) {
         NDArray out = NDArray::allocate(d, target);
-        cast_into(moved, out, ignored);
+        cast_into(x, out, ignored);
         return out;
     }
     NDArray out = NDArray::allocate(d, target, true);
-    std::int64_t keep = std::min(have, n);
     Shape part = shape;
-    part.back() = keep;
-    NDArray src = moved.with_geometry(moved.offset(), part, moved.strides());
+    part.back() = std::min(have, n);
+    NDArray src = x.with_geometry(x.offset(), part, x.strides());
     NDArray dst = out.with_geometry(out.offset(), part, out.strides());
     cast_into(src, dst, ignored);
     return out;
 }
 
-/** The inverse of rows_along's axis move (a contiguous copy). */
-NDArray restore(const NDArray& rows, int axis) {
-    int nd = rows.ndim();
-    if (axis == nd - 1) {
-        return rows;
+NDArray contiguous_as(const NDArray& x, DType d) {
+    if (x.dtype() == d && x.c_contiguous()) {
+        return x;
     }
-    std::vector<int> back(static_cast<std::size_t>(nd));
-    // rows has the other axes in order, then `axis`.
-    for (int i = 0, k = 0; i < nd; ++i) {
-        if (i == axis) {
-            back[static_cast<std::size_t>(i)] = nd - 1;
-        } else {
-            back[static_cast<std::size_t>(i)] = k++;
-        }
-    }
-    return rows.transposed(back).copy();
+    NDArray out = NDArray::allocate(d, x.shape());
+    WarningFlags ignored;
+    cast_into(x, out, ignored);
+    return out;
 }
 
-/** The factor that a transform of length n in direction `inverse` multiplies by under `norm`. */
+Shape with_length(const NDArray& x, int axis, std::int64_t n) {
+    Shape shape = x.shape();
+    shape[static_cast<std::size_t>(axis)] = n;
+    return shape;
+}
+
 double norm_factor(Norm norm, std::int64_t n, bool inverse) {
     if (n == 0) {
         return 1.0;
@@ -87,24 +76,6 @@ double norm_factor(Norm norm, std::int64_t n, bool inverse) {
     default:
         return inverse ? 1.0 / static_cast<double>(n) : 1.0;
     }
-}
-
-NDArray rows_view(const NDArray& x, int axis, std::int64_t n, DType d) {
-    if (axis == x.ndim() - 1 && x.dtype() == d && x.c_contiguous() && x.shape().back() == n) {
-        return x;
-    }
-    return rows_along(x, axis, n, d);
-}
-
-Shape moved_shape(const NDArray& x, int axis, std::int64_t n) {
-    Shape shape;
-    for (int i = 0; i < x.ndim(); ++i) {
-        if (i != axis) {
-            shape.push_back(x.shape()[static_cast<std::size_t>(i)]);
-        }
-    }
-    shape.push_back(n);
-    return shape;
 }
 
 } // namespace detail
@@ -124,17 +95,51 @@ void complex_rows(const NDArray& src, const NDArray& dst, std::int64_t n, bool i
     const C* in = reinterpret_cast<const C*>(src.data());
     C* out = reinterpret_cast<C*>(dst.data());
     each_row(n == 0 ? 0 : dst.size() / n, n, [&](std::int64_t r) {
-        thread_local std::vector<C> work;
-        if (static_cast<std::int64_t>(work.size()) < p->work_size()) {
-            work.resize(static_cast<std::size_t>(p->work_size()));
-        }
         C* row = out + r * n;
-        p->execute(in + r * n, row, inverse, work.data());
+        p->execute(in + r * n, row, inverse, scratch<C, 0>(p->work_size()));
         if (f != T(1)) {
             for (std::int64_t i = 0; i < n; ++i) {
                 row[i] *= f;
             }
         }
+    });
+}
+
+/** Transform `src` (C-contiguous, complex of precision T) along an axis other than the last
+ * into `dst` (C-contiguous, that axis of length n), scaled by `factor`: blocks of neighbouring
+ * lines are interleaved into a buffer and transformed together. */
+template <class T>
+void complex_lines(const NDArray& src, int axis, const NDArray& dst, std::int64_t n, bool inverse,
+                   double factor) {
+    using C = std::complex<T>;
+    Lines g = lines_of(src.shape(), axis);
+    std::int64_t have = g.length;
+    auto p = plan<T>(n);
+    auto f = static_cast<T>(factor);
+    const C* in = reinterpret_cast<const C*>(src.data());
+    C* out = reinterpret_cast<C*>(dst.data());
+    std::int64_t width = line_width(g, n, sizeof(C));
+    each_line_block(g, width, n, [&](const LineBlock& b) {
+        std::int64_t w = b.width;
+        if (have >= n && g.inner > 1) {
+            // The first and last stages read and write the arrays directly.
+            C* to = out + b.start(g, n);
+            p->execute_strided(in + b.start(g, have), g.inner, to, g.inner, w, inverse,
+                               scratch<C, 0>(p->strided_work_size() * width));
+            if (f != T(1)) {
+                for (std::int64_t k = 0; k < n; ++k) {
+                    for (std::int64_t l = k * g.inner; l < k * g.inner + w; ++l) {
+                        to[l] *= f;
+                    }
+                }
+            }
+            return;
+        }
+        C* x = scratch<C, 1>(n * width);
+        C* y = scratch<C, 2>(n * width);
+        gather(in, g, have, b, n, x);
+        p->execute(x, y, inverse, scratch<C, 0>(p->work_size() * width), w);
+        scatter_scaled(y, out, g, n, b, f);
     });
 }
 
@@ -154,7 +159,10 @@ Norm parse_norm(const std::string& name, const char* function) {
                      ": norm must be \"backward\", \"ortho\" or \"forward\"");
 }
 
-NDArray fft(const NDArray& x_in, const AxesSpec& spec, Norm norm, bool inverse) {
+namespace detail {
+
+NDArray complex_axes(const NDArray& x_in, const AxesSpec& spec, Norm norm, bool inverse,
+                     bool owned) {
     DType out = is_single(x_in.dtype()) ? DType::Complex64 : DType::Complex128;
     NDArray x = x_in;
     for (std::size_t i = 0; i < spec.axes.size(); ++i) {
@@ -164,25 +172,41 @@ NDArray fft(const NDArray& x_in, const AxesSpec& spec, Norm norm, bool inverse) 
         if (!is_complex(x.dtype())) {
             // Real input takes the real plan along the first axis.
             DType real = out == DType::Complex64 ? DType::Float32 : DType::Float64;
-            x = restore(real_to_complex(rows_view(x, axis, n, real), n, inverse, factor), axis);
+            x = real_to_complex(x, axis, n, inverse, factor, real);
+            owned = true;
             continue;
         }
-        // The input is read in place when it already has the row layout; otherwise its copy is
-        // transformed in place.
-        NDArray src = rows_view(x, axis, n, out);
-        NDArray dst = src.data() == x.data() ? NDArray::allocate(out, src.shape()) : src;
-        if (out == DType::Complex64) {
+        // A temporary of this call, or a copy made here, is transformed in place when the
+        // length stays; the caller's array is only read.
+        NDArray src = axis == x.ndim() - 1 ? last_rows(x, n, out) : contiguous_as(x, out);
+        bool in_place =
+            (owned || src.data() != x.data()) && src.shape()[static_cast<std::size_t>(axis)] == n;
+        NDArray dst = in_place ? src : NDArray::allocate(out, with_length(x, axis, n));
+        if (axis != x.ndim() - 1) {
+            if (out == DType::Complex64) {
+                complex_lines<float>(src, axis, dst, n, inverse, factor);
+            } else {
+                complex_lines<double>(src, axis, dst, n, inverse, factor);
+            }
+        } else if (out == DType::Complex64) {
             complex_rows<float>(src, dst, n, inverse, factor);
         } else {
             complex_rows<double>(src, dst, n, inverse, factor);
         }
-        x = restore(dst, axis);
+        x = dst;
+        owned = true;
     }
     if (spec.axes.empty()) {
         WarningFlags ignored;
         return cast(x, out, ignored);
     }
     return x;
+}
+
+} // namespace detail
+
+NDArray fft(const NDArray& x, const AxesSpec& spec, Norm norm, bool inverse) {
+    return complex_axes(x, spec, norm, inverse, false);
 }
 
 NDArray frequencies(std::int64_t n, double spacing, DType d, bool real) {
@@ -235,21 +259,60 @@ NDArray shift(const NDArray& x, const std::vector<int>& axes, bool inverse) {
     return out;
 }
 
+namespace {
+
+/** The smallest 2^a 3^b 5^c 7^d >= n (with a >= 1 for `real`) that is at most `limit`, or -1.
+ * Every product 3^b 5^c 7^d up to the limit (about 4000 of them below 2^63) is raised to the
+ * least sufficient power of two, so the search takes microseconds for any n. */
+std::int64_t smooth_at_least(std::int64_t n, bool real, std::int64_t limit) {
+    using U = unsigned __int128;
+    U best = 0;
+    U target = static_cast<U>(n);
+    U top = static_cast<U>(limit);
+    for (U p7 = 1; p7 <= top; p7 *= 7) {
+        for (U p5 = p7; p5 <= top; p5 *= 5) {
+            for (U p3 = p5; p3 <= top; p3 *= 3) {
+                U v = real ? 2 * p3 : p3;
+                while (v < target) {
+                    v *= 2;
+                }
+                if (v <= top && (best == 0 || v < best)) {
+                    best = v;
+                }
+            }
+        }
+    }
+    return best == 0 ? -1 : static_cast<std::int64_t>(best);
+}
+
+} // namespace
+
 std::int64_t next_fast_len(std::int64_t n, bool real) {
     if (n <= 1) {
         return 1;
     }
-    for (std::int64_t m = n;; ++m) {
-        std::int64_t r = m;
-        for (std::int64_t p : {2, 3, 5, 7}) {
-            while (r % p == 0) {
-                r /= p;
+    return smooth_at_least(n, real, std::numeric_limits<std::int64_t>::max());
+}
+
+std::int64_t largest_fast_len(bool real) {
+    using U = unsigned __int128;
+    U top = static_cast<U>(std::numeric_limits<std::int64_t>::max());
+    U best = 0;
+    for (U p7 = 1; p7 <= top; p7 *= 7) {
+        for (U p5 = p7; p5 <= top; p5 *= 5) {
+            for (U p3 = p5; p3 <= top; p3 *= 3) {
+                U v = real ? 2 * p3 : p3;
+                if (v > top) {
+                    continue;
+                }
+                while (2 * v <= top) {
+                    v *= 2;
+                }
+                best = std::max(best, v);
             }
         }
-        if (r == 1 && (!real || m % 2 == 0)) {
-            return m;
-        }
     }
+    return static_cast<std::int64_t>(best);
 }
 
 } // namespace pyst::fft

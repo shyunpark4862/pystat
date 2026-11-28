@@ -43,7 +43,11 @@ NDArray frequencies(std::int64_t n, double spacing, DType d, bool real);
 /** fftshift (the zero frequency to the centre) or, for `inverse`, ifftshift, over the axes. */
 NDArray shift(const NDArray& x, const std::vector<int>& axes, bool inverse);
 
-/** The smallest length >= n with prime factors 2, 3, 5 and 7 only (even for `real`). */
+/** The smallest length >= n with prime factors 2, 3, 5 and 7 only (even for `real`; 1 for
+ * n <= 1), or -1 when it exceeds the int64 range. */
 std::int64_t next_fast_len(std::int64_t n, bool real);
+
+/** The largest n for which next_fast_len(n, real) is in the int64 range. */
+std::int64_t largest_fast_len(bool real);
 
 } // namespace pyst::fft

@@ -19,75 +19,137 @@ namespace {
 
 using namespace detail;
 
-template <class T>
-std::vector<std::complex<T>>& work_for(std::int64_t size) {
-    thread_local std::vector<std::complex<T>> work;
-    if (static_cast<std::int64_t>(work.size()) < size) {
-        work.resize(static_cast<std::size_t>(size));
-    }
-    return work;
+/** The three real-transform shapes: real to half spectrum, real to full spectrum (fft and ifft
+ * of real input), half spectrum to real. */
+enum class RealKind { Half, Full, Inverse };
+
+/** The value written at position k of a full-spectrum line from the half spectrum `half`
+ * (values k < n/2 + 1, `stride` apart): conjugate symmetry fills the rest, the inverse of real
+ * input is the conjugate, and the result is scaled by f. */
+template <class C, class T>
+inline C full_value(const C* half, std::int64_t stride, std::int64_t k, std::int64_t n,
+                    bool inverse, T f) {
+    std::int64_t h = n / 2 + 1;
+    C v = k < h ? half[k * stride] : std::conj(half[(n - k) * stride]);
+    v = inverse ? std::conj(v) : v;
+    return f != T(1) ? v * f : v;
 }
 
-/** Each real row of length n to its n/2 + 1 spectrum values, scaled by `factor`. */
+/** One real transform of length n along the last axis: rows of src (contiguous, length n for
+ * Half and Full, n/2 + 1 for Inverse) to rows of dst, scaled by `factor`. */
 template <class T>
-void forward_rows(const NDArray& src, const NDArray& dst, std::int64_t n, double factor) {
-    using C = std::complex<T>;
-    auto p = real_plan<T>(n);
-    auto f = static_cast<T>(factor);
-    std::int64_t half = n / 2 + 1;
-    const T* in = reinterpret_cast<const T*>(src.data());
-    C* out = reinterpret_cast<C*>(dst.data());
-    each_row(dst.size() / half, n, [&](std::int64_t r) {
-        C* row = out + r * half;
-        p->forward(in + r * n, row, work_for<T>(p->work_size()).data());
-        if (f != T(1)) {
-            for (std::int64_t k = 0; k < half; ++k) {
-                row[k] *= f;
-            }
-        }
-    });
-}
-
-template <class T>
-void full_rows(const NDArray& src, const NDArray& dst, std::int64_t n, bool inverse,
+void real_rows(RealKind kind, const NDArray& src, const NDArray& dst, std::int64_t n, bool inverse,
                double factor) {
     using C = std::complex<T>;
+    if (dst.size() == 0) {
+        return;
+    }
     auto p = real_plan<T>(n);
     auto f = static_cast<T>(factor);
     std::int64_t half = n / 2 + 1;
-    const T* in = reinterpret_cast<const T*>(src.data());
-    C* out = reinterpret_cast<C*>(dst.data());
-    each_row(dst.size() / n, n, [&](std::int64_t r) {
-        C* row = out + r * n;
-        p->forward(in + r * n, row, work_for<T>(p->work_size()).data());
-        // The other half by conjugate symmetry; the inverse of real input is the conjugate.
-        for (std::int64_t k = half; k < n; ++k) {
-            row[k] = std::conj(row[n - k]);
+    std::int64_t width = kind == RealKind::Half ? half : n;
+    each_row(dst.size() / width, n, [&](std::int64_t r) {
+        C* work = scratch<C, 0>(p->work_size());
+        if (kind == RealKind::Inverse) {
+            const C* in = reinterpret_cast<const C*>(src.data()) + r * half;
+            T* row = reinterpret_cast<T*>(dst.data()) + r * n;
+            p->inverse(in, row, work);
+            if (f != T(1)) {
+                for (std::int64_t j = 0; j < n; ++j) {
+                    row[j] *= f;
+                }
+            }
+            return;
         }
-        for (std::int64_t k = 0; k < n; ++k) {
-            C v = inverse ? std::conj(row[k]) : row[k];
-            row[k] = f != T(1) ? v * f : v;
+        const T* in = reinterpret_cast<const T*>(src.data()) + r * n;
+        C* row = reinterpret_cast<C*>(dst.data()) + r * width;
+        p->forward(in, row, work);
+        if (kind == RealKind::Half) {
+            if (f != T(1)) {
+                for (std::int64_t k = 0; k < half; ++k) {
+                    row[k] *= f;
+                }
+            }
+            return;
+        }
+        // The other half from the first, backwards so that every value read is still unchanged.
+        for (std::int64_t k = n - 1; k >= 0; --k) {
+            row[k] = full_value(row, 1, k, n, inverse, f);
         }
     });
 }
 
+/** The same transform along an axis other than the last, by blocks of interleaved lines: src
+ * and dst are C-contiguous, src of dtype T (C for Inverse) with any length along the axis (cut
+ * or padded to the transform's input length), dst with the output length. */
 template <class T>
-void inverse_rows(const NDArray& src, const NDArray& dst, std::int64_t n, double factor) {
+void real_lines(RealKind kind, const NDArray& src, int axis, const NDArray& dst, std::int64_t n,
+                bool inverse, double factor) {
     using C = std::complex<T>;
+    if (dst.size() == 0) {
+        return;
+    }
+    Lines g = lines_of(src.shape(), axis);
+    std::int64_t have = g.length;
     auto p = real_plan<T>(n);
     auto f = static_cast<T>(factor);
     std::int64_t half = n / 2 + 1;
-    const C* in = reinterpret_cast<const C*>(src.data());
-    T* out = reinterpret_cast<T*>(dst.data());
-    each_row(dst.size() / n, n, [&](std::int64_t r) {
-        T* row = out + r * n;
-        p->inverse(in + r * half, row, work_for<T>(p->work_size()).data());
-        if (f != T(1)) {
-            for (std::int64_t j = 0; j < n; ++j) {
-                row[j] *= f;
+    std::int64_t width = line_width(g, n, sizeof(C));
+    each_line_block(g, width, n, [&](const LineBlock& b) {
+        std::int64_t w = b.width;
+        C* work = scratch<C, 0>(p->work_size() * width);
+        C* spectrum = scratch<C, 1>(half * width);
+        if (kind == RealKind::Inverse) {
+            T* y = scratch<T, 2>(n * width);
+            gather(reinterpret_cast<const C*>(src.data()), g, have, b, half, spectrum);
+            p->inverse(spectrum, y, work, w);
+            scatter_scaled(y, reinterpret_cast<T*>(dst.data()), g, n, b, f);
+            return;
+        }
+        T* x = scratch<T, 2>(n * width);
+        gather(reinterpret_cast<const T*>(src.data()), g, have, b, n, x);
+        p->forward(x, spectrum, work, w);
+        C* out = reinterpret_cast<C*>(dst.data());
+        if (kind == RealKind::Half) {
+            scatter_scaled(spectrum, out, g, half, b, f);
+            return;
+        }
+        // The full spectrum, written line by line from the half spectrum.
+        C* base = out + b.start(g, n);
+        std::int64_t step = LineBlock::step(g, n);
+        for (std::int64_t k = 0; k < n; ++k) {
+            C* to = base + k * g.inner;
+            for (std::int64_t l = 0; l < w; ++l) {
+                to[l * step] = full_value(spectrum + l, w, k, n, inverse, f);
             }
         }
     });
+}
+
+/** The real transform `kind` of x along `axis`: input length n (n/2 + 1 for Inverse), output
+ * dtype `out` with the output length along the axis. */
+NDArray real_axis(RealKind kind, const NDArray& x, int axis, std::int64_t n, bool inverse,
+                  double factor, DType in, DType out) {
+    std::int64_t rows_in = kind == RealKind::Inverse ? n / 2 + 1 : n;
+    std::int64_t rows_out = kind == RealKind::Half ? (n == 0 ? 0 : n / 2 + 1) : n;
+    NDArray dst = NDArray::allocate(out, with_length(x, axis, rows_out));
+    bool single = in == DType::Float32 || in == DType::Complex64;
+    if (axis == x.ndim() - 1) {
+        NDArray src = last_rows(x, rows_in, in);
+        if (single) {
+            real_rows<float>(kind, src, dst, n, inverse, factor);
+        } else {
+            real_rows<double>(kind, src, dst, n, inverse, factor);
+        }
+        return dst;
+    }
+    NDArray src = contiguous_as(x, in);
+    if (single) {
+        real_lines<float>(kind, src, axis, dst, n, inverse, factor);
+    } else {
+        real_lines<double>(kind, src, axis, dst, n, inverse, factor);
+    }
+    return dst;
 }
 
 /** spec without its last axis. */
@@ -102,15 +164,10 @@ AxesSpec leading(const AxesSpec& spec) {
 
 namespace detail {
 
-NDArray real_to_complex(const NDArray& rows, std::int64_t n, bool inverse, double factor) {
-    bool single = rows.dtype() == DType::Float32;
-    NDArray out = NDArray::allocate(single ? DType::Complex64 : DType::Complex128, rows.shape());
-    if (single) {
-        full_rows<float>(rows, out, n, inverse, factor);
-    } else {
-        full_rows<double>(rows, out, n, inverse, factor);
-    }
-    return out;
+NDArray real_to_complex(const NDArray& x, int axis, std::int64_t n, bool inverse, double factor,
+                        DType real) {
+    DType out = real == DType::Float32 ? DType::Complex64 : DType::Complex128;
+    return real_axis(RealKind::Full, x, axis, n, inverse, factor, real, out);
 }
 
 } // namespace detail
@@ -121,30 +178,23 @@ NDArray rfft(const NDArray& x, const AxesSpec& spec, Norm norm) {
                         "; use fft for complex input");
     }
     if (spec.axes.empty()) {
-        throw ValueError("rfft: axes must not be empty");
+        throw ValueError("rfft: axis must not be empty; give at least one axis");
     }
     bool single = is_single(x.dtype());
     int axis = spec.axes.back();
     std::int64_t n = length_for(spec, spec.axes.size() - 1, x);
-    NDArray src = rows_view(x, axis, n, single ? DType::Float32 : DType::Float64);
-    NDArray dst = NDArray::allocate(single ? DType::Complex64 : DType::Complex128,
-                                    moved_shape(x, axis, n / 2 + 1));
-    double factor = norm_factor(norm, n, false);
-    if (single) {
-        forward_rows<float>(src, dst, n, factor);
-    } else {
-        forward_rows<double>(src, dst, n, factor);
-    }
-    NDArray out = restore(dst, axis);
+    NDArray out = real_axis(RealKind::Half, x, axis, n, false, norm_factor(norm, n, false),
+                            single ? DType::Float32 : DType::Float64,
+                            single ? DType::Complex64 : DType::Complex128);
     if (spec.axes.size() > 1) {
-        out = fft(out, leading(spec), norm, false);
+        out = complex_axes(out, leading(spec), norm, false, true);
     }
     return out;
 }
 
 NDArray irfft(const NDArray& x_in, const AxesSpec& spec, Norm norm) {
     if (spec.axes.empty()) {
-        throw ValueError("irfft: axes must not be empty");
+        throw ValueError("irfft: axis must not be empty; give at least one axis");
     }
     NDArray x = x_in;
     if (spec.axes.size() > 1) {
@@ -154,22 +204,17 @@ NDArray irfft(const NDArray& x_in, const AxesSpec& spec, Norm norm) {
     int axis = spec.axes.back();
     std::int64_t n = spec.n.back();
     if (n < 0) {
-        n = 2 * (x.shape()[static_cast<std::size_t>(axis)] - 1);
+        std::int64_t m = x.shape()[static_cast<std::size_t>(axis)];
+        n = 2 * (m - 1);
         if (n < 1) {
             throw ValueError("irfft: the output length 2 (m - 1) is not positive for an input of "
-                             "length 1 along the axis; give n");
+                             "length " +
+                             std::to_string(m) + " along the axis; give n");
         }
     }
-    NDArray src = rows_view(x, axis, n / 2 + 1, single ? DType::Complex64 : DType::Complex128);
-    NDArray dst =
-        NDArray::allocate(single ? DType::Float32 : DType::Float64, moved_shape(x, axis, n));
-    double factor = norm_factor(norm, n, true);
-    if (single) {
-        inverse_rows<float>(src, dst, n, factor);
-    } else {
-        inverse_rows<double>(src, dst, n, factor);
-    }
-    return restore(dst, axis);
+    return real_axis(RealKind::Inverse, x, axis, n, true, norm_factor(norm, n, true),
+                     single ? DType::Complex64 : DType::Complex128,
+                     single ? DType::Float32 : DType::Float64);
 }
 
 } // namespace pyst::fft

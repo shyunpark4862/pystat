@@ -27,12 +27,26 @@ public:
     std::int64_t size() const { return n_; }
 
     /**
-     * out = DFT(in) (forward, exponent -2πi jk/n) or the unscaled inverse (+2πi). `in` and `out`
-     * may alias. `work` must hold work_size() values.
+     * out = DFT(in) (forward, exponent -2πi jk/n) or the unscaled inverse (+2πi), for `count`
+     * interleaved columns: value j of column b is in[j count + b] and out[j count + b]. Each
+     * column gets the bits of a transform of that column alone. `in` and `out` may alias.
+     * `work` must hold work_size() * count values.
      */
-    void execute(const C* in, C* out, bool inverse, C* work) const;
+    void execute(const C* in, C* out, bool inverse, C* work, std::int64_t count = 1) const;
 
+    /**
+     * execute for `count` neighbouring columns of strided arrays: value j of column b is
+     * in[j in_stride + b] and out[j out_stride + b] (strides of at least `count`). `in` may be
+     * `out` with the same stride. `work` holds strided_work_size() * count values.
+     */
+    void execute_strided(const C* in, std::int64_t in_stride, C* out, std::int64_t out_stride,
+                         std::int64_t count, bool inverse, C* work) const;
+
+    /** The workspace of one column, in complex values. */
     std::int64_t work_size() const { return work_; }
+
+    /** The workspace of one column of execute_strided, in complex values. */
+    std::int64_t strided_work_size() const;
 
 private:
     struct Stage {
@@ -45,11 +59,21 @@ private:
         std::vector<T> sn;
     };
 
-    void stockham(const C* in, C* out, bool inverse, C* work) const;
+    /** The lanes of one stage: value index i of lane l at src[i ls + l] and dst[i ld + l], with
+     * s the stage stride of the value index and w lanes. */
+    struct Lanes {
+        std::int64_t s;
+        std::int64_t w;
+        std::int64_t ls;
+        std::int64_t ld;
+    };
+
+    void stockham(const C* in, std::int64_t in_stride, C* out, std::int64_t out_stride,
+                  std::int64_t count, bool inverse, C* work) const;
     template <class V, bool Tw>
-    static void run_pack(const Stage& st, const C* src, C* dst, const C* tw, T sign);
-    template <bool Tw>
-    static void run_stage(const Stage& st, const C* src, C* dst, const C* tw, T sign);
+    static void run_pack(const Stage& st, const Lanes& l, const C* src, C* dst, const C* tw,
+                         T sign);
+    static void run_stage(const Stage& st, const Lanes& l, const C* src, C* dst, bool inverse);
 
     std::int64_t n_;
     std::int64_t work_ = 0;
@@ -78,13 +102,18 @@ public:
 
     explicit RealPlan(std::int64_t n);
 
-    /** out[k] = sum_j in[j] exp(-2πi jk/n) for k <= n/2. `work` holds work_size() values. */
-    void forward(const T* in, C* out, C* work) const;
+    /**
+     * out[k] = sum_j in[j] exp(-2πi jk/n) for k <= n/2, for `count` interleaved columns as in
+     * Plan::execute. `work` holds work_size() * count values.
+     */
+    void forward(const T* in, C* out, C* work, std::int64_t count = 1) const;
 
-    /** out[j] = sum_k X_k exp(2πi jk/n) for the Hermitian X with X_k = in[k], k <= n/2; the
-     * imaginary parts of in[0] and, for even n, in[n/2] are ignored. */
-    void inverse(const C* in, T* out, C* work) const;
+    /** out[j] = sum_k X_k exp(2πi jk/n) for the Hermitian X with X_k = in[k], k <= n/2, for
+     * `count` interleaved columns; the imaginary parts of in[0] and, for even n, in[n/2] are
+     * ignored. */
+    void inverse(const C* in, T* out, C* work, std::int64_t count = 1) const;
 
+    /** The workspace of one column, in complex values. */
     std::int64_t work_size() const { return work_; }
 
 private:

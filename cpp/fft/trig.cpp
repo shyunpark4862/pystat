@@ -5,6 +5,7 @@
  * reduces to a real or complex FFT with O(n) twiddles before and after.
  */
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <map>
@@ -12,6 +13,7 @@
 #include <mutex>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -32,6 +34,9 @@ enum Kernel { kDct1 = 1, kDct2 = 2, kDct3 = 3, kDct4 = 4, kDst1 = 5 };
 
 /** Unnormalized kernels of one length: y = DCT-t(x) (scipy's definitions with factor 2), or
  * DST-I. Cached per kernel, length and precision. */
+/** The line count of a single line, known at compile time. */
+using One = std::integral_constant<std::int64_t, 1>;
+
 template <class T>
 class TrigPlan {
 public:
@@ -55,8 +60,11 @@ public:
             reals_ = n;
             complexes_ = n / 2 + 1 + real_->work_size();
             post_.resize(static_cast<std::size_t>(n / 2 + 1));
+            upper_.resize(post_.size());
             for (std::int64_t k = 0; k <= n / 2; ++k) {
-                post_[static_cast<std::size_t>(k)] = narrow(unit_root(k, 4 * n));
+                C t = narrow(unit_root(k, 4 * n));
+                post_[static_cast<std::size_t>(k)] = t;
+                upper_[static_cast<std::size_t>(k)] = C(-t.imag(), -t.real());
             }
             break;
         default:
@@ -88,38 +96,48 @@ public:
     std::int64_t reals() const { return reals_; }
     std::int64_t complexes() const { return complexes_; }
 
-    /** y = f kernel(x) for contiguous x and y of length n; `r` and `c` hold reals() and
-     * complexes() values. */
-    void run(const T* x, T* y, T f, T* r, C* c) const {
+    /** y = f kernel(x) for `w` interleaved lines (value j of line l at j w + l) of length n;
+     * `r` and `c` hold reals() w and complexes() w values. W is std::int64_t, or One for a
+     * single line, which lets the compiler drop the loops over lines. */
+    template <class W>
+    void run(const T* x, T* y, T f, T* r, C* c, W w) const {
         std::int64_t n = n_;
         const T f2 = 2 * f;
+        auto row = [w](auto* p, std::int64_t j) {
+            return p + j * w;
+        };
         switch (kernel_) {
         case kDct1: {
             // The real FFT of the even extension x_0 .. x_(n-1), x_(n-2) .. x_1.
-            for (std::int64_t j = 0; j < n; ++j) {
-                r[j] = x[j];
-            }
+            std::copy(x, x + n * w, r);
             for (std::int64_t j = 1; j < n - 1; ++j) {
-                r[2 * (n - 1) - j] = x[j];
+                copy_row(row(x, j), row(r, 2 * (n - 1) - j), w);
             }
-            real_->forward(r, c, c + n);
-            for (std::int64_t k = 0; k < n; ++k) {
-                y[k] = c[k].real() * f;
+            real_->forward(r, c, c + n * w, w);
+            for (std::int64_t i = 0; i < n * w; ++i) {
+                y[i] = c[i].real() * f;
             }
             break;
         }
         case kDst1: {
             // The real FFT of the odd extension 0, x, 0, -reversed x.
             std::int64_t m = 2 * (n + 1);
-            r[0] = T(0);
-            r[n + 1] = T(0);
-            for (std::int64_t j = 0; j < n; ++j) {
-                r[j + 1] = x[j];
-                r[m - 1 - j] = -x[j];
+            for (std::int64_t l = 0; l < w; ++l) {
+                r[l] = T(0);
+                r[(n + 1) * w + l] = T(0);
             }
-            real_->forward(r, c, c + n + 2);
-            for (std::int64_t k = 0; k < n; ++k) {
-                y[k] = -c[k + 1].imag() * f;
+            for (std::int64_t j = 0; j < n; ++j) {
+                const T* xj = row(x, j);
+                T* a = row(r, j + 1);
+                T* b = row(r, m - 1 - j);
+                for (std::int64_t l = 0; l < w; ++l) {
+                    a[l] = xj[l];
+                    b[l] = -xj[l];
+                }
+            }
+            real_->forward(r, c, c + (n + 2) * w, w);
+            for (std::int64_t i = 0; i < n * w; ++i) {
+                y[i] = -c[i + w].imag() * f;
             }
             break;
         }
@@ -128,20 +146,29 @@ public:
             // e^(-iπ/2n).
             std::int64_t even = (n + 1) / 2;
             for (std::int64_t j = 0; j < even; ++j) {
-                r[j] = x[2 * j];
+                copy_row(row(x, 2 * j), row(r, j), w);
             }
             for (std::int64_t j = 0; j < n / 2; ++j) {
-                r[n - 1 - j] = x[2 * j + 1];
+                copy_row(row(x, 2 * j + 1), row(r, n - 1 - j), w);
             }
             std::int64_t h = n / 2;
-            real_->forward(r, c, c + h + 1);
+            real_->forward(r, c, c + (h + 1) * w, w);
             for (std::int64_t k = 0; k <= h; ++k) {
-                y[k] = f2 * mul_real(post_[static_cast<std::size_t>(k)], c[k]);
+                C t = post_[static_cast<std::size_t>(k)];
+                const C* ck = row(c, k);
+                T* yk = row(y, k);
+                for (std::int64_t l = 0; l < w; ++l) {
+                    yk[l] = f2 * mul_real(t, ck[l]);
+                }
             }
             for (std::int64_t k = h + 1; k < n; ++k) {
                 // w^k = -i conj(w^(n-k)) and V_k = conj(V_(n-k)).
-                y[k] = f2 * mul_real(std::conj(post_[static_cast<std::size_t>(n - k)]) * C(0, -1),
-                                     std::conj(c[n - k]));
+                C t = upper_[static_cast<std::size_t>(n - k)];
+                const C* ck = row(c, n - k);
+                T* yk = row(y, k);
+                for (std::int64_t l = 0; l < w; ++l) {
+                    yk[l] = f2 * mul_real(t, std::conj(ck[l]));
+                }
             }
             break;
         }
@@ -150,16 +177,22 @@ public:
             // unnormalized inverse real FFT and the even/odd reordering.
             std::int64_t h = n / 2;
             for (std::int64_t k = 0; k <= h; ++k) {
-                T b = k == 0 ? T(0) : x[n - k];
-                c[k] = mul(std::conj(post_[static_cast<std::size_t>(k)]), C(x[k], -b));
+                C t = std::conj(post_[static_cast<std::size_t>(k)]);
+                const T* xk = row(x, k);
+                const T* xb = row(x, n - k);
+                C* ck = row(c, k);
+                for (std::int64_t l = 0; l < w; ++l) {
+                    T b = k == 0 ? T(0) : xb[l];
+                    ck[l] = mul(t, C(xk[l], -b));
+                }
             }
-            real_->inverse(c, r, c + h + 1);
+            real_->inverse(c, r, c + (h + 1) * w, w);
             std::int64_t even = (n + 1) / 2;
             for (std::int64_t j = 0; j < even; ++j) {
-                y[2 * j] = r[j] * f;
+                scale_row(row(r, j), row(y, 2 * j), f, w);
             }
             for (std::int64_t j = 0; j < n / 2; ++j) {
-                y[2 * j + 1] = r[n - 1 - j] * f;
+                scale_row(row(r, n - 1 - j), row(y, 2 * j + 1), f, w);
             }
             break;
         }
@@ -169,24 +202,44 @@ public:
                 // u_k = T_k e^(-iπk/n): y_(2k) = 2 Re u_k, y_(n-1-2k) = -2 Im u_k.
                 std::int64_t h = n / 2;
                 for (std::int64_t j = 0; j < h; ++j) {
-                    c[j] = mul(C(x[2 * j], x[n - 1 - 2 * j]), pre_[static_cast<std::size_t>(j)]);
+                    C t = pre_[static_cast<std::size_t>(j)];
+                    const T* a = row(x, 2 * j);
+                    const T* b = row(x, n - 1 - 2 * j);
+                    C* cj = row(c, j);
+                    for (std::int64_t l = 0; l < w; ++l) {
+                        cj[l] = mul(C(a[l], b[l]), t);
+                    }
                 }
-                complex_->execute(c, c + h, false, c + 2 * h);
+                complex_->execute(c, c + h * w, false, c + 2 * h * w, w);
                 for (std::int64_t k = 0; k < h; ++k) {
-                    C u = mul(c[h + k], post_[static_cast<std::size_t>(k)]);
-                    y[2 * k] = f2 * u.real();
-                    y[n - 1 - 2 * k] = -f2 * u.imag();
+                    C t = post_[static_cast<std::size_t>(k)];
+                    const C* ck = row(c, h + k);
+                    T* a = row(y, 2 * k);
+                    T* b = row(y, n - 1 - 2 * k);
+                    for (std::int64_t l = 0; l < w; ++l) {
+                        C u = mul(ck[l], t);
+                        a[l] = f2 * u.real();
+                        b[l] = -f2 * u.imag();
+                    }
                 }
             } else {
                 for (std::int64_t j = 0; j < n; ++j) {
-                    c[j] = pre_[static_cast<std::size_t>(j)] * x[j];
+                    C t = pre_[static_cast<std::size_t>(j)];
+                    const T* xj = row(x, j);
+                    C* cj = row(c, j);
+                    for (std::int64_t l = 0; l < w; ++l) {
+                        cj[l] = t * xj[l];
+                    }
                 }
-                for (std::int64_t j = n; j < 2 * n; ++j) {
-                    c[j] = C(0);
-                }
-                complex_->execute(c, c, false, c + 2 * n);
+                std::fill(row(c, n), row(c, 2 * n), C(0));
+                complex_->execute(c, c, false, c + 2 * n * w, w);
                 for (std::int64_t k = 0; k < n; ++k) {
-                    y[k] = f2 * mul_real(post_[static_cast<std::size_t>(k)], c[k]);
+                    C t = post_[static_cast<std::size_t>(k)];
+                    const C* ck = row(c, k);
+                    T* yk = row(y, k);
+                    for (std::int64_t l = 0; l < w; ++l) {
+                        yk[l] = f2 * mul_real(t, ck[l]);
+                    }
                 }
             }
             break;
@@ -202,6 +255,18 @@ private:
                 a.real() * b.imag() + a.imag() * b.real()};
     }
     static T mul_real(C a, C b) { return a.real() * b.real() - a.imag() * b.imag(); }
+    template <class W>
+    static void copy_row(const T* from, T* to, W w) {
+        for (std::int64_t l = 0; l < w; ++l) {
+            to[l] = from[l];
+        }
+    }
+    template <class W>
+    static void scale_row(const T* from, T* to, T f, W w) {
+        for (std::int64_t l = 0; l < w; ++l) {
+            to[l] = from[l] * f;
+        }
+    }
 
     int kernel_;
     std::int64_t n_;
@@ -211,6 +276,7 @@ private:
     std::shared_ptr<const Plan<T>> complex_;
     std::vector<C> pre_;
     std::vector<C> post_;
+    std::vector<C> upper_; // -i conj(post_[k]): the DCT-II twiddles above n/2, exactly
 };
 
 template <class T>
@@ -244,7 +310,7 @@ std::pair<std::int64_t, std::int64_t> ortho_ends(const RowSpec& s, std::int64_t 
     if (!s.sine) {
         switch (s.type) {
         case 1:
-            return {0, 0}; // both ends; handled with the last index in apply_row
+            return {0, 0}; // both ends; the last is handled in trig_lines
         case 2:
             return {-1, 0};
         case 3:
@@ -263,25 +329,26 @@ std::pair<std::int64_t, std::int64_t> ortho_ends(const RowSpec& s, std::int64_t 
     }
 }
 
-/** One row: x (stride sx) to y (stride sy), both of length n. */
+int kernel_of(const RowSpec& s) {
+    if (s.sine && s.type == 1) {
+        return kDst1;
+    }
+    return s.type; // DST-II, III and IV use DCT-II, III and IV
+}
+
+/**
+ * The transform of every line of `g` along its axis, n values each: src and dst are the real
+ * values of C-contiguous arrays (a complex array is the real array of twice its last length,
+ * whose real and imaginary parts are separate lines). Blocks of neighbouring lines, or of whole
+ * rows along the last axis, are interleaved and transformed together.
+ */
 template <class T>
-void apply_row(const TrigPlan<T>& p, const RowSpec& s, std::int64_t n, const T* x, std::int64_t sx,
-               T* y, std::int64_t sy) {
+void trig_lines(const T* src, T* dst, const Lines& g, std::int64_t n, const RowSpec& s) {
+    if (g.outer * g.inner == 0 || n == 0) {
+        return;
+    }
     using C = std::complex<T>;
-    thread_local std::vector<T> a;
-    thread_local std::vector<T> b;
-    thread_local std::vector<T> r;
-    thread_local std::vector<C> c;
-    if (static_cast<std::int64_t>(a.size()) < n) {
-        a.resize(static_cast<std::size_t>(n));
-        b.resize(static_cast<std::size_t>(n));
-    }
-    if (static_cast<std::int64_t>(r.size()) < p.reals()) {
-        r.resize(static_cast<std::size_t>(p.reals()));
-    }
-    if (static_cast<std::int64_t>(c.size()) < p.complexes()) {
-        c.resize(static_cast<std::size_t>(p.complexes()));
-    }
+    auto p = trig_plan<T>(kernel_of(s), n);
     const T root2 = static_cast<T>(1.41421356237309504880);
     std::int64_t in_end = -1;
     std::int64_t out_end = -1;
@@ -293,80 +360,96 @@ void apply_row(const TrigPlan<T>& p, const RowSpec& s, std::int64_t n, const T* 
     // and negate the odd outputs.
     bool flip = s.sine && s.type == 2;
     bool reverse = s.sine && s.type >= 3;
-    const T* src = x;
-    if (sx != 1 || flip || reverse || in_end >= 0) {
-        T* d = a.data();
-        if (reverse) {
-            for (std::int64_t j = 0; j < n; ++j) {
-                d[n - 1 - j] = x[j * sx];
-            }
-        } else {
-            for (std::int64_t j = 0; j < n; ++j) {
-                d[j] = x[j * sx];
-            }
-        }
-        if (flip) {
-            for (std::int64_t j = 1; j < n; j += 2) {
-                d[j] = -d[j];
-            }
-        }
-        if (in_end >= 0) {
-            d[reverse ? n - 1 - in_end : in_end] *= root2;
-        }
-        if (both) {
-            d[n - 1] *= root2;
-        }
-        src = d;
-    }
     auto f = static_cast<T>(s.scale);
-    bool direct = sy == 1 && !flip && !reverse;
-    T* dst = direct ? y : b.data();
-    p.run(src, dst, f, r.data(), c.data());
-    if (!direct) {
-        if (flip) {
-            for (std::int64_t k = 0; k < n; ++k) {
-                y[k * sy] = dst[n - 1 - k];
+    if (g.inner == 1) {
+        // Rows along the last axis, one at a time: read and written in place unless the input
+        // or output needs reordering, signs or weights.
+        bool copy_in = flip || reverse || in_end >= 0 || g.length != n;
+        bool direct = !flip && !reverse;
+        each_row(g.outer, n, [&](std::int64_t r) {
+            const T* x = src + r * g.length;
+            T* y = dst + r * n;
+            if (copy_in) {
+                T* a = scratch<T, 1>(n);
+                Lines one{1, g.length, 1};
+                gather(x, one, g.length, LineBlock{0, 0, 1}, n, a, reverse);
+                if (flip) {
+                    for (std::int64_t j = 1; j < n; j += 2) {
+                        a[j] = -a[j];
+                    }
+                }
+                if (in_end >= 0) {
+                    a[reverse ? n - 1 - in_end : in_end] *= root2;
+                }
+                if (both) {
+                    a[n - 1] *= root2;
+                }
+                x = a;
             }
-        } else if (reverse) {
-            for (std::int64_t k = 0; k < n; ++k) {
-                y[k * sy] = k % 2 == 0 ? dst[k] : -dst[k];
+            T* z = direct ? y : scratch<T, 2>(n);
+            p->run(x, z, f, scratch<T, 3>(p->reals()), scratch<C, 0>(p->complexes()), One{});
+            if (flip) {
+                for (std::int64_t k = 0; k < n; ++k) {
+                    y[k] = z[n - 1 - k];
+                }
+            } else if (reverse) {
+                for (std::int64_t k = 0; k < n; ++k) {
+                    y[k] = k % 2 == 0 ? z[k] : -z[k];
+                }
             }
-        } else {
-            for (std::int64_t k = 0; k < n; ++k) {
-                y[k * sy] = dst[k];
+            if (out_end >= 0) {
+                y[out_end] /= root2;
             }
-        }
-    }
-    if (out_end >= 0) {
-        y[out_end * sy] /= root2;
-    }
-    if (both) {
-        y[(n - 1) * sy] /= root2;
-    }
-}
-
-int kernel_of(const RowSpec& s) {
-    if (s.sine && s.type == 1) {
-        return kDst1;
-    }
-    return s.type; // DST-II, III and IV use DCT-II, III and IV
-}
-
-template <class T>
-void trig_rows(const NDArray& src, const NDArray& dst, std::int64_t n, const RowSpec& s,
-               bool complex) {
-    if (dst.size() == 0) {
+            if (both) {
+                y[n - 1] /= root2;
+            }
+        });
         return;
     }
-    auto p = trig_plan<T>(kernel_of(s), n);
-    const T* in = reinterpret_cast<const T*>(src.data());
-    T* out = reinterpret_cast<T*>(dst.data());
-    std::int64_t parts = complex ? 2 : 1;
-    std::int64_t width = n * parts;
-    each_row(dst.size() / n, n, [&](std::int64_t row) {
-        for (std::int64_t part = 0; part < parts; ++part) {
-            apply_row(*p, s, n, in + row * width + part, parts, out + row * width + part, parts);
+    std::int64_t width = line_width(g, n, sizeof(T));
+    each_line_block(g, width, n, [&](const LineBlock& b) {
+        std::int64_t w = b.width;
+        T* x = scratch<T, 1>(n * width);
+        T* y = scratch<T, 2>(n * width);
+        gather(src, g, g.length, b, n, x, reverse);
+        if (flip) {
+            for (std::int64_t j = 1; j < n; j += 2) {
+                for (std::int64_t l = j * w; l < (j + 1) * w; ++l) {
+                    x[l] = -x[l];
+                }
+            }
         }
+        auto weight = [&](std::int64_t j) {
+            for (std::int64_t l = j * w; l < (j + 1) * w; ++l) {
+                x[l] *= root2;
+            }
+        };
+        if (in_end >= 0) {
+            weight(reverse ? n - 1 - in_end : in_end);
+        }
+        if (both) {
+            weight(n - 1);
+        }
+        p->run(x, y, f, scratch<T, 3>(p->reals() * width), scratch<C, 0>(p->complexes() * width),
+               w);
+        if (flip) {
+            // y_k = z_(n-1-k): the rows in reverse order.
+            for (std::int64_t k = 0; k < n / 2; ++k) {
+                std::swap_ranges(y + k * w, y + (k + 1) * w, y + (n - 1 - k) * w);
+            }
+        }
+        scatter(y, dst, g, n, b, [&](std::int64_t k, T v) {
+            if (reverse && k % 2 == 1) {
+                v = -v;
+            }
+            if (k == out_end) {
+                v /= root2;
+            }
+            if (both && k == n - 1) {
+                v /= root2;
+            }
+            return v;
+        });
     });
 }
 
@@ -407,14 +490,24 @@ NDArray trig(const NDArray& x_in, const AxesSpec& spec, Norm norm, int type, boo
         } else {
             rs.scale = 1.0;
         }
-        NDArray src = rows_view(x, axis, n, d);
-        NDArray dst = NDArray::allocate(d, src.shape());
-        if (single) {
-            trig_rows<float>(src, dst, n, rs, complex);
-        } else {
-            trig_rows<double>(src, dst, n, rs, complex);
+        // Copies and temporaries of this call are transformed in place when the length stays.
+        NDArray src = contiguous_as(x, d);
+        bool in_place =
+            (i > 0 || src.data() != x.data()) && src.shape()[static_cast<std::size_t>(axis)] == n;
+        NDArray dst = in_place ? src : NDArray::allocate(d, with_length(x, axis, n));
+        Lines g = lines_of(src.shape(), axis);
+        if (complex) {
+            // The real and imaginary parts are lines of a real array with a trailing axis of 2.
+            g.inner *= 2;
         }
-        x = restore(dst, axis);
+        if (single) {
+            trig_lines(reinterpret_cast<const float*>(src.data()),
+                       reinterpret_cast<float*>(dst.data()), g, n, rs);
+        } else {
+            trig_lines(reinterpret_cast<const double*>(src.data()),
+                       reinterpret_cast<double*>(dst.data()), g, n, rs);
+        }
+        x = dst;
     }
     return x;
 }
