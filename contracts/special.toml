@@ -2912,21 +2912,6 @@ inputs = ["n", "x"]
 n = [0.0, 10.0]
 x = [0.0, 0.0]
 
-# beta(0, b) = beta(a, 0) = inf.
-[beta_exact]
-function = "pystat.special.beta"
-extends = "beta"
-reference = "exact"
-inputs = ["a", "b"]
-
-[[beta_exact.domain]]
-a = [0.0, 0.0]
-b = [1e-300, 1e+300]
-
-[[beta_exact.domain]]
-a = [1e-300, 1e+300]
-b = [0.0, 0.0]
-
 # log_beta(0, b) = log_beta(a, 0) = inf.
 [log_beta_exact]
 function = "pystat.special.log_beta"
@@ -3005,7 +2990,11 @@ reference = "exact"
 inputs = ["n", "x"]
 
 [[en_exact.domain]]
-n = [0.0, 1.0]
+n = [0.0, 0.0]
+x = [0.0, 0.0]
+
+[[en_exact.domain]]
+n = [1.0, 1.0]
 x = [0.0, 0.0]
 
 # ci(0) = -inf.

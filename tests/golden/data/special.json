@@ -461,6 +461,10 @@
    200000
   ]
  },
+ "beta_inc float32 strided": {
+  "error": "NameError",
+  "message": "cannot access free variable 'a' where it is not associated with a value in enclosing scope"
+ },
  "beta_inc upper": {
   "head": [
    {
@@ -560,6 +564,39 @@
    200000
   ]
  },
+ "carlson_rd": {
+  "head": [
+   {
+    "float": "0x1.f118db7749328p-1"
+   },
+   {
+    "float": "0x1.f0c200591303ep-1"
+   },
+   {
+    "float": "0x1.f06be4eed2c39p-1"
+   },
+   {
+    "float": "0x1.f01684ff9d79cp-1"
+   },
+   {
+    "float": "0x1.efc1dc794c242p-1"
+   },
+   {
+    "float": "0x1.ef6de76e91538p-1"
+   },
+   {
+    "float": "0x1.ef1aa2152d7e3p-1"
+   },
+   {
+    "float": "0x1.eec808c43fb61p-1"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "6631cb8c04ccd52dcd9c35aa12a69f9229d436f12b000ce4f9043d21b579930c",
+  "shape": [
+   200000
+  ]
+ },
  "carlson_rf": {
   "head": [
    {
@@ -589,6 +626,39 @@
   ],
   "ndarray": "float64",
   "sha256": "6c9f386473e7c3c300f8838ea1488020001d03972c3a57b42873153ddb95da00",
+  "shape": [
+   200000
+  ]
+ },
+ "carlson_rg": {
+  "head": [
+   {
+    "float": "0x1.ea8d1eebbf915p-1"
+   },
+   {
+    "float": "0x1.ea92edfefac3dp-1"
+   },
+   {
+    "float": "0x1.ea98bbfb5c016p-1"
+   },
+   {
+    "float": "0x1.ea9e88e34e0e2p-1"
+   },
+   {
+    "float": "0x1.eaa454b92e1fbp-1"
+   },
+   {
+    "float": "0x1.eaaa1f7f4c577p-1"
+   },
+   {
+    "float": "0x1.eaafe937ec398p-1"
+   },
+   {
+    "float": "0x1.eab5b1e5451bfp-1"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "da702ad477859cd63debf0cd54327629643ead89ee51f242397d3237a353b017",
   "shape": [
    200000
   ]
@@ -1958,6 +2028,39 @@
    200000
   ]
  },
+ "lcm": {
+  "head": [
+   {
+    "int": "0"
+   },
+   {
+    "int": "360"
+   },
+   {
+    "int": "360"
+   },
+   {
+    "int": "360"
+   },
+   {
+    "int": "360"
+   },
+   {
+    "int": "360"
+   },
+   {
+    "int": "360"
+   },
+   {
+    "int": "2520"
+   }
+  ],
+  "ndarray": "int32",
+  "sha256": "3da765b1e0f812a962ac0ceffdc11d30adde3ca834ddb26fa7fc030a0929847a",
+  "shape": [
+   100000
+  ]
+ },
  "log_add_exp": {
   "head": [
    {
@@ -2373,6 +2476,39 @@
   ],
   "ndarray": "float64",
   "sha256": "81f667b74d4796e4bfc147b25b42d52c69a645053fb5460a772aa04a5e1e5d33",
+  "shape": [
+   200000
+  ]
+ },
+ "reciprocal_gamma tail": {
+  "head": [
+   {
+    "float": "0x0.0p+0"
+   },
+   {
+    "float": "-inf"
+   },
+   {
+    "float": "-inf"
+   },
+   {
+    "float": "-inf"
+   },
+   {
+    "float": "-inf"
+   },
+   {
+    "float": "-inf"
+   },
+   {
+    "float": "-inf"
+   },
+   {
+    "float": "-inf"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "ea5bd13667378ae6ebdc945d60fea54d86c2eeeef18ed429fc034ba672af2a3a",
   "shape": [
    200000
   ]

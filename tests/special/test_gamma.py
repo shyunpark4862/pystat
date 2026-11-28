@@ -55,6 +55,18 @@ def test_reciprocal_gamma_is_zero_at_the_poles():
     assert S.reciprocal_gamma(4.0) == 1.0 / 6.0
 
 
+def test_reciprocal_gamma_below_minus_170_is_finite_where_the_value_is():
+    with pyst.warnings.ignore(AccuracyWarning):
+        for x in [-170.25, -170.7, -170.99, -171.05]:
+            # 1 / Gamma(x) = x / Gamma(x + 1).
+            assert S.reciprocal_gamma(x) == pytest.approx(x * S.reciprocal_gamma(x + 1), rel=1e-14)
+        # Next to a pole the value stays finite far beyond -171; elsewhere it overflows.
+        near = S.reciprocal_gamma(-175.99999999999997)
+        assert near == pytest.approx(5.6247447000447578e306, rel=1e-15)
+        assert S.reciprocal_gamma(-171.5) == math.inf
+        assert S.reciprocal_gamma(-175.0) == 0.0
+
+
 def test_polygamma_special_values():
     euler = 0.5772156649015329
     assert S.polygamma(0, 1.0) == pytest.approx(-euler, rel=1e-16)

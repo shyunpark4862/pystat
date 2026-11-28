@@ -170,3 +170,87 @@ def test_results_do_not_depend_on_the_thread_count():
         assert np.asarray(S.erfc(x)).tobytes() == one
     finally:
         pyst.set_num_threads(old)
+
+
+def test_error_messages_say_how_to_fix():
+    with pytest.raises(
+        TypeError,
+        match=r"^erf: expected a pystat.ndarray or a Python number for 'x', got list; "
+        r"convert with pyst.array\(x\)",
+    ):
+        S.erf([0.5])
+    with pytest.raises(TypeError, match=r"^gamma: .* for 'x', got tuple; convert with"):
+        S.gamma((1.0,))
+    with pytest.raises(TypeError, match=r"^logit: 'p' must be real, got complex; .*pyst.real\(p\)"):
+        S.logit(1j)
+    with pytest.raises(TypeError, match=r"^log_beta: 'b' must be real, got an array of dtype comp"):
+        S.log_beta(1.0, pyst.array([1j]))
+    with pytest.raises(
+        TypeError, match=r"^beta: 'b' must hold numbers, got an array of dtype string; .*astype"
+    ):
+        S.beta(1.0, pyst.array(["a"]))
+    with pytest.raises(TypeError, match=r"^gcd: 'a' must be an integer .*, got float; pass an int"):
+        S.gcd(1.5, 2)
+    with pytest.raises(TypeError, match=r"^lcm: 'b' must be an integer .*; convert with b.astype"):
+        S.lcm(2, pyst.array([1.0]))
+    with pytest.raises(TypeError, match=r"^gamma_inc: 'upper' must be True or False, got int; "):
+        S.gamma_inc(1.0, 1.0, upper=1)
+    with pytest.raises(ValueError, match=r"^lambert_w: 'branch' must be 0 or -1, got 1; "):
+        S.lambert_w(1.0, branch=1)
+
+
+def test_options_are_keyword_only():
+    calls = [
+        lambda: S.zeta(2.0, 1.0),
+        lambda: S.elliptic_k(0.5, 1.0),
+        lambda: S.elliptic_e(0.5, 1.0),
+        lambda: S.elliptic_pi(0.2, 0.5, 1.0),
+    ]
+    for call in calls:
+        with pytest.raises(TypeError):
+            call()
+    assert S.zeta(2.0, q=1.0) == S.zeta(2.0)
+    assert S.elliptic_k(0.5, phi=math.pi / 2) == pytest.approx(S.elliptic_k(0.5), rel=1e-15)
+
+
+def test_renamed_functions_have_no_aliases():
+    for old in ["erfinv", "erfcinv", "xlogy", "xlog1py"]:
+        assert not hasattr(S, old)
+    assert S.erf_inv(S.erf(0.25)) == pytest.approx(0.25, rel=1e-15)
+    assert S.x_log_y(2.0, math.e) == 2.0 and S.x_log1p_y(0.0, -1.0) == 0.0
+
+
+def test_multi_output_functions_compute_all_results_together():
+    x = pyst.linspace(-5.0, 5.0, 1001)
+    s, c = S.fresnel(x)
+    assert (s.dtype, c.dtype) == (pyst.float64, pyst.float64)
+    assert S.fresnel(2.5) == (np.asarray(s)[750], np.asarray(c)[750])
+    sn, cn, dn = S.jacobi_elliptic(x, 0.5)
+    assert S.jacobi_elliptic(np.asarray(x)[10].item(), 0.5) == (
+        np.asarray(sn)[10],
+        np.asarray(cn)[10],
+        np.asarray(dn)[10],
+    )
+    # One warning per call, however many results lie outside their domains.
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        S.jacobi_elliptic(pyst.array([1.0, 2.0]), 0.995)
+    assert len([w for w in caught if issubclass(w.category, AccuracyWarning)]) == 1
+
+
+def test_calls_from_several_threads():
+    import threading
+
+    x = pyst.linspace(-4.0, 4.0, 200_001)
+    expected = np.asarray(S.erfc(x)).tobytes()
+    results = []
+
+    def work():
+        results.append(np.asarray(S.erfc(x)).tobytes())
+
+    threads = [threading.Thread(target=work) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert results == [expected] * 4

@@ -1,0 +1,308 @@
+# SPDX-License-Identifier: MIT
+"""pystat.special over every function of the contract: dtypes, out=, and AccuracyWarning at the
+edges of the guaranteed domain."""
+
+import math
+import warnings
+
+import accuracy
+import numpy as np
+import pytest
+
+import pystat as pyst
+import refs
+from pystat.warnings import AccuracyWarning
+
+# Narrowing the sample points to float32, and float32 results that overflow, are intended here.
+pytestmark = pytest.mark.filterwarnings(
+    "ignore::pystat.warnings.CastWarning", "ignore:overflow encountered in cast:RuntimeWarning"
+)
+
+ENTRIES = refs.load_contracts(["special"])
+TABLES = {e.name: e.table for e in ENTRIES}
+REFERENCE_KINDS = (*refs.REFERENCE_KINDS, "exact")
+
+
+def _base(name):
+    return TABLES[name].get("extends", name)
+
+
+def _key(table):
+    """The call a contract entry describes: function, options and complex argument."""
+    options = tuple(sorted(table.get("options", {}).items()))
+    return table["function"], options, table.get("argument")
+
+
+def _output_index(table):
+    output = table.get("output")
+    return output if isinstance(output, int) else None
+
+
+def _groups():
+    """Per call: the boxes of the domain of each result (one domain per output index)."""
+    groups = {}
+    for e in ENTRIES:
+        if e.table.get("reference") not in REFERENCE_KINDS:
+            continue
+        key = _key(e.table)
+        domains = groups.setdefault(key, {})
+        domains.setdefault(_output_index(e.table), {}).setdefault(_base(e.name), [])
+    for e in ENTRIES:
+        if e.table.get("reference") not in REFERENCE_KINDS:
+            continue
+        base = _base(e.name)
+        boxes = [[d[i] for i in e.table["inputs"]] for d in e.table["domain"]]
+        for domains in groups.values():
+            for per_output in domains.values():
+                if base in per_output:
+                    per_output[base].extend(boxes)
+    for key, domains in groups.items():
+        for output, per_output in domains.items():
+            # The kernels check one domain per result.
+            assert len(per_output) == 1, (key, output, sorted(per_output))
+    return {
+        key: [next(iter(per_output.values())) for per_output in domains.values()]
+        for key, domains in groups.items()
+    }
+
+
+GROUPS = _groups()
+IDS = [f"{k[0].rsplit('.', 1)[1]}{dict(k[1]) or ''}{'-complex' if k[2] else ''}" for k in GROUPS]
+
+
+def _inside(domains, point):
+    return all(
+        any(all(lo <= v <= hi for v, (lo, hi) in zip(point, box, strict=True)) for box in boxes)
+        for boxes in domains
+    )
+
+
+def _middle(lo, hi):
+    if lo == hi:
+        return lo
+    if lo > 0 and hi > 0:
+        return math.sqrt(lo) * math.sqrt(hi)
+    if lo < 0 and hi < 0:
+        return -math.sqrt(-lo) * math.sqrt(-hi)
+    return lo / 2 + hi / 2
+
+
+def _call(key, point):
+    function, options, argument = key
+    f = accuracy.resolve(function)
+    args = list(point)
+    if argument == "complex":
+        args = [complex(args[0], args[1]), *args[2:]]
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        value = f(*args, **dict(options))
+    warned = any(issubclass(w.category, AccuracyWarning) for w in caught)
+    parts = []
+    for v in value if isinstance(value, tuple) else (value,):
+        parts += [v.real, v.imag] if isinstance(v, complex) else [v]
+    return parts, warned
+
+
+@pytest.mark.parametrize("key", GROUPS, ids=IDS)
+def test_silent_inside_the_guaranteed_domain(key):
+    domains = GROUPS[key]
+    checked = 0
+    for boxes in domains:
+        for box in boxes:
+            point = [_middle(lo, hi) for lo, hi in box]
+            if not _inside(domains, point):
+                continue
+            _, warned = _call(key, point)
+            assert not warned, (key, point)
+            checked += 1
+    assert checked > 0
+
+
+def _outside_candidates(domains):
+    for boxes in domains:
+        for box in boxes:
+            middle = [_middle(lo, hi) for lo, hi in box]
+            for i, (lo, hi) in enumerate(box):
+                for bound in (lo, hi):
+                    step = max(abs(bound) * 2.0**-20, 2.0**-20)
+                    for v in (bound - step, bound + step, bound / 2, bound * 2):
+                        point = list(middle)
+                        point[i] = v
+                        if all(math.isfinite(p) for p in point) and not _inside(domains, point):
+                            yield point
+
+
+# Functions whose guaranteed domain is their whole mathematical domain.
+COMPLETE = {"pystat.special.erf_inv"}
+
+
+@pytest.mark.parametrize("key", GROUPS, ids=IDS)
+def test_warns_just_outside_the_guaranteed_domain(key):
+    found = 0
+    for point in _outside_candidates(GROUPS[key]):
+        parts, warned = _call(key, point)
+        if any(math.isnan(p) for p in parts):
+            continue  # outside the mathematical domain: nan without a warning
+        assert warned, (key, point, parts)
+        found += 1
+    assert found > 0 or key[0] in COMPLETE, f"no point just outside the domain of {key}"
+
+
+EXACT = [e for e in ENTRIES if e.table.get("reference") == "exact"]
+
+
+@pytest.mark.parametrize("entry", EXACT, ids=[e.name for e in EXACT])
+def test_exact_limits_are_infinite_and_silent(entry):
+    key = _key(entry.table)
+    for box in ([d[i] for i in entry.table["inputs"]] for d in entry.table["domain"]):
+        for point in (
+            [lo for lo, _ in box],
+            [hi for _, hi in box],
+            [_middle(lo, hi) for lo, hi in box],
+        ):
+            parts, warned = _call(key, point)
+            # 0 where another rule of the function applies (x_log_y(0, 0) = 0).
+            assert all(math.isinf(p) or p == 0 for p in parts), (entry.name, point, parts)
+            assert not warned, (entry.name, point)
+
+
+# --- dtypes and out= ------------------------------------------------------------------------------
+
+REAL_KEYS = [k for k in GROUPS if k[2] is None and not k[0].endswith(("gcd", "lcm"))]
+REAL_IDS = [i for k, i in zip(GROUPS, IDS, strict=True) if k in REAL_KEYS]
+# The public functions themselves; the positional forms of pystat.special._contract take no out.
+PUBLIC_KEYS = [k for k in REAL_KEYS if "._contract." not in k[0]]
+PUBLIC_IDS = [i for k, i in zip(REAL_KEYS, REAL_IDS, strict=True) if k in PUBLIC_KEYS]
+
+
+def _points(key, count=6):
+    """`count` points inside the first box of the call's domain, per argument."""
+    box = GROUPS[key][0][0]
+    columns = []
+    for lo, hi in box:
+        if lo == hi:
+            columns.append([lo] * count)
+        elif lo > 0:
+            columns.append([lo * (hi / lo) ** ((j + 0.5) / count) for j in range(count)])
+        else:
+            columns.append([lo + (hi - lo) * (j + 0.5) / count for j in range(count)])
+    return columns
+
+
+def _function(key):
+    return accuracy.resolve(key[0]), dict(key[1])
+
+
+def _results(value):
+    return list(value) if isinstance(value, tuple) else [value]
+
+
+def _same(a, b):
+    return np.array_equal(np.asarray(a), np.asarray(b), equal_nan=True)
+
+
+@pytest.mark.parametrize("key", REAL_KEYS, ids=REAL_IDS)
+def test_float32_is_the_float64_result_rounded_once(key):
+    f, options = _function(key)
+    single = [pyst.array(c).astype(pyst.float32) for c in _points(key)]
+    with pyst.warnings.ignore(AccuracyWarning):
+        narrow = _results(f(*single, **options))
+        wide = _results(f(*(a.astype(pyst.float64) for a in single), **options))
+    for r, w in zip(narrow, wide, strict=True):
+        assert r.dtype == pyst.float32
+        assert _same(r, np.asarray(w).astype(np.float32))
+
+
+@pytest.mark.parametrize("key", REAL_KEYS, ids=REAL_IDS)
+@pytest.mark.parametrize("dtype", [pyst.bool, pyst.uint8, pyst.int32, pyst.int64])
+def test_integer_and_bool_input_gives_float64(key, dtype):
+    f, options = _function(key)
+    values = [1, 2, 3] if dtype != pyst.bool else [0, 1, 1]
+    n = len(GROUPS[key][0][0])
+    with pyst.warnings.ignore(AccuracyWarning):
+        exact = _results(f(*(pyst.array(values, dtype=dtype),) * n, **options))
+        wide = _results(f(*(pyst.array([float(v) for v in values]),) * n, **options))
+    for r, w in zip(exact, wide, strict=True):
+        assert r.dtype == pyst.float64
+        assert _same(r, w)
+
+
+@pytest.mark.parametrize("key", PUBLIC_KEYS, ids=PUBLIC_IDS)
+def test_out_receives_the_result(key):
+    f, options = _function(key)
+    args = [pyst.array(c) for c in _points(key)]
+    with pyst.warnings.ignore(AccuracyWarning):
+        expected = _results(f(*args, **options))
+        outs = [pyst.zeros(r.shape) for r in expected]
+        out = tuple(outs) if len(outs) > 1 else outs[0]
+        returned = f(*args, **options, out=out)
+        assert returned is out
+        for o, e in zip(outs, expected, strict=True):
+            assert _same(o, e)
+        # A float32 out takes the float32 result.
+        single = [a.astype(pyst.float32) for a in args]
+        outs32 = [pyst.zeros(r.shape).astype(pyst.float32) for r in expected]
+        f(*single, **options, out=tuple(outs32) if len(outs32) > 1 else outs32[0])
+        for o, e in zip(outs32, _results(f(*single, **options)), strict=True):
+            assert _same(o, e)
+
+
+def test_out_may_be_an_argument_or_overlap_one():
+    S = pyst.special
+    x = pyst.linspace(-3.0, 3.0, 100_001)
+    expected = np.asarray(S.erf(x))
+    y = x.copy()
+    assert S.erf(y, out=y) is y
+    assert _same(y, expected)
+    # Shifted views of one buffer give the same result as separate arrays.
+    z = x.copy()
+    S.erf(z[:-1], out=z[1:])
+    assert _same(np.asarray(z)[1:], expected[:-1])
+    w = x.copy()
+    with pyst.warnings.ignore(AccuracyWarning):
+        S.log_add_exp(w[1:], w[:-1], out=w[:-1])
+        assert _same(np.asarray(w)[:-1], np.asarray(S.log_add_exp(x[1:], x[:-1])))
+
+
+def test_out_errors():
+    S = pyst.special
+    x = pyst.array([0.5, 1.5])
+    with pytest.raises(ValueError, match=r"out has shape \(3,\).*result has shape \(2,\)"):
+        S.erf(x, out=pyst.zeros(3))
+    with pytest.raises(ValueError, match="dtype float32.*dtype float64"):
+        S.erf(x, out=pyst.zeros(2).astype(pyst.float32))
+    with pytest.raises(TypeError, match="out must be a tuple of 2 arrays"):
+        S.fresnel(x, out=pyst.zeros(2))
+    with pytest.raises(TypeError, match="out must be a tuple of 3 arrays"):
+        S.jacobi_elliptic(x, 0.5, out=(pyst.zeros(2), pyst.zeros(2)))
+    shared = pyst.zeros(2)
+    with pytest.raises(ValueError, match="share memory"):
+        S.fresnel(x, out=(shared, shared))
+    with pytest.raises(TypeError, match="out must be a pystat.ndarray"):
+        S.erf(x, out=[0.0, 0.0])
+
+
+COMPLEX_KEYS = sorted({k for k in GROUPS if k[2] == "complex"})
+
+
+@pytest.mark.parametrize("key", COMPLEX_KEYS, ids=[str(k) for k in COMPLEX_KEYS])
+def test_complex64_is_the_complex128_result_rounded_once(key):
+    f, options = _function(key)
+    re, im = _points(key)[:2]
+    z = pyst.array([complex(a, b) for a, b in zip(re, im, strict=True)])
+    with pyst.warnings.ignore(pyst.warnings.CastWarning):
+        single = z.astype(pyst.complex64)
+    narrow = f(single, **options)
+    wide = f(single.astype(pyst.complex128), **options)
+    assert narrow.dtype == pyst.complex64
+    with np.errstate(over="ignore"):
+        assert _same(narrow, np.asarray(wide).astype(np.complex64))
+    out = pyst.zeros(z.shape).astype(pyst.complex128)
+    assert f(z, **options, out=out) is out and _same(out, f(z, **options))
+
+
+def test_every_public_function_is_covered():
+    S = pyst.special
+    called = {k[0].rsplit(".", 1)[1] for k in GROUPS if k[0].startswith("pystat.special.")}
+    called |= {"elliptic_k", "elliptic_e", "elliptic_pi", "zeta"}  # also through _contract
+    assert set(S.__all__) - called == {"gcd", "lcm"}
