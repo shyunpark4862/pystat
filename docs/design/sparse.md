@@ -157,3 +157,29 @@ Sections are written when their group lands.
   accumulator with a list of touched columns, which is sorted before the row is written; a
   symbolic pass sizes the rows first. A CSC product is computed as the transposed CSR product
   `(bᵀ aᵀ)ᵀ`, so the result keeps a's format without conversion.
+
+## 7. Direct factorizations
+
+- **API.** `factorize(a, *, kind, ordering="default")` returns a `pyst.sparse.Factor` with the
+  read-only attributes `kind` ("cholesky", "ldlt", "lu", "qr"), `shape`, `dtype`, `ordering` and
+  `nnz` (stored entries of the factors) and no methods; `factor_solve(factor, b, *,
+  transpose=False)`, `factor_logdet(factor)` (a `LogDet(sign, logabsdet)`) and
+  `refactorize(factor, a)` (new values on the same pattern, the symbolic analysis reused) take it
+  first. `ordering` is "default" (AMD for cholesky and ldlt, COLAMD for lu and qr), "amd",
+  "colamd" or "natural"; all are pystat's own. Factors follow the state protocol.
+- **Symbolic analysis** (shared by Cholesky and LDLᵀ): the pattern of P(A + Aᵀ)Pᵀ, its
+  elimination tree and postorder, column counts, and fundamental supernodes (relaxed by merging
+  small children into parents while the added zeros stay below a fixed share), so that the
+  numeric phase works on dense column blocks.
+- **Cholesky** is a supernodal left-looking factorization: each supernode gathers the updates of
+  its descendants into a dense block (Accelerate dgemm/zherk), factors its diagonal block
+  (potrf) and solves its off-diagonal rows (trsm), in postorder, serially, so the result is
+  bit-identical for any thread count; the dense kernels run outside pystat's parallel regions.
+- **LDLᵀ** (symmetric indefinite) uses the same structure with Bunch–Kaufman 1 × 1 and 2 × 2
+  pivots inside each supernode; a pivot that fails the threshold test is delayed to the parent
+  supernode (MA57's approach), so the factorization is accurate for saddle-point systems.
+- **LU** is a left-looking supernodal factorization with threshold partial pivoting after a
+  COLAMD column ordering; **QR** a multifrontal Householder factorization after COLAMD, giving
+  least-squares solutions for tall systems and minimum-norm ones for wide systems.
+- **Comparators**: scipy's SuperLU for LU; single-threaded Accelerate Sparse Solvers (the
+  reproducible setting) for Cholesky, LDLᵀ and QR, with the multithreaded timing recorded.

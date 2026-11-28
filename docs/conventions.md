@@ -189,7 +189,7 @@ result type never depends on input shape: scalars give scalars, arrays give arra
 |---|---|
 | Missing values in arrays | Arrays have no missing values; `nan` is a value. Statistical functions take `nan="propagate" \| "omit" \| "raise"` under that name everywhere |
 | Missing values in frames | A validity bitmap marks NA, separate from `nan` (section 10) |
-| Results | Numerical functions return arrays or tuples; factorizations return named tuples with documented fields. Statistical procedures (tests, models, clusterings) return result objects with read-only attributes, `summary()`, `to_dict()`, and the state protocol (section 12). Result classes live in `pyst.<module>.results` |
+| Results | Numerical functions return arrays or tuples; factorizations return named tuples with documented fields. A computation state that later calls reuse (a sparse factorization with its symbolic analysis) is a result object with read-only attributes and no methods; the functions that use it take it as their first argument. Statistical procedures (tests, models, clusterings) return result objects with read-only attributes, `summary()`, `to_dict()`, and the state protocol (section 12). Result classes live in `pyst.<module>.results` |
 | Distributions | Objects with fixed parameters and vectorized methods: `pyst.dist.Normal(0, 1).cdf(x)` |
 | ANOVA | One-way and two-way tests in `pyst.test`; model-based ANOVA tables are methods of regression results |
 | Views | Array indexing returns views where possible. Frames are copy-on-write |
