@@ -115,7 +115,7 @@ bool direct(const char* p, std::int64_t step, DType d) {
            reinterpret_cast<std::uintptr_t>(p) % alignof(double) == 0;
 }
 
-std::int64_t sum(const std::vector<std::int64_t>& counts) {
+std::int64_t sum(const SmallVector<std::int64_t, 8>& counts) {
     std::int64_t total = 0;
     for (std::int64_t c : counts) {
         total += c;
@@ -143,7 +143,9 @@ WarningFlags evaluate_real(const RealBatch& kernel, std::span<const NDArray> arg
         strides[N + k] = results[k].strides();
         dtypes[N + k] = results[k].dtype();
     }
-    std::vector<std::int64_t> outside(static_cast<std::size_t>(loop_blocks_upper_bound(shape)), 0);
+    // Per-block counts; small inputs have one or two blocks, kept inside the object.
+    SmallVector<std::int64_t, 8> outside(static_cast<std::size_t>(loop_blocks_upper_bound(shape)),
+                                         0);
     strided_loop<kOperands>(shape, base, strides,
                             [&](std::int64_t block, const std::array<char*, N + K>& p,
                                 const std::array<std::int64_t, N + K>& step, std::int64_t n) {
@@ -221,7 +223,9 @@ WarningFlags evaluate(const ComplexBatch& kernel, const NDArray& z, const NDArra
     std::array<Shape, 2> strides{broadcast_strides(a, shape), result.strides()};
     const bool wide_in = a.dtype() == DType::Complex128;
     const bool wide_out = result.dtype() == DType::Complex128;
-    std::vector<std::int64_t> outside(static_cast<std::size_t>(loop_blocks_upper_bound(shape)), 0);
+    // Per-block counts; small inputs have one or two blocks, kept inside the object.
+    SmallVector<std::int64_t, 8> outside(static_cast<std::size_t>(loop_blocks_upper_bound(shape)),
+                                         0);
     strided_loop<2>(shape, base, strides,
                     [&](std::int64_t block, const std::array<char*, 2>& p,
                         const std::array<std::int64_t, 2>& step, std::int64_t n) {
