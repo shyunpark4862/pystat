@@ -148,3 +148,12 @@ def test_repr_rebuilds_the_array():
         assert b.shape == a.shape and b.dtype == a.dtype
         if a.dtype != pyst.string:
             assert np.array_equal(b.to_numpy(), a.to_numpy(), equal_nan=True)
+
+
+def test_string_min_max():
+    s = pyst.array([["abc", "Hello", "b"], ["z", "a", "m"]])
+    assert pyst.min(s) == "Hello" and pyst.max(s) == "z" and pyst.argmax(s) == 3
+    assert pyst.min(s, axis=1).to_numpy().tolist() == ["Hello", "a"]
+    assert pyst.argmin(s, axis=0).to_numpy().tolist() == [0, 0, 0]
+    with pytest.raises(TypeError, match="strings support"):
+        pyst.sum(s)

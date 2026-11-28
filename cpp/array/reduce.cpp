@@ -12,11 +12,13 @@
 #include <complex>
 #include <cstring>
 #include <limits>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
 #include "array/cast.hpp"
 #include "array/iterate.hpp"
+#include "array/string_heap.hpp"
 #include "base/error.hpp"
 #include "base/thread_pool.hpp"
 
@@ -313,9 +315,61 @@ std::vector<int> normalize_axes(const std::vector<std::int64_t>& axes, int ndim,
     return out;
 }
 
+namespace {
+
+/** min, max, argmin and argmax of strings: code-point order, the first of equal values. */
+NDArray reduce_strings(Reduce op, const NDArray& x_in, const ReduceOptions& o,
+                       const std::string& name) {
+    if (op != Reduce::Min && op != Reduce::Max && op != Reduce::ArgMin && op != Reduce::ArgMax) {
+        throw TypeError(name +
+                        ": not defined for dtype string; strings support min, max, argmin and "
+                        "argmax among the reductions");
+    }
+    if (o.weights != nullptr) {
+        throw ValueError(name + ": weights are not accepted");
+    }
+    Arranged a = arrange(x_in, o.axes);
+    Shape shape = result_shape(x_in, o.axes, o.keepdims, a.kept);
+    if (a.cols == 0 && a.rows > 0) {
+        throw ValueError(name + ": the input is empty along the reduced axes");
+    }
+    bool arg = op == Reduce::ArgMin || op == Reduce::ArgMax;
+    bool want_max = op == Reduce::Max || op == Reduce::ArgMax;
+    const auto* e = reinterpret_cast<const StringElement*>(a.data.data());
+    const StringHeap* heap = a.data.strings().get();
+    NDArray r = NDArray::allocate(arg ? DType::Int64 : DType::String, a.kept);
+    // Serial: new strings go to the result's heap in row order, a deterministic layout.
+    for (std::int64_t row = 0; row < a.rows; ++row) {
+        const StringElement* q = e + row * a.cols;
+        std::int64_t best = 0;
+        std::string_view value = string_of(q[0], heap);
+        for (std::int64_t i = 1; i < a.cols; ++i) {
+            std::string_view v = string_of(q[i], heap);
+            if (want_max ? v > value : v < value) {
+                best = i;
+                value = v;
+            }
+        }
+        if (arg) {
+            reinterpret_cast<std::int64_t*>(r.data())[row] = best;
+        } else {
+            StringElement made = r.strings()->make(value);
+            std::memcpy(r.data() + row * static_cast<std::int64_t>(sizeof(StringElement)), &made,
+                        sizeof(made));
+        }
+    }
+    NDArray shaped = r.with_geometry(r.offset(), shape, contiguous_strides(shape, r.itemsize()));
+    if (o.out == nullptr) {
+        return shaped;
+    }
+    return deliver(shaped, prepare(shape, shaped.dtype(), o.out, name));
+}
+
+} // namespace
+
 NDArray reduce(Reduce op, const NDArray& x_in, const ReduceOptions& o, const std::string& name) {
     if (x_in.dtype() == DType::String) {
-        throw TypeError(name + ": not defined for dtype string");
+        return reduce_strings(op, x_in, o, name);
     }
     Arranged a = arrange(x_in, o.axes);
     Shape shape = result_shape(x_in, o.axes, o.keepdims, a.kept);
