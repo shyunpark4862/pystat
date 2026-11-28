@@ -1,7 +1,9 @@
 # Accuracy contracts of pystat.sparse: normwise backward error in units of n·ε of the computation
 # dtype (process section 5.2), over the matrices of tests/sparse/test_sparse_accuracy.py (2-D and
-# 3-D Laplacians, random sparse Hermitian positive definite matrices of sizes 1 to 4000, float32
-# to complex128; for ldlt, saddle-point systems, shifted Laplacians and zero diagonals). A tolerance is the measured largest value rounded up.
+# 3-D Laplacians, random sparse Hermitian positive definite matrices of sizes 1 to 4000, a graded
+# Laplacian D L D and one within 1000 n eps of singular, float32 to complex128; for ldlt,
+# saddle-point systems, shifted Laplacians and zero diagonals; for lu, strong convection and
+# rows or columns graded down to 1e-10). A tolerance is the measured largest value rounded up.
 
 [factor_solve_cholesky]
 function = "pystat.sparse.factor_solve"
@@ -12,7 +14,7 @@ tolerance = 1.0
 [factor_logdet_cholesky]
 function = "pystat.sparse.factor_logdet"
 kind = "cholesky"
-measure = "|logdet - exact| / (max(1, |exact|) n eps), exact from the dense matrix in float64"
+measure = "|logdet - exact| / (max(1, |exact|, cond_1(a)) n eps), exact from the dense matrix in float64"
 tolerance = 1.0
 
 [factor_solve_ldlt]
@@ -53,7 +55,7 @@ tolerance = 1.0
 
 [iterative_solve]
 function = "pystat.sparse.iterative_solve"
-measure = "||b - a x|| / max(rtol ||b||, atol) for converged runs of cg, minres, gmres and bicgstab (with and without preconditioners)"
+measure = "max(reported, recomputed ||b - a x||) / (rtol ||b||) for converged runs of cg, minres, gmres and bicgstab (with and without preconditioners), rtol the default, 1e-3 and 1e-12 (1e-6 in float32)"
 tolerance = 1.0
 
 [iterative_least_squares]
@@ -63,10 +65,31 @@ tolerance = 6.0
 
 [expm_multiply]
 function = "pystat.sparse.expm_multiply"
-measure = "||y - y_ref||_inf / (||y_ref||_inf max(1, ||t a||_1) eps), y_ref from the exponential in 30-digit arithmetic (dense float64 above 20 rows)"
+measure = "||y - y_ref||_inf / (||y_ref||_inf max(1, ||t a||_1) eps), y_ref from the exponential in 30-digit arithmetic (dense float64 above 20 rows); random, non-normal and Jordan matrices, scalar and array t, ||t a||_1 up to about 15"
 tolerance = 7.0
 
 [one_norm_estimate]
 function = "pystat.sparse.one_norm_estimate"
 measure = "exact / estimate (the estimate never exceeds the exact 1-norm)"
 tolerance = 1.0
+
+[refactorize]
+function = "pystat.sparse.refactorize"
+measure = "||a x - b|| / ((||a|| ||x|| + ||b||) n eps) for factor_solve after new values on the pattern, kinds cholesky, ldlt and lu"
+tolerance = 1.0
+
+[incomplete_factorize]
+function = "pystat.sparse.incomplete_factorize"
+measure = "the same for factor_solve with ILU(0) and IC(0) of tridiagonal matrices, whose pattern admits no fill so that the incomplete factors are exact"
+tolerance = 1.0
+
+[matmul]
+function = "pystat.sparse.SparseMatrix.__matmul__"
+measure = "|y - exact| / (eps sum_j |a_ij| |x_jk|) entry by entry, sparse times dense (csr and csc) and sparse times sparse, exact sums of exact products"
+tolerance = 2.0
+
+[sum]
+function = "pystat.sum"
+measure = "|s - exact| / (eps sum |x|) of a sparse matrix, all entries and along both axes, csr and csc"
+tolerance = 2.0
+
