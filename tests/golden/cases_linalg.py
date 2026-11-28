@@ -37,3 +37,22 @@ def cases():
     yield "cholesky pivoted", lambda: L.cholesky(spd, pivoting=True)
     yield "cholesky_solve", lambda: L.cholesky_solve(L.cholesky(spd), b[2])
     yield "trace", lambda: L.trace(a)
+    t = _matrices((30, 20), 7)
+    yield "qr", lambda: L.qr(t)
+    yield "qr pivoted complete", lambda: L.qr(t, mode="complete", pivoting=True)
+    yield "svd", lambda: L.svd(t)
+    yield "svd wide full", lambda: L.svd(t.T, full=True)
+    yield "svd complex", lambda: L.svd(c)
+    yield "eig hermitian", lambda: L.eig(spd - 25.0 * pyst.eye(20), hermitian=True)
+    yield "eig hermitian subset", lambda: L.eig(spd, hermitian=True, index_range=(3, 9))
+    yield "eig generalized", lambda: L.eig(spd - 25.0 * pyst.eye(20), spd, hermitian=True)
+    yield "eig general", lambda: L.eig(m)
+    yield "eig general pencil", lambda: L.eig(m, spd)
+    yield "least_squares", lambda: L.least_squares(t, _matrices((30, 2), 8))
+    yield "least_squares svd", lambda: L.least_squares(t, _matrices((30, 2), 8), method="svd")
+    yield "rank", lambda: L.rank(a)
+    yield "pinv", lambda: L.pinv(t)
+    yield "matrix_norm", lambda: [L.matrix_norm(a, ord=o) for o in ("fro", "nuc", 1, 2, pyst.inf)]
+    yield "vector_norm", lambda: [L.vector_norm(a, ord=o, axis=-1) for o in (1, 2, 3.5, pyst.inf)]
+    yield "vector_norm large", lambda: L.vector_norm(_matrices((1_000_000,), 9))
+    yield "cond", lambda: [L.cond(m, ord=o) for o in (2, 1, pyst.inf, "fro")]

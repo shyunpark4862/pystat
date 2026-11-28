@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <vector>
 
 #include "array/ndarray.hpp"
 
@@ -55,5 +56,56 @@ NDArray cholesky_solve(const NDArray& c, const NDArray& b, bool upper);
 
 /** Sum of the diagonal with the given offset over the last two axes. */
 NDArray trace(const NDArray& a, std::int64_t offset);
+
+/** What qr returns: thin factors, the full square Q, or R alone. */
+enum class QrMode { Reduced, Complete, R };
+
+/** QR: a = q r, or a[:, perm] = q r with column pivoting (perm empty otherwise; q empty in
+ * mode R). */
+void qr(const NDArray& a, QrMode mode, bool pivoting, NDArray& q, NDArray& r, NDArray& perm);
+
+/** SVD a = u diag(s) vh; with `vectors` false only s. Signs follow the rule of section 3. */
+void svd(const NDArray& a, bool full, bool vectors, NDArray& u, NDArray& s, NDArray& vh);
+
+/** A subset of eigenvalues of a Hermitian problem: by ascending index [first, last) or by value
+ * (low, high]. */
+struct EigRange {
+    bool by_index = false;
+    bool by_value = false;
+    std::int64_t first = 0;
+    std::int64_t last = 0;
+    double low = 0;
+    double high = 0;
+};
+
+/** Eigenvalues w and right eigenvectors v (columns) of a, or of the pencil (a, b) when b is not
+ * null. Hermitian problems give real ascending w; others complex w and v. */
+void eig(const NDArray& a, const NDArray* b, bool hermitian, bool vectors, const EigRange& range,
+         NDArray& w, NDArray& v);
+
+/** Least squares min ||a x - b||₂ with the minimum-norm solution for rank-deficient a; rtol < 0
+ * selects the default. */
+void least_squares(const NDArray& a, const NDArray& b, double rtol, bool use_svd, NDArray& x,
+                   NDArray& rank);
+
+/** The default relative tolerance of rank decisions: max(M, N) times the dtype's epsilon. */
+double default_rtol(const NDArray& a);
+
+NDArray rank(const NDArray& a, double rtol, bool hermitian);
+
+NDArray pinv(const NDArray& a, double rtol, bool hermitian);
+
+/** Matrix norms: ord 1, 2 or inf (as 1, 2, 0 with inf = true), "fro" or "nuc". */
+enum class MatrixOrd { One, Two, Inf, Fro, Nuc };
+
+NDArray matrix_norm(const NDArray& a, MatrixOrd ord, bool keepdims);
+
+/** Vector p-norm over `axes` (all axes when empty); p = inf for the largest magnitude. */
+NDArray vector_norm(const NDArray& x, double p, const std::vector<int>& axes, bool all_axes,
+                    bool keepdims);
+
+/** Condition number in the 2-norm (from singular values), or ord 1, inf or "fro" exactly from
+ * the inverse; `estimate` gives the 1-norm LAPACK estimate after LU. */
+NDArray cond(const NDArray& a, MatrixOrd ord, bool estimate);
 
 } // namespace pyst::linalg

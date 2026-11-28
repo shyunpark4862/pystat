@@ -36,4 +36,59 @@ class CholeskyPivoted(NamedTuple):
     rank: object
 
 
-__all__ = ["LU", "CholeskyPivoted", "LUPacked", "LogDet"]
+class QR(NamedTuple):
+    """a = q @ r: q with orthonormal columns, r upper trapezoidal."""
+
+    q: _core.ndarray
+    r: _core.ndarray
+
+
+class QRPivoted(NamedTuple):
+    """a[:, perm] = q @ r, with |r[i, i]| non-increasing (rank-revealing)."""
+
+    q: _core.ndarray
+    r: _core.ndarray
+    perm: _core.ndarray
+
+
+class RPivoted(NamedTuple):
+    """The r factor and the column permutation of a pivoted QR (mode="r")."""
+
+    r: _core.ndarray
+    perm: _core.ndarray
+
+
+class SVD(NamedTuple):
+    """a = u @ diag(s) @ vh, s descending; each column of u has its largest entry real positive."""
+
+    u: _core.ndarray
+    s: _core.ndarray
+    vh: _core.ndarray
+
+
+class Eig(NamedTuple):
+    """a @ v[:, j] = w[j] * v[:, j]; the largest entry of each column of v is real positive."""
+
+    w: _core.ndarray
+    v: _core.ndarray
+
+
+class LeastSquares(NamedTuple):
+    """The minimum-norm least-squares solution and the effective rank of a."""
+
+    x: _core.ndarray
+    rank: object
+
+
+__all__ = [
+    "LU",
+    "QR",
+    "SVD",
+    "CholeskyPivoted",
+    "Eig",
+    "LUPacked",
+    "LeastSquares",
+    "LogDet",
+    "QRPivoted",
+    "RPivoted",
+]

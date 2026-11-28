@@ -261,6 +261,367 @@ Real<T> trcon(char norm, char uplo, char diag, Int n, const T* a, Int lda) {
     return rcond;
 }
 
+/** Size of the optimal workspace that a query (lwork = -1) wrote to `query`. */
+template <class T>
+Int query_size(T query) {
+    return std::max<Int>(1, static_cast<Int>(std::real(query)));
+}
+
+/** Householder QR; tau has min(m, n) entries. */
+template <class T>
+Int geqrf(Int m, Int n, T* a, Int lda, T* tau) {
+    Int info = 0;
+    Int lwork = -1;
+    T q{};
+    PYST_LAPACK(geqrf, &m, &n, a, &lda, tau, &q, &lwork, &info);
+    lwork = query_size(q);
+    T* work = workspace<T, 1>(lwork);
+    PYST_LAPACK(geqrf, &m, &n, a, &lda, tau, work, &lwork, &info);
+    return info;
+}
+
+/** Column-pivoted QR; jpvt must be zero on entry (all columns free). */
+template <class T>
+Int geqp3(Int m, Int n, T* a, Int lda, Int* jpvt, T* tau) {
+    Int info = 0;
+    Int lwork = -1;
+    T q{};
+    if constexpr (kComplex<T>) {
+        Real<T>* rwork = workspace<Real<T>, 2>(2 * n);
+        PYST_LAPACK(geqp3, &m, &n, a, &lda, jpvt, tau, &q, &lwork, rwork, &info);
+        lwork = query_size(q);
+        T* work = workspace<T, 1>(lwork);
+        PYST_LAPACK(geqp3, &m, &n, a, &lda, jpvt, tau, work, &lwork, rwork, &info);
+    } else {
+        PYST_LAPACK(geqp3, &m, &n, a, &lda, jpvt, tau, &q, &lwork, &info);
+        lwork = query_size(q);
+        T* work = workspace<T, 1>(lwork);
+        PYST_LAPACK(geqp3, &m, &n, a, &lda, jpvt, tau, work, &lwork, &info);
+    }
+    return info;
+}
+
+/** The first n columns of Q from k reflectors (orgqr, or ungqr for complex). */
+template <class T>
+Int orgqr(Int m, Int n, Int k, T* a, Int lda, const T* tau) {
+    Int info = 0;
+    Int lwork = -1;
+    T q{};
+    auto call = [&](T* work) {
+        if constexpr (std::is_same_v<T, float>) {
+            sorgqr_(&m, &n, &k, a, &lda, tau, work, &lwork, &info);
+        } else if constexpr (std::is_same_v<T, double>) {
+            dorgqr_(&m, &n, &k, a, &lda, tau, work, &lwork, &info);
+        } else if constexpr (std::is_same_v<T, std::complex<float>>) {
+            cungqr_(&m, &n, &k, a, &lda, tau, work, &lwork, &info);
+        } else {
+            zungqr_(&m, &n, &k, a, &lda, tau, work, &lwork, &info);
+        }
+    };
+    call(&q);
+    lwork = query_size(q);
+    call(workspace<T, 1>(lwork));
+    return info;
+}
+
+/** SVD by divide and conquer; jobz 'N' (values), 'S' (thin) or 'A' (full). */
+template <class T>
+Int gesdd(char jobz, Int m, Int n, T* a, Int lda, Real<T>* s, T* u, Int ldu, T* vt, Int ldvt) {
+    Int info = 0;
+    Int lwork = -1;
+    Int mn = std::min(m, n);
+    Int* iwork = workspace<Int, 3>(8 * mn);
+    T q{};
+    // The workspace query costs as much as a small SVD: reuse its answer for the same problem
+    // shape, as in a batch.
+    thread_local Int last_m = -1;
+    thread_local Int last_n = -1;
+    thread_local char last_job = 0;
+    thread_local Int last_lwork = 0;
+    bool known = last_m == m && last_n == n && last_job == jobz && lda == m;
+    if constexpr (kComplex<T>) {
+        Int mx = std::max(m, n);
+        Int lrwork =
+            jobz == 'N' ? 7 * mn : std::max(5 * mn * mn + 5 * mn, 2 * mx * mn + 2 * mn * mn + mn);
+        Real<T>* rwork = workspace<Real<T>, 2>(std::max<Int>(1, lrwork));
+        if (known) {
+            lwork = last_lwork;
+        } else {
+            PYST_LAPACK(gesdd, &jobz, &m, &n, a, &lda, s, u, &ldu, vt, &ldvt, &q, &lwork, rwork,
+                        iwork, &info);
+            lwork = query_size(q);
+        }
+        T* work = workspace<T, 1>(lwork);
+        PYST_LAPACK(gesdd, &jobz, &m, &n, a, &lda, s, u, &ldu, vt, &ldvt, work, &lwork, rwork,
+                    iwork, &info);
+    } else {
+        if (known) {
+            lwork = last_lwork;
+        } else {
+            PYST_LAPACK(gesdd, &jobz, &m, &n, a, &lda, s, u, &ldu, vt, &ldvt, &q, &lwork, iwork,
+                        &info);
+            lwork = query_size(q);
+        }
+        T* work = workspace<T, 1>(lwork);
+        PYST_LAPACK(gesdd, &jobz, &m, &n, a, &lda, s, u, &ldu, vt, &ldvt, work, &lwork, iwork,
+                    &info);
+    }
+    last_m = m;
+    last_n = n;
+    last_job = jobz;
+    last_lwork = lwork;
+    return info;
+}
+
+/** SVD by QR iteration, the fallback when divide and conquer does not converge. */
+template <class T>
+Int gesvd(char job, Int m, Int n, T* a, Int lda, Real<T>* s, T* u, Int ldu, T* vt, Int ldvt) {
+    Int info = 0;
+    Int lwork = -1;
+    T q{};
+    if constexpr (kComplex<T>) {
+        Real<T>* rwork = workspace<Real<T>, 2>(5 * std::min(m, n));
+        PYST_LAPACK(gesvd, &job, &job, &m, &n, a, &lda, s, u, &ldu, vt, &ldvt, &q, &lwork, rwork,
+                    &info);
+        lwork = query_size(q);
+        T* work = workspace<T, 1>(lwork);
+        PYST_LAPACK(gesvd, &job, &job, &m, &n, a, &lda, s, u, &ldu, vt, &ldvt, work, &lwork, rwork,
+                    &info);
+    } else {
+        PYST_LAPACK(gesvd, &job, &job, &m, &n, a, &lda, s, u, &ldu, vt, &ldvt, &q, &lwork, &info);
+        lwork = query_size(q);
+        T* work = workspace<T, 1>(lwork);
+        PYST_LAPACK(gesvd, &job, &job, &m, &n, a, &lda, s, u, &ldu, vt, &ldvt, work, &lwork, &info);
+    }
+    return info;
+}
+
+/** Hermitian eigenproblem by relatively robust representations (syevr / heevr) on the lower
+ * triangle; range 'A', 'V' (vl < w <= vu) or 'I' (il..iu, 1-based). Returns the count in found. */
+template <class T>
+Int syevr(char jobz, char range, Int n, T* a, Int lda, Real<T> vl, Real<T> vu, Int il, Int iu,
+          Int& found, Real<T>* w, T* z, Int ldz) {
+    Int info = 0;
+    char uplo = 'L';
+    Real<T> abstol = 0;
+    Int* isuppz = workspace<Int, 4>(2 * std::max<Int>(1, n));
+    Int lwork = -1;
+    Int liwork = -1;
+    T q{};
+    Int iq = 0;
+    if constexpr (kComplex<T>) {
+        Int lrwork = -1;
+        Real<T> rq = 0;
+        PYST_LAPACK_SYHE(syevr, heevr, &jobz, &range, &uplo, &n, a, &lda, &vl, &vu, &il, &iu,
+                         &abstol, &found, w, z, &ldz, isuppz, &q, &lwork, &rq, &lrwork, &iq,
+                         &liwork, &info);
+        lwork = query_size(q);
+        lrwork = std::max<Int>(1, static_cast<Int>(rq));
+        liwork = std::max<Int>(1, iq);
+        T* work = workspace<T, 1>(lwork);
+        Real<T>* rwork = workspace<Real<T>, 2>(lrwork);
+        Int* iwork = workspace<Int, 3>(liwork);
+        PYST_LAPACK_SYHE(syevr, heevr, &jobz, &range, &uplo, &n, a, &lda, &vl, &vu, &il, &iu,
+                         &abstol, &found, w, z, &ldz, isuppz, work, &lwork, rwork, &lrwork, iwork,
+                         &liwork, &info);
+    } else {
+        PYST_LAPACK(syevr, &jobz, &range, &uplo, &n, a, &lda, &vl, &vu, &il, &iu, &abstol, &found,
+                    w, z, &ldz, isuppz, &q, &lwork, &iq, &liwork, &info);
+        lwork = query_size(q);
+        liwork = std::max<Int>(1, iq);
+        T* work = workspace<T, 1>(lwork);
+        Int* iwork = workspace<Int, 3>(liwork);
+        PYST_LAPACK(syevr, &jobz, &range, &uplo, &n, a, &lda, &vl, &vu, &il, &iu, &abstol, &found,
+                    w, z, &ldz, isuppz, work, &lwork, iwork, &liwork, &info);
+    }
+    return info;
+}
+
+/** Generalized Hermitian-definite problem a v = w b v (sygvd / hegvd), lower triangles. */
+template <class T>
+Int sygvd(char jobz, Int n, T* a, Int lda, T* b, Int ldb, Real<T>* w) {
+    Int info = 0;
+    Int itype = 1;
+    char uplo = 'L';
+    Int lwork = -1;
+    Int liwork = -1;
+    T q{};
+    Int iq = 0;
+    if constexpr (kComplex<T>) {
+        Int lrwork = -1;
+        Real<T> rq = 0;
+        PYST_LAPACK_SYHE(sygvd, hegvd, &itype, &jobz, &uplo, &n, a, &lda, b, &ldb, w, &q, &lwork,
+                         &rq, &lrwork, &iq, &liwork, &info);
+        lwork = query_size(q);
+        lrwork = std::max<Int>(1, static_cast<Int>(rq));
+        liwork = std::max<Int>(1, iq);
+        T* work = workspace<T, 1>(lwork);
+        Real<T>* rwork = workspace<Real<T>, 2>(lrwork);
+        Int* iwork = workspace<Int, 3>(liwork);
+        PYST_LAPACK_SYHE(sygvd, hegvd, &itype, &jobz, &uplo, &n, a, &lda, b, &ldb, w, work, &lwork,
+                         rwork, &lrwork, iwork, &liwork, &info);
+    } else {
+        PYST_LAPACK(sygvd, &itype, &jobz, &uplo, &n, a, &lda, b, &ldb, w, &q, &lwork, &iq, &liwork,
+                    &info);
+        lwork = query_size(q);
+        liwork = std::max<Int>(1, iq);
+        T* work = workspace<T, 1>(lwork);
+        Int* iwork = workspace<Int, 3>(liwork);
+        PYST_LAPACK(sygvd, &itype, &jobz, &uplo, &n, a, &lda, b, &ldb, w, work, &lwork, iwork,
+                    &liwork, &info);
+    }
+    return info;
+}
+
+/** Nonsymmetric eigenproblem (geev), right vectors only. For real T the eigenvalues come as
+ * wr + i wi and complex pairs of vectors share two columns of vr. */
+template <class T>
+Int geev(char jobvr, Int n, T* a, Int lda, T* w_or_wr, Real<T>* wi, T* vr, Int ldvr) {
+    Int info = 0;
+    char jobvl = 'N';
+    Int ldvl = 1;
+    T vl{};
+    Int lwork = -1;
+    T q{};
+    if constexpr (kComplex<T>) {
+        Real<T>* rwork = workspace<Real<T>, 2>(2 * n);
+        PYST_LAPACK(geev, &jobvl, &jobvr, &n, a, &lda, w_or_wr, &vl, &ldvl, vr, &ldvr, &q, &lwork,
+                    rwork, &info);
+        lwork = query_size(q);
+        T* work = workspace<T, 1>(lwork);
+        PYST_LAPACK(geev, &jobvl, &jobvr, &n, a, &lda, w_or_wr, &vl, &ldvl, vr, &ldvr, work, &lwork,
+                    rwork, &info);
+    } else {
+        PYST_LAPACK(geev, &jobvl, &jobvr, &n, a, &lda, w_or_wr, wi, &vl, &ldvl, vr, &ldvr, &q,
+                    &lwork, &info);
+        lwork = query_size(q);
+        T* work = workspace<T, 1>(lwork);
+        PYST_LAPACK(geev, &jobvl, &jobvr, &n, a, &lda, w_or_wr, wi, &vl, &ldvl, vr, &ldvr, work,
+                    &lwork, &info);
+    }
+    return info;
+}
+
+/** Generalized nonsymmetric eigenproblem (ggev): eigenvalues alpha / beta. For real T,
+ * alpha = alphar + i alphai. */
+template <class T>
+Int ggev(char jobvr, Int n, T* a, Int lda, T* b, Int ldb, T* alpha, Real<T>* alphai, T* beta, T* vr,
+         Int ldvr) {
+    Int info = 0;
+    char jobvl = 'N';
+    Int ldvl = 1;
+    T vl{};
+    Int lwork = -1;
+    T q{};
+    if constexpr (kComplex<T>) {
+        Real<T>* rwork = workspace<Real<T>, 2>(8 * n);
+        PYST_LAPACK(ggev, &jobvl, &jobvr, &n, a, &lda, b, &ldb, alpha, beta, &vl, &ldvl, vr, &ldvr,
+                    &q, &lwork, rwork, &info);
+        lwork = query_size(q);
+        T* work = workspace<T, 1>(lwork);
+        PYST_LAPACK(ggev, &jobvl, &jobvr, &n, a, &lda, b, &ldb, alpha, beta, &vl, &ldvl, vr, &ldvr,
+                    work, &lwork, rwork, &info);
+    } else {
+        PYST_LAPACK(ggev, &jobvl, &jobvr, &n, a, &lda, b, &ldb, alpha, alphai, beta, &vl, &ldvl, vr,
+                    &ldvr, &q, &lwork, &info);
+        lwork = query_size(q);
+        T* work = workspace<T, 1>(lwork);
+        PYST_LAPACK(ggev, &jobvl, &jobvr, &n, a, &lda, b, &ldb, alpha, alphai, beta, &vl, &ldvl, vr,
+                    &ldvr, work, &lwork, &info);
+    }
+    return info;
+}
+
+/** Least squares by complete orthogonal factorization with column pivoting (gelsy); b has
+ * max(m, n) rows. */
+template <class T>
+Int gelsy(Int m, Int n, Int nrhs, T* a, Int lda, T* b, Int ldb, Int* jpvt, Real<T> rcond,
+          Int& rank) {
+    Int info = 0;
+    Int lwork = -1;
+    T q{};
+    if constexpr (kComplex<T>) {
+        Real<T>* rwork = workspace<Real<T>, 2>(2 * n);
+        PYST_LAPACK(gelsy, &m, &n, &nrhs, a, &lda, b, &ldb, jpvt, &rcond, &rank, &q, &lwork, rwork,
+                    &info);
+        lwork = query_size(q);
+        T* work = workspace<T, 1>(lwork);
+        PYST_LAPACK(gelsy, &m, &n, &nrhs, a, &lda, b, &ldb, jpvt, &rcond, &rank, work, &lwork,
+                    rwork, &info);
+    } else {
+        PYST_LAPACK(gelsy, &m, &n, &nrhs, a, &lda, b, &ldb, jpvt, &rcond, &rank, &q, &lwork, &info);
+        lwork = query_size(q);
+        T* work = workspace<T, 1>(lwork);
+        PYST_LAPACK(gelsy, &m, &n, &nrhs, a, &lda, b, &ldb, jpvt, &rcond, &rank, work, &lwork,
+                    &info);
+    }
+    return info;
+}
+
+/** Least squares by the SVD (gelsd). */
+template <class T>
+Int gelsd(Int m, Int n, Int nrhs, T* a, Int lda, T* b, Int ldb, Real<T>* s, Real<T> rcond,
+          Int& rank) {
+    Int info = 0;
+    Int lwork = -1;
+    T q{};
+    Int iq = 0;
+    if constexpr (kComplex<T>) {
+        Real<T> rq = 0;
+        PYST_LAPACK(gelsd, &m, &n, &nrhs, a, &lda, b, &ldb, s, &rcond, &rank, &q, &lwork, &rq, &iq,
+                    &info);
+        lwork = query_size(q);
+        Real<T>* rwork = workspace<Real<T>, 2>(std::max<Int>(1, static_cast<Int>(rq)));
+        Int* iwork = workspace<Int, 3>(std::max<Int>(1, iq));
+        T* work = workspace<T, 1>(lwork);
+        PYST_LAPACK(gelsd, &m, &n, &nrhs, a, &lda, b, &ldb, s, &rcond, &rank, work, &lwork, rwork,
+                    iwork, &info);
+    } else {
+        PYST_LAPACK(gelsd, &m, &n, &nrhs, a, &lda, b, &ldb, s, &rcond, &rank, &q, &lwork, &iq,
+                    &info);
+        lwork = query_size(q);
+        Int* iwork = workspace<Int, 3>(std::max<Int>(1, iq));
+        T* work = workspace<T, 1>(lwork);
+        PYST_LAPACK(gelsd, &m, &n, &nrhs, a, &lda, b, &ldb, s, &rcond, &rank, work, &lwork, iwork,
+                    &info);
+    }
+    return info;
+}
+
+/** Hermitian eigenproblem, the whole spectrum, by divide and conquer (syevd / heevd) on the
+ * lower triangle; with jobz 'V' the vectors overwrite a. */
+template <class T>
+Int syevd(char jobz, Int n, T* a, Int lda, Real<T>* w) {
+    Int info = 0;
+    char uplo = 'L';
+    Int lwork = -1;
+    Int liwork = -1;
+    T q{};
+    Int iq = 0;
+    if constexpr (kComplex<T>) {
+        Int lrwork = -1;
+        Real<T> rq = 0;
+        PYST_LAPACK_SYHE(syevd, heevd, &jobz, &uplo, &n, a, &lda, w, &q, &lwork, &rq, &lrwork, &iq,
+                         &liwork, &info);
+        lwork = query_size(q);
+        lrwork = std::max<Int>(1, static_cast<Int>(rq));
+        liwork = std::max<Int>(1, iq);
+        T* work = workspace<T, 1>(lwork);
+        Real<T>* rwork = workspace<Real<T>, 2>(lrwork);
+        Int* iwork = workspace<Int, 3>(liwork);
+        PYST_LAPACK_SYHE(syevd, heevd, &jobz, &uplo, &n, a, &lda, w, work, &lwork, rwork, &lrwork,
+                         iwork, &liwork, &info);
+    } else {
+        PYST_LAPACK(syevd, &jobz, &uplo, &n, a, &lda, w, &q, &lwork, &iq, &liwork, &info);
+        lwork = query_size(q);
+        liwork = std::max<Int>(1, iq);
+        T* work = workspace<T, 1>(lwork);
+        Int* iwork = workspace<Int, 3>(liwork);
+        PYST_LAPACK(syevd, &jobz, &uplo, &n, a, &lda, w, work, &lwork, iwork, &liwork, &info);
+    }
+    return info;
+}
+
 #undef PYST_LAPACK
 #undef PYST_LAPACK_SYHE
 

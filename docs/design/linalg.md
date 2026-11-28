@@ -74,3 +74,42 @@ lands.
   `rank` columns of c, its tolerance n ε max(diag a).
 - `cholesky_solve(c, b, *, upper)`: `potrs` with the factor.
 - `trace(a, *, offset)` sums a diagonal in the order of its index.
+
+## 3. Decompositions, least squares and derived quantities
+
+- **Sign rule.** Every eigenvector and singular vector is scaled by a unit factor so that its
+  entry of largest magnitude (the first on ties) is real and positive; for the SVD the factor is
+  applied to the column of u and its inverse to the row of vh. Results then do not depend on the
+  sign choices inside LAPACK.
+- `qr(a, *, mode, pivoting)`: `geqrf` (or `geqp3` with pivoting, `a[:, perm] = q @ r`) and
+  `orgqr`/`ungqr` for the thin (`"reduced"`) or square (`"complete"`) Q; `mode="r"` returns r,
+  or `RPivoted(r, perm)` with pivoting. LAPACK's signs of the diagonal of r are kept.
+- `svd(a, *, full, vectors)`: divide and conquer (`gesdd`), QR iteration (`gesvd`) if it does
+  not converge. Accelerate is about 10% faster on tall matrices, so the tall orientation is
+  factored: a wide matrix through `aᵀ`, which is its C-order data read column-major and whose
+  factors read back in C order are vh and u. The workspace size is reused for a batch of equal
+  shapes. Non-finite input is a `LinAlgError`.
+- `eig(a, b=None, *, hermitian, vectors, index_range, value_range)`: Hermitian problems read
+  the lower triangle; the whole spectrum is divide and conquer (`syevd`/`heevd`, whose vectors
+  stay orthogonal where `syevr` loses up to 50 n ε on clustered eigenvalues), a subset is
+  `syevr`/`heevr`: `index_range=(i, j)` is the half-open range of ascending positions, as a
+  slice, and `value_range=(lo, hi)` the eigenvalues in `(lo, hi]`, for a single matrix only (the
+  count differs between matrices). With b positive definite: `sygvd`/`hegvd`, vectors normalized
+  so that `vᴴ b v = I`, ranges selected from the whole spectrum. Non-Hermitian problems give
+  complex w and v for any input (`geev`, or `ggev` for a pencil, where `beta = 0` gives an
+  infinite eigenvalue and vectors are rescaled to unit 2-norm), in LAPACK's order.
+- `least_squares(a, b, *, rtol, method)`: `"qr"` is the complete orthogonal factorization with
+  column pivoting (`gelsy`), `"svd"` is `gelsd`; both return the minimum-norm solution and the
+  effective rank. The default `rtol` of every rank decision (`least_squares`, `rank`, `pinv`)
+  is `max(M, N) ε`.
+- `rank`, `pinv`: from singular values, or eigenvalues with `hermitian=True` (`syevd`); `pinv`
+  forms `vh_rᴴ diag(1/s_r) u_rᴴ` with one `gemm`.
+- `matrix_norm(a, *, ord, keepdims)`: `"fro"` (as `vector_norm` of the matrix), `"nuc"` and 2
+  from singular values, 1 and inf as the largest column and row sums. `cond(a, *, ord,
+  estimate)`: 2 from singular values (rectangular allowed), 1, inf and `"fro"` exactly from the
+  inverse, `estimate=True` the LAPACK 1-norm estimate after LU; a singular matrix gives inf.
+- `vector_norm(x, *, ord, axis, keepdims)`: any `ord > 0` or inf, over all axes or the given
+  ones (moved last and made contiguous). Sums of squares use Accelerate's dot products for
+  float64 and complex128 and pystat's blocks of `kBlockElements` with eight double accumulators
+  otherwise (combined in block order); when a plain sum over- or underflows the norm is
+  recomputed scaled by the largest magnitude.

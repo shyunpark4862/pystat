@@ -168,9 +168,151 @@ def measure(name: str) -> float:
                 worst = max(
                     worst, abs(complex(L.trace(pyst.asarray(a))) - ref) / (scale * n * eps(dtype))
                 )
+        elif name in ("qr", "qr_pivoted"):
+            for dtype, a in rectangular_cases():
+                n = max(a.shape)
+                if name == "qr":
+                    q, r = L.qr(pyst.asarray(a))
+                    target = a
+                else:
+                    q, r, perm = L.qr(pyst.asarray(a), pivoting=True)
+                    target = a[:, perm.to_numpy()]
+                q = q.to_numpy().astype(complex)
+                worst = max(
+                    worst,
+                    factor_error(target, q @ r.to_numpy(), n, dtype),
+                    orthogonality(q, n, dtype),
+                )
+        elif name == "svd":
+            for dtype, a in rectangular_cases():
+                n = max(a.shape)
+                u, s_, vh = L.svd(pyst.asarray(a))
+                u, vh = u.to_numpy().astype(complex), vh.to_numpy().astype(complex)
+                worst = max(
+                    worst,
+                    factor_error(a, (u * s_.to_numpy()) @ vh, n, dtype),
+                    orthogonality(u, n, dtype),
+                    orthogonality(vh.conj().T, n, dtype),
+                )
+        elif name == "eig_hermitian":
+            for dtype, n, a in cases("hermitian"):
+                m = read_matrix(a, "hermitian")
+                w, v = L.eig(pyst.asarray(a), hermitian=True)
+                v = v.to_numpy().astype(complex)
+                residual = norm(m @ v - v * w.to_numpy())
+                worst = max(
+                    worst, residual / (norm(m) * n * eps(dtype)), orthogonality(v, n, dtype)
+                )
+        elif name == "eig_hermitian_subset":
+            for dtype, n, a in cases("hermitian"):
+                m = read_matrix(a, "hermitian")
+                first, last = n // 4, max(n // 4 + 1, (3 * n) // 4)
+                w, v = L.eig(pyst.asarray(a), hermitian=True, index_range=(first, last))
+                v = v.to_numpy().astype(complex)
+                residual = norm(m @ v - v * w.to_numpy())
+                worst = max(
+                    worst, residual / (norm(m) * n * eps(dtype)), orthogonality(v, n, dtype)
+                )
+        elif name == "eig":
+            for dtype, n, a in cases():
+                w, v = L.eig(pyst.asarray(a))
+                v = v.to_numpy().astype(complex)
+                residual = norm(a @ v - v * w.to_numpy())
+                worst = max(worst, residual / (norm(a) * norm(v) * n * eps(dtype)))
+        elif name == "eig_generalized_hermitian":
+            for dtype, n, a in cases("hermitian"):
+                b = matrix(rng, n, 10.0, dtype, "positive_definite")
+                m, bm = read_matrix(a, "hermitian"), read_matrix(b, "hermitian")
+                w, v = L.eig(pyst.asarray(a), pyst.asarray(b), hermitian=True)
+                v, w = v.to_numpy().astype(complex), w.to_numpy()
+                residual = norm(m @ v - (bm @ v) * w)
+                scale = (norm(m) + norm(bm) * float(np.max(np.abs(w)))) * norm(v)
+                worst = max(worst, residual / (scale * n * eps(dtype)))
+        elif name == "least_squares":
+            for dtype, a in rectangular_cases(tall=True):
+                n = max(a.shape)
+                b = rng.standard_normal(a.shape[0]).astype(dtype)
+                for method in ("qr", "svd"):
+                    x, _ = L.least_squares(pyst.asarray(a), pyst.asarray(b), method=method)
+                    x = x.to_numpy().astype(complex)
+                    ac = a.astype(complex)
+                    # The optimality residual a^H (a x - b) against its natural scale.
+                    r = ac.conj().T @ (ac @ x - b)
+                    scale = norm(ac) * (norm(ac) * norm(x) + norm(b))
+                    worst = max(worst, norm(r) / (scale * n * eps(dtype)))
+        elif name == "pinv":
+            for dtype, a in rectangular_cases():
+                n = max(a.shape)
+                x = L.pinv(pyst.asarray(a)).to_numpy().astype(complex)
+                ac = a.astype(complex)
+                worst = max(
+                    worst, norm(ac @ x @ ac - ac) / (norm(ac) * norm(x) * norm(ac) * n * eps(dtype))
+                )
+        elif name in ("matrix_norm", "vector_norm"):
+            for dtype, a in rectangular_cases():
+                n = a.size
+                ac = a.astype(np.complex128)
+                exact = {
+                    "fro": math.sqrt(math.fsum(np.abs(ac.ravel()) ** 2)),
+                    1: max(math.fsum(np.abs(c)) for c in ac.T),
+                    np.inf: max(math.fsum(np.abs(c)) for c in ac),
+                }
+                for o, ref in exact.items():
+                    if name == "matrix_norm":
+                        got = L.matrix_norm(pyst.asarray(a), ord=o)
+                    else:
+                        got = (
+                            L.vector_norm(pyst.asarray(a), ord=2 if o == "fro" else o)
+                            if o != np.inf
+                            else ref
+                        )
+                        if o == 1:
+                            ref = math.fsum(np.abs(ac.ravel()))
+                    worst = max(worst, abs(got - ref) / (ref * n * eps(dtype)))
+        elif name == "cond":
+            for dtype, n, a in cases():
+                ac = a.astype(np.complex128)
+                ref = np.linalg.cond(ac)
+                got = L.cond(pyst.asarray(a))
+                worst = max(worst, abs(got - ref) / (ref * ref * n * eps(dtype)))
+        elif name == "rank":
+            for dtype in DTYPES:
+                for k in (0, 1, 3, 7):
+                    left = rng.standard_normal((20, k)).astype(dtype)
+                    right = rng.standard_normal((k, 15)).astype(dtype)
+                    worst = max(worst, abs(L.rank(pyst.asarray(left @ right)) - k))
         else:
             raise KeyError(name)
     return worst
+
+
+def orthogonality(q, n, dtype) -> float:
+    """||qᴴ q - I|| / (n eps) for a matrix with orthonormal columns."""
+    g = q.conj().T @ q
+    return norm(g - np.eye(g.shape[0])) / (n * eps(dtype))
+
+
+def rectangular_cases(tall=False):
+    rng = np.random.default_rng(13)
+    shapes = [(1, 1), (3, 5), (5, 3), (17, 9), (9, 17), (64, 40), (40, 64)]
+    for dtype in DTYPES:
+        for m, n in shapes:
+            if tall and m < n:
+                continue
+            for cond in CONDITIONS:
+                k = min(m, n)
+                real = np.dtype(dtype).kind == "f"
+                if dtype in (np.float32, np.complex64) and cond > 1e5:
+                    cond = 1e5
+
+                def basis(rows, k=k, real=real):
+                    z = rng.standard_normal((rows, k))
+                    if not real:
+                        z = z + 1j * rng.standard_normal((rows, k))
+                    return np.linalg.qr(z)[0]
+
+                s = np.geomspace(1.0, 1.0 / cond, k)
+                yield dtype, ((basis(m) * s) @ basis(n).conj().T).astype(dtype)
 
 
 @pytest.mark.parametrize("name", sorted(CONTRACT))

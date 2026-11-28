@@ -4,11 +4,13 @@
  * The `pystat.linalg` submodule: argument checking, ConditioningWarning, named-tuple results.
  */
 
+#include <cmath>
 #include <cstdio>
 #include <string>
 
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/vector.h>
 
 #include "array/ndarray.hpp"
 #include "base/error.hpp"
@@ -64,6 +66,62 @@ void warn_conditioning(const char* function, const la::Conditioning& c) {
     t[static_cast<std::size_t>(Warning::Conditioning)] = {text,
                                                           "and the results may be inaccurate"};
     emit_warnings(function, flags, t);
+}
+
+/** An optional relative tolerance: None gives -1 (the default), otherwise a number >= 0. */
+double rtol_arg(nb::handle value, const char* function) {
+    if (value.is_none()) {
+        return -1.0;
+    }
+    if (!PyFloat_Check(value.ptr()) && !PyLong_Check(value.ptr())) {
+        throw TypeError(std::string(function) + ": 'rtol' must be a number or None");
+    }
+    double r = nb::cast<double>(value);
+    if (!(r >= 0)) {
+        throw ValueError(std::string(function) + ": 'rtol' must be non-negative");
+    }
+    return r;
+}
+
+/** ord of matrix_norm and cond: 1, 2, inf, "fro" or "nuc". */
+la::MatrixOrd matrix_ord(nb::handle value, const char* function) {
+    if (nb::isinstance<nb::str>(value)) {
+        std::string s = nb::cast<std::string>(value);
+        if (s == "fro") {
+            return la::MatrixOrd::Fro;
+        }
+        if (s == "nuc") {
+            return la::MatrixOrd::Nuc;
+        }
+    } else if (!PyBool_Check(value.ptr()) &&
+               (PyFloat_Check(value.ptr()) || PyLong_Check(value.ptr()))) {
+        double v = nb::cast<double>(value);
+        if (v == 1) {
+            return la::MatrixOrd::One;
+        }
+        if (v == 2) {
+            return la::MatrixOrd::Two;
+        }
+        if (std::isinf(v) && v > 0) {
+            return la::MatrixOrd::Inf;
+        }
+    }
+    throw ValueError(std::string(function) + ": ord must be 1, 2, inf, \"fro\" or \"nuc\"");
+}
+
+/** A (first, last) or (low, high) pair, or None. */
+bool pair_arg(nb::handle value, const char* function, const char* parameter, double& first,
+              double& second) {
+    if (value.is_none()) {
+        return false;
+    }
+    if (!nb::isinstance<nb::tuple>(value) || nb::len(value) != 2) {
+        throw TypeError(std::string(function) + ": '" + parameter + "' must be a pair or None");
+    }
+    nb::tuple t = nb::borrow<nb::tuple>(value);
+    first = nb::cast<double>(t[0]);
+    second = nb::cast<double>(t[1]);
+    return true;
 }
 
 } // namespace
@@ -164,6 +222,154 @@ void bind_linalg(nb::module_& parent) {
         },
         nb::arg("a"), nb::kw_only(), nb::arg("offset") = 0,
         "Return the sum of a diagonal over the last two axes.");
+    m.def(
+        "qr",
+        [](nb::handle a, const std::string& mode, nb::handle pivoting) {
+            la::QrMode md = la::QrMode::Reduced;
+            if (mode == "complete") {
+                md = la::QrMode::Complete;
+            } else if (mode == "r") {
+                md = la::QrMode::R;
+            } else if (mode != "reduced") {
+                throw ValueError("qr: mode must be \"reduced\", \"complete\" or \"r\"");
+            }
+            bool piv = flag(pivoting, "qr", "pivoting");
+            NDArray q;
+            NDArray r;
+            NDArray perm;
+            la::qr(array_arg(a, "qr", "a"), md, piv, q, r, perm);
+            if (md == la::QrMode::R) {
+                return piv ? named("RPivoted", nb::cast(r), nb::cast(perm)) : nb::cast(r);
+            }
+            return piv ? named("QRPivoted", nb::cast(q), nb::cast(r), nb::cast(perm))
+                       : named("QR", nb::cast(q), nb::cast(r));
+        },
+        nb::arg("a"), nb::kw_only(), nb::arg("mode") = "reduced", nb::arg("pivoting") = false,
+        "Householder QR: a = q @ r, or a[:, perm] = q @ r with column pivoting.");
+    m.def(
+        "svd",
+        [](nb::handle a, nb::handle full, nb::handle vectors) {
+            bool v = flag(vectors, "svd", "vectors");
+            NDArray u;
+            NDArray s;
+            NDArray vh;
+            la::svd(array_arg(a, "svd", "a"), flag(full, "svd", "full"), v, u, s, vh);
+            return v ? named("SVD", nb::cast(u), nb::cast(s), nb::cast(vh)) : nb::cast(s);
+        },
+        nb::arg("a"), nb::kw_only(), nb::arg("full") = false, nb::arg("vectors") = true,
+        "Singular value decomposition a = u @ diag(s) @ vh, singular values descending.");
+    m.def(
+        "eig",
+        [](nb::handle a, nb::handle b, nb::handle hermitian, nb::handle vectors,
+           nb::handle index_range, nb::handle value_range) {
+            bool v = flag(vectors, "eig", "vectors");
+            la::EigRange range;
+            double x = 0;
+            double y = 0;
+            if (pair_arg(index_range, "eig", "index_range", x, y)) {
+                range.by_index = true;
+                range.first = static_cast<std::int64_t>(x);
+                range.last = static_cast<std::int64_t>(y);
+            }
+            if (pair_arg(value_range, "eig", "value_range", x, y)) {
+                if (range.by_index) {
+                    throw ValueError("eig: give index_range or value_range, not both");
+                }
+                range.by_value = true;
+                range.low = x;
+                range.high = y;
+            }
+            NDArray bb;
+            if (!b.is_none()) {
+                bb = array_arg(b, "eig", "b");
+            }
+            NDArray w;
+            NDArray vec;
+            la::eig(array_arg(a, "eig", "a"), b.is_none() ? nullptr : &bb,
+                    flag(hermitian, "eig", "hermitian"), v, range, w, vec);
+            return v ? named("Eig", nb::cast(w), nb::cast(vec)) : nb::cast(w);
+        },
+        nb::arg("a"), nb::arg("b") = nb::none(), nb::kw_only(), nb::arg("hermitian") = false,
+        nb::arg("vectors") = true, nb::arg("index_range") = nb::none(),
+        nb::arg("value_range") = nb::none(),
+        "Eigenvalues w and right eigenvectors (columns of v) of a, or of the pencil (a, b).");
+    m.def(
+        "least_squares",
+        [](nb::handle a, nb::handle b, nb::handle rtol, const std::string& method) {
+            if (method != "qr" && method != "svd") {
+                throw ValueError("least_squares: method must be \"qr\" or \"svd\"");
+            }
+            NDArray x;
+            NDArray rank;
+            la::least_squares(array_arg(a, "least_squares", "a"),
+                              array_arg(b, "least_squares", "b"), rtol_arg(rtol, "least_squares"),
+                              method == "svd", x, rank);
+            return named("LeastSquares", nb::cast(x), result(rank));
+        },
+        nb::arg("a"), nb::arg("b"), nb::kw_only(), nb::arg("rtol") = nb::none(),
+        nb::arg("method") = "qr",
+        "Minimum-norm least-squares solution of a x = b and the effective rank of a.");
+    m.def(
+        "rank",
+        [](nb::handle a, nb::handle rtol, nb::handle hermitian) {
+            return result(la::rank(array_arg(a, "rank", "a"), rtol_arg(rtol, "rank"),
+                                   flag(hermitian, "rank", "hermitian")));
+        },
+        nb::arg("a"), nb::kw_only(), nb::arg("rtol") = nb::none(), nb::arg("hermitian") = false,
+        "Numerical rank: singular values (|eigenvalues| when Hermitian) above rtol times the "
+        "largest.");
+    m.def(
+        "pinv",
+        [](nb::handle a, nb::handle rtol, nb::handle hermitian) {
+            return nb::cast(la::pinv(array_arg(a, "pinv", "a"), rtol_arg(rtol, "pinv"),
+                                     flag(hermitian, "pinv", "hermitian")));
+        },
+        nb::arg("a"), nb::kw_only(), nb::arg("rtol") = nb::none(), nb::arg("hermitian") = false,
+        "Moore-Penrose pseudo-inverse from the SVD (the eigendecomposition when Hermitian).");
+    m.def(
+        "matrix_norm",
+        [](nb::handle a, nb::handle ord, nb::handle keepdims) {
+            return result(la::matrix_norm(array_arg(a, "matrix_norm", "a"),
+                                          matrix_ord(ord, "matrix_norm"),
+                                          flag(keepdims, "matrix_norm", "keepdims")));
+        },
+        nb::arg("a"), nb::kw_only(), nb::arg("ord") = "fro", nb::arg("keepdims") = false,
+        "Matrix norm over the last two axes: \"fro\", \"nuc\", or the induced 1, 2 or inf "
+        "norm.");
+    m.def(
+        "vector_norm",
+        [](nb::handle x, nb::handle ord, nb::handle axis, nb::handle keepdims) {
+            if (PyBool_Check(ord.ptr()) ||
+                (!PyFloat_Check(ord.ptr()) && !PyLong_Check(ord.ptr()))) {
+                throw TypeError("vector_norm: ord must be a positive number or inf");
+            }
+            std::vector<int> axes;
+            bool all = axis.is_none();
+            if (!all) {
+                if (nb::isinstance<nb::tuple>(axis)) {
+                    for (nb::handle h : nb::borrow<nb::tuple>(axis)) {
+                        axes.push_back(static_cast<int>(index_arg(h, "vector_norm", "axis")));
+                    }
+                } else {
+                    axes.push_back(static_cast<int>(index_arg(axis, "vector_norm", "axis")));
+                }
+            }
+            return result(la::vector_norm(array_arg(x, "vector_norm", "x"), nb::cast<double>(ord),
+                                          axes, all, flag(keepdims, "vector_norm", "keepdims")));
+        },
+        nb::arg("x"), nb::kw_only(), nb::arg("ord") = 2, nb::arg("axis") = nb::none(),
+        nb::arg("keepdims") = false,
+        "Vector p-norm over the given axes (all of them by default); ord=inf gives the largest "
+        "magnitude.");
+    m.def(
+        "cond",
+        [](nb::handle a, nb::handle ord, nb::handle estimate) {
+            return result(la::cond(array_arg(a, "cond", "a"), matrix_ord(ord, "cond"),
+                                   flag(estimate, "cond", "estimate")));
+        },
+        nb::arg("a"), nb::kw_only(), nb::arg("ord") = 2, nb::arg("estimate") = false,
+        "Condition number: from singular values (ord=2), exactly from the inverse (1, inf, "
+        "\"fro\"), or the 1-norm estimate after LU (estimate=True).");
 }
 
 } // namespace pyst::bind

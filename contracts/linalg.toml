@@ -72,3 +72,68 @@ tolerance = 2.0
 function = "pystat.linalg.trace"
 measure = "|trace - trace_ref| / (sum |a_ii| n eps)"
 tolerance = 1.0
+
+[qr]
+function = "pystat.linalg.qr"
+measure = "max(||a - q r|| / (||a|| n eps), ||q^H q - I|| / (n eps))"
+tolerance = 3.0
+
+[qr_pivoted]
+function = "pystat.linalg.qr"
+measure = "the same for a[:, perm] = q r"
+tolerance = 3.0
+
+[svd]
+function = "pystat.linalg.svd"
+measure = "max(||a - u s vh|| / (||a|| n eps), orthogonality of u and v)"
+tolerance = 6.0
+
+[eig_hermitian]
+function = "pystat.linalg.eig"
+measure = "max(||a v - v w|| / (||a|| n eps), ||v^H v - I|| / (n eps))"
+tolerance = 2.0
+
+[eig_hermitian_subset]
+function = "pystat.linalg.eig"
+measure = "the same for index_range (n/4, 3n/4), by relatively robust representations"
+tolerance = 1.0
+
+[eig]
+function = "pystat.linalg.eig"
+measure = "||a v - v w|| / (||a|| ||v|| n eps)"
+tolerance = 1.0
+
+[eig_generalized_hermitian]
+function = "pystat.linalg.eig"
+measure = "||a v - b v w|| / ((||a|| + ||b|| max|w|) ||v|| n eps)"
+tolerance = 1.0
+
+[least_squares]
+function = "pystat.linalg.least_squares"
+measure = "||a^H (a x - b)|| / (||a|| (||a|| ||x|| + ||b||) n eps)"
+tolerance = 1.0
+
+[pinv]
+function = "pystat.linalg.pinv"
+measure = "||a x a - a|| / (||a||^2 ||x|| n eps)"
+tolerance = 3.0
+
+[matrix_norm]
+function = "pystat.linalg.matrix_norm"
+measure = "|norm - exact| / (exact n eps), ord fro, 1 and inf"
+tolerance = 1.0
+
+[vector_norm]
+function = "pystat.linalg.vector_norm"
+measure = "|norm - exact| / (exact n eps), ord 1 and 2"
+tolerance = 1.0
+
+[cond]
+function = "pystat.linalg.cond"
+measure = "|cond - reference| / (cond^2 n eps), ord 2"
+tolerance = 1.0
+
+[rank]
+function = "pystat.linalg.rank"
+measure = "|rank - k| on products of random n x k and k x m factors"
+tolerance = 1.0
