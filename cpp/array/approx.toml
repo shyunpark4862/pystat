@@ -1,0 +1,11 @@
+# Polynomial approximations used by the element-wise kernels of the array core; tools/approx.py
+# turns this file into approx.inc. Each entry approximates f(x(t)) on consecutive intervals of t
+# (see the tool).
+
+# tan(r) = r + r^3 P(r^2) for |r| <= pi / 4 ((pi / 4)^2 = 0.61685; the margin covers reduced
+# arguments a little beyond pi / 4).
+[tan_tail]
+f = "(tan(x) - x) / (x * x * x)"
+x = "sqrt(t)"
+breaks = [0.0, 0.62]
+tolerance = 1e-19

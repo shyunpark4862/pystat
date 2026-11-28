@@ -1,4 +1,12 @@
 {
+  "acos": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1600,
+    "key": "ea213965eccf4f4e"
+  },
   "acos_complex": {
     "columns": [
       "x",
@@ -38,6 +46,22 @@
     ],
     "count": 1547,
     "key": "ea487b4a92fe46cf"
+  },
+  "acos_float32": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1595,
+    "key": "b3e09d78423ae8fa"
+  },
+  "acosh": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1500,
+    "key": "369ce66ab840659e"
   },
   "acosh_complex": {
     "columns": [
@@ -79,6 +103,22 @@
     "count": 1550,
     "key": "f0f5a7bbe83f4d0f"
   },
+  "acosh_float32": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1500,
+    "key": "85ecac3ccd7eb71a"
+  },
+  "asin": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1600,
+    "key": "9404309689e7e572"
+  },
   "asin_complex": {
     "columns": [
       "x",
@@ -118,6 +158,22 @@
     ],
     "count": 1546,
     "key": "e4ee782ca27123e8"
+  },
+  "asin_float32": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1595,
+    "key": "27495dbca41a90e4"
+  },
+  "asinh": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1300,
+    "key": "7b6f3b07e1a04233"
   },
   "asinh_complex": {
     "columns": [
@@ -159,6 +215,40 @@
     "count": 1546,
     "key": "e9f6a30d2b052fb9"
   },
+  "asinh_float32": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1300,
+    "key": "894e838c0d66e2e0"
+  },
+  "atan": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1300,
+    "key": "664790073f227fcc"
+  },
+  "atan2": {
+    "columns": [
+      "y",
+      "x",
+      "reference"
+    ],
+    "count": 1400,
+    "key": "159ead6514eaf9e6"
+  },
+  "atan2_float32": {
+    "columns": [
+      "y",
+      "x",
+      "reference"
+    ],
+    "count": 1300,
+    "key": "bd18eda3ee9ffced"
+  },
   "atan_complex": {
     "columns": [
       "x",
@@ -199,6 +289,22 @@
     "count": 1547,
     "key": "cf3c7a1409b09bc0"
   },
+  "atan_float32": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1300,
+    "key": "56ee81052076e14a"
+  },
+  "atanh": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1600,
+    "key": "25940ec50e495abe"
+  },
   "atanh_complex": {
     "columns": [
       "x",
@@ -238,5 +344,273 @@
     ],
     "count": 1548,
     "key": "9e1c7da0e35889ab"
+  },
+  "atanh_float32": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1482,
+    "key": "7de2acf4e1b71881"
+  },
+  "cbrt": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1100,
+    "key": "176bf6c55e41525f"
+  },
+  "cbrt_float32": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1000,
+    "key": "b74ad8c5052166a9"
+  },
+  "cos": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1410,
+    "key": "84e185dc1aab4dfd"
+  },
+  "cos_float32": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1320,
+    "key": "b53ebae1eaa644e8"
+  },
+  "cosh": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1500,
+    "key": "83fae395b9fb9a26"
+  },
+  "cosh_float32": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1500,
+    "key": "daf389590e2023dd"
+  },
+  "exp": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1500,
+    "key": "e32c6e8be1005370"
+  },
+  "exp_float32": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1498,
+    "key": "a4a524c7178bd5d4"
+  },
+  "expm1": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1500,
+    "key": "92478113a4eca4a1"
+  },
+  "expm1_float32": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1398,
+    "key": "a2aa5a68f8a365ee"
+  },
+  "hypot": {
+    "columns": [
+      "x",
+      "y",
+      "reference"
+    ],
+    "count": 1600,
+    "key": "113851b6c6ad2bed"
+  },
+  "hypot_float32": {
+    "columns": [
+      "x",
+      "y",
+      "reference"
+    ],
+    "count": 1500,
+    "key": "37c73dea78541469"
+  },
+  "log": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1500,
+    "key": "53e341c29804a7fb"
+  },
+  "log10": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1500,
+    "key": "65e4169c641ea2fc"
+  },
+  "log10_float32": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1496,
+    "key": "2a267204e960313f"
+  },
+  "log1p": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1500,
+    "key": "2778617bff7a25e9"
+  },
+  "log1p_float32": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1394,
+    "key": "aaa6f09f92346d36"
+  },
+  "log2": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1500,
+    "key": "8c46f481dcab8b08"
+  },
+  "log2_float32": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1498,
+    "key": "f8dfeac35a994cfc"
+  },
+  "log_float32": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1497,
+    "key": "2710cf519e84e3e6"
+  },
+  "power": {
+    "columns": [
+      "x",
+      "y",
+      "reference"
+    ],
+    "count": 1900,
+    "key": "fc4486b8de46ab36"
+  },
+  "power_float32": {
+    "columns": [
+      "x",
+      "y",
+      "reference"
+    ],
+    "count": 1900,
+    "key": "57880a21b6503a74"
+  },
+  "sin": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1410,
+    "key": "f8ff2ecf1f9d4170"
+  },
+  "sin_float32": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1320,
+    "key": "4f51e6ae12614263"
+  },
+  "sinh": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1500,
+    "key": "a03d355b004fed19"
+  },
+  "sinh_float32": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1500,
+    "key": "43e5a2e217d38094"
+  },
+  "sqrt": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1000,
+    "key": "d283a74adeca3a3c"
+  },
+  "sqrt_float32": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 999,
+    "key": "3471302460059165"
+  },
+  "tan": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1520,
+    "key": "bb9d9ee03d2da777"
+  },
+  "tan_float32": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1340,
+    "key": "6335cffc7290242c"
+  },
+  "tanh": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1300,
+    "key": "6cb91b8544461d7e"
+  },
+  "tanh_float32": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1300,
+    "key": "1e6b0d717bb99bb3"
   }
 }

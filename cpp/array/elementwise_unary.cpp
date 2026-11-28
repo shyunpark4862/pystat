@@ -10,6 +10,7 @@
 #include <type_traits>
 
 #include "array/elementwise_ops.hpp"
+#include "array/real_math.hpp"
 
 namespace pyst::detail {
 
@@ -137,12 +138,12 @@ PYST_CMATH_FUNCTOR(Sqrt, sqrt);
 PYST_CMATH_FUNCTOR(Cbrt, cbrt);
 PYST_CMATH_FUNCTOR(Sin, sin);
 PYST_CMATH_FUNCTOR(Cos, cos);
-PYST_CMATH_FUNCTOR(Tan, tan);
 PYST_CMATH_FUNCTOR(Asin, asin);
 PYST_CMATH_FUNCTOR(Acos, acos);
 PYST_CMATH_FUNCTOR(Atan, atan);
 PYST_CMATH_FUNCTOR(Sinh, sinh);
 PYST_CMATH_FUNCTOR(Cosh, cosh);
+PYST_CMATH_FUNCTOR(Tan, tan);
 PYST_CMATH_FUNCTOR(Tanh, tanh);
 PYST_CMATH_FUNCTOR(Asinh, asinh);
 PYST_CMATH_FUNCTOR(Acosh, acosh);
@@ -153,6 +154,16 @@ PYST_CMATH_FUNCTOR(Trunc, trunc);
 PYST_CMATH_FUNCTOR(Rint, nearbyint);
 
 #undef PYST_CMATH_FUNCTOR
+
+// The platform tan reaches 3 ulp for float64 (contracts/array.toml), so float64 has its own
+// kernel, whose large arguments stay out of the vectorized loop (loops::HasRareCases); the
+// float32 version of the platform is within one ulp.
+struct TanF64 {
+    double operator()(double v) const { return tan_f64(v); }
+    double fast(double v) const { return tan_f64_reduced(v); }
+    bool rare(double v) const { return tan_f64_is_large(v); }
+    double slow(double v) const { return tan_f64_large(v); }
+};
 
 // Costs are work per element in units of one addition (iterate.hpp).
 constexpr std::int32_t kCheap = 1;
@@ -202,7 +213,11 @@ const UnaryLoop* float_unary(Unary op) {
     case Unary::Cos:
         return &kUnaryLoop<C, C, Cos, kLibm>;
     case Unary::Tan:
-        return &kUnaryLoop<C, C, Tan, kLibm>;
+        if constexpr (std::is_same_v<C, double>) {
+            return &kUnaryLoop<C, C, TanF64, kLibm>;
+        } else {
+            return &kUnaryLoop<C, C, Tan, kLibm>;
+        }
     case Unary::Asin:
         return &kUnaryLoop<C, C, Asin, kLibm>;
     case Unary::Acos:

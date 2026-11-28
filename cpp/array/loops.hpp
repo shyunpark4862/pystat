@@ -13,6 +13,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <complex>
 #include <cstdint>
 #include <cstring>
@@ -161,19 +162,60 @@ void binary_scalar_b_into_a(C* a, C b, std::int64_t n) {
     }
 }
 
+/**
+ * A unary operation whose rare cases would keep its loop from vectorizing (a call into the
+ * platform library, say) splits itself into `fast(v)`, without them, and `rare(v)` and
+ * `slow(v)`; its `operator()` is `rare(v) ? slow(v) : fast(v)`. The contiguous loops then compute
+ * `fast` for every element in a vectorized pass and recompute the rare elements with `slow`, which
+ * gives the same values as `operator()`.
+ */
+template <class Op, class C>
+concept HasRareCases = requires(const Op op, C v) {
+    op.fast(v);
+    op.rare(v);
+    op.slow(v);
+};
+
+/** Elements of the input that unary_into keeps while it overwrites them. */
+inline constexpr std::int64_t kRareBlock = 256;
+
 template <class C, class R, class Op>
 void unary_contiguous(const C* x, R* out, std::int64_t n) {
     const Op op{};
-    for (std::int64_t i = 0; i < n; ++i) {
-        out[i] = op(x[i]);
+    if constexpr (HasRareCases<Op, C>) {
+        bool any = false;
+        for (std::int64_t i = 0; i < n; ++i) {
+            out[i] = op.fast(x[i]);
+            any |= op.rare(x[i]);
+        }
+        if (any) {
+            for (std::int64_t i = 0; i < n; ++i) {
+                if (op.rare(x[i])) {
+                    out[i] = op.slow(x[i]);
+                }
+            }
+        }
+    } else {
+        for (std::int64_t i = 0; i < n; ++i) {
+            out[i] = op(x[i]);
+        }
     }
 }
 
 template <class C, class Op>
 void unary_into(C* x, std::int64_t n) {
     const Op op{};
-    for (std::int64_t i = 0; i < n; ++i) {
-        x[i] = op(x[i]);
+    if constexpr (HasRareCases<Op, C>) {
+        C kept[kRareBlock];
+        for (std::int64_t start = 0; start < n; start += kRareBlock) {
+            std::int64_t m = std::min(kRareBlock, n - start);
+            std::memcpy(kept, x + start, static_cast<std::size_t>(m) * sizeof(C));
+            unary_contiguous<C, C, Op>(kept, x + start, m);
+        }
+    } else {
+        for (std::int64_t i = 0; i < n; ++i) {
+            x[i] = op(x[i]);
+        }
     }
 }
 

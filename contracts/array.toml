@@ -847,3 +847,987 @@ y = [-0.001, 0.001]
 sampling = "log-symmetric"
 points = 150
 sweep_points = 10000
+
+# --- Real arguments ---
+#
+# The boxes cover the float64 range log-uniformly (from the smallest subnormal where the function
+# is defined there), uniform boxes around the origin and over the float32 range of exp, the
+# regions next to the overflow and underflow thresholds, and the neighbourhoods where a condition
+# number or a kernel changes: 1 for log and acosh, -1 for log1p, +-1 for asin, acos and atanh, and
+# a thousand ulps around the float64 nearest to k pi / 2 for k from 1 to 10^100 + 7 and around the
+# float64 closest to a multiple of pi / 2 (Muller, Elementary Functions, 3rd ed. 2016, chapter 11),
+# where sin, cos and tan are small or large and the argument reduction must be exact. power is the
+# operator x ** y, with integer exponents for negative bases.
+#
+# tan has its own float64 kernel (cpp/array/real_math.hpp): within 1 ULP below 2^30 and 2 ULP
+# above, where it divides the platform's sin by its cos. The other functions are the platform's
+# (in contiguous loops their vector versions).
+
+[exp]
+function = "pystat.exp"
+reference = "arb"
+expression = "exp(x)"
+inputs = ["x"]
+tolerance_ulp = 1
+tolerance_ulp_float32 = 1
+
+[[exp.domain]]
+x = [-745.1, 709.782712893384]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 200000
+
+[[exp.domain]]
+x = [-104.0, 89.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[exp.domain]]
+x = [-745.1, -708.0]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[[exp.domain]]
+x = [700.0, 709.782712893384]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[expm1]
+function = "pystat.expm1"
+reference = "arb"
+expression = "expm1(x)"
+inputs = ["x"]
+tolerance_ulp = 1
+tolerance_ulp_float32 = 1
+
+[[expm1.domain]]
+x = [-745.1, 709.782712893384]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 200000
+
+[[expm1.domain]]
+x = [-1.0, 1.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[expm1.domain]]
+x = [700.0, 709.782712893384]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[[expm1.domain]]
+x = [5e-324, 2.2250738585072014e-308]
+sampling = "log"
+points = 50
+sweep_points = 5000
+
+[[expm1.domain]]
+x = [-2.2250738585072014e-308, -5e-324]
+sampling = "log"
+points = 50
+sweep_points = 5000
+
+[log]
+function = "pystat.log"
+reference = "arb"
+expression = "log(x)"
+inputs = ["x"]
+tolerance_ulp = 1
+tolerance_ulp_float32 = 1
+
+[[log.domain]]
+x = [5e-324, 1.7976931348623157e+308]
+sampling = "log"
+points = 1000
+sweep_points = 200000
+
+[[log.domain]]
+x = [0.5, 2.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[log.domain]]
+x = [0.999999, 1.000001]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[[log.domain]]
+x = [0.999999999999, 1.000000000001]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[log2]
+function = "pystat.log2"
+reference = "arb"
+expression = "log(x) / log(0 * x + 2)"
+inputs = ["x"]
+tolerance_ulp = 1
+tolerance_ulp_float32 = 1
+
+[[log2.domain]]
+x = [5e-324, 1.7976931348623157e+308]
+sampling = "log"
+points = 1000
+sweep_points = 200000
+
+[[log2.domain]]
+x = [0.5, 2.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[log2.domain]]
+x = [0.999999, 1.000001]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[[log2.domain]]
+x = [0.999999999999, 1.000000000001]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[log10]
+function = "pystat.log10"
+reference = "arb"
+expression = "log(x) / log(0 * x + 10)"
+inputs = ["x"]
+tolerance_ulp = 1
+tolerance_ulp_float32 = 1
+
+[[log10.domain]]
+x = [5e-324, 1.7976931348623157e+308]
+sampling = "log"
+points = 1000
+sweep_points = 200000
+
+[[log10.domain]]
+x = [0.5, 2.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[log10.domain]]
+x = [0.999999, 1.000001]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[[log10.domain]]
+x = [0.999999999999, 1.000000000001]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[log1p]
+function = "pystat.log1p"
+reference = "arb"
+expression = "log1p(x)"
+inputs = ["x"]
+tolerance_ulp = 1
+tolerance_ulp_float32 = 1
+
+[[log1p.domain]]
+x = [-0.9999999999999999, 1.7976931348623157e+308]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 200000
+
+[[log1p.domain]]
+x = [-0.9999999999999999, 1.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[log1p.domain]]
+x = [-0.9999999999999999, -0.999999]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[[log1p.domain]]
+x = [5e-324, 2.2250738585072014e-308]
+sampling = "log"
+points = 50
+sweep_points = 5000
+
+[[log1p.domain]]
+x = [-2.2250738585072014e-308, -5e-324]
+sampling = "log"
+points = 50
+sweep_points = 5000
+
+[sin]
+function = "pystat.sin"
+reference = "arb"
+expression = "sin(x)"
+inputs = ["x"]
+tolerance_ulp = 1
+tolerance_ulp_float32 = 1
+
+[[sin.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 200000
+
+[[sin.domain]]
+x = [-10.0, 10.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[sin.domain]]
+x = [3.141592653589349, 3.141592653590237]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[sin.domain]]
+x = [9.424777960767603, 9.424777960771156]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[sin.domain]]
+x = [21.991148575125, 21.991148575132105]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[sin.domain]]
+x = [97.38937226126939, 97.38937226129781]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[sin.domain]]
+x = [1115.2653920241492, 1115.265392024604]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[sin.domain]]
+x = [3294198.6583301052, 3294198.6583310366]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[sin.domain]]
+x = [3141592675.580465, 3141592675.5814185]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[sin.domain]]
+x = [3141592653589409.5, 3141592653590409.5]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[sin.domain]]
+x = [3.141592653589374e+22, 3.141592653590213e+22]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[sin.domain]]
+x = [3.1415926535894046e+100, 3.1415926535901817e+100]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[sin.domain]]
+x = [5.319372648325708e+255, 5.319372648327375e+255]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[cos]
+function = "pystat.cos"
+reference = "arb"
+expression = "cos(x)"
+inputs = ["x"]
+tolerance_ulp = 1
+tolerance_ulp_float32 = 1
+
+[[cos.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 200000
+
+[[cos.domain]]
+x = [-10.0, 10.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[cos.domain]]
+x = [4.7123889803838015, 4.712388980385578]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[cos.domain]]
+x = [10.9955742875625, 10.995574287566052]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[cos.domain]]
+x = [23.561944901919897, 23.561944901927003]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[cos.domain]]
+x = [98.96016858806428, 98.9601685880927]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[cos.domain]]
+x = [1116.8361883509442, 1116.836188351399]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[cos.domain]]
+x = [3294200.229126432, 3294200.2291273633]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[cos.domain]]
+x = [3141592677.1512613, 3141592677.152215]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[cos.domain]]
+x = [3141592653589411.0, 3141592653590411.0]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[cos.domain]]
+x = [3.141592653589374e+22, 3.141592653590213e+22]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[cos.domain]]
+x = [3.1415926535894046e+100, 3.1415926535901817e+100]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[cos.domain]]
+x = [5.319372648325708e+255, 5.319372648327375e+255]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[tan]
+function = "pystat.tan"
+reference = "arb"
+expression = "tan(x)"
+inputs = ["x"]
+tolerance_ulp = 2
+tolerance_ulp_float32 = 1
+
+[[tan.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 200000
+
+[[tan.domain]]
+x = [-10.0, 10.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[tan.domain]]
+x = [3.141592653589349, 3.141592653590237]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan.domain]]
+x = [9.424777960767603, 9.424777960771156]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan.domain]]
+x = [21.991148575125, 21.991148575132105]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan.domain]]
+x = [97.38937226126939, 97.38937226129781]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan.domain]]
+x = [1115.2653920241492, 1115.265392024604]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan.domain]]
+x = [3294198.6583301052, 3294198.6583310366]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan.domain]]
+x = [3141592675.580465, 3141592675.5814185]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan.domain]]
+x = [3141592653589409.5, 3141592653590409.5]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan.domain]]
+x = [3.141592653589374e+22, 3.141592653590213e+22]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan.domain]]
+x = [3.1415926535894046e+100, 3.1415926535901817e+100]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan.domain]]
+x = [5.319372648325708e+255, 5.319372648327375e+255]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan.domain]]
+x = [4.7123889803838015, 4.712388980385578]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan.domain]]
+x = [10.9955742875625, 10.995574287566052]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan.domain]]
+x = [23.561944901919897, 23.561944901927003]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan.domain]]
+x = [98.96016858806428, 98.9601685880927]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan.domain]]
+x = [1116.8361883509442, 1116.836188351399]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan.domain]]
+x = [3294200.229126432, 3294200.2291273633]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan.domain]]
+x = [3141592677.1512613, 3141592677.152215]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan.domain]]
+x = [3141592653589411.0, 3141592653590411.0]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan.domain]]
+x = [3.141592653589374e+22, 3.141592653590213e+22]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan.domain]]
+x = [3.1415926535894046e+100, 3.1415926535901817e+100]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[[tan.domain]]
+x = [5.319372648325708e+255, 5.319372648327375e+255]
+sampling = "uniform"
+points = 10
+sweep_points = 1000
+
+[asin]
+function = "pystat.asin"
+reference = "arb"
+expression = "asin(x)"
+inputs = ["x"]
+tolerance_ulp = 1
+tolerance_ulp_float32 = 1
+
+[[asin.domain]]
+x = [-1.0, 1.0]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 200000
+
+[[asin.domain]]
+x = [-1.0, 1.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[asin.domain]]
+x = [0.999999, 1.0]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[[asin.domain]]
+x = [-1.0, -0.999999]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[[asin.domain]]
+x = [0.999999999999, 1.0]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[acos]
+function = "pystat.acos"
+reference = "arb"
+expression = "acos(x)"
+inputs = ["x"]
+tolerance_ulp = 1
+tolerance_ulp_float32 = 1
+
+[[acos.domain]]
+x = [-1.0, 1.0]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 200000
+
+[[acos.domain]]
+x = [-1.0, 1.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[acos.domain]]
+x = [0.999999, 1.0]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[[acos.domain]]
+x = [-1.0, -0.999999]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[[acos.domain]]
+x = [0.999999999999, 1.0]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[atan]
+function = "pystat.atan"
+reference = "arb"
+expression = "atan(x)"
+inputs = ["x"]
+tolerance_ulp = 1
+tolerance_ulp_float32 = 1
+
+[[atan.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 200000
+
+[[atan.domain]]
+x = [-4.0, 4.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[sinh]
+function = "pystat.sinh"
+reference = "arb"
+expression = "sinh(x)"
+inputs = ["x"]
+tolerance_ulp = 1
+tolerance_ulp_float32 = 1
+
+[[sinh.domain]]
+x = [-710.4758600739439, 710.4758600739439]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 200000
+
+[[sinh.domain]]
+x = [-2.0, 2.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[sinh.domain]]
+x = [700.0, 710.4758600739439]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[[sinh.domain]]
+x = [-710.4758600739439, -700.0]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[cosh]
+function = "pystat.cosh"
+reference = "arb"
+expression = "cosh(x)"
+inputs = ["x"]
+tolerance_ulp = 1
+tolerance_ulp_float32 = 1
+
+[[cosh.domain]]
+x = [-710.4758600739439, 710.4758600739439]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 200000
+
+[[cosh.domain]]
+x = [-2.0, 2.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[cosh.domain]]
+x = [700.0, 710.4758600739439]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[[cosh.domain]]
+x = [-710.4758600739439, -700.0]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[tanh]
+function = "pystat.tanh"
+reference = "arb"
+expression = "tanh(x)"
+inputs = ["x"]
+tolerance_ulp = 1
+tolerance_ulp_float32 = 1
+
+[[tanh.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 200000
+
+[[tanh.domain]]
+x = [-20.0, 20.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[asinh]
+function = "pystat.asinh"
+reference = "arb"
+expression = "asinh(x)"
+inputs = ["x"]
+tolerance_ulp = 1
+tolerance_ulp_float32 = 1
+
+[[asinh.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 200000
+
+[[asinh.domain]]
+x = [-4.0, 4.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[acosh]
+function = "pystat.acosh"
+reference = "arb"
+expression = "acosh(x)"
+inputs = ["x"]
+tolerance_ulp = 2
+tolerance_ulp_float32 = 1
+
+[[acosh.domain]]
+x = [1.0, 1.7976931348623157e+308]
+sampling = "log"
+points = 1000
+sweep_points = 200000
+
+[[acosh.domain]]
+x = [1.0, 3.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[acosh.domain]]
+x = [1.0, 1.000001]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[[acosh.domain]]
+x = [1.0, 1.000000000001]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[atanh]
+function = "pystat.atanh"
+reference = "arb"
+expression = "atanh(x)"
+inputs = ["x"]
+tolerance_ulp = 1
+tolerance_ulp_float32 = 1
+
+[[atanh.domain]]
+x = [-0.9999999999999999, 0.9999999999999999]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 200000
+
+[[atanh.domain]]
+x = [-0.9999999999999999, 0.9999999999999999]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[atanh.domain]]
+x = [0.999999, 0.9999999999999999]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[[atanh.domain]]
+x = [-0.9999999999999999, -0.999999]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[[atanh.domain]]
+x = [0.999999999999, 0.9999999999999999]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[sqrt]
+function = "pystat.sqrt"
+reference = "arb"
+expression = "sqrt(x)"
+inputs = ["x"]
+tolerance_ulp = 0
+tolerance_ulp_float32 = 1
+
+[[sqrt.domain]]
+x = [5e-324, 1.7976931348623157e+308]
+sampling = "log"
+points = 1000
+sweep_points = 100000
+
+[cbrt]
+function = "pystat.cbrt"
+reference = "arb"
+expression = "cbrt(x)"
+inputs = ["x"]
+tolerance_ulp = 1
+tolerance_ulp_float32 = 1
+
+[[cbrt.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 200000
+
+[[cbrt.domain]]
+x = [5e-324, 2.2250738585072014e-308]
+sampling = "log"
+points = 50
+sweep_points = 5000
+
+[[cbrt.domain]]
+x = [-2.2250738585072014e-308, -5e-324]
+sampling = "log"
+points = 50
+sweep_points = 5000
+
+[hypot]
+function = "pystat.hypot"
+reference = "arb"
+expression = "sqrt(x * x + y * y)"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+tolerance_ulp_float32 = 1
+
+[[hypot.domain]]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+y = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 200000
+
+[[hypot.domain]]
+x = [-10.0, 10.0]
+y = [-10.0, 10.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[hypot.domain]]
+x = [1.0, 2.0]
+y = [1e-09, 2e-08]
+sampling = "uniform"
+points = 100
+sweep_points = 20000
+
+[[hypot.domain]]
+x = [5e-324, 1e-300]
+y = [5e-324, 1e-300]
+sampling = "log"
+points = 100
+sweep_points = 20000
+
+[[hypot.domain]]
+x = [1e+300, 1.7976931348623157e+308]
+y = [1e+300, 1.7976931348623157e+308]
+sampling = "log"
+points = 100
+sweep_points = 20000
+
+[atan2]
+function = "pystat.atan2"
+reference = "arb"
+expression = "atan2(y, x)"
+inputs = ["y", "x"]
+tolerance_ulp = 1
+tolerance_ulp_float32 = 1
+
+[[atan2.domain]]
+y = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+sampling = "log-symmetric"
+points = 1000
+sweep_points = 200000
+
+[[atan2.domain]]
+y = [-10.0, 10.0]
+x = [-10.0, 10.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[atan2.domain]]
+y = [5e-324, 2.2250738585072014e-308]
+x = [-1.7976931348623157e+308, 1.7976931348623157e+308]
+sampling = "log-symmetric"
+points = 100
+sweep_points = 20000
+
+[power]
+function = "operator.pow"
+reference = "arb"
+expression = "x ** y"
+inputs = ["x", "y"]
+tolerance_ulp = 1
+tolerance_ulp_float32 = 1
+
+[[power.domain]]
+x = [5e-324, 1.7976931348623157e+308]
+y = [-1.0, 1.0]
+sampling = "log-symmetric"
+points = 600
+sweep_points = 100000
+
+[[power.domain]]
+x = [1e-10, 10000000000.0]
+y = [-30.0, 30.0]
+sampling = "uniform"
+points = 300
+sweep_points = 50000
+
+[[power.domain]]
+x = [1e-10, 10000000000.0]
+y = [-30.0, 30.0]
+sampling = "log-symmetric"
+points = 300
+sweep_points = 50000
+
+[[power.domain]]
+x = [0.5, 2.0]
+y = [-1000.0, 1000.0]
+sampling = "log-symmetric"
+points = 200
+sweep_points = 50000
+
+[[power.domain]]
+x = [0.999999999, 1.000000001]
+y = [-100000000000.0, 100000000000.0]
+sampling = "log-symmetric"
+points = 200
+sweep_points = 30000
+
+[[power.domain]]
+x = [-10.0, -0.1]
+y = [-60.0, 60.0]
+integers = ["y"]
+sampling = "uniform"
+points = 200
+sweep_points = 30000
+
+[[power.domain]]
+x = [1e-20, 1e+20]
+y = [-15.0, 15.0]
+integers = ["y"]
+sampling = "log"
+points = 100
+sweep_points = 20000
