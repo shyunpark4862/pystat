@@ -394,8 +394,7 @@ sampling = "log-symmetric"
 points = 1000
 sweep_points = 100000
 
-# Positive x only: near the zeros of log |Gamma| on the negative axis (one next to every pole) the
-# result has no relative accuracy.
+# Above 2.55e305 log Gamma overflows.
 [log_gamma]
 function = "pystat.special.log_gamma"
 reference = "arb"
@@ -404,7 +403,7 @@ inputs = ["x"]
 tolerance_ulp = 2
 
 [[log_gamma.domain]]
-x = [1e-300, 1e300]
+x = [5e-324, 2.55e305]
 sampling = "log"
 points = 2000
 sweep_points = 200000
@@ -414,6 +413,36 @@ x = [0.25, 8.0]
 sampling = "uniform"
 points = 1000
 sweep_points = 100000
+
+# On the negative axis log |Gamma| crosses zero next to every pole, where relative error has no
+# meaning: the error is divided by the condition number |x digamma(x) / log |Gamma(x)||. The poles
+# give the exact limit inf; below -2^52 every float64 is a pole.
+[log_gamma_negative]
+function = "pystat.special.log_gamma"
+extends = "log_gamma"
+reference = "arb"
+expression = "log_abs_gamma(x)"
+condition = "abs(x * digamma(x) / log_abs_gamma(x))"
+inputs = ["x"]
+tolerance_ulp = 1
+
+[[log_gamma_negative.domain]]
+x = [-4503599627370496.0, -5e-324]
+sampling = "log"
+points = 1000
+sweep_points = 100000
+
+[[log_gamma_negative.domain]]
+x = [-180.0, 0.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 50000
+
+[[log_gamma_negative.domain]]
+x = [-10.0, 0.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 50000
 
 [reciprocal_gamma]
 function = "pystat.special.reciprocal_gamma"
@@ -2897,7 +2926,7 @@ inputs = ["x"]
 [[gamma_exact.domain]]
 x = [0.0, 0.0]
 
-# log_gamma(0) = inf.
+# log_gamma(0) = inf, and every float64 below -2^52 is a pole.
 [log_gamma_exact]
 function = "pystat.special.log_gamma"
 extends = "log_gamma"
@@ -2906,6 +2935,9 @@ inputs = ["x"]
 
 [[log_gamma_exact.domain]]
 x = [0.0, 0.0]
+
+[[log_gamma_exact.domain]]
+x = [-1.7976931348623157e308, -4503599627370496.0]
 
 # The pole of every polygamma(n, x) at x = 0.
 [polygamma_exact]

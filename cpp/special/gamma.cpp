@@ -132,6 +132,52 @@ DD log_abs_gamma_dd(DD z, double& sign) {
     return kLogPi - log_dd(std::fabs(s)) - lgamma_dd(-z + 1.0);
 }
 
+/**
+ * |sin(pi x)| in double-double for a float64 x that is not an integer, |x| < 2^52: x = n/2 + r with
+ * |r| <= 1/4 exactly, then the Taylor series of sin t or cos t at t = pi r. The terms up to t^5
+ * (sine) or t^4 (cosine) are double-double; the rest are below 1/2000 of the result and need only
+ * float64 for a relative error below 1e-19.
+ */
+DD abs_sinpi_dd(double x) {
+    double n = std::nearbyint(2 * x);
+    DD t = kPiDd * (x - 0.5 * n);
+    DD t2 = t * t;
+    double u = t2.hi;
+    DD v{0.0, 0.0};
+    if (std::fmod(n, 2.0) == 0) {
+        // sin t = t (1 - t^2/3! + t^4/5!) - t^7 (1/7! - t^2/9! + ... + t^12/19!).
+        double p = 1.0 / 121645100408832000.0;
+        for (double c : {-1.0 / 355687428096000.0, 1.0 / 1307674368000.0, -1.0 / 6227020800.0,
+                         1.0 / 39916800.0, -1.0 / 362880.0, 1.0 / 5040.0}) {
+            p = std::fma(p, u, c);
+        }
+        DD inner = t2 * (t2 / 120.0 - DD{1.0, 0.0} / 6.0) + 1.0;
+        v = t * inner - t.hi * (u * u * u) * p;
+    } else {
+        // cos t = 1 - t^2/2! + t^4/4! - t^6 (1/6! - t^2/8! + ... - t^14/20!).
+        double q = -1.0 / 2432902008176640000.0;
+        for (double c : {1.0 / 6402373705728000.0, -1.0 / 20922789888000.0, 1.0 / 87178291200.0,
+                         -1.0 / 479001600.0, 1.0 / 3628800.0, -1.0 / 40320.0, 1.0 / 720.0}) {
+            q = std::fma(q, u, c);
+        }
+        v = t2 * (t2 / 24.0 - 0.5) + 1.0 - (u * u * u) * q;
+    }
+    return v.hi < 0 ? -v : v;
+}
+
+/**
+ * log |Gamma(x)| for x <= -1/2 off the poles, by the reflection log pi - log |sin(pi x)| -
+ * log Gamma(1 - x) with the sine in double-double. Between two poles |Gamma| has a minimum where
+ * |sin(pi x)| is far from 1 and the result is small; a float64 sine would limit it to an absolute
+ * error of about 1e-16 there, several ULP of the result.
+ */
+double log_abs_gamma_negative(double x) {
+    if (is_pole(x)) {
+        return kInf;
+    }
+    return to_double(kLogPi - log_dd(abs_sinpi_dd(x)) - lgamma_dd(two_sum(1.0, -x)));
+}
+
 /** Hurwitz zeta(s, q) for s > 1 (or q = 1 and s < 1, s != 1), q > 0, by Euler-Maclaurin. */
 double euler_maclaurin_zeta(double s, double q) {
     // Direct terms up to a >= max(12, (s + 60) / pi): the ratio of successive remainder terms,
@@ -266,13 +312,13 @@ double log_gamma(double x) {
     if (std::isinf(x) || x == 0) {
         return kInf;
     }
-    if (x < 0) {
-        double sign = 0;
-        return to_double(log_abs_gamma_dd({x, 0}, sign));
+    if (x <= -0.5) {
+        return log_abs_gamma_negative(x);
     }
     if (x < 0.5) {
-        // log Gamma(x) = log Gamma(1 + x) - log x, with log Gamma(1 + x) = x P(1 + x).
-        return x * kLgammaOne(1.0 + x) - std::log(x);
+        // log |Gamma(x)| = log Gamma(1 + x) - log |x|, with log Gamma(1 + x) = x P(1 + x); for
+        // x < 0, Gamma(1 + x) > 0 and log |x| keeps tiny and subnormal x exact.
+        return x * kLgammaOne(1.0 + x) - std::log(std::fabs(x));
     }
     if (x < 1.5) {
         return (x - 1.0) * kLgammaOne(x);

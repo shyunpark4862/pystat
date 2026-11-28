@@ -108,8 +108,12 @@ function. Functions are added in dependency order; each section is written when 
   reflection `π / (sin(πx) Γ(1 − x))` with `1 − x` split exactly and its low part applied through
   `digamma`, or the same formula in logarithms below −170. Poles give `nan`, `±0` give `±inf`.
 - `log_gamma(x)`: dedicated factors `(x − 1) P(x)` and `(x − 2) P(x)` around the zeros at 1 and 2,
-  `log Γ(x + 1) − log x` below 1/2, `log` of the polynomial up to 8, `lgamma_dd` beyond, and the
-  reflection in double-double for x < 0. `return_sign=True` returns
+  `log Γ(x + 1) − log |x|` for −1/2 < x < 1/2, `log` of the polynomial up to 8, `lgamma_dd`
+  beyond, and below −1/2 the reflection `log π − log |sin πx| − log Γ(1 − x)` in double-double,
+  with the sine from its Taylor series at the exactly reduced argument (a float64 sine would cost
+  several ULP where |Γ| has its minima between the poles). Poles give `inf`. Next to every pole
+  log |Γ| crosses zero, so the contract on the negative axis divides the error by the condition
+  number `|x ψ(x) / log |Γ(x)||`. `return_sign=True` returns
   `pyst.special.results.LogGamma(sign, log_abs_gamma)`, in the order of `pyst.linalg.logdet`.
 - `reciprocal_gamma(x)`: `1/Γ(x)` for x > 0 (double-double beyond 171), `sin(πx) Γ(1 − x) / π`
   for x < 0, in double-double logarithms where Γ(1 − x) overflows (the product is finite down to

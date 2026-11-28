@@ -751,7 +751,7 @@
       "reference"
     ],
     "count": 3000,
-    "key": "7cf5b94053f240f7"
+    "key": "8cf8d0c3d321abf5"
   },
   "log_gamma_complex": {
     "columns": [
@@ -772,6 +772,15 @@
     ],
     "count": 2000,
     "key": "affdf53b9f661255"
+  },
+  "log_gamma_negative": {
+    "columns": [
+      "x",
+      "reference",
+      "condition"
+    ],
+    "count": 3000,
+    "key": "126da47bf70e0e0b"
   },
   "log_sub_exp": {
     "columns": [
