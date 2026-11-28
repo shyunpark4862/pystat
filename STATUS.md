@@ -87,6 +87,9 @@
   (the factorization, and a solve per step that now includes the LDLᵀ refinement's residual);
   `partial_svd` 1.5 times slower (Lanczos on the dilation of size rows + cols, where svds works
   on a^H a of size cols). Step 6.
+- Complex inverse trigonometric and hyperbolic functions (own algorithms, 2 ULP, double-double
+  for |z| moderate): complex128 1.1 to 1.7 times faster than numpy at 10^6 values on one thread;
+  complex64 acos and acosh 0.45 to 0.59 of numpy's speed, asin and asinh about level (step 6).
 - `pyst.fft` against numpy and scipy (best of 50, one transform): complex, real and trigonometric
   transforms 1.3 to 3 times faster for lengths from 64 to 2^20 (2^20 complex points: 4.3 ms
   against scipy's 7.1), Bluestein lengths 1.7 to 2.4 times faster, complex64 1.4 to 2.6 times.
