@@ -3771,32 +3771,32 @@
    {
     "head": [
      {
-      "float": "0x1.25a9e2a73358ap-6"
+      "float": "0x1.25a9e2a733587p-6"
      },
      {
-      "float": "0x1.542304b63d713p-8"
+      "float": "0x1.542304b63d707p-8"
      },
      {
-      "float": "-0x1.5509da9f35744p-8"
+      "float": "-0x1.5509da9f3573cp-8"
      },
      {
-      "float": "0x1.79e7aee6e31d9p-12"
+      "float": "0x1.79e7aee6e3143p-12"
      },
      {
-      "float": "0x1.8d255d5276bdbp-7"
+      "float": "0x1.8d255d5276be5p-7"
      },
      {
-      "float": "0x1.5ae4620df801cp-7"
+      "float": "0x1.5ae4620df8018p-7"
      },
      {
-      "float": "-0x1.86d1cc6c5fc1bp-9"
+      "float": "-0x1.86d1cc6c5fc23p-9"
      },
      {
-      "float": "0x1.6669a1a6fb8fcp-8"
+      "float": "0x1.6669a1a6fb8f7p-8"
      }
     ],
     "ndarray": "float64",
-    "sha256": "d7f280c440620a697b7374c5eafa8ef3385514557d1e14ca7d147d92eb8c8a53",
+    "sha256": "bd11cddcef1f8bf1ac4940f9d5f6f6898f1810d6042aed7c6fce1095a4a1476f",
     "shape": [
      3000,
      5
@@ -3828,32 +3828,32 @@
    {
     "head": [
      {
-      "float": "0x1.26b6b096d81a5p-6"
+      "float": "0x1.26b6b096d81a4p-6"
      },
      {
-      "float": "0x1.edce02eb5b940p-6"
+      "float": "0x1.edce02eb5b93ep-6"
      },
      {
-      "float": "0x1.5e7b0753656bbp-6"
+      "float": "0x1.5e7b0753656bap-6"
      },
      {
-      "float": "0x1.f67366967617ep-6"
+      "float": "0x1.f67366967617cp-6"
      },
      {
-      "float": "0x1.095752cb47ccep-8"
+      "float": "0x1.095752cb47ccdp-8"
      },
      {
-      "float": "0x1.3999920e1eb4bp-6"
+      "float": "0x1.3999920e1eb4ap-6"
      },
      {
-      "float": "0x1.469a8013e88bcp-6"
+      "float": "0x1.469a8013e88bbp-6"
      },
      {
-      "float": "0x1.772a92d11395cp-7"
+      "float": "0x1.772a92d11395bp-7"
      }
     ],
     "ndarray": "float64",
-    "sha256": "454755c0f9679b7c011bb933cdfec22699e64aa9246a3bf67371569d6565dc61",
+    "sha256": "ca2917a95e65eb7db605f2476bbf19a036cefa9dcaa1858b8989cb4d3f7bcdd4",
     "shape": [
      5,
      1500
