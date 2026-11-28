@@ -1421,17 +1421,17 @@
     "float": "0x1.548428b8ac67ap+0"
    },
    {
-    "float": "0x1.85c7b57dba5f2p+0"
+    "float": "0x1.85c7b57dba5f3p+0"
    },
    {
-    "float": "0x1.25d21d95f1fc4p+1"
+    "float": "0x1.25d21d95f1fc5p+1"
    },
    {
     "float": "0x1.63e394a5ccf25p+0"
    }
   ],
   "ndarray": "float64",
-  "sha256": "987a646447062085ea2c7f0ff3bf58a87a758c5a9dd434d38266b42722bdda58",
+  "sha256": "fdb05ffabc5e543b9bb4cf344ce442a388a95607f940c5affe15464843598dd4",
   "shape": [
    20000,
    8

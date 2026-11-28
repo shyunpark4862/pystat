@@ -100,6 +100,21 @@ SparseMatrix allocate(std::int64_t rows, std::int64_t cols, bool csr, DType d, s
     return a;
 }
 
+std::vector<std::int64_t> scatter_blocks(const std::int64_t* indptr, std::int64_t lines,
+                                         std::int64_t width) {
+    std::int64_t per = std::max<std::int64_t>(std::int64_t{1} << 18, 4 * width);
+    std::vector<std::int64_t> bounds{0};
+    for (std::int64_t i = 0; i < lines; ++i) {
+        if (indptr[i + 1] - indptr[bounds.back()] >= per) {
+            bounds.push_back(i + 1);
+        }
+    }
+    if (bounds.back() != lines) {
+        bounds.push_back(lines);
+    }
+    return bounds;
+}
+
 SparseMatrix copy(const SparseMatrix& a) {
     return {a.rows, a.cols, a.csr, a.data.copy(), a.indices.copy(), a.indptr.copy()};
 }
@@ -113,31 +128,78 @@ SparseMatrix asformat(const SparseMatrix& a, bool csr) {
         return copy(a);
     }
     // Line j of the result collects, in increasing order of the old major index, the entries
-    // whose old minor index is j: a counting sort, stable, so the result is canonical.
+    // whose old minor index is j: a stable counting sort. The canonical result is unique, so the
+    // parallel version (blocks of old lines: counts per block, offsets in block order, scatter)
+    // gives the same bits for any split.
     std::int64_t nnz = a.nnz();
     SparseMatrix out = allocate(a.rows, a.cols, csr, a.dtype(), nnz);
     std::int64_t lines = out.major();
+    std::int64_t old_lines = a.major();
     auto* ptr = as<std::int64_t>(out.indptr);
     const std::int32_t* old_idx = a.idx();
     const std::int64_t* old_ptr = a.ptr();
-    for (std::int64_t t = 0; t < nnz; ++t) {
-        ++ptr[old_idx[t] + 1];
-    }
-    for (std::int64_t j = 0; j < lines; ++j) {
-        ptr[j + 1] += ptr[j];
-    }
-    std::vector<std::int64_t> next(ptr, ptr + lines);
     auto* idx = as<std::int32_t>(out.indices);
     std::int64_t item = a.data.itemsize();
     const char* src = a.data.data();
     char* dst = out.data.data();
-    for (std::int64_t i = 0; i < a.major(); ++i) {
-        for (std::int64_t t = old_ptr[i]; t < old_ptr[i + 1]; ++t) {
-            std::int64_t p = next[static_cast<std::size_t>(old_idx[t])]++;
+    // Blocks of old lines: enough work each, and count arrays (blocks x lines) no larger than
+    // the indices.
+    std::int64_t blocks = 1;
+    if (nnz + old_lines >= kSerialElements) {
+        blocks = std::clamp<std::int64_t>(
+            std::min(nnz / kBlockElements, nnz / std::max<std::int64_t>(lines, 1)), 1, 64);
+    }
+    std::vector<std::int64_t> bounds(static_cast<std::size_t>(blocks + 1));
+    for (std::int64_t b = 0; b <= blocks; ++b) {
+        // Split by stored values: the first line whose start reaches b / blocks of nnz.
+        std::int64_t target = nnz / blocks * b;
+        bounds[static_cast<std::size_t>(b)] =
+            b == blocks ? old_lines
+                        : std::lower_bound(old_ptr, old_ptr + old_lines, target) - old_ptr;
+    }
+    bounds[0] = 0;
+    std::vector<std::int64_t> count(static_cast<std::size_t>(blocks * lines), 0);
+    auto range = [&](std::int64_t b, auto&& body) {
+        std::int64_t lo = bounds[static_cast<std::size_t>(b)];
+        std::int64_t hi = bounds[static_cast<std::size_t>(b + 1)];
+        for (std::int64_t i = lo; i < hi; ++i) {
+            for (std::int64_t t = old_ptr[i]; t < old_ptr[i + 1]; ++t) {
+                body(i, t);
+            }
+        }
+    };
+    auto run = [&](auto&& per_block) {
+        if (blocks == 1) {
+            per_block(0);
+        } else {
+            parallel_for(blocks, per_block);
+        }
+    };
+    run([&](std::int64_t b) {
+        std::int64_t* c = count.data() + b * lines;
+        range(b, [&](std::int64_t, std::int64_t t) { ++c[old_idx[t]]; });
+    });
+    // ptr: totals per new line, then the prefix sum; each block's offset within a line follows
+    // the blocks before it.
+    ptr[0] = 0;
+    for (std::int64_t j = 0; j < lines; ++j) {
+        std::int64_t base = ptr[j];
+        for (std::int64_t b = 0; b < blocks; ++b) {
+            std::int64_t& c = count[static_cast<std::size_t>(b * lines + j)];
+            std::int64_t k = c;
+            c = base;
+            base += k;
+        }
+        ptr[j + 1] = base;
+    }
+    run([&](std::int64_t b) {
+        std::int64_t* next = count.data() + b * lines;
+        range(b, [&](std::int64_t i, std::int64_t t) {
+            std::int64_t p = next[old_idx[t]]++;
             idx[p] = static_cast<std::int32_t>(i);
             std::memcpy(dst + p * item, src + t * item, static_cast<std::size_t>(item));
-        }
-    }
+        });
+    });
     return out;
 }
 

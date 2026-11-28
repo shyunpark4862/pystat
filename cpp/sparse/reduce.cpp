@@ -443,17 +443,7 @@ NDArray cross_moments(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int6
     if (mean_like && lines == 0 && width > 0) {
         throw ValueError(name + ": the input is empty along the reduced axes");
     }
-    // Block boundaries by stored values.
-    constexpr std::int64_t kBlockValues = std::int64_t{1} << 18;
-    std::vector<std::int64_t> bounds{0};
-    for (std::int64_t i = 0; i < lines; ++i) {
-        if (p[i + 1] - p[bounds.back()] >= kBlockValues) {
-            bounds.push_back(i + 1);
-        }
-    }
-    if (bounds.back() != lines) {
-        bounds.push_back(lines);
-    }
+    std::vector<std::int64_t> bounds = scatter_blocks(p, lines, width);
     std::int64_t blocks = static_cast<std::int64_t>(bounds.size()) - 1;
     auto keep = [&](std::int64_t t) {
         return !(omit && is_nan(v[t]));

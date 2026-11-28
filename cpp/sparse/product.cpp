@@ -9,7 +9,9 @@
 
 #include <algorithm>
 #include <complex>
+#include <cstddef>
 #include <cstring>
+#include <memory>
 #include <numeric>
 #include <vector>
 
@@ -124,21 +126,16 @@ template <class C>
 void csc_times(const SparseMatrix& a, const C* v, const C* x, std::int64_t k, C* y) {
     const std::int64_t* p = a.ptr();
     const std::int32_t* ix = a.idx();
-    constexpr std::int64_t kBlockValues = std::int64_t{1} << 18;
-    std::vector<std::int64_t> bounds{0};
-    for (std::int64_t j = 0; j < a.cols; ++j) {
-        if (p[j + 1] - p[bounds.back()] >= kBlockValues) {
-            bounds.push_back(j + 1);
-        }
-    }
-    if (bounds.back() != a.cols) {
-        bounds.push_back(a.cols);
-    }
-    std::int64_t blocks = static_cast<std::int64_t>(bounds.size()) - 1;
     std::int64_t size = a.rows * k;
-    std::vector<C> buf(static_cast<std::size_t>(std::max<std::int64_t>(blocks, 1) * size), C{});
+    std::vector<std::int64_t> bounds = scatter_blocks(p, a.cols, size);
+    std::int64_t blocks = static_cast<std::int64_t>(bounds.size()) - 1;
+    // Uninitialized storage, each block clears its own buffer in parallel.
+    auto storage = std::make_unique<std::byte[]>(
+        static_cast<std::size_t>(std::max<std::int64_t>(blocks, 1) * size) * sizeof(C));
+    C* buf = reinterpret_cast<C*>(storage.get());
     parallel_for(blocks, [&](std::int64_t b) {
-        C* r = buf.data() + b * size;
+        C* r = buf + b * size;
+        std::fill(r, r + size, C{});
         for (std::int64_t j = bounds[static_cast<std::size_t>(b)];
              j < bounds[static_cast<std::size_t>(b + 1)]; ++j) {
             const C* xj = x + j * k;
@@ -153,7 +150,7 @@ void csc_times(const SparseMatrix& a, const C* v, const C* x, std::int64_t k, C*
     each_line(size, size * blocks, [&](std::int64_t e) {
         C s{};
         for (std::int64_t b = 0; b < blocks; ++b) {
-            s = add(s, buf[static_cast<std::size_t>(b * size + e)]);
+            s = add(s, buf[b * size + e]);
         }
         y[e] = s;
     });
@@ -186,7 +183,8 @@ NDArray times_dense(const SparseMatrix& a, const NDArray& x) {
     // Buffers of the scatter path above 512 MiB: convert to CSR instead.
     std::int64_t limit = std::int64_t{512} << 20;
     std::int64_t est =
-        (a.nnz() / (std::int64_t{1} << 18) + 1) * a.rows * k * info(compute).itemsize;
+        (a.nnz() / std::max<std::int64_t>(std::int64_t{1} << 18, 4 * a.rows * k) + 1) * a.rows * k *
+        info(compute).itemsize;
     if (!m.csr && est > limit) {
         m = asformat(m, true);
         v = as_dtype(m.data, compute);

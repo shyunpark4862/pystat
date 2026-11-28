@@ -10,6 +10,7 @@
 #include <complex>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "array/ndarray.hpp"
 #include "base/warnings.hpp"
@@ -47,6 +48,16 @@ struct SparseMatrix {
     /** The transpose as a view: the same arrays with the other format. */
     SparseMatrix transposed() const { return {cols, rows, !csr, data, indices, indptr}; }
 };
+
+/**
+ * Block boundaries over the major lines of a scatter kernel (products of CSC matrices and
+ * reductions across the compressed axis), where each block adds into its own buffer of `width`
+ * entries and the buffers are combined in block order. A block holds at least
+ * max(2^18, 4 width) stored values, so the buffers stay below a quarter of the data and the
+ * boundaries depend only on the matrix, never on the thread count.
+ */
+std::vector<std::int64_t> scatter_blocks(const std::int64_t* indptr, std::int64_t lines,
+                                         std::int64_t width);
 
 /** Run f.template operator()<T>() with T the element type of numeric dtype d. */
 template <class F>

@@ -21,7 +21,9 @@ Sections are written when their group lands.
   views, so the canonical form cannot be broken from Python. `a.T` is a view: the CSR matrix of
   shape (m, n) becomes the CSC matrix of shape (n, m) over the same three arrays. `copy()`,
   `astype(dtype)` (the casting rules and warnings of arrays) and `asformat(format)` (an O(nnz)
-  transposition of the storage, stable, so the result is canonical) are the only methods besides
+  transposition of the storage, a stable counting sort run in parallel blocks of old lines with
+  counts per block and offsets in block order; the canonical result is unique, so the split does
+  not change it) are the only methods besides
   the properties `shape`, `dtype`, `ndim` (always 2), `nnz`, `format`.
 - **Dtypes.** Every numeric dtype from `bool` to `complex128`; strings are a `TypeError`. The
   dtype rules of arrays apply to arithmetic unchanged.
@@ -110,7 +112,8 @@ Sections are written when their group lands.
   values are ordered by real, then imaginary part, as for arrays.
 - **Along the compressed axis** (rows of CSR, columns of CSC) every line is reduced by one
   thread, sums pairwise. **Across it**, sums and moments use per-block buffers: the lines are cut
-  into blocks of about 2¹⁸ stored values (boundaries from the data only), each block accumulates
+  into blocks of at least max(2¹⁸, 4 × width) stored values (boundaries from the data only, so
+  the buffers stay below a quarter of the data), each block accumulates
   compensated (Neumaier) sums per position, and the buffers are added in block order; integer
   sums are exact in int64. Variances take two passes (means, then squared deviations, plus the
   unstored zeros' share). The other reductions across the compressed axis transpose the storage
@@ -150,7 +153,8 @@ Sections are written when their group lands.
   double for complex dtypes, wrapping 64-bit integers for integer and `bool` results) and
   rounded once. Stored zeros of the operands and cancellations in the result stay stored.
 - **Sparse times dense.** Rows of a CSR matrix are independent dot products, one thread each. A
-  CSC matrix scatters its columns: the columns are cut into blocks of about 2¹⁸ stored values,
+  CSC matrix scatters its columns: the columns are cut into blocks of at least
+  max(2¹⁸, 4 × rows × k) stored values,
   each block accumulates into its own dense buffer, and the buffers are added in block order
   (when the buffers would exceed 512 MiB the matrix is first converted to CSR). `x @ a` is
   `(aᵀ @ xᵀ)ᵀ`, where `aᵀ` is the free transpose view.
