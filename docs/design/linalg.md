@@ -236,3 +236,18 @@ lands.
   `u₀₀ᴴ u₁₀` (eigenvalues on or near the boundary) raise `LinAlgError`. scipy's balancing of the
   pencil is not done.
 - Contracts: residuals in their natural scale, in units of n ε.
+
+## 9. Partial decompositions (after `pyst.sparse`)
+
+`partial_svd`, `partial_eigh` and `partial_eig` accept dense arrays, `SparseMatrix` and
+`LinearOperator`, and shift-invert needs `pyst.sparse.factorize`, so they are built after
+`pyst.sparse`, on one operator abstraction. Decided so far:
+
+- `which` for `partial_eigh`: `"largest"` (default), `"smallest"`, `"largest_magnitude"`,
+  `"smallest_magnitude"`; for `partial_eig`: `"largest_magnitude"` (default),
+  `"smallest_magnitude"`, `"largest_real"`, `"smallest_real"`, `"largest_imag"`,
+  `"smallest_imag"`. With `sigma` the eigenvalues nearest the shift are found and `which` is not
+  used.
+- Defaults: `tol` gives residuals of ε ‖A‖ (machine precision), `max_iter = max(1000, 10 n)`.
+  `converged` is one bool per matrix; a `False` comes with a `ConvergenceWarning`.
+- Without `v0` or `rng` the start vector draws fresh entropy (conventions section 7).
