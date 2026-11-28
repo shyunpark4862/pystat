@@ -555,6 +555,41 @@ int method_type(const std::string& method) {
     throw ValueError("quantile: unknown method \"" + method + "\"; use one of " + names);
 }
 
+/** The integer part j and the fraction g = g + g_lo of a position h in the sorted sample. */
+struct Position {
+    std::int64_t j;
+    double g;
+    double g_lo;
+};
+
+/**
+ * j = floor(h) and g = h - j as a double-double for h = (c_hi + c_lo) p + (a_hi + a_lo), with h
+ * formed as a double-double (the product exactly by fma, the sums by error-free
+ * transformations). Rounding h to float64 instead would put an error of up to n ulp(1) into g,
+ * which the interpolation multiplies by the gap between neighbouring order statistics.
+ */
+Position position(double c_hi, double c_lo, double p, double a_hi, double a_lo) {
+    double ph = c_hi * p;
+    double pl = std::fma(c_hi, p, -ph) + c_lo * p;
+    double s = ph + a_hi;
+    double v = s - ph;
+    double lo = ((ph - (s - v)) + (a_hi - v)) + (pl + a_lo);
+    double hi = s + lo;
+    lo -= hi - s;
+    double j = std::floor(hi);
+    if (hi == j && lo < 0) {
+        j -= 1;
+    }
+    // hi - j is exact: it is a multiple of ulp(hi) below 1 (or 1 itself).
+    double f = hi - j;
+    double g = f + lo;
+    return {static_cast<std::int64_t>(j), g, lo - (g - f)};
+}
+
+/** 1/3 = kThirdHi + kThirdLo to a relative 2^-107. */
+constexpr double kThirdHi = 0x1.5555555555555p-2;
+constexpr double kThirdLo = 0x1.5555555555555p-56;
+
 /** Quantile p of the sorted sample x[0..n) by Hyndman-Fan definition `type`. */
 double sample_quantile(const double* x, std::int64_t n, double p, int type) {
     auto at = [&](std::int64_t j) {
@@ -562,6 +597,9 @@ double sample_quantile(const double* x, std::int64_t n, double p, int type) {
     };
     double nd = static_cast<double>(n);
     if (type <= 3) {
+        // The discontinuous definitions test whether n p is a whole number for the rounded
+        // product, so that a decimal q such as 0.1 with n = 10 selects the order statistic its
+        // decimal value names.
         double np = nd * p;
         if (type == 3) {
             np -= 0.5;
@@ -577,39 +615,51 @@ double sample_quantile(const double* x, std::int64_t n, double p, int type) {
         }
         return (g == 0 && jj % 2 == 0) ? at(jj) : at(jj + 1);
     }
-    double alpha = 0, beta = 0;
+    // h = (n + 1 - alpha - beta) p + alpha, with alpha = beta except for type 4.
+    Position h{};
     switch (type) {
     case 4:
-        alpha = 0, beta = 1;
+        h = position(nd, 0.0, p, 0.0, 0.0);
         break;
     case 5:
-        alpha = beta = 0.5;
+        h = position(nd, 0.0, p, 0.5, 0.0);
         break;
     case 6:
-        alpha = beta = 0;
+        h = position(nd + 1, 0.0, p, 0.0, 0.0);
         break;
     case 7:
-        alpha = beta = 1;
+        h = position(nd - 1, 0.0, p, 1.0, 0.0);
         break;
-    case 8:
-        alpha = beta = 1.0 / 3.0;
-        break;
-    default:
-        alpha = beta = 3.0 / 8.0;
+    case 8: {
+        double c = nd + kThirdHi;
+        h = position(c, (nd - c) + kThirdHi + kThirdLo, p, kThirdHi, kThirdLo);
         break;
     }
-    double h = (nd + 1 - alpha - beta) * p + alpha;
-    double j = std::floor(h);
-    auto jj = static_cast<std::int64_t>(j);
-    double g = h - j;
-    if (jj < 1) {
+    default:
+        h = position(nd + 0.25, 0.0, p, 0.375, 0.0);
+        break;
+    }
+    if (h.j < 1) {
         return x[0];
     }
-    if (jj >= n) {
+    if (h.j >= n) {
         return x[n - 1];
     }
-    double lo = at(jj), hi = at(jj + 1);
-    return g == 0 ? lo : lo + g * (hi - lo);
+    double lo = at(h.j), hi = at(h.j + 1);
+    if (h.g == 0) {
+        return lo;
+    }
+    // lo + g (hi - lo), rounded once from the double-double g d + lo; the difference is exact
+    // for neighbours within a factor of two (Sterbenz). Where it overflows, (1 - g) lo + g hi.
+    double d = hi - lo;
+    if (std::isinf(d)) {
+        return std::fma(h.g, hi, std::fma(-h.g, lo, lo));
+    }
+    double t = h.g * d;
+    double e = std::fma(h.g, d, -t) + h.g_lo * d;
+    double r = t + lo;
+    double v = r - t;
+    return r + (((t - (r - v)) + (lo - v)) + e);
 }
 
 } // namespace

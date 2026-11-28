@@ -3790,3 +3790,94 @@ dtypes = ["complex128"]
 sampling = "log"
 points = 100
 sweep_points = 10000
+
+# --- Reductions and other entries measured by tests/array/test_array_accuracy.py ---
+#
+# These entries have no reference data: `measure` is evaluated against exact rational values
+# (log_sum_exp, softmax and log_softmax against mpmath at 160 bits) over float64 and float32 data
+# of sizes 1 to 30000 (prod to 8193; sum to 10^6 in the deep tier): uniform, normal, shifted (mean
+# 1e4, spread 1), magnitudes from 1e-100 to 1e100 with random signs, and nearly cancelling pairs;
+# complex sums per part. u = 2^-53 is the unit roundoff of the accumulation, which is float64 for
+# every dtype; u32 = 2^-24 is the final rounding of a float32 result (0 for float64); eps is 2^-52
+# or 2^-23, that of the data's dtype.
+#
+# sum, mean, prod, cumsum and cumprod have proven bounds, so their tolerance is 1. A sum is a fixed
+# pairwise tree (cpp/array/reduce_engine.hpp) whose longest path from an element to the result
+# holds D(n) roundings, D(n) <= ceil(log2 n) + 28 (D(10^6) = 44), so |s - s_ref| <= D(n) u sum|x|
+# to first order (Higham, Accuracy and Stability of Numerical Algorithms, 2nd ed. 2002, section
+# 4.2): forward error over the condition number sum|x| / |s|. A product rounds once per factor
+# (while no partial product overflows or underflows); cumsum and cumprod run sequentially, k
+# roundings for element k. var and std use the corrected two-pass algorithm, whose relative error
+# is of order eps log2(2n) + (eps log2(2n) kappa)^2 for the condition number kappa =
+# sqrt(1 + n mean^2 / S), S the sum of squared deviations (Chan, Golub and LeVeque, Algorithms for
+# computing the sample variance, 1983); std is measured through its square, halved. log_sum_exp,
+# softmax and log_softmax are measured against their condition numbers |y| and |x_i - max x|
+# plus the summation. linspace is measured in ULP of its larger end point, and the continuous
+# quantile methods (interpolated_inverted_cdf, hazen, weibull, linear, median_unbiased,
+# normal_unbiased) in ULP of the larger of the two order statistics they interpolate, at the exact
+# value of q.
+
+[sum]
+function = "pystat.sum"
+measure = "|s - s_ref| / (D(n) u sum|x| + u32 |s_ref|)"
+tolerance = 1.0
+
+[mean]
+function = "pystat.mean"
+measure = "|m - m_ref| / (u (|m_ref| + D(n) sum|x| / n) + u32 |m_ref|)"
+tolerance = 1.0
+
+[prod]
+function = "pystat.prod"
+measure = "|p - p_ref| / ((n - 1) u |p_ref| + u32 |p_ref|)"
+tolerance = 1.0
+
+[cumsum]
+function = "pystat.cumsum"
+measure = "|c_k - c_k_ref| / (k u sum_{j <= k} |x_j| + u32 |c_k_ref|)"
+tolerance = 1.0
+
+[cumprod]
+function = "pystat.cumprod"
+measure = "|p_k - p_k_ref| / (k u |p_k_ref| + u32 |p_k_ref|)"
+tolerance = 1.0
+
+[var]
+function = "pystat.var"
+measure = "|v - v_ref| / (v_ref eps (log2(2n) + eps kappa^2 log2(2n)^2))"
+tolerance = 1.0
+
+[std]
+function = "pystat.std"
+measure = "|s - s_ref| / (s_ref eps (log2(2n) + eps kappa^2 log2(2n)^2))"
+tolerance = 1.0
+
+[log_sum_exp]
+function = "pystat.log_sum_exp"
+measure = "|y - y_ref| / (eps (|y_ref| + log2(2n)))"
+tolerance = 1.0
+
+[softmax]
+function = "pystat.softmax"
+measure = "|p_i - p_i_ref| / (p_i_ref eps (|x_i - max x| + log2(2n)))"
+tolerance = 1.0
+
+[log_softmax]
+function = "pystat.log_softmax"
+measure = "|y_i - y_i_ref| / (eps (|y_i_ref| + log2(2n)))"
+tolerance = 1.0
+
+[linspace]
+function = "pystat.linspace"
+measure = "|v_i - v_i_ref| / (eps max(|start|, |stop|))"
+tolerance = 1.0
+
+[quantile]
+function = "pystat.quantile"
+measure = "|q - q_ref| / (eps max(|x_lo|, |x_hi|)), the continuous methods"
+tolerance = 1.0
+
+[median]
+function = "pystat.median"
+measure = "|q - q_ref| / (eps max(|x_lo|, |x_hi|))"
+tolerance = 1.0
