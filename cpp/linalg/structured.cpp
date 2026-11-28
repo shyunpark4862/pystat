@@ -756,13 +756,11 @@ NDArray solve_banded(const NDArray& ab_in, const NDArray& b_in, std::int64_t low
                 std::vector<Real<T>> dr;
                 for (std::int64_t t = lo; t < hi; ++t) {
                     const T* src = at<T>(ab) + t * bands * n;
-                    // nan or inf in the band shows in the probes (or stops a factorization): only
-                    // then is the band scanned.
-                    auto check = [&](double bound) {
-                        if (!std::isfinite(bound) && !all_finite(src, bands * n)) {
-                            fail_not_finite(name, t, count);
-                        }
-                    };
+                    // inf can give a finite but meaningless result (a zero for an infinite pivot),
+                    // so the band is checked first: one pass over the stored bands.
+                    if (!all_finite(src, bands * n)) {
+                        fail_not_finite(name, t, count);
+                    }
                     bool tridiagonal = lower == 1 && (upper == 1 || positive_definite);
                     if (!tridiagonal) {
                         load(b, t, n, k, wb);
@@ -810,13 +808,11 @@ NDArray solve_banded(const NDArray& ab_in, const NDArray& b_in, std::int64_t low
                         T* xo = at<T>(out) + t * n * k;
                         info = tridiagonal_solve_fused(n, k, src, at<T>(b) + t * n * k, xo, bound);
                         if (info > 0) {
-                            check(std::numeric_limits<double>::quiet_NaN());
                             fail(name, t, count,
                                  "is singular (U[" + std::to_string(info - 1) + ", " +
                                      std::to_string(info - 1) + "] is zero)",
                                  "check for linearly dependent rows or columns");
                         }
-                        check(bound);
                         judge<T>(cond, anorm, bound, [&] {
                             // Near the threshold: LAPACK's factors and estimator decide.
                             dl.assign(src + 2 * n, src + 2 * n + n - 1);
@@ -841,7 +837,6 @@ NDArray solve_banded(const NDArray& ab_in, const NDArray& b_in, std::int64_t low
                         }
                         info = lapack::gbtrf<T>(n, lower, upper, band.data(), ldab, ipiv.data());
                         if (info > 0) {
-                            check(std::numeric_limits<double>::quiet_NaN());
                             fail(name, t, count,
                                  "is singular (U[" + std::to_string(info - 1) + ", " +
                                      std::to_string(info - 1) + "] is zero)",
@@ -849,7 +844,6 @@ NDArray solve_banded(const NDArray& ab_in, const NDArray& b_in, std::int64_t low
                         }
                         lapack::gbtrs<T>('N', n, lower, upper, cols_all, band.data(), ldab,
                                          ipiv.data(), wb.data(), n);
-                        check(probe_bound(wb, n, k));
                         judge<T>(cond, anorm, probe_bound(wb, n, k), [&] {
                             return lapack::gbcon<T>(n, lower, upper, band.data(), ldab, ipiv.data(),
                                                     static_cast<Real<T>>(anorm));
@@ -859,13 +853,11 @@ NDArray solve_banded(const NDArray& ab_in, const NDArray& b_in, std::int64_t low
                         info = tridiagonal_pd_solve_fused(n, k, src, at<T>(b) + t * n * k,
                                                           at<T>(out) + t * n * k, bound);
                         if (info > 0) {
-                            check(std::numeric_limits<double>::quiet_NaN());
                             fail(name, t, count,
                                  "is not positive definite (the leading minor of order " +
                                      std::to_string(info) + " is not positive)",
                                  "use the general structure for indefinite matrices");
                         }
-                        check(bound);
                         judge<T>(cond, anorm, bound, [&] {
                             dr.resize(static_cast<std::size_t>(n));
                             for (std::int64_t j = 0; j < n; ++j) {
@@ -887,14 +879,12 @@ NDArray solve_banded(const NDArray& ab_in, const NDArray& b_in, std::int64_t low
                         }
                         info = lapack::pbtrf<T>(n, lower, band.data(), ldab);
                         if (info > 0) {
-                            check(std::numeric_limits<double>::quiet_NaN());
                             fail(name, t, count,
                                  "is not positive definite (the leading minor of order " +
                                      std::to_string(info) + " is not positive)",
                                  "use the general structure for indefinite matrices");
                         }
                         lapack::pbtrs<T>(n, lower, cols_all, band.data(), ldab, wb.data(), n);
-                        check(probe_bound(wb, n, k));
                         judge<T>(cond, anorm, probe_bound(wb, n, k), [&] {
                             return lapack::pbcon<T>(n, lower, band.data(), ldab,
                                                     static_cast<Real<T>>(anorm));

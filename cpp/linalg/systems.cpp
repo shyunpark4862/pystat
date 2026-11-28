@@ -100,8 +100,9 @@ constexpr std::int64_t kUpperCholeskyOrder = 1024;
  * - lower, upper: the named triangle of a is the other triangle of F, used in place without a
  *   copy; a x = b is Fᵀ x = b, aᵀ x = b is F x = b and aᴴ x = b is F conj(x) = conj(b).
  *
- * A failed factorization, or a probe bound that is not finite, is checked against the read part
- * of a: nan or inf there is reported as such, not as a singular matrix.
+ * The part of a that is read must be finite: inf can give a finite but meaningless result (a
+ * zero for an infinite pivot), so it is checked before the factorization, which costs a fraction
+ * of a pass over the triangle.
  */
 template <class T>
 void solve_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_t m, std::int64_t k,
@@ -111,12 +112,13 @@ void solve_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_
     constexpr bool complex = kComplex<T>;
     const T* src = matrix_at<T>(a, t, m);
     std::int64_t size = m * cols_all;
-    auto finish = [&](bool upper_part, bool whole, double anorm, auto exact) {
+    bool whole = structure == Structure::General;
+    if (!(whole ? all_finite(src, m * m)
+                : triangle_finite(src, m, structure != Structure::Upper))) {
+        fail_not_finite(name, t, count);
+    }
+    auto finish = [&](bool, bool, double anorm, auto exact) {
         double bound = probe_bound(wb, m, k);
-        if (!std::isfinite(bound) &&
-            !(whole ? all_finite(src, m * m) : triangle_finite(src, m, upper_part))) {
-            fail_not_finite(name, t, count);
-        }
         judge<T>(c, anorm, bound, exact);
     };
     switch (structure) {
@@ -258,6 +260,8 @@ void inv_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_t 
             fail_not_finite(name, t, count);
         }
     };
+    // inf can give a finite inverse (a zero for an infinite pivot): checked first.
+    failed();
     T* result = w.data();
     switch (structure) {
     case Structure::General: {
