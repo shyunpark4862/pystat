@@ -6,6 +6,7 @@
 
 #include "array/ndarray.hpp"
 
+#include <algorithm>
 #include <cstring>
 #include <limits>
 #include <string>
@@ -49,10 +50,15 @@ std::int64_t shape_size(const Shape& shape, const char* function) {
 
 Shape contiguous_strides(const Shape& shape, std::int64_t itemsize) {
     Shape strides(shape.size());
+    // An empty array addresses no element, so its strides need not reach past the first one;
+    // they stay itemsize there, which keeps the products of huge extents from overflowing.
+    bool empty = std::find(shape.begin(), shape.end(), std::int64_t{0}) != shape.end();
     std::int64_t step = itemsize;
     for (std::size_t d = shape.size(); d-- > 0;) {
         strides[d] = step;
-        step *= std::max<std::int64_t>(shape[d], 1);
+        if (!empty) {
+            step *= std::max<std::int64_t>(shape[d], 1);
+        }
     }
     return strides;
 }
