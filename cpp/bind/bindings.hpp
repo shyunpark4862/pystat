@@ -45,6 +45,9 @@ void bind_random(nb::module_& m);
 /** Register the pystat.special submodule. */
 void bind_special(nb::module_& m);
 
+/** Register the pystat.linalg submodule. */
+void bind_linalg(nb::module_& m);
+
 /** Register the internal probe kernel. */
 void bind_probe(nb::module_& m);
 

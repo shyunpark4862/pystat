@@ -1,0 +1,74 @@
+# Accuracy contracts of pystat.linalg: normwise backward error in units of n·ε of the computation
+# dtype (process section 5.2), over the random matrices of tests/linalg/test_accuracy.py (sizes 1
+# to 64, condition numbers 1 to 1e10, float32 to complex128). A tolerance is the measured largest
+# value rounded up.
+
+[solve]
+function = "pystat.linalg.solve"
+measure = "||a x - b|| / ((||a|| ||x|| + ||b||) n eps)"
+tolerance = 1.0
+
+[solve_symmetric]
+function = "pystat.linalg.solve"
+structure = "symmetric"
+measure = "||a x - b|| / ((||a|| ||x|| + ||b||) n eps)"
+tolerance = 1.0
+
+[solve_hermitian]
+function = "pystat.linalg.solve"
+structure = "hermitian"
+measure = "||a x - b|| / ((||a|| ||x|| + ||b||) n eps)"
+tolerance = 1.0
+
+[solve_positive_definite]
+function = "pystat.linalg.solve"
+structure = "positive_definite"
+measure = "||a x - b|| / ((||a|| ||x|| + ||b||) n eps)"
+tolerance = 1.0
+
+[solve_lower]
+function = "pystat.linalg.solve"
+structure = "lower"
+measure = "||a x - b|| / ((||a|| ||x|| + ||b||) n eps)"
+tolerance = 1.0
+
+[solve_upper]
+function = "pystat.linalg.solve"
+structure = "upper"
+measure = "||a x - b|| / ((||a|| ||x|| + ||b||) n eps)"
+tolerance = 1.0
+
+[inv]
+function = "pystat.linalg.inv"
+measure = "||a x - I|| / (||a|| ||x|| n eps)"
+tolerance = 1.0
+
+[lu]
+function = "pystat.linalg.lu"
+measure = "||a[perm] - l u|| / (||a|| n eps)"
+tolerance = 1.0
+
+[lu_solve]
+function = "pystat.linalg.lu_solve"
+measure = "||a x - b|| / ((||a|| ||x|| + ||b||) n eps)"
+tolerance = 1.0
+
+[cholesky]
+function = "pystat.linalg.cholesky"
+measure = "||a - c c^H|| / (||a|| n eps)"
+tolerance = 1.0
+
+[cholesky_solve]
+function = "pystat.linalg.cholesky_solve"
+measure = "||a x - b|| / ((||a|| ||x|| + ||b||) n eps)"
+tolerance = 1.0
+
+[det]
+function = "pystat.linalg.det"
+measure = "|det - det_ref| / (|det_ref| cond_1(a) n eps)"
+tolerance = 2.0
+
+[trace]
+function = "pystat.linalg.trace"
+measure = "|trace - trace_ref| / (sum |a_ii| n eps)"
+tolerance = 1.0

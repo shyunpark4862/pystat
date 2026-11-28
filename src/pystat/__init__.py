@@ -8,6 +8,7 @@ _core = _load_core()
 import math as _math  # noqa: E402
 
 from pystat import (  # noqa: E402  (submodules after the core is loaded)
+    linalg,
     random,
     special,
     strings,
@@ -213,6 +214,7 @@ __all__ = [
     "isin",
     "isinf",
     "isnan",
+    "linalg",
     "linspace",
     "log",
     "log10",

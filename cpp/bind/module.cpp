@@ -67,5 +67,6 @@ NB_MODULE(_core, m) {
     pyst::bind::bind_strings(m);
     pyst::bind::bind_random(m);
     pyst::bind::bind_special(m);
+    pyst::bind::bind_linalg(m);
     pyst::bind::bind_probe(m);
 }
