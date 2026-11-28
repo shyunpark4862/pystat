@@ -95,7 +95,63 @@ def cholesky_logdet_errors():
             yield abs(got - exact) / (max(1.0, abs(exact)) * n * eps(dtype))
 
 
+def indefinite_matrices(dtype):
+    rng = np.random.default_rng(8)
+    complex_ = np.dtype(dtype).kind == "c"
+
+    def rand(m, n, density):
+        r = ss.random(m, n, density=density, random_state=rng)
+        if complex_:
+            r = r + 1j * ss.random(m, n, density=density, random_state=rng)
+        return r
+
+    for n, m in ((1, 1), (5, 2), (60, 20), (400, 150), (2000, 600)):
+        h = rand(n, n, min(1.0, 4.0 / n))
+        h = h @ h.conj().T + ss.eye(n)
+        a = rand(m, n, min(1.0, 3.0 / n)) + ss.eye(m, n)
+        yield ss.bmat([[h, a.conj().T], [a, None]]).tocsc()
+    yield (laplacian(30, 2) - ss.eye(900) * 3.1).tocsc()
+    yield (laplacian(10, 3) - ss.eye(1000) * 2.05).tocsc()
+    r = rand(300, 300, 0.02)
+    z = (r + r.conj().T).tocsc()
+    z.setdiag(0)
+    yield (z + ss.eye(300, k=1) + ss.eye(300, k=-1)).tocsc()
+
+
+def ldlt_solve_errors():
+    rng = np.random.default_rng(9)
+    for dtype in DTYPES:
+        for m in indefinite_matrices(dtype):
+            n = m.shape[0]
+            for format in ("csc", "csr"):
+                f = S.factorize(to_pyst(m, dtype, format), kind="ldlt")
+                b = rng.standard_normal((n, 2))
+                if np.dtype(dtype).kind == "c":
+                    b = b + 1j * rng.standard_normal((n, 2))
+                b = b.astype(dtype)
+                x = S.factor_solve(f, pyst.asarray(b)).to_numpy().astype(np.complex128)
+                a = m.astype(dtype).astype(np.complex128)
+                anorm = float(abs(a).sum(axis=1).max())
+                yield norm(a @ x - b) / ((anorm * norm(x) + norm(b)) * n * eps(dtype))
+
+
+def ldlt_logdet_errors():
+    for dtype in DTYPES:
+        for m in indefinite_matrices(dtype):
+            n = m.shape[0]
+            if n > 1500:
+                continue
+            ld = S.factor_logdet(S.factorize(to_pyst(m, dtype), kind="ldlt"))
+            with np.errstate(all="ignore"):
+                sign, exact = np.linalg.slogdet(m.astype(dtype).astype(np.complex128).toarray())
+            if abs(complex(ld.sign) - sign) > 1e-6:
+                yield float("inf")
+            yield abs(ld.logabsdet - exact) / (max(1.0, abs(exact)) * n * eps(dtype))
+
+
 MEASURES = {
+    "factor_solve_ldlt": ldlt_solve_errors,
+    "factor_logdet_ldlt": ldlt_logdet_errors,
     "factor_solve_cholesky": cholesky_solve_errors,
     "factor_logdet_cholesky": cholesky_logdet_errors,
 }

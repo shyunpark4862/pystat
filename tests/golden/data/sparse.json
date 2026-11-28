@@ -2565,6 +2565,84 @@
    3000
   ]
  },
+ "ldlt logdet": {
+  "tuple": [
+   {
+    "float": "-0x1.0000000000000p+0"
+   },
+   {
+    "float": "0x1.aed0dae52abf3p+10"
+   }
+  ]
+ },
+ "ldlt refactorize": {
+  "head": [
+   {
+    "float": "-0x1.ca8698ba74161p+1"
+   },
+   {
+    "float": "0x1.c775e20b9eab5p+2"
+   },
+   {
+    "float": "-0x1.58d12b3366b60p+1"
+   },
+   {
+    "float": "-0x1.ee80e5cd5a80ap+1"
+   },
+   {
+    "float": "-0x1.34feb3ce6e8d4p+3"
+   },
+   {
+    "float": "0x1.8ce4f8a588fe4p+3"
+   },
+   {
+    "float": "0x1.586b5d16ea29ep+2"
+   },
+   {
+    "float": "0x1.54da25d21ae2ep+3"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "d6878ae9c1cacb45b043d3d72ad4fe60132080cedbb5b66b1289972ce96ebda7",
+  "shape": [
+   14400,
+   3
+  ]
+ },
+ "ldlt solve": {
+  "head": [
+   {
+    "float": "-0x1.57e4f28bd1f21p+3"
+   },
+   {
+    "float": "0x1.55986988b708bp+4"
+   },
+   {
+    "float": "-0x1.029ce0668de6ep+3"
+   },
+   {
+    "float": "-0x1.72e0ac5a05cffp+3"
+   },
+   {
+    "float": "-0x1.cf7e0db5a6ee7p+4"
+   },
+   {
+    "float": "0x1.29abba7c27bcbp+5"
+   },
+   {
+    "float": "0x1.025085d131570p+4"
+   },
+   {
+    "float": "0x1.ff4738bb29795p+4"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "3d65e24399caec1d6fe9cdaebbeadcd1de7f07ad284b1e98e193742643db619e",
+  "shape": [
+   14400,
+   3
+  ]
+ },
  "matrix_norm": {
   "float": "0x1.0b16d15efb907p+6"
  },

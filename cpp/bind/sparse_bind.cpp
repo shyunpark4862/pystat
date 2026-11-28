@@ -236,33 +236,41 @@ const char* kFactorState = "pystat.sparse.Factor";
 nb::tuple factor_state(const sp::Factor& f) {
     const sp::Symbolic& s = *f.symbolic;
     nb::list items;
-    for (nb::object o : {nb::cast(kFactorState),
-                         nb::cast(1),
-                         nb::cast(f.kind),
-                         nb::cast(f.ordering),
-                         nb::cast(f.rows),
-                         nb::cast(f.cols),
-                         nb::cast(std::string(info(f.dtype).name)),
-                         nb::cast(s.n),
-                         nb::cast(to_array(s.perm, DType::Int32)),
-                         nb::cast(to_array(s.super, DType::Int64)),
-                         nb::cast(to_array(s.rows_ptr, DType::Int64)),
-                         nb::cast(to_array(s.rows, DType::Int32)),
-                         nb::cast(to_array(s.value_ptr, DType::Int64)),
-                         nb::cast(to_array(s.col_super, DType::Int32)),
-                         nb::cast(to_array(s.amap, DType::Int64)),
-                         nb::cast(to_array(s.aconj, DType::UInt8)),
-                         nb::cast(s.a_csr),
-                         nb::cast(s.a_indptr),
-                         nb::cast(s.a_indices),
-                         nb::cast(f.values)}) {
-        items.append(o);
+    items.append(nb::cast(kFactorState));
+    items.append(nb::cast(1));
+    items.append(nb::cast(f.kind));
+    items.append(nb::cast(f.ordering));
+    items.append(nb::cast(f.rows));
+    items.append(nb::cast(f.cols));
+    items.append(nb::cast(std::string(info(f.dtype).name)));
+    items.append(nb::cast(s.n));
+    items.append(nb::cast(to_array(s.perm, DType::Int32)));
+    items.append(nb::cast(to_array(s.super, DType::Int64)));
+    items.append(nb::cast(to_array(s.rows_ptr, DType::Int64)));
+    items.append(nb::cast(to_array(s.rows, DType::Int32)));
+    items.append(nb::cast(to_array(s.value_ptr, DType::Int64)));
+    items.append(nb::cast(to_array(s.col_super, DType::Int32)));
+    items.append(nb::cast(to_array(s.amap, DType::Int64)));
+    items.append(nb::cast(to_array(s.aconj, DType::UInt8)));
+    items.append(nb::cast(s.a_csr));
+    items.append(nb::cast(s.a_indptr));
+    items.append(nb::cast(s.a_indices));
+    items.append(nb::cast(f.values));
+    items.append(nb::cast(to_array(s.sparent, DType::Int64)));
+    items.append(nb::cast(to_array(s.lptr, DType::Int64)));
+    items.append(nb::cast(to_array(s.lrow, DType::Int32)));
+    items.append(nb::cast(to_array(s.lsrc, DType::Int64)));
+    items.append(nb::cast(to_array(s.lconj, DType::UInt8)));
+    nb::list parts;
+    for (const NDArray& a : f.parts) {
+        parts.append(nb::cast(a));
     }
+    items.append(nb::tuple(parts));
     return nb::tuple(items);
 }
 
 sp::Factor factor_from_state(const nb::tuple& t) {
-    if (t.size() != 20 || nb::cast<std::string>(t[0]) != kFactorState || nb::cast<int>(t[1]) != 1) {
+    if (t.size() != 26 || nb::cast<std::string>(t[0]) != kFactorState || nb::cast<int>(t[1]) != 1) {
         throw ValueError("Factor: unrecognized saved state");
     }
     auto s = std::make_shared<sp::Symbolic>();
@@ -285,6 +293,14 @@ sp::Factor factor_from_state(const nb::tuple& t) {
     s->a_indptr = nb::cast<NDArray>(t[17]);
     s->a_indices = nb::cast<NDArray>(t[18]);
     f.values = nb::cast<NDArray>(t[19]);
+    s->sparent = from_array<std::int64_t>(t[20]);
+    s->lptr = from_array<std::int64_t>(t[21]);
+    s->lrow = from_array<std::int32_t>(t[22]);
+    s->lsrc = from_array<std::int64_t>(t[23]);
+    s->lconj = from_array<char>(t[24]);
+    for (nb::handle h : nb::borrow<nb::tuple>(t[25])) {
+        f.parts.push_back(nb::cast<NDArray>(h));
+    }
     f.symbolic = s;
     return f;
 }
@@ -556,7 +572,7 @@ void bind_sparse(nb::module_& parent) {
                            "A sparse factorization from factorize: use it with factor_solve, "
                            "factor_logdet and refactorize.")
         .def_prop_ro(
-            "kind", [](const sp::Factor& f) { return f.kind; }, "\"cholesky\".")
+            "kind", [](const sp::Factor& f) { return f.kind; }, "\"cholesky\" or \"ldlt\".")
         .def_prop_ro(
             "shape", [](const sp::Factor& f) { return nb::make_tuple(f.rows, f.cols); },
             "Shape of the factored matrix.")
@@ -588,7 +604,8 @@ void bind_sparse(nb::module_& parent) {
         },
         nb::arg("a"), nb::kw_only(), nb::arg("kind"), nb::arg("ordering") = "default",
         "Factor a sparse matrix for repeated solves: kind=\"cholesky\" for Hermitian positive "
-        "definite matrices (the lower triangle is read).");
+        "definite and kind=\"ldlt\" for Hermitian indefinite matrices (both read the lower "
+        "triangle).");
     m.def(
         "refactorize",
         [](nb::handle f, nb::handle a) {

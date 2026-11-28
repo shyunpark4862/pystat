@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: MIT
+/**
+ * @file
+ * Helpers shared by the sparse factorizations: scalar traits and dtype dispatch, and the entry
+ * points of the LDL^H factorization. Internal to cpp/sparse.
+ */
+
+#pragma once
+
+#include <complex>
+#include <cstdint>
+#include <string>
+
+#include "linalg/lapack.hpp"
+#include "sparse/factor.hpp"
+
+namespace pyst::sparse::detail {
+
+namespace lp = pyst::linalg::lapack;
+
+template <class T>
+constexpr bool kIsComplex = lp::kComplex<T>;
+
+template <class T>
+T conj_of(T v) {
+    if constexpr (kIsComplex<T>) {
+        return std::conj(v);
+    } else {
+        return v;
+    }
+}
+
+/** v in the (equal or wider) type B. */
+template <class B, class T>
+B widen(T v) {
+    using R = lp::Real<B>;
+    if constexpr (kIsComplex<B> && kIsComplex<T>) {
+        return B(static_cast<R>(v.real()), static_cast<R>(v.imag()));
+    } else if constexpr (kIsComplex<B>) {
+        return B(static_cast<R>(v), R(0));
+    } else {
+        return static_cast<B>(v);
+    }
+}
+
+inline std::size_t u(std::int64_t i) {
+    return static_cast<std::size_t>(i);
+}
+
+/** f.template operator()<T>() for the floating dtype d (float64 for anything else). */
+template <class F>
+decltype(auto) visit_float(DType d, F&& f) {
+    switch (d) {
+    case DType::Float32:
+        return f.template operator()<float>();
+    case DType::Complex64:
+        return f.template operator()<std::complex<float>>();
+    case DType::Complex128:
+        return f.template operator()<std::complex<double>>();
+    default:
+        return f.template operator()<double>();
+    }
+}
+
+/** The multifrontal LDL^H factorization of out.symbolic's matrix `a` into out's arrays. */
+void ldlt_numeric(Factor& out, const SparseMatrix& a, const char* function);
+
+/** Solve L D L^H x = b in place on `work` (n x k, row-major, the factor's numbering). */
+void ldlt_solve(const Factor& f, NDArray& work, std::int64_t k);
+
+/** log|det| and the sign (+1 or -1) of the factored matrix. */
+void ldlt_logdet(const Factor& f, double& logabs, double& sign);
+
+/** Stored entries of the LDL^H factors. */
+std::int64_t ldlt_nnz(const Factor& f);
+
+} // namespace pyst::sparse::detail

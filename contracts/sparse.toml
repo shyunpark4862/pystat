@@ -1,7 +1,7 @@
 # Accuracy contracts of pystat.sparse: normwise backward error in units of n·ε of the computation
 # dtype (process section 5.2), over the matrices of tests/sparse/test_sparse_accuracy.py (2-D and
 # 3-D Laplacians, random sparse Hermitian positive definite matrices of sizes 1 to 4000, float32
-# to complex128). A tolerance is the measured largest value rounded up.
+# to complex128; for ldlt, saddle-point systems, shifted Laplacians and zero diagonals). A tolerance is the measured largest value rounded up.
 
 [factor_solve_cholesky]
 function = "pystat.sparse.factor_solve"
@@ -14,3 +14,15 @@ function = "pystat.sparse.factor_logdet"
 kind = "cholesky"
 measure = "|logdet - exact| / (max(1, |exact|) n eps), exact from the dense matrix in float64"
 tolerance = 1.0
+
+[factor_solve_ldlt]
+function = "pystat.sparse.factor_solve"
+kind = "ldlt"
+measure = "||a x - b|| / ((||a|| ||x|| + ||b||) n eps), indefinite matrices (saddle points, shifted Laplacians, zero diagonals)"
+tolerance = 1.0
+
+[factor_logdet_ldlt]
+function = "pystat.sparse.factor_logdet"
+kind = "ldlt"
+measure = "|logdet - exact| / (max(1, |exact|) n eps), exact from the dense matrix in float64; the sign must match"
+tolerance = 2.0

@@ -30,6 +30,13 @@ struct Symbolic {
     // the upper triangle, which are not read), and whether it is conjugated on the way.
     std::vector<std::int64_t> amap;
     std::vector<char> aconj;
+    // The supernode tree, and the lower triangle of the permuted matrix by columns (new
+    // numbering): rows, the input entry each comes from, and whether it is conjugated.
+    std::vector<std::int64_t> sparent;
+    std::vector<std::int64_t> lptr;
+    std::vector<std::int32_t> lrow;
+    std::vector<std::int64_t> lsrc;
+    std::vector<char> lconj;
     // The input pattern, for refactorize.
     bool a_csr = true;
     NDArray a_indptr;
@@ -47,12 +54,15 @@ struct Factor {
     DType dtype = DType::Float64;
     std::shared_ptr<const Symbolic> symbolic;
     NDArray values;
+    // Arrays of kinds whose structure is decided during the numeric phase (ldlt: fronts and
+    // pivots), in a fixed order documented by each kind.
+    std::vector<NDArray> parts;
 
     /** Stored entries of the factors. */
     std::int64_t nnz() const;
 };
 
-/** Factor `a` (kind "cholesky"; ordering "default", "amd" or "natural"). */
+/** Factor `a` (kind "cholesky" or "ldlt"; ordering "default", "amd" or "natural"). */
 Factor factorize(const SparseMatrix& a, const std::string& kind, const std::string& ordering);
 
 /** A new factorization of a matrix with the same pattern, reusing the symbolic analysis. */

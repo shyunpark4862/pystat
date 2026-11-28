@@ -14,32 +14,17 @@
 #include <Accelerate/Accelerate.h>
 
 #include "array/cast.hpp"
+#include "array/elementwise.hpp"
 #include "base/error.hpp"
-#include "linalg/lapack.hpp"
 #include "sparse/factor.hpp"
+#include "sparse/factor_detail.hpp"
 #include "sparse/ordering.hpp"
 
 namespace pyst::sparse {
 
 namespace {
 
-namespace lp = pyst::linalg::lapack;
-
-template <class T>
-constexpr bool kIsComplex = lp::kComplex<T>;
-
-template <class T>
-T conj_of(T v) {
-    if constexpr (kIsComplex<T>) {
-        return std::conj(v);
-    } else {
-        return v;
-    }
-}
-
-auto u(std::int64_t i) {
-    return static_cast<std::size_t>(i);
-}
+using namespace detail;
 
 /** Visit every stored entry (r, c, t) of a. */
 template <class F>
@@ -305,6 +290,12 @@ std::shared_ptr<Symbolic> analyse(const SparseMatrix& a, const std::string& orde
         std::int64_t nrow = s->rows_ptr[u(k + 1)] - s->rows_ptr[u(k)];
         s->value_ptr[u(k + 1)] = s->value_ptr[u(k)] + nrow * (l - f);
     }
+    s->sparent.assign(u(ns), -1);
+    for (std::int64_t k = 0; k < ns; ++k) {
+        for (std::int64_t c : kids[u(k)]) {
+            s->sparent[u(c)] = k;
+        }
+    }
     // Where each stored entry of the lower triangle of a goes in the factor's blocks.
     s->perm = perm;
     s->amap.assign(u(a.nnz()), -1);
@@ -326,6 +317,31 @@ std::shared_ptr<Symbolic> analyse(const SparseMatrix& a, const std::string& orde
         s->amap[u(t)] = s->value_ptr[u(k)] + (j - s->super[u(k)]) * nrow + pos;
         s->aconj[u(t)] = flip ? 1 : 0;
     });
+    // The lower triangle of the permuted matrix by columns.
+    s->lptr.assign(u(n + 1), 0);
+    each_entry(a, [&](std::int64_t r, std::int64_t c, std::int64_t) {
+        if (r >= c) {
+            ++s->lptr[u(std::min(inv[u(r)], inv[u(c)]) + 1)];
+        }
+    });
+    std::partial_sum(s->lptr.begin(), s->lptr.end(), s->lptr.begin());
+    s->lrow.resize(u(s->lptr.back()));
+    s->lsrc.resize(u(s->lptr.back()));
+    s->lconj.resize(u(s->lptr.back()));
+    {
+        std::vector<std::int64_t> next(s->lptr.begin(), s->lptr.end() - 1);
+        each_entry(a, [&](std::int64_t r, std::int64_t c, std::int64_t t) {
+            if (r < c) {
+                return;
+            }
+            std::int64_t i = inv[u(r)], j = inv[u(c)];
+            bool flip = i < j;
+            std::int64_t q = next[u(flip ? i : j)]++;
+            s->lrow[u(q)] = static_cast<std::int32_t>(flip ? j : i);
+            s->lsrc[u(q)] = t;
+            s->lconj[u(q)] = flip ? 1 : 0;
+        });
+    }
     s->a_csr = a.csr;
     s->a_indptr = a.indptr.copy();
     s->a_indices = a.indices.copy();
@@ -515,20 +531,6 @@ DType compute_of(DType d) {
     }
 }
 
-template <class F>
-decltype(auto) visit_float(DType d, F&& f) {
-    switch (d) {
-    case DType::Float32:
-        return f.template operator()<float>();
-    case DType::Complex64:
-        return f.template operator()<std::complex<float>>();
-    case DType::Complex128:
-        return f.template operator()<std::complex<double>>();
-    default:
-        return f.template operator()<double>();
-    }
-}
-
 void run_numeric(Factor& out, const SparseMatrix& a, const char* function) {
     WarningFlags ignored;
     NDArray vals = a.data.dtype() == out.dtype ? a.data : cast(a.data, out.dtype, ignored);
@@ -556,6 +558,9 @@ void check_square(const SparseMatrix& a, const char* function) {
 } // namespace
 
 std::int64_t Factor::nnz() const {
+    if (kind == "ldlt") {
+        return ldlt_nnz(*this);
+    }
     const Symbolic& s = *symbolic;
     std::int64_t total = 0;
     for (std::int64_t k = 0; k < s.supernodes(); ++k) {
@@ -568,13 +573,13 @@ std::int64_t Factor::nnz() const {
 
 Factor factorize(const SparseMatrix& a, const std::string& kind, const std::string& ordering) {
     const char* function = "factorize";
-    if (kind != "cholesky") {
-        throw ValueError("factorize: kind must be \"cholesky\", got \"" + kind + "\"");
+    if (kind != "cholesky" && kind != "ldlt") {
+        throw ValueError("factorize: kind must be \"cholesky\" or \"ldlt\", got \"" + kind + "\"");
     }
     if (ordering != "default" && ordering != "amd" && ordering != "natural") {
         throw ValueError("factorize: ordering must be \"default\", \"amd\" or \"natural\" for "
-                         "kind=\"cholesky\", got \"" +
-                         ordering + "\"");
+                         "kind=\"" +
+                         kind + "\", got \"" + ordering + "\"");
     }
     check_square(a, function);
     Factor out;
@@ -584,7 +589,11 @@ Factor factorize(const SparseMatrix& a, const std::string& kind, const std::stri
     out.cols = a.cols;
     out.dtype = compute_of(a.dtype());
     out.symbolic = analyse(a, out.ordering);
-    run_numeric(out, a, function);
+    if (kind == "ldlt") {
+        ldlt_numeric(out, a, function);
+    } else {
+        run_numeric(out, a, function);
+    }
     return out;
 }
 
@@ -608,24 +617,15 @@ Factor refactorize(const Factor& f, const SparseMatrix& a) {
                         std::string(info(f.dtype).name) + ", got " +
                         std::string(info(a.dtype()).name));
     }
-    run_numeric(out, a, function);
+    if (f.kind == "ldlt") {
+        ldlt_numeric(out, a, function);
+    } else {
+        run_numeric(out, a, function);
+    }
     return out;
 }
 
 namespace {
-
-/** v in the (equal or wider) type B. */
-template <class B, class T>
-B widen(T v) {
-    using R = lp::Real<B>;
-    if constexpr (kIsComplex<B> && kIsComplex<T>) {
-        return B(static_cast<R>(v.real()), static_cast<R>(v.imag()));
-    } else if constexpr (kIsComplex<B>) {
-        return B(static_cast<R>(v), R(0));
-    } else {
-        return static_cast<B>(v);
-    }
-}
 
 /** Solve L L^H x = b in place on the rows of x (n x k, row-major, new numbering). */
 template <class T, class B>
@@ -719,27 +719,36 @@ NDArray factor_solve(const Factor& f, const NDArray& b, bool transpose) {
                     static_cast<std::size_t>(k * item));
     }
     bool conjugate = transpose && (d == DType::Complex64 || d == DType::Complex128);
-    visit_float(f.dtype, [&]<class T>() {
-        const T* L = reinterpret_cast<const T*>(f.values.data());
-        visit_float(d, [&]<class B>() {
-            B* w = reinterpret_cast<B*>(work.data());
-            // b's dtype is the promotion of the factor's, so B is never narrower than T.
-            if constexpr ((kIsComplex<B> || !kIsComplex<T>) &&
-                          sizeof(lp::Real<B>) >= sizeof(lp::Real<T>)) {
-                if (conjugate) {
-                    for (std::int64_t i = 0; i < f.rows * k; ++i) {
-                        w[i] = conj_of(w[i]);
+    if (f.kind == "ldlt") {
+        if (conjugate) {
+            work = unary(Unary::Conj, work, nullptr, "factor_solve");
+        }
+        ldlt_solve(f, work, k);
+        if (conjugate) {
+            work = unary(Unary::Conj, work, nullptr, "factor_solve");
+        }
+    } else
+        visit_float(f.dtype, [&]<class T>() {
+            const T* L = reinterpret_cast<const T*>(f.values.data());
+            visit_float(d, [&]<class B>() {
+                B* w = reinterpret_cast<B*>(work.data());
+                // b's dtype is the promotion of the factor's, so B is never narrower than T.
+                if constexpr ((kIsComplex<B> || !kIsComplex<T>) &&
+                              sizeof(lp::Real<B>) >= sizeof(lp::Real<T>)) {
+                    if (conjugate) {
+                        for (std::int64_t i = 0; i < f.rows * k; ++i) {
+                            w[i] = conj_of(w[i]);
+                        }
+                    }
+                    solve_in_place<T, B>(s, L, w, k);
+                    if (conjugate) {
+                        for (std::int64_t i = 0; i < f.rows * k; ++i) {
+                            w[i] = conj_of(w[i]);
+                        }
                     }
                 }
-                solve_in_place<T, B>(s, L, w, k);
-                if (conjugate) {
-                    for (std::int64_t i = 0; i < f.rows * k; ++i) {
-                        w[i] = conj_of(w[i]);
-                    }
-                }
-            }
+            });
         });
-    });
     for (std::int64_t i = 0; i < f.rows; ++i) {
         std::memcpy(x.data() + s.perm[u(i)] * k * item, work.data() + i * k * item,
                     static_cast<std::size_t>(k * item));
@@ -750,23 +759,27 @@ NDArray factor_solve(const Factor& f, const NDArray& b, bool transpose) {
 void factor_logdet(const Factor& f, NDArray& sign, NDArray& logabsdet) {
     const Symbolic& s = *f.symbolic;
     double total = 0;
-    visit_float(f.dtype, [&]<class T>() {
-        const T* L = reinterpret_cast<const T*>(f.values.data());
-        for (std::int64_t q = 0; q < s.supernodes(); ++q) {
-            std::int64_t ncol = s.super[u(q + 1)] - s.super[u(q)];
-            std::int64_t nrow = s.rows_ptr[u(q + 1)] - s.rows_ptr[u(q)];
-            const T* Lq = L + s.value_ptr[u(q)];
-            for (std::int64_t j = 0; j < ncol; ++j) {
-                total += 2.0 * std::log(static_cast<double>(std::real(Lq[j + j * nrow])));
+    double sign_value = 1;
+    if (f.kind == "ldlt") {
+        ldlt_logdet(f, total, sign_value);
+    } else
+        visit_float(f.dtype, [&]<class T>() {
+            const T* L = reinterpret_cast<const T*>(f.values.data());
+            for (std::int64_t q = 0; q < s.supernodes(); ++q) {
+                std::int64_t ncol = s.super[u(q + 1)] - s.super[u(q)];
+                std::int64_t nrow = s.rows_ptr[u(q + 1)] - s.rows_ptr[u(q)];
+                const T* Lq = L + s.value_ptr[u(q)];
+                for (std::int64_t j = 0; j < ncol; ++j) {
+                    total += 2.0 * std::log(static_cast<double>(std::real(Lq[j + j * nrow])));
+                }
             }
-        }
-    });
+        });
     bool complex = f.dtype == DType::Complex64 || f.dtype == DType::Complex128;
     DType real =
         f.dtype == DType::Float32 || f.dtype == DType::Complex64 ? DType::Float32 : DType::Float64;
     WarningFlags ignored;
     NDArray one = NDArray::allocate(DType::Float64, {});
-    *reinterpret_cast<double*>(one.data()) = 1.0;
+    *reinterpret_cast<double*>(one.data()) = sign_value;
     sign = cast(one, complex ? f.dtype : real, ignored);
     NDArray value = NDArray::allocate(DType::Float64, {});
     *reinterpret_cast<double*>(value.data()) = total;

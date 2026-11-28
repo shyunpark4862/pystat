@@ -123,3 +123,58 @@ def test_errors(spd):
         S.factor_solve(f, pyst.asarray(np.ones(5)))
     with pytest.raises(TypeError, match="Factor"):
         S.factor_solve(a, pyst.asarray(np.ones(60)))
+
+
+def kkt(n, m, seed):
+    h = ss.random(n, n, density=0.05, random_state=seed)
+    h = h @ h.T + ss.eye(n)
+    a = ss.random(m, n, density=0.1, random_state=seed + 1)
+    return ss.bmat([[h, a.T], [a, None]]).tocsc()
+
+
+def test_ldlt_indefinite():
+    rng = np.random.default_rng(4)
+    m = kkt(120, 40, 1)
+    for format in ("csc", "csr"):
+        f = S.factorize(to_pyst(m, format), kind="ldlt")
+        assert f.kind == "ldlt"
+        b = rng.standard_normal((160, 2))
+        assert np.allclose(m @ S.factor_solve(f, pyst.asarray(b)).to_numpy(), b, atol=1e-10)
+        with np.errstate(all="ignore"):
+            sign, exact = np.linalg.slogdet(m.toarray())
+        ld = S.factor_logdet(f)
+        assert ld.sign == sign and np.isclose(ld.logabsdet, exact, rtol=1e-12)
+        g = pickle.loads(pickle.dumps(f))
+        assert np.array_equal(
+            S.factor_solve(g, pyst.asarray(b)).to_numpy(),
+            S.factor_solve(f, pyst.asarray(b)).to_numpy(),
+        )
+        h = S.refactorize(f, to_pyst(m * 2.0, format))
+        assert np.allclose(2 * (m @ S.factor_solve(h, pyst.asarray(b)).to_numpy()), b, atol=1e-10)
+
+
+def test_ldlt_needs_two_by_two_pivots():
+    m = ss.csc_matrix(np.array([[0.0, 1.0, 0.0], [1.0, 0.0, 2.0], [0.0, 2.0, 0.0]]) + np.eye(3) * 0)
+    m = (m + ss.csc_matrix(np.diag([0.0, 0.0, 1e-3]))).tocsc()
+    f = S.factorize(to_pyst(m), kind="ldlt")
+    b = np.array([1.0, 2.0, 3.0])
+    assert np.allclose(m @ S.factor_solve(f, pyst.asarray(b)).to_numpy(), b)
+
+
+def test_ldlt_complex_hermitian():
+    rng = np.random.default_rng(5)
+    r = ss.random(80, 80, density=0.05, random_state=3) + 1j * ss.random(
+        80, 80, density=0.05, random_state=4
+    )
+    m = (r + r.conj().T + ss.eye(80) * 0.01).tocsc()
+    f = S.factorize(to_pyst(m), kind="ldlt")
+    b = rng.standard_normal(80) + 1j * rng.standard_normal(80)
+    assert np.allclose(m @ S.factor_solve(f, pyst.asarray(b)).to_numpy(), b, atol=1e-10)
+    assert np.allclose(
+        m.T @ S.factor_solve(f, pyst.asarray(b), transpose=True).to_numpy(), b, atol=1e-10
+    )
+
+
+def test_ldlt_singular():
+    with pytest.raises(pyst.LinAlgError, match="singular"):
+        S.factorize(to_pyst(ss.csc_matrix(np.ones((2, 2)))), kind="ldlt")
