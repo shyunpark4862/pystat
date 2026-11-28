@@ -298,5 +298,12 @@ function. Functions are added in dependency order; each section is written when 
   as `m · 2ᵉ`. Non-positive integer a or b give the polynomial at any x; a pole c = −n gives
   `nan` unless the polynomial stops first. At x = 1 the value is ∞ when every term is positive
   and c ≤ a + b; x > 1 gives `nan`.
-- Contracts for `hyp2f1`: c > 0 and one form with terms of one sign, for −30 ≤ x ≤ 0.95. The
-  results are correctly rounded in every sample.
+- When the argument z of the chosen form exceeds 0.9 (x near 1, or x below −9 through Pfaff's
+  form), the series gives `K = 2F1 − 1` and K′ at z = 3/4, and Taylor steps of
+  `z(1 − z) K″ + (c − (p + q + 1) z) K′ − pq K = pq`, each half the distance w = 1 − z to the
+  singular point, carry them to the target, with w exact in double-double. This needs no limit
+  forms when c − a − b is an integer, and costs about 110 terms per halving of w. Following K
+  instead of 2F1 keeps the part singular at 1, whose coefficient is a multiple of pq, to full
+  relative precision when pq is tiny; K is rescaled by powers of two on the way.
+- Contracts for `hyp2f1`: c > 0 and one form with terms of one sign, for all x < 1, sampled up to
+  1 − 10⁻¹² and down to −10¹⁵. The results are correctly rounded in every sample.

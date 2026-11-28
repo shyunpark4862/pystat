@@ -48,9 +48,8 @@
 - `hyp1f1` sums its series in double-double, about |x| terms: 10 microseconds per element at
   |x| = 250. Recurrences in the parameters or uniform expansions are the step-6 remedy; outside
   the guaranteed domain very large |x| with negative parameters still costs O(|x|).
-- `hyp2f1` guarantees -30 <= x <= 0.95 only. Closer to x = 1 (and below -30, through Pfaff's
-  form) the series needs about 1 / (1 - z) terms; the 1 - z transformation with its limit forms
-  where c - a - b is near an integer is the remedy, and it is also the step-6 speed-up: 27
-  microseconds per element for x in [-30, 0], 1.4 for x in [0, 0.5].
+- `hyp2f1` near x = 1 and far below 0 steps along the hypergeometric equation: about 110
+  double-double terms per halving of 1 - z. The 1 - z transformation (with its limit forms where
+  c - a - b is near an integer) is the step-6 speed-up.
 - `bessel_j`, `bessel_y` and the Airy functions on the negative axis call J and Y twice where
   one continued fraction would give both orders.

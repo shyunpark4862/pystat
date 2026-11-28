@@ -139,6 +139,124 @@ bool series_2f1(DD p, DD q, double c, DD z, DD& m, int& e) {
     return false;
 }
 
+/** K = 2F1(p, q; c; z0) - 1 and K' for 0 < z0 < 1, scaled by 2^-e, from the series. Leaving out
+ * the leading 1 keeps K to full relative precision when p q is tiny. */
+bool series_2f1_derivative(DD p, DD q, double c, double z0, DD& g, DD& gp, int& e) {
+    DD t{1.0, 0.0};
+    DD s{0.0, 0.0};
+    DD sd{0.0, 0.0}; // sum k t_k = z K'
+    e = 0;
+    for (double k = 0; k < kMaxTerms; ++k) {
+        DD ck = two_sum(c, k);
+        t = t * (p + k) * (q + k) / (ck * (k + 1.0)) * z0;
+        s = s + t;
+        sd = sd + t * (k + 1.0);
+        // The derivative only enters the next steps through h K', so both sums are measured
+        // against the larger of the two.
+        if (std::fabs(t.hi) * (k + 1.0) <= 1e-33 * std::fmax(std::fabs(s.hi), std::fabs(sd.hi)) &&
+            std::fabs((p.hi + k + 1.0) * (q.hi + k + 1.0) * z0) <
+                std::fabs((ck.hi + 1.0) * (k + 2.0))) {
+            g = s;
+            gp = sd / z0;
+            return true;
+        }
+        if (std::fabs(s.hi) > 1e290) {
+            s = s * 0x1p-960;
+            t = t * 0x1p-960;
+            sd = sd * 0x1p-960;
+            e += 960;
+        }
+        // K is of the size of p q, which may be far below the double range of the terms.
+        if (s.hi != 0 && std::fabs(s.hi) < 1e-200) {
+            s = s * 0x1p600;
+            t = t * 0x1p600;
+            sd = sd * 0x1p600;
+            e -= 600;
+        }
+    }
+    return false;
+}
+
+/** 2F1(p, q; c; z) for 3/4 < z < 1 with w = 1 - z exact in double-double. The series gives
+ * K = 2F1 - 1 and K' at z = 3/4, then Taylor steps of
+ * z (1 - z) K'' + (c - (p + q + 1) z) K' - p q K = p q carry them towards 1, each step half the
+ * distance to the singular point. Following K rather than 2F1 keeps the part of 2F1 that is
+ * singular at 1 to full relative precision even when its coefficient, a multiple of p q, is
+ * tiny. */
+bool continued_2f1(DD p, DD q, double c, DD w_target, DD& m, int& e) {
+    DD g{0.0, 0.0};
+    DD gp{0.0, 0.0};
+    if (!series_2f1_derivative(p, q, c, 0.75, g, gp, e)) {
+        return false;
+    }
+    DD pq = p * q;
+    DD rhs = pq * std::ldexp(1.0, -e);
+    DD w{0.25, 0.0};
+    DD pq1 = p + q + 1.0;
+    while ((w - w_target).hi > 0) {
+        DD h = w * 0.5;
+        if ((w - h - w_target).hi < 0) {
+            h = w - w_target;
+        }
+        DD z0 = DD{1.0, 0.0} - w;
+        // With u_n = k_n h^n the Taylor coefficients of K at z0 satisfy
+        // u_(n+2) = ((n + p)(n + q) h^2 u_n - (n + 1)((1 - 2 z0) n + c - (p + q + 1) z0) h u_(n+1)
+        //           + [n = 0] p q h^2) / (z0 (1 - z0) (n + 1)(n + 2)).
+        DD inv_a = DD{1.0, 0.0} / (z0 * w);
+        DD d = w * 2.0 - 1.0;
+        DD bz = DD{c, 0.0} - pq1 * z0;
+        DD h2 = h * h;
+        DD u0 = g;
+        DD u1 = gp * h;
+        DD value = u0 + u1;
+        DD slope = u1; // sum n u_n = h K'(z0 + h)
+        for (double n = 0; n < 10000; ++n) {
+            DD top = (p + n) * (q + n) * h2 * u0 - (d * n + bz) * h * u1 * (n + 1.0);
+            if (n == 0) {
+                top = top + rhs * h2;
+            }
+            DD u2 = top * inv_a / ((n + 1.0) * (n + 2.0));
+            value = value + u2;
+            slope = slope + u2 * (n + 2.0);
+            double size = std::fabs(u1.hi) + std::fabs(u2.hi);
+            if (n > 2 &&
+                size * (n + 2.0) <= 1e-33 * std::fmax(std::fabs(value.hi), std::fabs(slope.hi))) {
+                break;
+            }
+            u0 = u1;
+            u1 = u2;
+        }
+        g = value;
+        gp = slope / h;
+        w = w - h;
+        // One step changes K by at most about 2^|c - p - q|: keep it well inside the range.
+        double size = std::fmax(std::fabs(g.hi), std::fabs(gp.hi * w.hi));
+        if (size > 1e150 || (size < 1e-150 && size > 0)) {
+            int shift = std::ilogb(size);
+            g = g * std::ldexp(1.0, -shift);
+            gp = gp * std::ldexp(1.0, -shift);
+            rhs = rhs * std::ldexp(1.0, -shift);
+            e += shift;
+        }
+        if (!std::isfinite(g.hi) || !std::isfinite(gp.hi)) {
+            return false;
+        }
+    }
+    // 2F1 = 1 + K, with the 1 on the same scale.
+    m = g + std::ldexp(1.0, -e);
+    return true;
+}
+
+/** 2F1(p, q; c; z) for 0 <= z < 1 with w = 1 - z, both exact in double-double. */
+bool gauss_2f1(DD p, DD q, double c, DD z, DD w, DD& m, int& e) {
+    bool polynomial = is_nonpositive_integer(p.hi) && p.lo == 0;
+    polynomial = polynomial || (is_nonpositive_integer(q.hi) && q.lo == 0);
+    if (polynomial || z.hi <= 0.9) {
+        return series_2f1(p, q, c, z, m, e);
+    }
+    return continued_2f1(p, q, c, w, m, e);
+}
+
 /** w^p = m 2^e for w > 0 in double-double. */
 DD pow_split(DD w, DD p, int& e) {
     return exp_split(log_dd(w) * p, e);
@@ -255,12 +373,12 @@ double hyp2f1(double a, double b, double c, double x) {
         // whichever has terms of one sign.
         bool direct = (a > 0 && b > 0) || !(cma.hi > 0 && cmb.hi > 0);
         if (direct) {
-            if (!series_2f1(DD{a, 0.0}, DD{b, 0.0}, c, DD{x, 0.0}, m, e)) {
+            if (!gauss_2f1(DD{a, 0.0}, DD{b, 0.0}, c, DD{x, 0.0}, one_minus_x, m, e)) {
                 return kNan;
             }
             return scaled_to_double(m, e);
         }
-        if (!series_2f1(cma, cmb, c, DD{x, 0.0}, m, e)) {
+        if (!gauss_2f1(cma, cmb, c, DD{x, 0.0}, one_minus_x, m, e)) {
             return kNan;
         }
         int ep = 0;
@@ -273,7 +391,7 @@ double hyp2f1(double a, double b, double c, double x) {
     DD p = swap ? DD{b, 0.0} : DD{a, 0.0};
     DD q = swap ? cma : cmb;
     DD z = DD{x, 0.0} / -one_minus_x;
-    if (!series_2f1(p, q, c, z, m, e)) {
+    if (!gauss_2f1(p, q, c, z, DD{1.0, 0.0} / one_minus_x, m, e)) {
         return kNan;
     }
     int ep = 0;
