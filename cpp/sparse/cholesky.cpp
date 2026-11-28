@@ -503,6 +503,10 @@ std::int64_t numeric(const Symbolic& s, const T* avals, T* L) {
             pending.push_back(d);
         }
         head[u(k)] = -1;
+        // Updates in increasing order of the descendant, not in the order the sweep linked
+        // them: the order then depends only on the tree, so independent subtrees can later be
+        // factored in parallel with the same bits.
+        std::sort(pending.begin(), pending.end());
         for (std::int64_t d : pending) {
             const std::int32_t* rd = s.rows.data() + s.rows_ptr[u(d)];
             std::int64_t nrow_d = s.rows_ptr[u(d + 1)] - s.rows_ptr[u(d)];

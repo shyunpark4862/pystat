@@ -179,7 +179,9 @@ Sections are written when their group lands.
 - **Cholesky** is a supernodal left-looking factorization: each supernode gathers the updates of
   its descendants into a dense block (Accelerate dgemm/zherk), factors its diagonal block
   (potrf) and solves its off-diagonal rows (trsm), in postorder, serially, so the result is
-  bit-identical for any thread count; the dense kernels run outside pystat's parallel regions.
+  bit-identical for any thread count; the updates of a supernode are applied in increasing order
+  of the descendant, an order fixed by the tree alone, so independent subtrees can be factored
+  in parallel later with the same bits; the dense kernels run outside pystat's parallel regions.
 - **LDLᵀ** (symmetric indefinite) uses the same structure with Bunch–Kaufman 1 × 1 and 2 × 2
   pivots inside each supernode; a pivot that fails the threshold test is delayed to the parent
   supernode (MA57's approach), so the factorization is accurate for saddle-point systems. The
