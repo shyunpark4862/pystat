@@ -4,9 +4,15 @@
  * The `pystat.sparse` submodule: the SparseMatrix class, construction and conversion.
  */
 
+#include <complex>
 #include <cstdio>
+#include <cstring>
+#include <memory>
 #include <optional>
 #include <string>
+#include <type_traits>
+
+#include <Accelerate/Accelerate.h>
 
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/string.h>
@@ -18,8 +24,10 @@
 #include "base/error.hpp"
 #include "bind/bindings.hpp"
 #include "bind/convert.hpp"
+#include "linalg/operator.hpp"
 #include "sparse/arith.hpp"
 #include "sparse/factor.hpp"
+#include "sparse/factor_detail.hpp"
 #include "sparse/iterative.hpp"
 #include "sparse/matrix.hpp"
 #include "sparse/product.hpp"
@@ -30,7 +38,9 @@ namespace pyst::bind {
 namespace {
 
 namespace sp = pyst::sparse;
+namespace la = pyst::linalg;
 using sp::SparseMatrix;
+using sp::detail::visit_float;
 
 const char* kStateName = "pystat.sparse.SparseMatrix";
 
@@ -381,27 +391,136 @@ bool division(Binary op) {
 
 } // namespace
 
+namespace {
+
+/** A buffer of n values of dtype d as a one-dimensional array (copied). */
+NDArray vector_of(const void* x, std::int64_t n, DType d) {
+    NDArray a = NDArray::allocate(d, {n});
+    std::memcpy(a.data(), x, static_cast<std::size_t>(n * info(d).itemsize));
+    return a;
+}
+
+/** Copy the result r of a product into y: one-dimensional, length n, dtype d. */
+void store(const NDArray& r, void* y, std::int64_t n, DType d, const char* what) {
+    if (r.ndim() != 1 || r.size() != n) {
+        throw TypeError(std::string(what) + " returned " + std::to_string(r.size()) +
+                        " values in " + std::to_string(r.ndim()) +
+                        " dimensions; expected a one-dimensional array of " + std::to_string(n));
+    }
+    if (!complex_dtype(d) && complex_dtype(r.dtype())) {
+        throw TypeError(std::string(what) +
+                        " returned complex values for a real problem; give the operator a "
+                        "complex dtype");
+    }
+    WarningFlags ignored;
+    NDArray c =
+        r.dtype() == d && r.c_contiguous() ? r : cast(r.c_contiguous() ? r : r.copy(), d, ignored);
+    std::memcpy(y, c.data(), static_cast<std::size_t>(n * info(d).itemsize));
+}
+
+/** A map whose products call a Python method of `obj` (a LinearOperator); it takes the GIL for
+ * each call, so the method itself may run with the GIL released. */
+la::MapFunction python_product(std::shared_ptr<nb::object> obj, const char* method, std::int64_t in,
+                               std::int64_t out, DType d) {
+    return [obj, method, in, out, d](const void* x, void* y) {
+        nb::gil_scoped_acquire gil;
+        try {
+            NDArray r = nb::cast<NDArray>(obj->attr(method)(nb::cast(vector_of(x, in, d))));
+            store(r, y, out, d, "the LinearOperator");
+        } catch (nb::python_error& e) {
+            e.restore();
+            throw la::PythonErrorPending();
+        } catch (const nb::cast_error&) {
+            PyErr_SetString(PyExc_TypeError,
+                            "LinearOperator: the product must return a pystat.ndarray");
+            throw la::PythonErrorPending();
+        }
+    };
+}
+
+/** y = a x for a dense matrix (C order) of dtype T by BLAS. */
+template <class T>
+void dense_product(const NDArray& a, const T* x, T* y, bool adjoint) {
+    auto m = static_cast<int>(a.shape()[0]), n = static_cast<int>(a.shape()[1]);
+    const T* p = reinterpret_cast<const T*>(a.data());
+    if (m == 0 || n == 0) {
+        std::fill(y, y + (adjoint ? n : m), T{});
+        return;
+    }
+    CBLAS_TRANSPOSE t = !adjoint                      ? CblasNoTrans
+                        : std::is_floating_point_v<T> ? CblasTrans
+                                                      : CblasConjTrans;
+    if constexpr (std::is_same_v<T, double>) {
+        cblas_dgemv(CblasRowMajor, t, m, n, 1.0, p, n, x, 1, 0.0, y, 1);
+    } else if constexpr (std::is_same_v<T, float>) {
+        cblas_sgemv(CblasRowMajor, t, m, n, 1.0F, p, n, x, 1, 0.0F, y, 1);
+    } else {
+        T one(1), zero(0);
+        if constexpr (std::is_same_v<T, std::complex<double>>) {
+            cblas_zgemv(CblasRowMajor, t, m, n, &one, p, n, x, 1, &zero, y, 1);
+        } else {
+            cblas_cgemv(CblasRowMajor, t, m, n, &one, p, n, x, 1, &zero, y, 1);
+        }
+    }
+}
+
+} // namespace
+
+la::LinearMap sparse_map(const SparseMatrix& a, DType d, bool adjoint) {
+    WarningFlags ignored;
+    SparseMatrix m = a.csr ? a : sp::asformat(a, true);
+    if (m.dtype() != d) {
+        m = sp::astype(m, d, ignored);
+    }
+    if (!adjoint) {
+        return la::LinearMap::csr(m.rows, m.cols, d, m.indptr, m.indices, m.data);
+    }
+    SparseMatrix t = sp::asformat(m.transposed(), true);
+    return la::LinearMap::csr(m.rows, m.cols, d, m.indptr, m.indices, m.data, t.indptr, t.indices,
+                              t.data);
+}
+
+la::LinearMap solve_map(std::int64_t n, DType d, std::function<NDArray(const NDArray&)> solve) {
+    return la::LinearMap::function(n, n, d, [n, d, solve](const void* x, void* y) {
+        store(solve(vector_of(x, n, d)), y, n, d, "the solve");
+    });
+}
+
+la::LinearMap dense_map(const NDArray& a_in, DType d) {
+    WarningFlags ignored;
+    NDArray a = a_in.dtype() == d && a_in.c_contiguous()
+                    ? a_in
+                    : cast(a_in.c_contiguous() ? a_in : a_in.copy(), d, ignored);
+    std::int64_t rows = a.shape()[0], cols = a.shape()[1];
+    la::LinearMap out;
+    visit_float(d, [&]<class T>() {
+        out = la::LinearMap::function(
+            rows, cols, d,
+            [a](const void* x, void* y) {
+                dense_product<T>(a, static_cast<const T*>(x), static_cast<T*>(y), false);
+            },
+            [a](const void* x, void* y) {
+                dense_product<T>(a, static_cast<const T*>(x), static_cast<T*>(y), true);
+            });
+    });
+    return out;
+}
+
 /**
  * An operator argument: a SparseMatrix, a two-dimensional dense array, a LinearOperator, or
- * (for preconditioners) a Factor. The returned Operator keeps references to Python objects, so
- * it lives only while the call runs (the GIL stays held).
+ * (for preconditioners) a Factor. A LinearOperator keeps a reference to the Python object; its
+ * products take the GIL themselves, so the methods may run with the GIL released.
  */
-sp::Operator operator_arg(nb::handle h, const char* function, const char* name, bool allow_factor) {
-    sp::Operator op;
+la::Operator operator_arg(nb::handle h, const char* function, const char* name, bool allow_factor) {
+    la::Operator op;
     if (is_sparse(h)) {
         SparseMatrix a = nb::cast<SparseMatrix>(h);
         op.rows = a.rows;
         op.cols = a.cols;
         op.dtype = floating(a.dtype());
-        op.apply = [a](const NDArray& x) {
-            return sp::times_dense(a, x);
-        };
-        op.adjoint = [a](const NDArray& y) {
-            if (complex_dtype(a.dtype())) {
-                NDArray c = unary(Unary::Conj, y, nullptr, "adjoint");
-                return unary(Unary::Conj, sp::times_dense(a.transposed(), c), nullptr, "adjoint");
-            }
-            return sp::times_dense(a.transposed(), y);
+        op.has_adjoint = true;
+        op.realize = [a](DType d, bool adjoint) {
+            return sparse_map(a, d, adjoint);
         };
         return op;
     }
@@ -414,14 +533,9 @@ sp::Operator operator_arg(nb::handle h, const char* function, const char* name, 
         op.rows = a.shape()[0];
         op.cols = a.shape()[1];
         op.dtype = floating(a.dtype());
-        op.apply = [a](const NDArray& x) {
-            return matmul(a, x);
-        };
-        NDArray ah = complex_dtype(a.dtype())
-                         ? unary(Unary::Conj, a.reversed_axes(), nullptr, "adjoint")
-                         : a.reversed_axes();
-        op.adjoint = [ah](const NDArray& y) {
-            return matmul(ah, y);
+        op.has_adjoint = true;
+        op.realize = [a](DType d, bool) {
+            return dense_map(a, d);
         };
         return op;
     }
@@ -430,8 +544,9 @@ sp::Operator operator_arg(nb::handle h, const char* function, const char* name, 
         op.rows = f.rows;
         op.cols = f.cols;
         op.dtype = f.dtype;
-        op.apply = [f](const NDArray& x) {
-            return sp::factor_solve(f, x, false);
+        op.realize = [f](DType d, bool) {
+            return solve_map(f.rows, d,
+                             [f](const NDArray& x) { return sp::factor_solve(f, x, false); });
         };
         return op;
     }
@@ -441,15 +556,19 @@ sp::Operator operator_arg(nb::handle h, const char* function, const char* name, 
         op.rows = nb::cast<std::int64_t>(shape[0]);
         op.cols = nb::cast<std::int64_t>(shape[1]);
         op.dtype = dtype_arg(h.attr("dtype"), function, name);
-        nb::object obj = nb::borrow(h);
-        op.apply = [obj](const NDArray& x) {
-            return nb::cast<NDArray>(obj.attr("_apply")(nb::cast(x)));
+        op.has_adjoint = !h.attr("rmatvec").is_none();
+        auto obj = std::shared_ptr<nb::object>(new nb::object(nb::borrow(h)), [](nb::object* p) {
+            nb::gil_scoped_acquire gil;
+            delete p;
+        });
+        std::int64_t rows = op.rows, cols = op.cols;
+        bool has_adjoint = op.has_adjoint;
+        op.realize = [obj, rows, cols, has_adjoint](DType d, bool) {
+            return la::LinearMap::function(
+                rows, cols, d, python_product(obj, "_apply", cols, rows, d),
+                has_adjoint ? python_product(obj, "_apply_adjoint", rows, cols, d)
+                            : la::MapFunction{});
         };
-        if (!h.attr("rmatvec").is_none()) {
-            op.adjoint = [obj](const NDArray& y) {
-                return nb::cast<NDArray>(obj.attr("_apply_adjoint")(nb::cast(y)));
-            };
-        }
         return op;
     }
     throw TypeError(std::string(function) + ": '" + name +
@@ -745,7 +864,8 @@ void bind_sparse(nb::module_& parent) {
     m.def(
         "factorize",
         [](nb::handle a, const std::string& kind, const std::string& ordering) {
-            return sp::factorize(matrix_arg(a, "factorize"), kind, ordering);
+            SparseMatrix m = matrix_arg(a, "factorize");
+            return without_gil([&] { return sp::factorize(m, kind, ordering); });
         },
         nb::arg("a"), nb::kw_only(), nb::arg("kind"), nb::arg("ordering") = "default",
         "Factor a sparse matrix for repeated solves: kind=\"cholesky\" for Hermitian positive "
@@ -756,7 +876,8 @@ void bind_sparse(nb::module_& parent) {
     m.def(
         "incomplete_factorize",
         [](nb::handle a, const std::string& kind) {
-            return sp::incomplete_factorize(matrix_arg(a, "incomplete_factorize"), kind);
+            SparseMatrix m = matrix_arg(a, "incomplete_factorize");
+            return without_gil([&] { return sp::incomplete_factorize(m, kind); });
         },
         nb::arg("a"), nb::kw_only(), nb::arg("kind") = "lu",
         "ILU(0) (kind=\"lu\") or IC(0) (kind=\"cholesky\") on a's own pattern, a Factor for "
@@ -764,15 +885,18 @@ void bind_sparse(nb::module_& parent) {
     m.def(
         "refactorize",
         [](nb::handle f, nb::handle a) {
-            return sp::refactorize(factor_arg(f, "refactorize"), matrix_arg(a, "refactorize"));
+            sp::Factor old = factor_arg(f, "refactorize");
+            SparseMatrix m = matrix_arg(a, "refactorize");
+            return without_gil([&] { return sp::refactorize(old, m); });
         },
         nb::arg("factor"), nb::arg("a"),
         "Factor new values on the pattern of the factored matrix, reusing its analysis.");
     m.def(
         "factor_solve",
         [](nb::handle f, nb::handle b, bool transpose) {
-            return sp::factor_solve(factor_arg(f, "factor_solve"),
-                                    array_arg(b, "factor_solve", "b"), transpose);
+            sp::Factor factor = factor_arg(f, "factor_solve");
+            NDArray rhs = array_arg(b, "factor_solve", "b");
+            return without_gil([&] { return sp::factor_solve(factor, rhs, transpose); });
         },
         nb::arg("factor"), nb::arg("b"), nb::kw_only(), nb::arg("transpose") = false,
         "Solve a x = b (a^T x = b with transpose=True) with a factorization of a.");
@@ -780,7 +904,8 @@ void bind_sparse(nb::module_& parent) {
         "factor_logdet",
         [](nb::handle f) {
             NDArray sign, value;
-            sp::factor_logdet(factor_arg(f, "factor_logdet"), sign, value);
+            sp::Factor factor = factor_arg(f, "factor_logdet");
+            without_gil([&] { sp::factor_logdet(factor, sign, value); });
             nb::object cls = nb::module_::import_("pystat.linalg.results").attr("LogDet");
             return cls(first_to_python(sign), first_to_python(value));
         },
@@ -791,7 +916,7 @@ void bind_sparse(nb::module_& parent) {
         [](nb::handle a, nb::handle b, const std::string& method, nb::handle x0, nb::handle rtol,
            double atol, nb::handle max_iter, nb::handle restart, nb::handle preconditioner) {
             const char* f = "iterative_solve";
-            sp::Operator op = operator_arg(a, f, "a", false);
+            la::Operator op = operator_arg(a, f, "a", false);
             sp::IterativeOptions o;
             o.method = method;
             o.rtol = optional_float(rtol);
@@ -801,7 +926,7 @@ void bind_sparse(nb::module_& parent) {
             if (!x0.is_none()) {
                 o.x0 = array_arg(x0, f, "x0");
             }
-            sp::Operator pre;
+            la::Operator pre;
             if (!preconditioner.is_none()) {
                 pre = operator_arg(preconditioner, f, "preconditioner", true);
                 if (pre.rows != op.rows || pre.cols != op.rows) {
@@ -810,7 +935,9 @@ void bind_sparse(nb::module_& parent) {
                 }
                 o.preconditioner = &pre;
             }
-            return iterative_result(sp::iterative_solve(op, array_arg(b, f, "b"), o), f);
+            NDArray rhs = array_arg(b, f, "b");
+            sp::IterativeResult r = without_gil([&] { return sp::iterative_solve(op, rhs, o); });
+            return iterative_result(r, f);
         },
         nb::arg("a"), nb::arg("b"), nb::kw_only(), nb::arg("method"), nb::arg("x0") = nb::none(),
         nb::arg("rtol") = nb::none(), nb::arg("atol") = 0.0, nb::arg("max_iter") = nb::none(),
@@ -826,15 +953,17 @@ void bind_sparse(nb::module_& parent) {
         [](nb::handle a, nb::handle b, double damp, nb::handle rtol, nb::handle normal_rtol,
            nb::handle max_iter, nb::handle x0) {
             const char* f = "iterative_least_squares";
-            sp::Operator op = operator_arg(a, f, "a", false);
+            la::Operator op = operator_arg(a, f, "a", false);
             NDArray start;
             if (!x0.is_none()) {
                 start = array_arg(x0, f, "x0");
             }
-            return iterative_result(sp::lsmr(op, array_arg(b, f, "b"), damp, optional_float(rtol),
-                                             optional_float(normal_rtol),
-                                             optional_index(max_iter, f, "max_iter"), start),
-                                    f);
+            NDArray rhs = array_arg(b, f, "b");
+            std::optional<double> r1 = optional_float(rtol), r2 = optional_float(normal_rtol);
+            std::optional<std::int64_t> limit = optional_index(max_iter, f, "max_iter");
+            sp::IterativeResult r =
+                without_gil([&] { return sp::lsmr(op, rhs, damp, r1, r2, limit, start); });
+            return iterative_result(r, f);
         },
         nb::arg("a"), nb::arg("b"), nb::kw_only(), nb::arg("damp") = 0.0,
         nb::arg("rtol") = nb::none(), nb::arg("normal_rtol") = nb::none(),

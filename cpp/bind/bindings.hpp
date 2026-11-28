@@ -15,8 +15,10 @@
 #include "array/ndarray.hpp"
 #include "base/dtype.hpp"
 #include "base/warnings.hpp"
+#include "linalg/operator.hpp"
 #include "random/generator.hpp"
 #include "sparse/iterative.hpp"
+#include "sparse/matrix.hpp"
 
 namespace pyst::bind {
 
@@ -62,8 +64,31 @@ void bind_sparse(nb::module_& m);
  * An operator argument (SparseMatrix, two-dimensional array, LinearOperator, or with
  * `allow_factor` a Factor) as callbacks; valid while the call runs.
  */
-sparse::Operator operator_arg(nb::handle h, const char* function, const char* name,
+linalg::Operator operator_arg(nb::handle h, const char* function, const char* name,
                               bool allow_factor);
+
+/** A sparse matrix as a CSR map in dtype d (with its transpose for `adjoint`). */
+linalg::LinearMap sparse_map(const sparse::SparseMatrix& a, DType d, bool adjoint);
+
+/** The map x -> solve(x) of an n x n inverse given by a solve on one-dimensional arrays. */
+linalg::LinearMap solve_map(std::int64_t n, DType d, std::function<NDArray(const NDArray&)> solve);
+
+/** A two-dimensional array as a map in dtype d (products by BLAS). */
+linalg::LinearMap dense_map(const NDArray& a, DType d);
+
+/**
+ * Run `body` with the GIL released; a Python error raised by a callback inside it (signalled by
+ * linalg::PythonErrorPending) is raised again once the GIL is held.
+ */
+template <class F>
+decltype(auto) without_gil(F&& body) {
+    try {
+        nb::gil_scoped_release release;
+        return body();
+    } catch (const linalg::PythonErrorPending&) {
+        throw nb::python_error();
+    }
+}
 
 /** True for a pystat.sparse.SparseMatrix. */
 bool is_sparse(nb::handle value);

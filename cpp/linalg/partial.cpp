@@ -20,6 +20,7 @@
 #include <complex>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <numeric>
 #include <vector>
 
@@ -30,7 +31,6 @@
 #include "base/thread_pool.hpp"
 #include "linalg/lapack.hpp"
 #include "random/sample.hpp"
-#include "sparse/matrix.hpp"
 
 namespace pyst::linalg {
 
@@ -109,87 +109,16 @@ double norm(const T* x, std::int64_t n) {
 }
 
 /** The operator on raw vectors of type T, with the inline sparse product when available. */
+/** The operator realized in the computation dtype T. */
 template <class T>
 struct Apply {
-    const sparse::Operator& op;
-    std::optional<sparse::SparseMatrix> csr;
-    std::optional<sparse::SparseMatrix> csr_t;
+    LinearMap map;
 
-    Apply(const sparse::Operator& o, bool adjoint) : op(o) {
-        if (o.matrix) {
-            WarningFlags ignored;
-            auto prep = [&](sparse::SparseMatrix m) {
-                if (!m.csr) {
-                    m = sparse::asformat(m, true);
-                }
-                if (m.dtype() != dtype_of<T>()) {
-                    m = sparse::astype(m, dtype_of<T>(), ignored);
-                }
-                return m;
-            };
-            csr = prep(*o.matrix);
-            if (adjoint) {
-                csr_t = prep(o.matrix->transposed());
-            }
-        }
-    }
+    Apply(const Operator& o, bool adjoint) : map(o.realize(dtype_of<T>(), adjoint)) {}
 
-    static void spmv(const sparse::SparseMatrix& a, const T* x, T* y, bool conjugate) {
-        const std::int64_t* p = a.ptr();
-        const std::int32_t* ix = a.idx();
-        const T* v = reinterpret_cast<const T*>(a.data.data());
-        auto rows = [&](std::int64_t lo, std::int64_t hi) {
-            for (std::int64_t i = lo; i < hi; ++i) {
-                T s{};
-                for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
-                    s += (conjugate ? cj(v[t]) : v[t]) * x[ix[t]];
-                }
-                y[i] = s;
-            }
-        };
-        std::int64_t work = a.nnz() + a.rows;
-        if (work < (std::int64_t{1} << 16)) {
-            rows(0, a.rows);
-            return;
-        }
-        std::int64_t per = std::max<std::int64_t>(1, (std::int64_t{1} << 15) * a.rows / work);
-        parallel_for((a.rows + per - 1) / per,
-                     [&](std::int64_t b) { rows(b * per, std::min(a.rows, (b + 1) * per)); });
-    }
+    void forward(const T* x, T* y) const { map.apply(x, y); }
 
-    void through(const std::function<NDArray(const NDArray&)>& f, const T* x, std::int64_t nx, T* y,
-                 std::int64_t ny) const {
-        NDArray in = NDArray::allocate(dtype_of<T>(), {nx});
-        std::memcpy(in.data(), x, u(nx) * sizeof(T));
-        NDArray r = f(in);
-        if (r.ndim() != 1 || r.size() != ny) {
-            throw ValueError("the operator returned " + std::to_string(r.size()) +
-                             " values; expected " + std::to_string(ny));
-        }
-        if (!kCx<T> && (r.dtype() == DType::Complex64 || r.dtype() == DType::Complex128)) {
-            throw TypeError("the operator returned complex values for a real problem");
-        }
-        WarningFlags ignored;
-        NDArray c =
-            r.dtype() == dtype_of<T>() && r.c_contiguous() ? r : cast(r, dtype_of<T>(), ignored);
-        std::memcpy(y, c.data(), u(ny) * sizeof(T));
-    }
-
-    void forward(const T* x, T* y) const {
-        if (csr) {
-            spmv(*csr, x, y, false);
-        } else {
-            through(op.apply, x, op.cols, y, op.rows);
-        }
-    }
-
-    void adjoint(const T* x, T* y) const {
-        if (csr_t) {
-            spmv(*csr_t, x, y, true);
-        } else {
-            through(op.adjoint, x, op.rows, y, op.cols);
-        }
-    }
+    void adjoint(const T* x, T* y) const { map.apply_adjoint(x, y); }
 };
 
 /** out (n x c) = v[:, 0:m] (n x m) @ s (m x c), all column-major. */
@@ -357,7 +286,7 @@ double default_tol(DType precision) {
 }
 
 template <class T>
-PartialResult lanczos(const sparse::Operator& a, const PartialOptions& o, std::string which) {
+PartialResult lanczos(const Operator& a, const PartialOptions& o, std::string which) {
     std::int64_t n = a.rows, k = o.k;
     // The subspace: max(3k + 1, 30) vectors; on 2-D Laplacians (clustered, double eigenvalues)
     // this needs about as many products as ARPACK's 2k + 1 with implicit restarts.
@@ -556,7 +485,7 @@ void check_k(std::int64_t k, std::int64_t n, const char* function) {
 
 } // namespace
 
-PartialResult partial_eigh(const sparse::Operator& a, const PartialOptions& o) {
+PartialResult partial_eigh(const Operator& a, const PartialOptions& o) {
     if (a.rows != a.cols) {
         throw ValueError("partial_eig: the operator must be square");
     }
@@ -629,7 +558,7 @@ void triangular_vectors(std::int64_t m, std::vector<C> t, std::vector<C>& x) {
 
 } // namespace
 
-PartialResult partial_eig(const sparse::Operator& a, const PartialOptions& o) {
+PartialResult partial_eig(const Operator& a, const PartialOptions& o) {
     if (a.rows != a.cols) {
         throw ValueError("partial_eig: the operator must be square");
     }
@@ -824,16 +753,15 @@ PartialResult partial_eig(const sparse::Operator& a, const PartialOptions& o) {
     return out;
 }
 
-PartialResult partial_svd(const sparse::Operator& a, const PartialOptions& o,
-                          const std::string& method, std::int64_t oversamples,
-                          std::int64_t power_iterations) {
+PartialResult partial_svd(const Operator& a, const PartialOptions& o, const std::string& method,
+                          std::int64_t oversamples, std::int64_t power_iterations) {
     std::int64_t rows = a.rows, cols = a.cols, k = o.k;
     check_k(k, std::min(rows, cols), "partial_svd");
     if (method != "lanczos" && method != "randomized") {
         throw ValueError("partial_svd: method must be \"lanczos\" or \"randomized\", got \"" +
                          method + "\"");
     }
-    if (!a.adjoint) {
+    if (!a.has_adjoint) {
         throw TypeError("partial_svd: the operator needs its adjoint (rmatvec)");
     }
     bool complex = complex_dtype(a.dtype);
@@ -881,26 +809,28 @@ PartialResult partial_svd(const sparse::Operator& a, const PartialOptions& o,
     };
     if (method == "lanczos") {
         // The dilation [[0, a], [a^H, 0]] of size rows + cols.
-        sparse::Operator dil;
+        // The dilation [[0, a], [a^H, 0]]: [x1; x2] -> [a x2; a^H x1], on the halves in place.
+        Operator dil;
         dil.rows = dil.cols = rows + cols;
         dil.dtype = complex ? DType::Complex128 : DType::Float64;
-        dil.apply = [&a, rows, cols](const NDArray& x) {
-            NDArray top = x.with_geometry(x.offset(), {rows}, {x.strides()[0]}).copy();
-            NDArray bot =
-                x.with_geometry(x.offset() + rows * x.strides()[0], {cols}, {x.strides()[0]})
-                    .copy();
-            NDArray y1 = a.apply(bot);
-            NDArray y2 = a.adjoint(top);
-            WarningFlags ignored;
-            NDArray out = NDArray::allocate(x.dtype(), {rows + cols});
-            NDArray o1 = out.with_geometry(out.offset(), {rows}, {out.strides()[0]});
-            NDArray o2 = out.with_geometry(out.offset() + rows * out.strides()[0], {cols},
-                                           {out.strides()[0]});
-            cast_into(y1, o1, ignored);
-            cast_into(y2, o2, ignored);
-            return out;
+        dil.has_adjoint = true;
+        dil.realize = [&a, rows, cols](DType d, bool) {
+            auto inner = std::make_shared<LinearMap>(a.realize(d, true));
+            MapFunction f = [inner, rows, d](const void* x, void* y) {
+                if (d == DType::Complex128) {
+                    const auto* xc = static_cast<const C*>(x);
+                    auto* yc = static_cast<C*>(y);
+                    inner->apply(xc + rows, yc);
+                    inner->apply_adjoint(xc, yc + rows);
+                } else {
+                    const auto* xr = static_cast<const double*>(x);
+                    auto* yr = static_cast<double*>(y);
+                    inner->apply(xr + rows, yr);
+                    inner->apply_adjoint(xr, yr + rows);
+                }
+            };
+            return LinearMap::function(rows + cols, rows + cols, d, f, f);
         };
-        dil.adjoint = dil.apply;
         PartialOptions eo = o;
         eo.which = "largest";
         if (o.v0.buffer()) {

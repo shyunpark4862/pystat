@@ -14,8 +14,8 @@
 #include <string>
 
 #include "array/ndarray.hpp"
+#include "linalg/operator.hpp"
 #include "random/philox.hpp"
-#include "sparse/iterative.hpp"
 
 namespace pyst::linalg {
 
@@ -40,14 +40,13 @@ struct PartialResult {
 };
 
 /** k eigenpairs of a Hermitian operator. */
-PartialResult partial_eigh(const sparse::Operator& a, const PartialOptions& o);
+PartialResult partial_eigh(const Operator& a, const PartialOptions& o);
 
 /** k eigenpairs of a general operator. */
-PartialResult partial_eig(const sparse::Operator& a, const PartialOptions& o);
+PartialResult partial_eig(const Operator& a, const PartialOptions& o);
 
 /** k singular triplets: method "lanczos" (needs the adjoint) or "randomized". */
-PartialResult partial_svd(const sparse::Operator& a, const PartialOptions& o,
-                          const std::string& method, std::int64_t oversamples,
-                          std::int64_t power_iterations);
+PartialResult partial_svd(const Operator& a, const PartialOptions& o, const std::string& method,
+                          std::int64_t oversamples, std::int64_t power_iterations);
 
 } // namespace pyst::linalg

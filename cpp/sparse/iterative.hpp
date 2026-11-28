@@ -14,19 +14,11 @@
 #include <string>
 
 #include "array/ndarray.hpp"
-#include "sparse/matrix.hpp"
+#include "linalg/operator.hpp"
 
 namespace pyst::sparse {
 
-/** A linear operator of the given shape and dtype: y = apply(x), and its adjoint if known. */
-struct Operator {
-    std::int64_t rows = 0;
-    std::int64_t cols = 0;
-    DType dtype = DType::Float64;
-    std::function<NDArray(const NDArray&)> apply;
-    std::function<NDArray(const NDArray&)> adjoint; // empty when not available
-    std::optional<SparseMatrix> matrix;             // set for sparse matrices: products run inline
-};
+using linalg::Operator;
 
 struct IterativeOptions {
     std::string method;

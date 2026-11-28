@@ -14,6 +14,7 @@
 #include <complex>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <vector>
 
 #include "array/cast.hpp"
@@ -110,30 +111,6 @@ NDArray to_array(const std::vector<T>& v, DType d) {
     return a;
 }
 
-/** Apply f to v and bring the result into dtype d with the expected length. */
-template <class T>
-std::vector<T> call(const std::function<NDArray(const NDArray&)>& f, const std::vector<T>& v,
-                    DType d, std::int64_t length, const char* function) {
-    NDArray r = f(to_array(v, d));
-    if (r.ndim() != 1 || r.size() != length) {
-        throw ValueError(std::string(function) + ": the operator returned " +
-                         std::to_string(r.size()) + " values in " + std::to_string(r.ndim()) +
-                         " dimensions; expected a one-dimensional array of " +
-                         std::to_string(length));
-    }
-    bool complex_out = r.dtype() == DType::Complex64 || r.dtype() == DType::Complex128;
-    if (complex_out && !kIsComplex<T>) {
-        throw TypeError(std::string(function) +
-                        ": the operator returned complex values for a real problem; give the "
-                        "operator a complex dtype");
-    }
-    WarningFlags ignored;
-    NDArray c = r.dtype() == d && r.c_contiguous() ? r : cast(r, d, ignored);
-    std::vector<T> out(u(length));
-    std::memcpy(out.data(), c.data(), out.size() * sizeof(T));
-    return out;
-}
-
 template <class T>
 std::vector<T> from_array(const NDArray& a, DType d) {
     WarningFlags ignored;
@@ -144,92 +121,29 @@ std::vector<T> from_array(const NDArray& a, DType d) {
     return v;
 }
 
-/** y = a x (conj(a) x for `conjugate`) for a CSR matrix of dtype T: rows in parallel blocks,
- * one thread per row. */
-template <class T>
-void spmv(const SparseMatrix& a, const T* x, T* y, bool conjugate) {
-    const std::int64_t* p = a.ptr();
-    const std::int32_t* ix = a.idx();
-    const T* v = reinterpret_cast<const T*>(a.data.data());
-    auto rows = [&](std::int64_t lo, std::int64_t hi) {
-        for (std::int64_t i = lo; i < hi; ++i) {
-            T s{};
-            if (conjugate) {
-                for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
-                    s += conj_of(v[t]) * x[ix[t]];
-                }
-            } else {
-                for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
-                    s += v[t] * x[ix[t]];
-                }
-            }
-            y[i] = s;
-        }
-    };
-    std::int64_t work = a.nnz() + a.rows;
-    if (work < (std::int64_t{1} << 16)) {
-        rows(0, a.rows);
-        return;
-    }
-    std::int64_t per = std::max<std::int64_t>(1, (std::int64_t{1} << 15) * a.rows / work);
-    parallel_for((a.rows + per - 1) / per,
-                 [&](std::int64_t b) { rows(b * per, std::min(a.rows, (b + 1) * per)); });
-}
-
-/** A sparse operator as CSR matrices of a and of a^T in the computation dtype. */
-struct Inline {
-    std::optional<SparseMatrix> a;
-    std::optional<SparseMatrix> at;
-};
-
-Inline inline_of(const Operator& op, DType d, bool adjoint) {
-    Inline out;
-    if (!op.matrix) {
-        return out;
-    }
-    WarningFlags ignored;
-    auto prepare = [&](SparseMatrix m) {
-        if (!m.csr) {
-            m = asformat(m, true);
-        }
-        if (m.dtype() != d) {
-            m = astype(m, d, ignored);
-        }
-        return m;
-    };
-    out.a = prepare(*op.matrix);
-    if (adjoint) {
-        out.at = prepare(op.matrix->transposed());
-    }
-    return out;
-}
-
+/** The system: a and the preconditioner m as maps in the computation dtype T. */
 template <class T>
 struct Problem {
-    const Operator& a;
-    const Operator* m;
-    DType d;
+    const linalg::LinearMap& a;
+    const linalg::LinearMap* m;
     std::int64_t n;
-    const char* function;
-    const Inline* fast = nullptr;
     std::vector<T> A(const std::vector<T>& v) const {
-        if (fast && fast->a) {
-            std::vector<T> y(u(a.rows));
-            spmv(*fast->a, v.data(), y.data(), false);
-            return y;
-        }
-        return call(a.apply, v, d, a.rows, function);
+        std::vector<T> y(u(a.rows));
+        a.apply(v.data(), y.data());
+        return y;
     }
     std::vector<T> AH(const std::vector<T>& v) const {
-        if (fast && fast->at) {
-            std::vector<T> y(u(a.cols));
-            spmv(*fast->at, v.data(), y.data(), true);
-            return y;
-        }
-        return call(a.adjoint, v, d, a.cols, function);
+        std::vector<T> y(u(a.cols));
+        a.apply_adjoint(v.data(), y.data());
+        return y;
     }
     std::vector<T> M(const std::vector<T>& v) const {
-        return m ? call(m->apply, v, d, n, function) : v;
+        if (!m) {
+            return v;
+        }
+        std::vector<T> y(u(n));
+        m->apply(v.data(), y.data());
+        return y;
     }
     std::vector<T> residual(const std::vector<T>& b, const std::vector<T>& x) const {
         std::vector<T> r = A(x);
@@ -479,7 +393,6 @@ double default_rtol(DType d) {
 } // namespace
 
 IterativeResult iterative_solve(const Operator& a, const NDArray& b, const IterativeOptions& o) {
-    const char* function = "iterative_solve";
     if (o.method != "cg" && o.method != "minres" && o.method != "gmres" && o.method != "bicgstab") {
         throw ValueError("iterative_solve: method must be \"cg\", \"minres\", \"gmres\" or "
                          "\"bicgstab\", got \"" +
@@ -517,9 +430,13 @@ IterativeResult iterative_solve(const Operator& a, const NDArray& b, const Itera
         throw ValueError("iterative_solve: x0 must have " + std::to_string(n) + " values");
     }
     IterativeResult out;
-    Inline fast = inline_of(a, d, false);
+    linalg::LinearMap map = a.realize(d, false);
+    std::optional<linalg::LinearMap> pre;
+    if (o.preconditioner) {
+        pre = o.preconditioner->realize(d, false);
+    }
     visit_float(d, [&]<class T>() {
-        Problem<T> p{a, o.preconditioner, d, n, function, &fast};
+        Problem<T> p{map, pre ? &*pre : nullptr, n};
         std::vector<T> bv = from_array<T>(b, d);
         std::vector<T> x = o.x0.buffer() ? from_array<T>(o.x0, d) : std::vector<T>(u(n), T{});
         R<T> bnorm = norm2(bv);
@@ -576,8 +493,7 @@ void sym_ortho(Rl a, Rl b, Rl& c, Rl& s, Rl& r) {
 IterativeResult lsmr(const Operator& a, const NDArray& b, double damp,
                      std::optional<double> rtol_in, std::optional<double> normal_rtol_in,
                      std::optional<std::int64_t> max_iter_in, const NDArray& x0) {
-    const char* function = "iterative_least_squares";
-    if (!a.adjoint) {
+    if (!a.has_adjoint) {
         throw TypeError("iterative_least_squares: the operator needs its adjoint; give the "
                         "LinearOperator an rmatvec");
     }
@@ -602,10 +518,10 @@ IterativeResult lsmr(const Operator& a, const NDArray& b, double damp,
         throw ValueError("iterative_least_squares: x0 must have " + std::to_string(n) + " values");
     }
     IterativeResult out;
-    Inline fast = inline_of(a, d, true);
+    linalg::LinearMap map = a.realize(d, true);
     visit_float(d, [&]<class T>() {
         using Rl = R<T>;
-        Problem<T> p{a, nullptr, d, n, function, &fast};
+        Problem<T> p{map, nullptr, n};
         std::vector<T> bv = from_array<T>(b, d);
         std::vector<T> x0v = x0.buffer() ? from_array<T>(x0, d) : std::vector<T>(u(n), T{});
         std::vector<T> u_ = x0.buffer() ? p.residual(bv, x0v) : bv;

@@ -139,9 +139,9 @@ bool pair_arg(nb::handle value, const char* function, const char* parameter, dou
 } // namespace
 
 /** The shift-invert operator (a - sigma I)^-1 of a sparse or dense square matrix. */
-sparse::Operator shift_invert(nb::handle a, std::complex<double> sigma, bool hermitian,
-                              const char* function) {
-    sparse::Operator op;
+la::Operator shift_invert(nb::handle a, std::complex<double> sigma, bool hermitian,
+                          const char* function) {
+    la::Operator op;
     bool complex_shift = sigma.imag() != 0;
     if (is_sparse(a)) {
         sparse::SparseMatrix m = nb::cast<sparse::SparseMatrix>(a);
@@ -164,8 +164,9 @@ sparse::Operator shift_invert(nb::handle a, std::complex<double> sigma, bool her
                                              hermitian ? "ldlt" : "lu", "default", function);
         op.rows = op.cols = m.rows;
         op.dtype = f.dtype;
-        op.apply = [f](const NDArray& x) {
-            return sparse::factor_solve(f, x, false);
+        op.realize = [f](DType d, bool) {
+            return solve_map(f.rows, d,
+                             [f](const NDArray& x) { return sparse::factor_solve(f, x, false); });
         };
         return op;
     }
@@ -193,8 +194,9 @@ sparse::Operator shift_invert(nb::handle a, std::complex<double> sigma, bool her
         la::lu(shifted, true, lu, unused, perm);
         op.rows = op.cols = n;
         op.dtype = shifted.dtype();
-        op.apply = [lu, perm](const NDArray& x) {
-            return la::lu_solve(lu, perm, x, false);
+        op.realize = [lu, perm, n](DType d, bool) {
+            return solve_map(
+                n, d, [lu, perm](const NDArray& x) { return la::lu_solve(lu, perm, x, false); });
         };
         return op;
     }
@@ -697,7 +699,7 @@ void bind_linalg(nb::module_& parent) {
             nb::object out = each_matrix(a, name, [&](nb::handle m) {
                 la::PartialOptions o = partial_options(kk, which, v0, rtol, max_iter, rng, name);
                 o.precision = precision_of(m);
-                sparse::Operator op;
+                la::Operator op;
                 if (!sigma.is_none()) {
                     std::complex<double> s = nb::cast<std::complex<double>>(sigma);
                     if (hermitian && s.imag() != 0) {
@@ -709,7 +711,8 @@ void bind_linalg(nb::module_& parent) {
                 } else {
                     op = operator_arg(m, name, "a", false);
                 }
-                la::PartialResult r = hermitian ? la::partial_eigh(op, o) : la::partial_eig(op, o);
+                la::PartialResult r = without_gil(
+                    [&] { return hermitian ? la::partial_eigh(op, o) : la::partial_eig(op, o); });
                 WarningFlags ignored;
                 DType real = o.precision == DType::Float32 || o.precision == DType::Complex64
                                  ? DType::Float32
@@ -764,8 +767,9 @@ void bind_linalg(nb::module_& parent) {
                 la::PartialOptions o =
                     partial_options(kk, "largest", v0, rtol, max_iter, rng, name);
                 o.precision = precision_of(m);
-                sparse::Operator op = operator_arg(m, name, "a", false);
-                la::PartialResult r = la::partial_svd(op, o, method, over, power);
+                la::Operator op = operator_arg(m, name, "a", false);
+                la::PartialResult r =
+                    without_gil([&] { return la::partial_svd(op, o, method, over, power); });
                 WarningFlags ignored;
                 DType real = o.precision == DType::Float32 || o.precision == DType::Complex64
                                  ? DType::Float32
