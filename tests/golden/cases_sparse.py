@@ -164,11 +164,19 @@ def factor_cases():
     yield "lu solve transpose", lambda: S.factor_solve(fu, b, transpose=True)
     yield "lu logdet", lambda: tuple(S.factor_logdet(fu))
     yield "lu amd", lambda: S.factor_solve(S.factorize(skew, kind="lu", ordering="amd"), b)
+    yield "linalg solve general", lambda: pyst.linalg.solve(skew, b)
+    yield "linalg solve lower", lambda: pyst.linalg.solve(skew, b, structure="lower")
+    yield (
+        "linalg solve upper transpose",
+        lambda: pyst.linalg.solve(skew, b, structure="upper", transpose=True),
+    )
+    yield "linalg logdet", lambda: tuple(pyst.linalg.logdet(skew))
     tall = pyst.concat([a, S.from_diagonals(pyst.full(n, 0.5), 0, (n, n), format="csc")])
     fq = S.factorize(tall[: n + 3000], kind="qr")
     bq = pyst.random.uniform((n + 3000, 2), rng=pyst.random.Generator(52))
     yield "qr least squares", lambda: S.factor_solve(fq, bq)
     yield "qr minimum norm", lambda: S.factor_solve(fq, b[:, :2], transpose=True)
+    yield "linalg least_squares", lambda: tuple(pyst.linalg.least_squares(tall[: n + 3000], bq))
     shifted = a - S.from_diagonals(pyst.full(n, 4.5), 0, (n, n), format="csc")
     fl = S.factorize(shifted, kind="ldlt")
     yield "ldlt solve", lambda: S.factor_solve(fl, b)

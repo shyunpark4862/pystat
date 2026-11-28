@@ -193,3 +193,17 @@ Sections are written when their group lands.
   optimization step's work; their results will change only by rounding, inside the contracts.
 - **Comparators**: scipy's SuperLU for LU; single-threaded Accelerate Sparse Solvers (the
   reproducible setting) for Cholesky, LDLᵀ and QR, with the multithreaded timing recorded.
+
+## 8. One-shot solves under the dense names
+
+- `pyst.linalg.solve(a, b, structure=, transpose=, unit_diagonal=)` with a sparse square `a`
+  factors internally: "general" by LU, "positive_definite" by Cholesky, "hermitian" and real
+  "symmetric" by LDLᵀ (complex symmetric matrices, which are not Hermitian, by LU), and "lower"
+  and "upper" by substitution with that triangle only (entries of the other one are not read;
+  `unit_diagonal` as for dense input). The result is dense. No ConditioningWarning is computed
+  for sparse input (`one_norm_estimate` on the matrix and its factor gives the estimate).
+- `pyst.linalg.least_squares(a, b)` uses sparse QR: the least-squares solution of a tall `a`
+  of full column rank, the minimum-norm solution of a wide one of full row rank; `rank` is
+  min(m, n). `method="svd"` and `rtol` need a rank-revealing factorization and raise
+  `ValueError`; a rank-deficient matrix is a `LinAlgError`.
+- `pyst.linalg.logdet(a)` uses sparse LU; a singular matrix gives (0, -inf) as for dense input.

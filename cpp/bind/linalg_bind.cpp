@@ -20,6 +20,7 @@
 #include "bind/bindings.hpp"
 #include "bind/convert.hpp"
 #include "linalg/linalg.hpp"
+#include "sparse/oneshot.hpp"
 #include "sparse/structure.hpp"
 
 namespace pyst::bind {
@@ -138,6 +139,12 @@ void bind_linalg(nb::module_& parent) {
         "solve",
         [](nb::handle a, nb::handle b, const std::string& structure, nb::handle transpose,
            nb::handle unit_diagonal) {
+            if (is_sparse(a)) {
+                return nb::cast(sparse::solve(
+                    nb::cast<const sparse::SparseMatrix&>(a), array_arg(b, "solve", "b"),
+                    la::parse_structure(structure, "solve"), flag(transpose, "solve", "transpose"),
+                    flag(unit_diagonal, "solve", "unit_diagonal")));
+            }
             la::Conditioning c;
             NDArray x = la::solve(array_arg(a, "solve", "a"), array_arg(b, "solve", "b"),
                                   la::parse_structure(structure, "solve"),
@@ -167,6 +174,10 @@ void bind_linalg(nb::module_& parent) {
         [](nb::handle a) {
             NDArray sign;
             NDArray value;
+            if (is_sparse(a)) {
+                sparse::logdet(nb::cast<const sparse::SparseMatrix&>(a), sign, value);
+                return named("LogDet", result(sign), result(value));
+            }
             la::logdet(array_arg(a, "logdet", "a"), sign, value);
             return named("LogDet", result(sign), result(value));
         },
@@ -315,6 +326,21 @@ void bind_linalg(nb::module_& parent) {
             }
             NDArray x;
             NDArray rank;
+            if (is_sparse(a)) {
+                const auto& m = nb::cast<const sparse::SparseMatrix&>(a);
+                if (method != "qr") {
+                    throw ValueError("least_squares: a sparse matrix is solved by sparse QR "
+                                     "(method=\"qr\"); singular values come from "
+                                     "pyst.linalg.partial_svd");
+                }
+                if (!rtol.is_none()) {
+                    throw ValueError("least_squares: rtol needs a rank-revealing factorization, "
+                                     "which sparse QR is not; a rank-deficient sparse matrix is a "
+                                     "LinAlgError");
+                }
+                x = sparse::least_squares(m, array_arg(b, "least_squares", "b"));
+                return named("LeastSquares", nb::cast(x), nb::cast(std::min(m.rows, m.cols)));
+            }
             la::least_squares(array_arg(a, "least_squares", "a"),
                               array_arg(b, "least_squares", "b"), rtol_arg(rtol, "least_squares"),
                               method == "svd", x, rank);
