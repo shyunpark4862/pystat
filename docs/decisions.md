@@ -47,6 +47,10 @@ list records what was decided.
   conventions section 7: allowed abbreviations, `structure=`, `axis`, one kind per data
   argument, `out=`, defaults valid for every dtype, sequences of arrays, singular problems,
   saturating bounds and int64 integer products.
+- After the module fixes of L0 review 1: complex asin, acos, asinh and acosh reach 2 ULP with
+  double-double steps; cholesky(output=), mathematical symbols as names, eig/pinv/ldl/qz as
+  abbreviations, LogGamma(sign, log_abs_gamma); factorizations reject nan and inf; layout
+  arguments are keyword options.
 - Top-level element-wise functions, reductions and cumulative operations accept frames and keep
   column names.
 - The result dtype depends only on the input dtypes; real input gives real output, `nan` where no

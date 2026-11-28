@@ -27,7 +27,8 @@ not a one-off choice for a single function.
   `pyst.sum(x, 0)`. A reader can then tell data from settings at every call site. Data arguments
   are the inputs operated on and the required values without a default that fix the size or
   content of the result (`k` of a partial decomposition, `shape`, `density`); an argument with a
-  default, or one that chooses a method, is an option.
+  default, one that chooses a method, or one that describes how the data is laid out (an axis,
+  band widths), even when required, is an option.
 - One function serves every container on which its operation is defined. A function that exists
   for dense arrays accepts a sparse matrix under the same name when the operation is defined for
   sparse input; there is no sparse-only copy of it. Functions that need only matrix products also
@@ -200,7 +201,7 @@ result type never depends on input shape: scalars give scalars, arrays give arra
 | Random numbers | Every function with randomness takes `rng=`. Without it, fresh entropy is used. `pyst.random.seed(value)` fixes the process-wide default (`None` returns to fresh entropy); pass `rng=` when calling from several threads |
 | Probabilities | An argument that holds probabilities (`p=`) must be finite and non-negative and sum to 1 within `sqrt(eps)` (about 1.5e-8); it is then divided by its sum. Unnormalized weights are an error: divide them by their sum first |
 | `verbose` | `0` (default) prints nothing, `1` shows a progress bar, `2` prints a line per step. Long-running functions use this name and these meanings. Output goes to stderr |
-| Names | Standard mathematical abbreviations stay: function names `mean`, `var`, `std`, `det`, `inv`, `svd`, `qr`, `lu`, `fft`, `ifft`, `rfft`, `irfft`, `dct`, `dst`, `logdet`, `expm`, `sqrtm`, `logm`, `kron`, `cond`, `erf`, `erfc`, `exp`, `log`, `sqrt` and the other names of the mathematical functions; option names `keepdims`, `ddof`, `ord`, `max_iter`. Everything else is spelled out, and compound names separate words with underscores (`t_test(a, b, paired=True)`, `erf_inv`, `fft_frequencies`, `separator`, `count`) |
+| Names | Standard mathematical abbreviations stay: function names `mean`, `var`, `std`, `det`, `inv`, `svd`, `qr`, `lu`, `fft`, `ifft`, `rfft`, `irfft`, `dct`, `dst`, `logdet`, `expm`, `sqrtm`, `logm`, `kron`, `cond`, `eig`, `pinv`, `ldl`, `qz`, `erf`, `erfc`, `exp`, `log`, `sqrt` and the other names of the mathematical functions; option names `keepdims`, `ddof`, `ord`, `max_iter`; standard mathematical symbols as names of matrices and vectors (`vh`, `v0`, `lu`, `ab`). Everything else is spelled out, and compound names separate words with underscores (`t_test(a, b, paired=True)`, `erf_inv`, `fft_frequencies`, `separator`, `count`) |
 | Errors | Standard exceptions (`TypeError`, `ValueError`, `ZeroDivisionError`, `MemoryError`). Linear-algebra failures raise `pyst.LinAlgError`, a subclass of `ValueError`. Message format: `<function>: <what is wrong and why>; <how to fix it>` |
 | GIL | Kernels above a size threshold release the GIL. Calls from several Python threads at once are safe |
 | Matrix structure | The assumed structure of a matrix argument is `structure="general" \| "symmetric" \| "hermitian" \| "positive_definite" \| "lower" \| "upper"` (each function accepts the subset it uses); there are no booleans per structure (`hermitian=`) |
@@ -210,6 +211,7 @@ result type never depends on input shape: scalars give scalars, arrays give arra
 | Defaults and dtypes | Every default is valid for every accepted dtype (`output=None` follows the input). An option value that conflicts with the input's dtype is a `TypeError`; a value outside the option's set is a `ValueError` |
 | Several arrays | A data argument holding several arrays is one list or tuple (`concat(arrays)`, `block_diag(arrays)`); there are no variadic array arguments |
 | Singular problems | An exactly singular matrix or equation (solve, inverses, Sylvester, Lyapunov, Riccati) raises `pyst.LinAlgError`; a nearly singular one gives a `ConditioningWarning` |
+| nan and inf in linear algebra | Functions that factor or decompose a matrix (solve, inv, cholesky, eig, sqrtm, ...) raise `pyst.LinAlgError` when it holds nan or inf; solves with a given factorization, products, builders and norms propagate nan like element-wise functions |
 | Bounds | A Python scalar that bounds values (`clip(low=, high=)`) saturates to the dtype's range instead of wrapping, without a warning. Products of integers (`@`, `einsum`) accumulate in int64 like sums and return int64 |
 | Tolerances | `rtol` is always a tolerance relative to a stated reference and `atol` always an absolute one; a second relative tolerance names its reference (`normal_rtol`). One name per concept across modules |
 | Options of one mode | An option that applies only to some values of another option (a method, a shift) defaults to `None`; giving it where it does not apply is a `ValueError` |
