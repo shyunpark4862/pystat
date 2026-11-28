@@ -6,19 +6,28 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
-#include <memory>
+#include <utility>
 
 namespace pyst {
 
 /** Alignment of every buffer allocated by pystat: one cache line. */
 inline constexpr std::size_t kAlignment = 64;
 
+class BufferRef;
+
 /**
- * One block of memory. Buffers are held through `std::shared_ptr`, so views keep their memory
- * alive. A buffer either owns its memory (allocated here) or wraps external memory together with
- * a release function that runs when the last reference goes away.
+ * One block of memory with an intrusive, atomic reference count. Buffers are held through
+ * BufferRef, so views keep their memory alive. A buffer either owns its memory (allocated here)
+ * or wraps external memory together with a release function that runs when the last reference
+ * goes away.
+ *
+ * The common buffer costs one allocation: the header and the data share one block from the
+ * system allocator. Large zeroed buffers take their data from fresh pages instead, and wrapped
+ * memory keeps its release function in a separate allocation; both are rare.
  */
 class Buffer {
 public:
@@ -30,7 +39,7 @@ public:
      *                from the operating system, which are already cleared, so they cost no writes.
      * @throws MemoryError when the allocation fails.
      */
-    static std::shared_ptr<Buffer> allocate(std::size_t bytes, bool zeroed);
+    static BufferRef allocate(std::size_t bytes, bool zeroed);
 
     /**
      * Wrap memory owned elsewhere.
@@ -40,27 +49,98 @@ public:
      * @param writeable  Whether pystat may write to it.
      * @param release    Called once when the buffer is destroyed.
      */
-    static std::shared_ptr<Buffer> wrap(void* data, std::size_t bytes, bool writeable,
-                                        std::function<void()> release);
+    static BufferRef wrap(void* data, std::size_t bytes, bool writeable,
+                          std::function<void()> release);
 
     Buffer(const Buffer&) = delete;
     Buffer& operator=(const Buffer&) = delete;
-    ~Buffer();
 
     void* data() const { return data_; }
     std::size_t size() const { return size_; }
     bool writeable() const { return writeable_; }
 
 private:
-    enum class Kind { Heap, Mapped, External };
+    friend class BufferRef;
 
-    Buffer(void* data, std::size_t size, bool writeable, Kind kind, std::function<void()> release);
+    enum class Kind : std::uint8_t { Heap, Mapped, External };
 
+    Buffer(void* data, std::size_t size, bool writeable, Kind kind)
+        : data_(data), size_(size), writeable_(writeable), kind_(kind) {}
+    ~Buffer() = default;
+
+    void retain() noexcept { references_.fetch_add(1, std::memory_order_relaxed); }
+
+    void release() noexcept {
+        // The last release must see every write made through the other references.
+        if (references_.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+            destroy();
+        }
+    }
+
+    /** Free the memory and the header. */
+    void destroy() noexcept;
+
+    std::atomic<std::int64_t> references_{1};
     void* data_;
     std::size_t size_;
     bool writeable_;
     Kind kind_;
-    std::function<void()> release_;
+    std::function<void()>* release_ = nullptr; ///< External buffers only.
+};
+
+/**
+ * An owning reference to a Buffer (or none). Copies share the buffer; the last reference
+ * destroys it. Safe to copy and destroy from several threads at once, like std::shared_ptr.
+ */
+class BufferRef {
+public:
+    BufferRef() noexcept = default;
+
+    BufferRef(const BufferRef& other) noexcept : p_(other.p_) {
+        if (p_ != nullptr) {
+            p_->retain();
+        }
+    }
+
+    BufferRef(BufferRef&& other) noexcept : p_(std::exchange(other.p_, nullptr)) {}
+
+    BufferRef& operator=(const BufferRef& other) noexcept {
+        BufferRef copy(other);
+        std::swap(p_, copy.p_);
+        return *this;
+    }
+
+    BufferRef& operator=(BufferRef&& other) noexcept {
+        BufferRef moved(std::move(other));
+        std::swap(p_, moved.p_);
+        return *this;
+    }
+
+    ~BufferRef() {
+        if (p_ != nullptr) {
+            p_->release();
+        }
+    }
+
+    Buffer* get() const noexcept { return p_; }
+    Buffer* operator->() const noexcept { return p_; }
+    Buffer& operator*() const noexcept { return *p_; }
+    explicit operator bool() const noexcept { return p_ != nullptr; }
+
+    /** Drop the reference. */
+    void reset() noexcept { BufferRef().swap(*this); }
+
+    void swap(BufferRef& other) noexcept { std::swap(p_, other.p_); }
+
+    friend bool operator==(const BufferRef& a, const BufferRef& b) noexcept { return a.p_ == b.p_; }
+
+private:
+    friend class Buffer;
+
+    /** Adopt the one reference a new buffer starts with. */
+    explicit BufferRef(Buffer* p) noexcept : p_(p) {}
+
+    Buffer* p_ = nullptr;
 };
 
 } // namespace pyst

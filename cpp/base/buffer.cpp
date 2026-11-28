@@ -6,8 +6,12 @@
 
 #include "base/buffer.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
+#include <memory>
+#include <new>
 #include <string>
 #include <utility>
 
@@ -25,59 +29,80 @@ namespace {
 // 3 times as long into them).
 constexpr std::size_t kMappedThreshold = std::size_t{1} << 20;
 
+// The header of a buffer occupies the first kAlignment bytes of its block, so the data that
+// follows keeps the block's alignment.
+constexpr std::size_t kHeaderBytes = kAlignment;
+
 [[noreturn]] void fail(std::size_t bytes) {
     throw MemoryError("could not allocate " + std::to_string(bytes) + " bytes");
 }
 
+/** A block of at least `bytes` bytes aligned to kAlignment, or null. */
+void* aligned_block(std::size_t bytes) {
+    // aligned_alloc needs a size that is a multiple of the alignment.
+    return std::aligned_alloc(kAlignment, (bytes + kAlignment - 1) / kAlignment * kAlignment);
+}
+
 } // namespace
 
-Buffer::Buffer(void* data, std::size_t size, bool writeable, Kind kind,
-               std::function<void()> release)
-    : data_(data), size_(size), writeable_(writeable), kind_(kind), release_(std::move(release)) {}
-
-std::shared_ptr<Buffer> Buffer::allocate(std::size_t bytes, bool zeroed) {
+BufferRef Buffer::allocate(std::size_t bytes, bool zeroed) {
+    static_assert(sizeof(Buffer) <= kHeaderBytes);
     if (zeroed && bytes >= kMappedThreshold) {
-        void* p = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-        if (p == MAP_FAILED) {
+        void* header = aligned_block(kHeaderBytes);
+        if (header == nullptr) {
             fail(bytes);
         }
-        return std::shared_ptr<Buffer>(new Buffer(p, bytes, true, Kind::Mapped, {}));
+        void* p = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (p == MAP_FAILED) {
+            std::free(header);
+            fail(bytes);
+        }
+        return BufferRef(::new (header) Buffer(p, bytes, true, Kind::Mapped));
     }
-    // aligned_alloc needs a size that is a multiple of the alignment, and a nonzero size.
-    std::size_t rounded = (bytes + kAlignment - 1) / kAlignment * kAlignment;
-    if (rounded == 0) {
-        rounded = kAlignment;
-    }
-    void* p = std::aligned_alloc(kAlignment, rounded);
-    if (p == nullptr) {
+    if (bytes > std::numeric_limits<std::size_t>::max() - 2 * kHeaderBytes) {
         fail(bytes);
     }
-    if (zeroed) {
-        std::memset(p, 0, rounded);
+    // One block holds the header and the data; an empty buffer still gets a valid data address.
+    auto* block = static_cast<char*>(aligned_block(kHeaderBytes + std::max<std::size_t>(bytes, 1)));
+    if (block == nullptr) {
+        fail(bytes);
     }
-    return std::shared_ptr<Buffer>(new Buffer(p, bytes, true, Kind::Heap, {}));
+    char* data = block + kHeaderBytes;
+    if (zeroed) {
+        std::memset(data, 0, bytes);
+    }
+    return BufferRef(::new (block) Buffer(data, bytes, true, Kind::Heap));
 }
 
-std::shared_ptr<Buffer> Buffer::wrap(void* data, std::size_t bytes, bool writeable,
-                                     std::function<void()> release) {
-    return std::shared_ptr<Buffer>(
-        new Buffer(data, bytes, writeable, Kind::External, std::move(release)));
+BufferRef Buffer::wrap(void* data, std::size_t bytes, bool writeable,
+                       std::function<void()> release) {
+    auto owned = std::make_unique<std::function<void()>>(std::move(release));
+    void* header = aligned_block(kHeaderBytes);
+    if (header == nullptr) {
+        throw std::bad_alloc();
+    }
+    auto* b = ::new (header) Buffer(data, bytes, writeable, Kind::External);
+    b->release_ = owned.release();
+    return BufferRef(b);
 }
 
-Buffer::~Buffer() {
+void Buffer::destroy() noexcept {
     switch (kind_) {
     case Kind::Heap:
-        std::free(data_);
         break;
     case Kind::Mapped:
         munmap(data_, size_);
         break;
-    case Kind::External:
-        if (release_) {
-            release_();
+    case Kind::External: {
+        std::unique_ptr<std::function<void()>> release(release_);
+        if (*release) {
+            (*release)();
         }
         break;
     }
+    }
+    this->~Buffer();
+    std::free(this);
 }
 
 } // namespace pyst

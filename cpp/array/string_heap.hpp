@@ -82,14 +82,14 @@ private:
     std::uint32_t reserve_locked(std::uint64_t count);
 
     /** Make block `index` refer to `block`, of which `used` bytes are written. Mutex held. */
-    void set_locked(std::uint32_t index, std::shared_ptr<Buffer> block, std::size_t used);
+    void set_locked(std::uint32_t index, BufferRef block, std::size_t used);
 
     mutable std::mutex mutex_; ///< Taken by writers only.
     std::array<std::atomic<const char**>, kSegments> segments_{};
     std::array<std::unique_ptr<const char*[]>, kSegments> segment_memory_;
-    std::vector<std::shared_ptr<Buffer>> owners_; ///< Indexed by block.
-    std::vector<std::size_t> used_;               ///< Written bytes, indexed by block.
-    bool open_ = false;                           ///< Whether make() may append to the last block.
+    std::vector<BufferRef> owners_; ///< Indexed by block.
+    std::vector<std::size_t> used_; ///< Written bytes, indexed by block.
+    bool open_ = false;             ///< Whether make() may append to the last block.
 };
 
 /**

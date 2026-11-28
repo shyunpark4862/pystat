@@ -6,8 +6,11 @@ so each one names the measurement that confirms it in step 6 of the layer cycle.
 
 ## 1. Memory
 
-- `Buffer` owns one allocation and is reference-counted (`std::shared_ptr`-like, atomic count).
-  Arrays, views, string data and exported buffers share it.
+- `Buffer` owns one allocation and carries its own atomic reference count (an intrusive count,
+  held through `BufferRef`). Arrays, views, string data and exported buffers share it. The header
+  and the data of a buffer share one block from the system allocator, so a new array costs one
+  allocation; only large zeroed buffers (below) and wrapped foreign memory, which keeps its
+  release function, use a separate header.
 - Alignment is 64 bytes (one cache line on this machine; also the `.pyst` buffer alignment).
 - Allocation: from the system allocator, which reuses released pages; fresh anonymous pages
   cost a page fault on first touch, which made an 8 MB copy three times slower. Zeroed buffers
@@ -21,6 +24,9 @@ so each one names the measurement that confirms it in step 6 of the layer cycle.
 
 - An array is: buffer, byte offset, dtype, ndim (at most 32), shape and strides (`int64`, strides
   in bytes, may be zero or negative), and flags (writeable, C-contiguous, F-contiguous).
+- Shape and strides keep up to six dimensions inside the array object and move to the heap only
+  beyond that, so creating, copying and destroying an array of up to six dimensions allocates
+  nothing but its buffer.
 - New arrays are always C-contiguous (row-major). There is no `order=` argument: one layout for
   results keeps behaviour predictable, and transposed views cover the other layout.
 - Basic indexing (integers, slices, `None` for a new axis) returns a view. Integer-array and

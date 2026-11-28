@@ -12,6 +12,7 @@
 
 #include "base/buffer.hpp"
 #include "base/dtype.hpp"
+#include "base/small_vector.hpp"
 
 namespace pyst {
 class StringHeap;
@@ -22,7 +23,11 @@ namespace pyst {
 /** Largest number of dimensions of an array. */
 inline constexpr int kMaxDims = 32;
 
-using Shape = std::vector<std::int64_t>;
+/** Dimensions kept inside a Shape before it moves to the heap. */
+inline constexpr std::size_t kInlineDims = 6;
+
+/** Extents or strides of an array, one per axis. */
+using Shape = SmallVector<std::int64_t, kInlineDims>;
 
 /**
  * An array: a buffer, a byte offset into it, a dtype, a shape and strides in bytes. Strides may
@@ -41,8 +46,17 @@ public:
     static NDArray allocate(DType dtype, const Shape& shape, bool zeroed = false);
 
     /** A view of external memory. */
-    static NDArray view_of(std::shared_ptr<Buffer> buffer, std::int64_t offset, DType dtype,
-                           Shape shape, Shape strides, bool writeable);
+    static NDArray view_of(BufferRef buffer, std::int64_t offset, DType dtype, Shape shape,
+                           Shape strides, bool writeable);
+
+    /**
+     * A read-only zero-dimensional array over one element at `data`, owned by the caller (no
+     * buffer). It lets a scalar operand enter a kernel without an allocation.
+     *
+     * @pre `dtype` is numeric, and the element outlives the array and every copy of it; the array
+     *      is only passed to kernels, never stored or returned.
+     */
+    static NDArray borrowed_scalar(void* data, DType dtype);
 
     DType dtype() const { return dtype_; }
     const Shape& shape() const { return shape_; }
@@ -51,11 +65,12 @@ public:
     std::int64_t size() const;
     std::int64_t itemsize() const { return info(dtype_).itemsize; }
     bool writeable() const { return writeable_; }
-    const std::shared_ptr<Buffer>& buffer() const { return buffer_; }
+    /** The buffer that owns the elements; none for a borrowed scalar. */
+    const BufferRef& buffer() const { return buffer_; }
     std::int64_t offset() const { return offset_; }
 
     /** Address of the element at index zero. */
-    char* data() const { return static_cast<char*>(buffer_->data()) + offset_; }
+    char* data() const { return base_ + offset_; }
 
     /** True when elements are laid out in row-major order without gaps. */
     bool c_contiguous() const;
@@ -88,7 +103,8 @@ public:
     void share_strings(const NDArray& other) { strings_ = other.strings_; }
 
 private:
-    std::shared_ptr<Buffer> buffer_;
+    BufferRef buffer_;
+    char* base_ = nullptr; ///< Start of the buffer's memory.
     std::int64_t offset_ = 0;
     DType dtype_ = DType::Float64;
     Shape shape_;

@@ -63,7 +63,7 @@ std::uint32_t StringHeap::reserve_locked(std::uint64_t count) {
     return static_cast<std::uint32_t>(first);
 }
 
-void StringHeap::set_locked(std::uint32_t index, std::shared_ptr<Buffer> block, std::size_t used) {
+void StringHeap::set_locked(std::uint32_t index, BufferRef block, std::size_t used) {
     std::uint64_t q = index / kFirstSegment + 1;
     int s = std::bit_width(q) - 1;
     const char* data = block ? static_cast<const char*>(block->data()) : kNoBytes;
@@ -155,7 +155,7 @@ void StringAppender::publish() {
     std::lock_guard<std::mutex> lock(heap_.mutex_);
     for (std::size_t b = 0; b < local_.size(); ++b) {
         std::vector<char>& v = local_[b].bytes;
-        std::shared_ptr<Buffer> block;
+        BufferRef block;
         std::size_t used = v.size();
         if (used > 0) {
             if (v.capacity() > used + used / 4) {

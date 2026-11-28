@@ -358,7 +358,7 @@ NDArray run(const linalg::Operator& a, const NDArray& b, double t0,
         return cast(r, out, ignored);
     }
     auto count = static_cast<std::int64_t>(times->size());
-    std::vector<std::int64_t> shape{count};
+    Shape shape{count};
     shape.insert(shape.end(), b.shape().begin(), b.shape().end());
     NDArray r = NDArray::allocate(d, shape);
     std::vector<std::int64_t> order(u(count));

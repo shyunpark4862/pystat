@@ -71,6 +71,7 @@ NDArray NDArray::allocate(DType dtype, const Shape& shape, bool zeroed) {
     }
     NDArray a;
     a.buffer_ = Buffer::allocate(static_cast<std::size_t>(n * itemsize), zeroed);
+    a.base_ = static_cast<char*>(a.buffer_->data());
     a.dtype_ = dtype;
     a.shape_ = shape;
     a.strides_ = contiguous_strides(shape, itemsize);
@@ -82,15 +83,24 @@ NDArray NDArray::allocate(DType dtype, const Shape& shape, bool zeroed) {
     return a;
 }
 
-NDArray NDArray::view_of(std::shared_ptr<Buffer> buffer, std::int64_t offset, DType dtype,
-                         Shape shape, Shape strides, bool writeable) {
+NDArray NDArray::view_of(BufferRef buffer, std::int64_t offset, DType dtype, Shape shape,
+                         Shape strides, bool writeable) {
     NDArray a;
     a.writeable_ = writeable && buffer->writeable();
+    a.base_ = static_cast<char*>(buffer->data());
     a.buffer_ = std::move(buffer);
     a.offset_ = offset;
     a.dtype_ = dtype;
     a.shape_ = std::move(shape);
     a.strides_ = std::move(strides);
+    return a;
+}
+
+NDArray NDArray::borrowed_scalar(void* data, DType dtype) {
+    NDArray a;
+    a.base_ = static_cast<char*>(data);
+    a.dtype_ = dtype;
+    a.writeable_ = false;
     return a;
 }
 
