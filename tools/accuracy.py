@@ -33,15 +33,32 @@ class Result:
     passed: bool
 
 
-def ulp_error(value: float, reference: float, envelope: float | None = None) -> float:
+def ulp32(value: float) -> float:
+    """The spacing of the float32 numbers at |value| (the smallest subnormal below 2^-126)."""
+    magnitude = abs(value)
+    if magnitude < 2.0**-126:
+        return 2.0**-149
+    return math.ldexp(1.0, math.frexp(magnitude)[1] - 24)
+
+
+def ulp_error(
+    value: float, reference: float, envelope: float | None = None, dtype: str = "float64"
+) -> float:
     """Error of `value` in ULP of `reference`, or of the envelope of an oscillating function when
-    it is larger; nan and inf count as exact only when both agree."""
+    it is larger; nan and inf count as exact only when both agree. With dtype "float32" or
+    "complex64" the ULP is that of float32, and a reference beyond the float32 range counts as
+    the infinity it rounds to."""
+    narrow = dtype in ("float32", "complex64")
+    if narrow and math.isfinite(reference):
+        reference = (
+            reference if abs(reference) <= refs.FLOAT32_MAX else refs.round_float32(reference)
+        )
     if math.isnan(reference) or math.isnan(value):
         return 0.0 if math.isnan(reference) and math.isnan(value) else math.inf
     if math.isinf(reference) or math.isinf(value):
         return 0.0 if value == reference else math.inf
     scale = reference if envelope is None else max(abs(envelope), abs(reference))
-    return abs(value - reference) / math.ulp(scale)
+    return abs(value - reference) / (ulp32(scale) if narrow else math.ulp(scale))
 
 
 def resolve(path: str) -> object:
@@ -65,19 +82,38 @@ def evaluate_all(
     output: int | str | None = None,
     argument: str | None = None,
     keyword_inputs: dict | None = None,
+    dtype: str | None = None,
 ) -> list[float]:
     """The function at every point: one call on float64 arrays when it is element-wise (pystat's
     element-wise functions give the same bits for arrays and scalars, and run on all threads),
     otherwise one call per point. `output` selects one element of a tuple result, or "real" or
     "imag" of a complex one; `argument = "complex"` passes the first two inputs as the real and
-    imaginary parts of one complex argument. `keyword_inputs` maps argument names to input
-    columns passed by keyword, after the positional `inputs`."""
+    imaginary parts of one complex argument, and so on for every further pair of inputs.
+    `keyword_inputs` maps argument names to input columns passed by keyword, after the positional
+    `inputs`. `dtype` ("float32", "complex64") is the dtype of the arrays passed; their values are
+    representable in it."""
     import pystat
 
     keyword_inputs = keyword_inputs or {}
     count = len(inputs[0])
     if argument == "complex":
-        inputs = [[complex(a, b) for a, b in zip(inputs[0], inputs[1], strict=True)], *inputs[2:]]
+        inputs = [
+            [complex(a, b) for a, b in zip(inputs[k], inputs[k + 1], strict=True)]
+            for k in range(0, len(inputs), 2)
+        ]
+    kind = None if dtype is None else getattr(pystat, dtype)
+    expected = pystat.float32 if dtype in ("float32", "complex64") else pystat.float64
+
+    def make(column: object) -> object:
+        return (
+            pystat.array(list(column)) if kind is None else pystat.array(list(column), dtype=kind)
+        )
+
+    def scalar(value: object) -> object:
+        # A narrow dtype reaches the function as a one-element array; its result is unpacked.
+        if kind is None:
+            return value
+        return pystat.array([value], dtype=kind)
 
     def pick(value: object) -> object:
         if output == "real":
@@ -87,28 +123,23 @@ def evaluate_all(
         return value if output is None else value[output]
 
     try:
-        arrays = {name: pystat.array(list(column)) for name, column in keyword_inputs.items()}
-        result = pick(
-            function(*(pystat.array(list(column)) for column in inputs), **arrays, **options)
-        )
+        arrays = {name: make(column) for name, column in keyword_inputs.items()}
+        result = pick(function(*(make(column) for column in inputs), **arrays, **options))
     except TypeError:
         result = None
-    if (
-        isinstance(result, pystat.ndarray)
-        and result.shape == (count,)
-        and (result.dtype == pystat.float64)
-    ):
+    if isinstance(result, pystat.ndarray) and result.shape == (count,) and result.dtype == expected:
         return list(memoryview(result))
-    return [
-        pick(
+    values = []
+    for i in range(count):
+        value = pick(
             function(
-                *(column[i] for column in inputs),
-                **{name: column[i] for name, column in keyword_inputs.items()},
+                *(scalar(column[i]) for column in inputs),
+                **{name: scalar(column[i]) for name, column in keyword_inputs.items()},
                 **options,
             )
         )
-        for i in range(count)
-    ]
+        values.append(value if kind is None else value.item())
+    return values
 
 
 def evaluate_entry(entry: refs.Entry, inputs: list) -> list[float]:
@@ -122,6 +153,7 @@ def evaluate_entry(entry: refs.Entry, inputs: list) -> list[float]:
         table.get("output"),
         table.get("argument"),
         keywords,
+        table.get("dtype"),
     )
 
 
@@ -133,8 +165,10 @@ def measure(entry: refs.Entry, jobs: int) -> Result:
     envelope = refs.load_envelope(entry.module, entry.name, sweep=True)
     errors = []
     worst, worst_index = -1.0, 0
+    dtype = entry.table.get("dtype", "float64")
     for i in range(len(reference)):
-        error = ulp_error(values[i], reference[i], None if envelope is None else envelope[i])
+        scale = None if envelope is None else envelope[i]
+        error = ulp_error(values[i], reference[i], scale, dtype)
         errors.append(error)
         if error > worst:
             worst, worst_index = error, i

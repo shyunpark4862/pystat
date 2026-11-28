@@ -13,6 +13,13 @@ float64 nearest to the root, found by bisection over the float64 bit patterns wi
 (for example to (0, 1)). An entry with ``envelope`` (an expression) also stores the envelope of
 an oscillating function, so that its error can be measured against the envelope.
 
+An entry with ``tolerance_ulp_float32`` (real) or ``tolerance_ulp_complex64`` (complex) is also
+measured in that dtype, as the entry ``<name>_<dtype>``: its domain boxes are clipped to the
+float32 range, magnitudes are sampled down to the smallest float32 subnormal, and every sampled
+input is rounded to float32 before the reference is evaluated, so that the reference belongs to
+the input the function actually receives. A domain box with ``dtypes`` belongs only to the
+entries of the dtypes it lists (for example a range whose results overflow in float32).
+
 The small set (``points``) is stored in ``refs/data`` and committed; the sweep set
 (``sweep_points``, ``--sweep``) goes to ``refs/cache`` and is not committed. Entries whose
 value-determining contract fields and GENERATOR_VERSION have not changed are skipped.
@@ -25,6 +32,7 @@ import math
 import multiprocessing
 import pathlib
 import random
+import struct
 import sys
 import tomllib
 from collections.abc import Iterator
@@ -45,6 +53,10 @@ NONFINITE_BITS = 1536
 RELATIVE_RADIUS = 2.0**-60
 ABSOLUTE_FLOOR = 2.0**-1074
 SMALLEST_MAGNITUDE = 1e-300
+FLOAT32_MAX = 3.4028234663852886e38
+FLOAT32_SMALLEST = 2.0**-149
+# The narrow dtypes in which an entry is measured a second time, by the key of its tolerance.
+NARROW_DTYPES = {"tolerance_ulp_float32": "float32", "tolerance_ulp_complex64": "complex64"}
 
 
 @dataclass
@@ -68,7 +80,30 @@ def load_contracts(modules: list[str]) -> list[Entry]:
             for name, table in tomllib.load(stream).items():
                 check_keyword_inputs(f"{path.stem}/{name}", table)
                 entries.append(Entry(path.stem, name, table))
+                for key, dtype in NARROW_DTYPES.items():
+                    if key in table:
+                        narrow = {k: v for k, v in table.items() if k not in NARROW_DTYPES}
+                        narrow.update(dtype=dtype, tolerance_ulp=table[key])
+                        entries.append(Entry(path.stem, f"{name}_{dtype}", narrow))
     return entries
+
+
+def is_narrow(table: dict) -> bool:
+    """True for the float32 or complex64 variant of an entry."""
+    return table.get("dtype") in ("float32", "complex64")
+
+
+def entry_dtype(table: dict) -> str:
+    """The dtype in which an entry is measured."""
+    return table.get("dtype", "complex128" if table.get("argument") == "complex" else "float64")
+
+
+def round_float32(value: float) -> float:
+    """`value` rounded to the nearest float32 (ties to even), as a float; inf when it overflows."""
+    try:
+        return struct.unpack("<f", struct.pack("<f", value))[0]
+    except OverflowError:
+        return math.copysign(math.inf, value)
 
 
 def check_keyword_inputs(ident: str, table: dict) -> None:
@@ -92,6 +127,7 @@ VALUE_FIELDS = (
     "target",
     "bracket",
     "envelope",
+    "dtype",
 )
 
 
@@ -107,51 +143,98 @@ def _seed(entry: Entry, index: int, sweep: bool) -> int:
     return int.from_bytes(digest[:8], "little")
 
 
-def _sample_interval(rng: random.Random, low: float, high: float, rule: str) -> float:
+def _sample_interval(
+    rng: random.Random,
+    low: float,
+    high: float,
+    rule: str,
+    smallest: float = SMALLEST_MAGNITUDE,
+) -> float:
     if rule == "uniform":
         return rng.uniform(low, high)
     if low == high:
         return low
     if rule in ("log", "log-symmetric") and high <= 0.0:
         # A negative interval: magnitudes log-uniform in [|high|, |low|].
-        return -_sample_interval(rng, -high, -low, rule)
+        return -_sample_interval(rng, -high, -low, rule, smallest)
     if rule in ("log", "log-symmetric"):
         sign = 1.0
         if rule == "log-symmetric" and low < 0.0 < high:
             sign = -1.0 if rng.random() < -low / (high - low) else 1.0
         top = abs(low) if sign < 0 else high
-        bottom = max(SMALLEST_MAGNITUDE, min(abs(low), abs(high)) if low * high > 0 else 0.0)
-        bottom = max(bottom, SMALLEST_MAGNITUDE)
+        # A one-signed interval keeps its own lower bound, so subnormal magnitudes can be asked
+        # for; an interval through zero starts at `smallest`. Float32 sampling never goes below
+        # the float32 subnormals.
+        bottom = min(abs(low), abs(high)) if low * high > 0 else smallest
+        if smallest > SMALLEST_MAGNITUDE:
+            bottom = max(bottom, smallest)
+            top = max(top, bottom)
         value = math.exp(rng.uniform(math.log(bottom), math.log(top)))
         return sign * value
     raise ValueError(f"unknown sampling rule {rule!r}")
 
 
+def _clip_float32(interval: list[float]) -> list[float]:
+    return [min(max(float(v), -FLOAT32_MAX), FLOAT32_MAX) for v in interval]
+
+
+def _narrow_points(
+    entry: Entry, domain: dict, points: list[tuple[float, ...]]
+) -> list[tuple[float, ...]]:
+    """`points` rounded to float32, without those that rounding moves out of the box (onto a pole
+    at its end, say) and, for a complex argument, those with a part that rounds to zero: that puts
+    the point on an axis, where ball arithmetic does not carry the sign of zero (such points are
+    left to the special-value tests)."""
+    inputs = entry.table["inputs"]
+    complex_argument = entry.table.get("argument") == "complex"
+    kept = []
+    for point in points:
+        rounded = tuple(round_float32(v) for v in point)
+        inside = all(
+            domain[name][0] <= v <= domain[name][1] for name, v in zip(inputs, rounded, strict=True)
+        )
+        on_axis = complex_argument and any(
+            a != 0.0 and b == 0.0 for a, b in zip(point, rounded, strict=True)
+        )
+        if inside and not on_axis:
+            kept.append(rounded)
+    return kept
+
+
 def sample_points(entry: Entry, sweep: bool) -> list[tuple[float, ...]]:
     inputs = entry.table["inputs"]
+    narrow = is_narrow(entry.table)
+    smallest = FLOAT32_SMALLEST if narrow else SMALLEST_MAGNITUDE
+    dtype = entry_dtype(entry.table)
     points: list[tuple[float, ...]] = []
-    for index, domain in enumerate(entry.table["domain"]):
+    for index, original in enumerate(entry.table["domain"]):
+        if dtype not in original.get("dtypes", [dtype]):
+            continue
+        domain = dict(original)
+        if narrow:
+            for name in inputs:
+                domain[name] = _clip_float32(domain[name])
         rng = random.Random(_seed(entry, index, sweep))
         count = domain["sweep_points" if sweep else "points"]
         rule = domain.get("sampling", "uniform")
         # Boundaries, zero and +-1 inside the domain are always included.
-        specials: list[tuple[float, ...]] = []
+        box: list[tuple[float, ...]] = []
         if len(inputs) == 1:
             low, high = domain[inputs[0]]
             for value in (low, high, 0.0, 1.0, -1.0):
                 if low <= value <= high:
-                    specials.append((value,))
-        points += specials
+                    box.append((value,))
         integers = domain.get("integers", [])
-        for _ in range(max(0, count - len(specials))):
-            point = (_sample_interval(rng, *domain[name], rule) for name in inputs)
+        for _ in range(max(0, count - len(box))):
+            point = (_sample_interval(rng, *domain[name], rule, smallest) for name in inputs)
             # Inputs listed in `integers` (orders, degrees) are rounded to whole numbers.
-            points.append(
+            box.append(
                 tuple(
                     float(round(v)) if name in integers else v
                     for name, v in zip(inputs, point, strict=True)
                 )
             )
+        points += _narrow_points(entry, domain, box) if narrow else box
     return points
 
 
@@ -280,6 +363,11 @@ def _arb_namespace(flint_module: object) -> dict:
     namespace["beta_j"] = _beta_j
     namespace["lambertw_m1"] = lambda x: x.lambertw(-1)
     namespace["abs"] = abs
+    namespace["atan2"] = lambda y, x: flint_module.arb.atan2(y, x)  # type: ignore[attr-defined]
+    # The real cube root, odd in x.
+    namespace["cbrt"] = lambda x: (
+        x if x.is_zero() else (abs(x).root(3) if x > 0 else -abs(x).root(3))
+    )
     # Complex arguments: cx(x, y) is x + i y; re and im take the parts of a complex ball.
     namespace["cx"] = flint_module.acb  # type: ignore[attr-defined]
     namespace["re"] = lambda value: value.real

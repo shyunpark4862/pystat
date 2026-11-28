@@ -23,7 +23,13 @@ import pystat as pyst
 import refs
 
 NAMES = ["asin", "acos", "asinh", "acosh", "atan", "atanh"]
-CONTRACT = {e.name: e for e in refs.load_contracts(["array"])}
+# The complex128 entries of these functions, by function name ("asin") and imaginary part
+# ("asin_imag"); their entries are named "asin_complex" and "asin_complex_imag".
+CONTRACT = {
+    e.name.replace("_complex", "", 1): e
+    for e in refs.load_contracts(["array"])
+    if e.name.split("_")[0] in NAMES and "_complex" in e.name and "dtype" not in e.table
+}
 INF, NAN = math.inf, math.nan
 PI = math.pi
 
@@ -53,7 +59,7 @@ def normwise_ulp(value: complex, reference: complex, dtype) -> float:
 
 
 def committed_points(name: str) -> list[complex]:
-    (x, y), _ = refs.load("array", name)
+    (x, y), _ = refs.load("array", CONTRACT[name].name)
     return [complex(a, b) for a, b in zip(x, y, strict=True)]
 
 
