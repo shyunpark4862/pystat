@@ -131,12 +131,16 @@ O(n) twiddles:
 The contracts (contracts/fft.toml) bound the normwise error ‖y − y_ref‖₂ / ‖y_ref‖₂ in units of
 ε log₂(2n), against the defining sums in double-double arithmetic with twiddles from mpmath,
 summed pairwise (tests/fft/test_fft_accuracy.py), for the three norms (the scale and the
-orthonormal end weights applied in double-double), over every length up to 33, powers of 2, 3,
-5, 7, 11 and 13, mixed radices and the primes 127, 509 and 1031 (Bluestein), in single and
-double precision; the deep tier adds 2048, 3375, 4096, 4199 and 8191. The measured maximum is
-0.35 for the complex and real FFTs and 1.07 for DCT and DST (length 1 under `"ortho"`, whose
-scale and end weight are two roundings of one ε); the tolerances are 1 and 2. The helpers are
-exact: correctly rounded frequencies, permutations and integer lengths.
+orthonormal end weights applied in double-double), over every length up to 33, the primes 37 to
+61 and 67, powers of 2, 3, 5, 7, 11 and 13, mixed radices and the primes 127, 509 and 1031
+(Bluestein), in single and double precision; the deep tier adds 2048, 3375, 4096, 4199 and 8191,
+and lengths from 59049 to 100003 against a double-double FFT (radix 2, or Bluestein's convolution
+for other lengths) that agrees with the defining sum to about 1e-31. The measured maximum is
+0.35 for the complex and real FFTs (0.2 at the long lengths) and 1.07 for DCT and DST (length 1
+under `"ortho"`, whose scale and end weight are two roundings of one ε); the tolerances are 1
+and 2. Along other axes every line has the bits of the same line along the last axis
+(tests/fft/test_fft.py), so the bounds hold there too. The helpers are exact: correctly rounded
+frequencies, permutations and integer lengths.
 
 Non-finite input gives non-finite output in the affected values, without a promise about which
 ones become `nan`: a separation step adds and subtracts values that may both be infinite, in the
