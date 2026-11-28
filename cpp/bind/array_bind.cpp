@@ -6,9 +6,12 @@
  * and `eye`.
  */
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
+#include <cstdint>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -583,12 +586,21 @@ NDArray arange(nb::handle start, nb::handle stop, nb::handle step, nb::handle dt
         if (s == 0) {
             throw ValueError("arange: step must not be zero");
         }
-        std::int64_t n =
-            s > 0 ? (b > a ? (b - a + s - 1) / s : 0) : (a > b ? (a - b - s - 1) / -s : 0);
+        // In unsigned arithmetic: the span b - a of two int64 values always fits.
+        using U = std::uint64_t;
+        U span = s > 0 ? (b > a ? static_cast<U>(b) - static_cast<U>(a) : 0)
+                       : (a > b ? static_cast<U>(a) - static_cast<U>(b) : 0);
+        U step_size = s > 0 ? static_cast<U>(s) : U{0} - static_cast<U>(s);
+        U count = span == 0 ? 0 : (span - 1) / step_size + 1;
+        if (count > static_cast<U>(std::numeric_limits<std::int64_t>::max())) {
+            throw ValueError("arange: too many elements; use a larger step");
+        }
+        auto n = static_cast<std::int64_t>(count);
         out = NDArray::allocate(DType::Int64, {n});
         auto* p = reinterpret_cast<std::int64_t*>(out.data());
         for (std::int64_t i = 0; i < n; ++i) {
-            p[i] = a + i * s;
+            p[i] = static_cast<std::int64_t>(static_cast<U>(a) +
+                                             static_cast<U>(i) * static_cast<U>(s));
         }
     } else {
         double a = nb::cast<double>(start), b = nb::cast<double>(stop), s = nb::cast<double>(step);
@@ -655,7 +667,8 @@ NDArray linspace(double start, double stop, nb::handle num_value, bool endpoint,
 NDArray eye(nb::handle n_value, nb::handle m_value, nb::handle k_value, nb::handle dtype_value) {
     std::int64_t n = index_arg(n_value, "eye", "n");
     std::int64_t m = m_value.is_none() ? n : index_arg(m_value, "eye", "m");
-    std::int64_t k = index_arg(k_value, "eye", "k");
+    // Offsets beyond the matrix give no ones; clamp so that i + k cannot overflow.
+    std::int64_t k = std::clamp<std::int64_t>(index_arg(k_value, "eye", "k"), -n, m);
     DType dtype = dtype_value.is_none() ? DType::Float64 : dtype_arg(dtype_value, "eye", "dtype");
     NDArray out = NDArray::allocate(dtype, {n, m}, true);
     WarningFlags flags;

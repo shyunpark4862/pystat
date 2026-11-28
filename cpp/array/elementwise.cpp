@@ -291,6 +291,34 @@ NDArray as_dtype(const NDArray& a, DType d) {
     return cast(a, d, ignored);
 }
 
+/** Byte range [lo, hi) that a view touches. */
+std::pair<const char*, const char*> byte_range(const NDArray& a) {
+    const char* lo = a.data();
+    const char* hi = a.data() + a.itemsize();
+    for (std::size_t d = 0; d < a.shape().size(); ++d) {
+        if (a.shape()[d] == 0) {
+            return {a.data(), a.data()};
+        }
+        std::int64_t span = a.strides()[d] * (a.shape()[d] - 1);
+        (span < 0 ? lo : hi) += span;
+    }
+    return {lo, hi};
+}
+
+/**
+ * True when writing `out` element by element could change elements of `in` not yet read: the
+ * byte ranges intersect and `in` (broadcast to the result shape) is not the very same view.
+ */
+bool unsafe_overlap(const NDArray& out, const NDArray& in) {
+    auto [olo, ohi] = byte_range(out);
+    auto [ilo, ihi] = byte_range(in);
+    if (olo == ohi || ilo == ihi || ohi <= ilo || ihi <= olo) {
+        return false;
+    }
+    return !(in.data() == out.data() && in.itemsize() == out.itemsize() &&
+             broadcast_strides(in, out.shape()) == out.strides());
+}
+
 NDArray prepare_out(const Shape& shape, DType dtype, const NDArray* out, const std::string& name) {
     if (out == nullptr) {
         return NDArray::allocate(dtype, shape);
@@ -535,6 +563,14 @@ void unary_dtypes(Unary op, DType x, const std::string& name, DType& compute, DT
 
 NDArray binary(Binary op, const NDArray& a_in, const NDArray& b_in, const NDArray* out,
                const std::string& name, NanPolicy nan) {
+    if (out != nullptr && (unsafe_overlap(*out, a_in) || unsafe_overlap(*out, b_in))) {
+        // An out that overlaps an input: compute into a separate array, then copy.
+        NDArray r = binary(op, a_in, b_in, nullptr, name, nan);
+        prepare_out(r.shape(), r.dtype(), out, name);
+        WarningFlags ignored;
+        cast_into(r, *out, ignored);
+        return *out;
+    }
     DType compute, result;
     binary_dtypes(op, a_in.dtype(), b_in.dtype(), name, compute, result);
     Shape shape = broadcast_shapes(a_in.shape(), b_in.shape(), name.c_str());
@@ -767,6 +803,13 @@ NDArray binary(Binary op, const NDArray& a_in, const NDArray& b_in, const NDArra
 // Unary operations
 
 NDArray unary(Unary op, const NDArray& x_in, const NDArray* out, const std::string& name) {
+    if (out != nullptr && unsafe_overlap(*out, x_in)) {
+        NDArray r = unary(op, x_in, nullptr, name);
+        prepare_out(r.shape(), r.dtype(), out, name);
+        WarningFlags ignored;
+        cast_into(r, *out, ignored);
+        return *out;
+    }
     DType compute, result;
     unary_dtypes(op, x_in.dtype(), name, compute, result);
     NDArray x = as_dtype(x_in, compute);

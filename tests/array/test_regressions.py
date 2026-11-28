@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: MIT
+"""Regressions in the array core: empty products, overlapping out, integer limits, rounding."""
+
+import math
+import random
+import warnings
+
+import numpy as np
+import pytest
+
+import pystat as pyst
+
+
+@pytest.mark.parametrize("dtype", ["float64", "float32", "complex128", "int64", "uint8"])
+@pytest.mark.parametrize(
+    "a, b", [((2, 0), (0, 3)), ((2, 3), (3, 0)), ((0,), (0,)), ((2, 0), (0,)), ((0, 0), (0, 0))]
+)
+def test_matmul_with_empty_extents(dtype, a, b):
+    r = pyst.zeros(a, dtype=dtype) @ pyst.zeros(b, dtype=dtype)
+    want = np.zeros(a) @ np.zeros(b)
+    if isinstance(r, pyst.ndarray):
+        assert r.shape == want.shape and not np.any(r.to_numpy())
+    else:
+        assert r == 0
+
+
+def test_integer_products_accumulate_in_int64():
+    u = pyst.asarray(np.array([[200]], dtype=np.uint8))
+    r = u @ u
+    assert r.dtype == pyst.int64 and r.to_numpy().tolist() == [[40000]]
+    v = pyst.asarray(np.array([200, 200], dtype=np.uint8))
+    assert pyst.einsum("i,i->", v, v) == 80000
+    assert pyst.einsum("i,i->i", v, v).dtype == pyst.int64
+
+
+def test_einsum_validation():
+    with pytest.raises(ValueError, match="appears twice"):
+        pyst.einsum("ij->ii", pyst.zeros((2, 2)))
+    with pytest.raises(TypeError, match="numeric"):
+        pyst.einsum("i->", pyst.array(["a"]))
+
+
+def test_out_overlapping_the_input():
+    y = pyst.arange(6).astype("float64") + 1
+    pyst.exp(y[::-1], out=y)
+    assert np.allclose(y.to_numpy(), np.exp(np.arange(6, 0, -1.0)))
+    y = pyst.arange(5).astype("float64")
+    pyst.exp(y[:4], out=y[1:])
+    assert np.allclose(y.to_numpy(), [0, 1, math.e, math.e**2, math.e**3])
+    y = pyst.arange(5).astype("float64")
+    pyst.maximum(y[:4], y[:4], out=y[1:])
+    assert y.to_numpy().tolist() == [0, 0, 1, 2, 3]
+    y = pyst.arange(5).astype("float64")
+    pyst.atan2(y[::-1], y, out=y)
+    assert np.allclose(y.to_numpy(), np.arctan2(np.arange(4, -1, -1.0), np.arange(5.0)))
+
+
+def test_integer_mean_does_not_wrap():
+    assert pyst.mean(pyst.asarray(np.array([2**62, 2**62]))) == 2.0**62
+    m = pyst.asarray(np.full((3, 4), 2**62))
+    assert pyst.mean(m, axis=0).to_numpy().tolist() == [2.0**62] * 4
+
+
+def test_integer_arange_near_the_limits():
+    assert pyst.arange(0, 2**63 - 1, 2**62).to_numpy().tolist() == [0, 2**62]
+    assert pyst.arange(-(2**63), 2**63 - 1, 2**62).size == 4
+    assert pyst.arange(2**63 - 1, -(2**63), -(2**62)).size == 4
+    assert pyst.eye(3, k=2**63 - 1).to_numpy().sum() == 0
+
+
+def test_round_with_negative_digits_matches_python():
+    values = [1e300, 1.2345, 7.5e25, -149.6, 150.0, 250.0, -0.0, 45.0, 55.0, 5e-324]
+    for k in (1, 2, 3, 25, 308, 400):
+        got = round(pyst.array(values), -k).to_numpy().tolist()
+        want = [round(v, -k) for v in values]
+        assert [repr(g) for g in got] == [repr(w) for w in want]
+    rng = random.Random(1)
+    xs = [rng.uniform(-1e6, 1e6) for _ in range(500)]
+    assert round(pyst.array(xs), -2).to_numpy().tolist() == [round(v, -2) for v in xs]
+
+
+def test_clip_bounds_saturate():
+    u = pyst.asarray(np.array([1, 200], dtype=np.uint8))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert pyst.clip(u, low=5, high=300).to_numpy().tolist() == [5, 200]
+        assert pyst.clip(u, low=-5, high=300).to_numpy().tolist() == [1, 200]
+        assert pyst.clip(u, low=2**70).to_numpy().tolist() == [255, 255]

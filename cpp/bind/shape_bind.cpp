@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <optional>
 #include <string>
 #include <utility>
@@ -128,6 +129,46 @@ NDArray as_operand(nb::handle value, DType partner, const char* name) {
     NDArray one = scalar_array(value, d, flags, name);
     emit_cast_warning(name, flags);
     return one.with_geometry(one.offset(), {}, {});
+}
+
+/**
+ * A bound of `clip` next to dtype `partner`: like as_operand, but a Python int outside the
+ * range of an integer partner saturates to the range instead of wrapping, and a float outside
+ * float32's range becomes +-inf, without a warning (conventions section 7, Bounds).
+ */
+NDArray bound_operand(nb::handle value, DType partner, const char* name) {
+    char kind = info(partner).kind;
+    if (scalar_kind(value) == PyScalar::Int && (kind == 'u' || kind == 'i')) {
+        nb::int_ lo, hi;
+        switch (partner) {
+        case DType::UInt8:
+            lo = nb::int_(0);
+            hi = nb::int_(255);
+            break;
+        case DType::Int32:
+            lo = nb::int_(std::numeric_limits<std::int32_t>::min());
+            hi = nb::int_(std::numeric_limits<std::int32_t>::max());
+            break;
+        default:
+            lo = nb::int_(std::numeric_limits<std::int64_t>::min());
+            hi = nb::int_(std::numeric_limits<std::int64_t>::max());
+        }
+        nb::handle v = value;
+        if (PyObject_RichCompareBool(value.ptr(), lo.ptr(), Py_LT) == 1) {
+            v = lo;
+        } else if (PyObject_RichCompareBool(value.ptr(), hi.ptr(), Py_GT) == 1) {
+            v = hi;
+        }
+        WarningFlags ignored;
+        NDArray one = scalar_array(v, partner, ignored, name);
+        return one.with_geometry(one.offset(), {}, {});
+    }
+    if (scalar_kind(value) == PyScalar::Float && kind == 'f') {
+        WarningFlags ignored;
+        NDArray one = scalar_array(value, partner, ignored, name);
+        return one.with_geometry(one.offset(), {}, {});
+    }
+    return as_operand(value, partner, name);
 }
 
 NDArray converted(const NDArray& a, DType d) {
@@ -482,10 +523,11 @@ void bind_shape(nb::module_& m) {
             NDArray a = array_arg(x, "clip");
             NDArray r = a;
             if (!low.is_none()) {
-                r = binary(Binary::Maximum, r, as_operand(low, a.dtype(), "clip"), nullptr, "clip");
+                r = binary(Binary::Maximum, r, bound_operand(low, a.dtype(), "clip"), nullptr,
+                           "clip");
             }
             if (!high.is_none()) {
-                r = binary(Binary::Minimum, r, as_operand(high, a.dtype(), "clip"), nullptr,
+                r = binary(Binary::Minimum, r, bound_operand(high, a.dtype(), "clip"), nullptr,
                            "clip");
             }
             return r.buffer() == a.buffer() ? r.copy() : r;

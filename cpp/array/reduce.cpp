@@ -370,7 +370,11 @@ NDArray reduce(Reduce op, const NDArray& x_in, const ReduceOptions& o, const std
                 std::conditional_t<is_complex_v<T>, std::complex<double>, double> wsum{};
                 double weight = 0;
                 std::int64_t count = 0;
+                // The mean of integers: float64 sums (integers are widened, so 2^62 + 2^62 does
+                // not wrap).
+                double fsum = 0;
             };
+            constexpr bool kInteger = std::is_integral_v<T>;
             per_row<P>(
                 rows, cols,
                 [&](std::int64_t row, std::int64_t b, std::int64_t e) {
@@ -389,10 +393,21 @@ NDArray reduce(Reduce op, const NDArray& x_in, const ReduceOptions& o, const std
                         }
                         return p;
                     }
-                    p.sum = pairwise<A>(
-                        q, n, A{},
-                        [omit](T v) { return omit && is_nan(v) ? A{} : static_cast<A>(v); },
-                        [](A s, A t) { return wrap_add(s, t); });
+                    bool float_mean = false;
+                    if constexpr (kInteger) {
+                        if (mean) {
+                            p.fsum = pairwise<double>(
+                                q, n, 0.0, [](T v) { return static_cast<double>(v); },
+                                [](double s, double t) { return s + t; });
+                            float_mean = true;
+                        }
+                    }
+                    if (!float_mean) {
+                        p.sum = pairwise<A>(
+                            q, n, A{},
+                            [omit](T v) { return omit && is_nan(v) ? A{} : static_cast<A>(v); },
+                            [](A s, A t) { return wrap_add(s, t); });
+                    }
                     p.count = n;
                     if (omit) {
                         for (std::int64_t i = 0; i < n; ++i) {
@@ -403,11 +418,13 @@ NDArray reduce(Reduce op, const NDArray& x_in, const ReduceOptions& o, const std
                 },
                 [&](std::int64_t row, const P* p, std::int64_t n) {
                     std::vector<A> sums(static_cast<std::size_t>(n));
+                    std::vector<double> fsums(static_cast<std::size_t>(n));
                     std::int64_t count = 0;
                     double weight = 0;
                     decltype(p[0].wsum) wtotal{};
                     for (std::int64_t k = 0; k < n; ++k) {
                         sums[static_cast<std::size_t>(k)] = p[k].sum;
+                        fsums[static_cast<std::size_t>(k)] = p[k].fsum;
                         count += p[k].count;
                         weight += p[k].weight;
                         wtotal += p[k].wsum;
@@ -436,7 +453,11 @@ NDArray reduce(Reduce op, const NDArray& x_in, const ReduceOptions& o, const std
                         return;
                     }
                     double denominator = weights != nullptr ? weight : static_cast<double>(count);
-                    if constexpr (is_complex_v<T>) {
+                    if constexpr (kInteger) {
+                        double ftotal = combine_pairwise<double>(
+                            fsums.data(), n, 0.0, [](double s, double t) { return s + t; });
+                        store(r.data(), row, ftotal / denominator);
+                    } else if constexpr (is_complex_v<T>) {
                         std::complex<double> m = std::complex<double>(total) / denominator;
                         store(r.data(), row, static_cast<T>(m));
                     } else {

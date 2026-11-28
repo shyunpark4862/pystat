@@ -48,7 +48,7 @@ def test_sparse_and_sparse(ops, fa, fb):
 def test_dtypes(ops):
     a, _, x, _ = ops
     i = (a * 10 // 1).astype(pyst.int32)
-    assert (i @ i.T).dtype == pyst.int32
+    assert (i @ i.T).dtype == pyst.int64  # integer products accumulate in int64
     assert np.array_equal(dense(i @ i.T), dense(i).astype(np.int64) @ dense(i).T.astype(np.int64))
     assert ((a > 0.5) @ (a > 0.5).T).dtype == pyst.int64
     v = pyst.asarray(np.ones(30, np.float32))

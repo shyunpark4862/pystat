@@ -387,8 +387,56 @@ void bind_elementwise(nb::module_& m) {
     cls.attr("__invert__") = nb::cpp_function(
         [](const NDArray& a) { return unary(Unary::Invert, a, nullptr, "__invert__"); },
         nb::is_method());
+    // x rounded to a multiple of 10^k (k >= 1), ties to even, on the exact binary value: the
+    // exact decimal expansion is rounded as text and read back, as Python's round() does.
+    auto round_to_tens = [](double x, std::int64_t k) {
+        double sign = std::signbit(x) ? -1.0 : 1.0;
+        if (k > 400) {
+            return sign * 0.0;
+        }
+        static thread_local std::string text(2048, '\0');
+        auto r = std::to_chars(text.data(), text.data() + text.size(), std::fabs(x),
+                               std::chars_format::fixed, 1100);
+        std::string all(text.data(), r.ptr);
+        std::size_t dot = all.find('.');
+        std::string whole = all.substr(0, dot);
+        std::string fraction = dot == std::string::npos ? "" : all.substr(dot + 1);
+        auto kk = static_cast<std::size_t>(k);
+        if (whole.size() < kk) {
+            whole.insert(0, kk - whole.size(), '0');
+        }
+        std::size_t cut = whole.size() - kk; // digits kept: whole[0, cut)
+        std::string kept = whole.substr(0, cut);
+        char first = whole[cut];
+        bool rest_zero = whole.find_first_not_of('0', cut + 1) == std::string::npos &&
+                         fraction.find_first_not_of('0') == std::string::npos;
+        bool up = first > '5' || (first == '5' && !rest_zero);
+        if (first == '5' && rest_zero) {
+            int last = kept.empty() ? 0 : kept.back() - '0';
+            up = last % 2 == 1; // ties to even
+        }
+        if (kept.empty()) {
+            kept = "0";
+        }
+        if (up) {
+            int j = static_cast<int>(kept.size()) - 1;
+            while (j >= 0 && kept[static_cast<std::size_t>(j)] == '9') {
+                kept[static_cast<std::size_t>(j)] = '0';
+                --j;
+            }
+            if (j < 0) {
+                kept.insert(0, 1, '1');
+            } else {
+                ++kept[static_cast<std::size_t>(j)];
+            }
+        }
+        std::string back = kept + "e" + std::to_string(k);
+        double v = 0.0;
+        std::from_chars(back.data(), back.data() + back.size(), v);
+        return sign * v;
+    };
     cls.attr("__round__") = nb::cpp_function(
-        [](const NDArray& a, nb::handle ndigits) -> NDArray {
+        [round_to_tens](const NDArray& a, nb::handle ndigits) -> NDArray {
             if (ndigits.is_none()) {
                 return unary(Unary::Rint, a, nullptr, "round");
             }
@@ -410,9 +458,7 @@ void bind_elementwise(nb::module_& m) {
                         continue;
                     }
                     if (digits < 0) {
-                        double scale = std::pow(10.0, static_cast<double>(-digits));
-                        double v = std::nearbyint(static_cast<double>(p[i]) / scale) * scale;
-                        p[i] = static_cast<F>(v);
+                        p[i] = static_cast<F>(round_to_tens(static_cast<double>(p[i]), -digits));
                         continue;
                     }
                     int precision = static_cast<int>(std::min<std::int64_t>(digits, 400));

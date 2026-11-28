@@ -36,6 +36,14 @@ NDArray as_contiguous(const NDArray& a, DType d) {
 
 template <class T>
 void gemm(std::int64_t m, std::int64_t n, std::int64_t k, const T* a, const T* b, T* c) {
+    if (m == 0 || n == 0) {
+        return;
+    }
+    if (k == 0) {
+        // An empty sum; BLAS rejects the zero leading dimension.
+        std::fill(c, c + m * n, T{});
+        return;
+    }
     if constexpr (std::is_same_v<T, double>) {
         cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, m, n, k, 1.0, a, k, b, n, 0.0, c, n);
     } else if constexpr (std::is_same_v<T, float>) {
@@ -72,7 +80,8 @@ void gemm(std::int64_t m, std::int64_t n, std::int64_t k, const T* a, const T* b
 NDArray matmul(const NDArray& a_in, const NDArray& b_in) {
     DType compute, result;
     binary_dtypes(Binary::Multiply, a_in.dtype(), b_in.dtype(), "@", compute, result);
-    if (compute == DType::Bool) {
+    // Integer products accumulate in int64 like sums (conventions section 7, Bounds).
+    if (compute == DType::Bool || compute == DType::UInt8 || compute == DType::Int32) {
         compute = result = DType::Int64;
     }
     bool vector_a = a_in.ndim() == 1, vector_b = b_in.ndim() == 1;
@@ -203,15 +212,28 @@ NDArray einsum(const std::string& subscripts, const std::vector<NDArray>& operan
             }
         }
     }
-    for (char c : output) {
+    for (std::size_t i = 0; i < output.size(); ++i) {
+        char c = output[i];
         if (extent.find(c) == extent.end()) {
-            throw ValueError(std::string("einsum: output index '") + c + "' is not an input index");
+            throw ValueError(std::string("einsum: output index '") + c +
+                             "' is not an input index; every output index must appear in an "
+                             "operand's term");
+        }
+        if (output.find(c, i + 1) != std::string::npos) {
+            throw ValueError(std::string("einsum: output index '") + c +
+                             "' appears twice; write each output index once");
         }
     }
     std::string summed;
     for (auto& [c, e] : extent) {
         if (output.find(c) == std::string::npos) {
             summed += c;
+        }
+    }
+    for (const NDArray& op : operands) {
+        if (op.dtype() == DType::String) {
+            throw TypeError("einsum: operands must be numeric, got a string array; strings do "
+                            "not enter numerical functions");
         }
     }
     DType dtype = operands.front().dtype();
@@ -222,7 +244,8 @@ NDArray einsum(const std::string& subscripts, const std::vector<NDArray>& operan
         }
         dtype = *joint;
     }
-    if (dtype == DType::Bool) {
+    // Integer products accumulate in int64 and return int64, like sums and `@`.
+    if (info(dtype).kind == 'b' || info(dtype).kind == 'i' || info(dtype).kind == 'u') {
         dtype = DType::Int64;
     }
     bool complex = info(dtype).kind == 'c';
