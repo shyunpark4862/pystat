@@ -21,13 +21,13 @@ public GitHub repository; scope is version 1 only.
 ## 2. Phases
 
 ```
-P0 setup → P1 infrastructure → L0 foundation → (L1 data ∥ L2 numerical analysis)
+P0 setup → P1 infrastructure → L0 foundation → L1 data → L2 numerical analysis
          → L3 statistics → L4 learning and plot → consistency review → API freeze
          → public docstrings → website → v1
 ```
 
-L1 and L2 run in parallel once L0 is soft-frozen. Requests from upper layers for additions to lower
-layers go to a wish list and are applied between layers.
+Layers run one after another: each starts once the layer below is soft-frozen. Requests from
+upper layers for additions to lower layers go to a wish list and are applied between layers.
 
 ## 3. The cycle of each layer
 

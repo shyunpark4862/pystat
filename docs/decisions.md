@@ -45,8 +45,8 @@ list records what was decided.
   Universal Dependencies parts of speech.
 
 ## Process
-- Layers L0 foundation, L1 data, L2 numerical analysis, L3 statistics, L4 learning; L1 and L2 run
-  in parallel after L0.
+- Layers L0 foundation, L1 data, L2 numerical analysis, L3 statistics, L4 learning, run one after
+  another.
 - Each layer: scope, design, implementation and tests, review, accuracy, benchmarks, final review,
   soft freeze.
 - Benchmark comparators are chosen per function.
