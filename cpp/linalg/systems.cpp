@@ -44,61 +44,6 @@ Structure parse_structure(const std::string& name, const char* function) {
                      "\"lower\" or \"upper\"");
 }
 
-namespace {
-
-/** Two probe columns appended to a right-hand side: all ones and Higham's alternating vector
- * (-1)^i (1 + i / (m - 1)). Solving with them costs no extra pass over the factor, and
- * ||A⁻¹ x||₁ / ||x||₁ is a lower bound of ||A⁻¹||₁. */
-template <class T>
-void append_probes(std::vector<T>& wb, std::int64_t m, std::int64_t k, std::int64_t total) {
-    wb.resize(static_cast<std::size_t>(m * total));
-    std::fill(wb.begin() + m * (k + 2), wb.end(), T(0));
-    for (std::int64_t i = 0; i < m; ++i) {
-        double alt =
-            (i % 2 == 0 ? 1.0 : -1.0) *
-            (1.0 + static_cast<double>(i) / static_cast<double>(std::max<std::int64_t>(1, m - 1)));
-        wb[static_cast<std::size_t>(i + k * m)] = T(1);
-        wb[static_cast<std::size_t>(i + (k + 1) * m)] = T(static_cast<Real<T>>(alt));
-    }
-}
-
-/** The lower bound of ||A⁻¹||₁ from the solved probe columns. */
-template <class T>
-double probe_bound(const std::vector<T>& wb, std::int64_t m, std::int64_t k) {
-    double best = 0;
-    for (std::int64_t c = k; c < k + 2; ++c) {
-        double y = 0;
-        double x = 0;
-        for (std::int64_t i = 0; i < m; ++i) {
-            y += static_cast<double>(std::abs(wb[static_cast<std::size_t>(i + c * m)]));
-            x += c == k ? 1.0
-                        : 1.0 + static_cast<double>(i) /
-                                    static_cast<double>(std::max<std::int64_t>(1, m - 1));
-        }
-        best = std::max(best, y / x);
-    }
-    return best;
-}
-
-/**
- * Record the conditioning of one solve (docs/design/linalg.md section 1): the probe bound gives
- * an upper bound of the reciprocal condition number; only when it lies within a factor 100 of
- * the machine epsilon does `exact` (the LAPACK estimator) decide.
- */
-template <class T, class Exact>
-void judge(Conditioning& c, double anorm, double bound, Exact exact) {
-    double eps = static_cast<double>(std::numeric_limits<Real<T>>::epsilon());
-    double upper = anorm * bound > 0 ? 1.0 / (anorm * bound) : 0.0;
-    if (!(upper >= 100.0 * eps)) {
-        note<T>(c, exact());
-        return;
-    }
-    ++c.total;
-    c.smallest = std::min(c.smallest, upper);
-}
-
-} // namespace
-
 NDArray solve(const NDArray& a_in, const NDArray& b_in, Structure structure, bool transpose,
               bool unit_diagonal, Conditioning& conditioning) {
     const char* name = "solve";

@@ -73,6 +73,14 @@ class Eig(NamedTuple):
     v: _core.ndarray
 
 
+class LDL(NamedTuple):
+    """a[perm][:, perm] = l @ d @ l^H: l unit lower triangular, d with 1 x 1 and 2 x 2 blocks."""
+
+    l: _core.ndarray  # noqa: E741
+    d: _core.ndarray
+    perm: _core.ndarray
+
+
 class LeastSquares(NamedTuple):
     """The minimum-norm least-squares solution and the effective rank of a."""
 
@@ -86,6 +94,7 @@ __all__ = [
     "SVD",
     "CholeskyPivoted",
     "Eig",
+    "LDL",
     "LUPacked",
     "LeastSquares",
     "LogDet",

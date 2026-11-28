@@ -56,3 +56,26 @@ def cases():
     yield "vector_norm", lambda: [L.vector_norm(a, ord=o, axis=-1) for o in (1, 2, 3.5, pyst.inf)]
     yield "vector_norm large", lambda: L.vector_norm(_matrices((1_000_000,), 9))
     yield "cond", lambda: [L.cond(m, ord=o) for o in (2, 1, pyst.inf, "fro")]
+    v = _matrices((20,), 10)
+    yield "cross", lambda: L.cross(_matrices((50, 3), 11), _matrices((50, 3), 12))
+    yield "kron", lambda: L.kron(_matrices((3, 4), 13), _matrices((5, 2), 14))
+    yield "block_diag", lambda: L.block_diag(_matrices((2, 3), 15), _matrices((4, 1), 16))
+    yield "toeplitz", lambda: L.toeplitz(v, _matrices((15,), 17))
+    yield "circulant", lambda: L.circulant(v)
+    yield "hankel", lambda: L.hankel(v, _matrices((15,), 17))
+    yield "matrix_power", lambda: [L.matrix_power(m * 0.2, k) for k in (0, 3, 10, -2)]
+    yield "ldl", lambda: L.ldl(spd - 25.0 * pyst.eye(20))
+    yield "cholesky_update", lambda: L.cholesky_update(L.cholesky(spd), v)
+    yield "cholesky_downdate", lambda: L.cholesky_update(L.cholesky(spd), v, downdate=True)
+    band = _matrices((4, 1000), 18) + pyst.array([[0.0], [0.0], [3.0], [0.0]])
+    rhs = _matrices((1000,), 19)
+    yield "solve_banded", lambda: L.solve_banded(band, rhs, lower=1, upper=2)
+    tri = _matrices((3, 1000), 20) + pyst.array([[0.0], [3.0], [0.0]])
+    yield "solve_banded tridiagonal", lambda: L.solve_banded(tri, rhs, lower=1, upper=1)
+    pdb = _matrices((2, 1000), 21) * 0.5 + pyst.array([[3.0], [0.0]])
+    yield (
+        "solve_banded positive definite",
+        lambda: L.solve_banded(pdb, rhs, lower=1, upper=0, structure="positive_definite"),
+    )
+    lag = pyst.array([0.7**i for i in range(200)])
+    yield "solve_toeplitz", lambda: L.solve_toeplitz(lag, lag, rhs[:200])

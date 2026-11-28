@@ -622,6 +622,136 @@ Int syevd(char jobz, Int n, T* a, Int lda, Real<T>* w) {
     return info;
 }
 
+/** Banded LU; ab holds 2 kl + ku + 1 rows (the first kl are workspace). */
+template <class T>
+Int gbtrf(Int n, Int kl, Int ku, T* ab, Int ldab, Int* ipiv) {
+    Int info = 0;
+    PYST_LAPACK(gbtrf, &n, &n, &kl, &ku, ab, &ldab, ipiv, &info);
+    return info;
+}
+
+template <class T>
+Int gbtrs(char trans, Int n, Int kl, Int ku, Int nrhs, const T* ab, Int ldab, const Int* ipiv, T* b,
+          Int ldb) {
+    Int info = 0;
+    PYST_LAPACK(gbtrs, &trans, &n, &kl, &ku, &nrhs, ab, &ldab, ipiv, b, &ldb, &info);
+    return info;
+}
+
+template <class T>
+Real<T> gbcon(Int n, Int kl, Int ku, const T* ab, Int ldab, const Int* ipiv, Real<T> anorm) {
+    Int info = 0;
+    char norm = '1';
+    Real<T> rcond = 0;
+    if constexpr (kComplex<T>) {
+        T* work = workspace<T, 1>(2 * n);
+        Real<T>* rwork = workspace<Real<T>, 2>(n);
+        PYST_LAPACK(gbcon, &norm, &n, &kl, &ku, ab, &ldab, ipiv, &anorm, &rcond, work, rwork,
+                    &info);
+    } else {
+        T* work = workspace<T, 1>(3 * n);
+        Int* iwork = workspace<Int, 3>(n);
+        PYST_LAPACK(gbcon, &norm, &n, &kl, &ku, ab, &ldab, ipiv, &anorm, &rcond, work, iwork,
+                    &info);
+    }
+    return rcond;
+}
+
+/** Tridiagonal LU: dl, d, du are overwritten, du2 gets n - 2 entries. */
+template <class T>
+Int gttrf(Int n, T* dl, T* d, T* du, T* du2, Int* ipiv) {
+    Int info = 0;
+    PYST_LAPACK(gttrf, &n, dl, d, du, du2, ipiv, &info);
+    return info;
+}
+
+template <class T>
+Int gttrs(char trans, Int n, Int nrhs, const T* dl, const T* d, const T* du, const T* du2,
+          const Int* ipiv, T* b, Int ldb) {
+    Int info = 0;
+    PYST_LAPACK(gttrs, &trans, &n, &nrhs, dl, d, du, du2, ipiv, b, &ldb, &info);
+    return info;
+}
+
+template <class T>
+Real<T> gtcon(Int n, const T* dl, const T* d, const T* du, const T* du2, const Int* ipiv,
+              Real<T> anorm) {
+    Int info = 0;
+    char norm = '1';
+    Real<T> rcond = 0;
+    T* work = workspace<T, 1>(2 * n);
+    if constexpr (kComplex<T>) {
+        PYST_LAPACK(gtcon, &norm, &n, dl, d, du, du2, ipiv, &anorm, &rcond, work, &info);
+    } else {
+        Int* iwork = workspace<Int, 3>(n);
+        PYST_LAPACK(gtcon, &norm, &n, dl, d, du, du2, ipiv, &anorm, &rcond, work, iwork, &info);
+    }
+    return rcond;
+}
+
+/** Banded Cholesky of the lower band (kd + 1 rows). */
+template <class T>
+Int pbtrf(Int n, Int kd, T* ab, Int ldab) {
+    Int info = 0;
+    char uplo = 'L';
+    PYST_LAPACK(pbtrf, &uplo, &n, &kd, ab, &ldab, &info);
+    return info;
+}
+
+template <class T>
+Int pbtrs(Int n, Int kd, Int nrhs, const T* ab, Int ldab, T* b, Int ldb) {
+    Int info = 0;
+    char uplo = 'L';
+    PYST_LAPACK(pbtrs, &uplo, &n, &kd, &nrhs, ab, &ldab, b, &ldb, &info);
+    return info;
+}
+
+template <class T>
+Real<T> pbcon(Int n, Int kd, const T* ab, Int ldab, Real<T> anorm) {
+    Int info = 0;
+    char uplo = 'L';
+    Real<T> rcond = 0;
+    if constexpr (kComplex<T>) {
+        T* work = workspace<T, 1>(2 * n);
+        Real<T>* rwork = workspace<Real<T>, 2>(n);
+        PYST_LAPACK(pbcon, &uplo, &n, &kd, ab, &ldab, &anorm, &rcond, work, rwork, &info);
+    } else {
+        T* work = workspace<T, 1>(3 * n);
+        Int* iwork = workspace<Int, 3>(n);
+        PYST_LAPACK(pbcon, &uplo, &n, &kd, ab, &ldab, &anorm, &rcond, work, iwork, &info);
+    }
+    return rcond;
+}
+
+/** Tridiagonal L D Lᴴ of a positive definite matrix: d real (n), e the subdiagonal (n - 1). */
+template <class T>
+Int pttrf(Int n, Real<T>* d, T* e) {
+    Int info = 0;
+    PYST_LAPACK(pttrf, &n, d, e, &info);
+    return info;
+}
+
+template <class T>
+Int pttrs(Int n, Int nrhs, const Real<T>* d, const T* e, T* b, Int ldb) {
+    Int info = 0;
+    if constexpr (kComplex<T>) {
+        char uplo = 'L';
+        PYST_LAPACK(pttrs, &uplo, &n, &nrhs, d, e, b, &ldb, &info);
+    } else {
+        PYST_LAPACK(pttrs, &n, &nrhs, d, e, b, &ldb, &info);
+    }
+    return info;
+}
+
+template <class T>
+Real<T> ptcon(Int n, const Real<T>* d, const T* e, Real<T> anorm) {
+    Int info = 0;
+    Real<T> rcond = 0;
+    Real<T>* work = workspace<Real<T>, 4>(n);
+    PYST_LAPACK(ptcon, &n, d, e, &anorm, &rcond, work, &info);
+    return rcond;
+}
+
 #undef PYST_LAPACK
 #undef PYST_LAPACK_SYHE
 

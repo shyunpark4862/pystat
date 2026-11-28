@@ -15,7 +15,7 @@
 | `pyst.strings` | implemented |
 | `pyst.random` | implemented: Generator, seed, spawn, uniform, integers, permutation, choice, sobol, halton, latin_hypercube, discrepancy; internal normal, exponential and gamma kernels |
 | `pyst.special` | in progress: call path, AccuracyWarning from the contract, coefficient generator; logistic, logit, softplus, log_add_exp, log_sub_exp, xlogy, xlog1py, gcd, lcm, erf, erfc, dawson, erfinv, erfcinv, gamma, log_gamma, reciprocal_gamma, polygamma, zeta, pochhammer, beta, log_beta, binomial (real arguments), gamma_inc, gamma_inc_inv, beta_inc, beta_inc_inv, ei, en, si, ci, fresnel, lambert_w, carlson_rf, carlson_rd, carlson_rj, carlson_rg, elliptic_k, elliptic_e, elliptic_pi, jacobi_elliptic, owens_t, bessel_i, bessel_k, bessel_j, bessel_y, airy_ai, airy_bi, hyp1f1, hyp2f1; complex gamma, log_gamma, erf, erfc. Next: the rest of L0 (linalg, fft, sparse) |
-| `pyst.linalg` | in progress: call path (batches, column-major buffers, LinAlgError naming the matrix, ConditioningWarning from probe columns), named-tuple results; solve, inv, det, logdet, lu, lu_solve, cholesky (also pivoted), cholesky_solve, trace, qr, svd, eig (Hermitian, general, generalized), least_squares, rank, pinv, matrix_norm, vector_norm, cond. Next: the structured solvers and factorization updates (solve_banded, solve_toeplitz, ldl, cholesky_update, qr_update/insert/delete), then Schur, matrix functions and equations |
+| `pyst.linalg` | in progress: call path (batches, column-major buffers, LinAlgError naming the matrix, ConditioningWarning from probe columns), named-tuple results; solve, inv, det, logdet, lu, lu_solve, cholesky (also pivoted), cholesky_solve, trace, qr, svd, eig (Hermitian, general, generalized), least_squares, rank, pinv, matrix_norm, vector_norm, cond, cross, kron, block_diag, toeplitz, circulant, hankel, matrix_power, ldl, cholesky_update, solve_banded, solve_toeplitz. Next: qr_update, qr_insert, qr_delete, then Schur, Hessenberg, QZ, polar, subspaces, eig_tridiagonal, matrix functions and equations |
 | `pyst.fft` | not started |
 | `pyst.sparse` | not started |
 
@@ -59,5 +59,10 @@
   QR. `vector_norm` of 10^6 float32 values takes 33 microseconds against numpy's 10 (float64
   level): the thread pool's wake-up of about 20 microseconds dominates, as for `pyst.sum`
   (step 6); at 10^7 values pystat is 1.8 times faster.
+- `pyst.linalg` structured solvers against scipy: general tridiagonal `solve_banded` 1.18 times
+  and positive definite tridiagonal 1.5 times slower for one right-hand side (the two probe
+  columns and a division chain per row), faster from 4 right-hand sides; wider bands 1.4 times
+  slower (gbtrs with the probes). `ldl` 1.2 to 1.9 times faster, `solve_toeplitz` 1.25 times
+  faster, `cholesky_update` 4 times faster than refactoring.
 - `bessel_j`, `bessel_y` and the Airy functions on the negative axis call J and Y twice where
   one continued fraction would give both orders.

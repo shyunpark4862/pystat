@@ -108,7 +108,7 @@ def measure(name: str) -> float:
     rng = np.random.default_rng(11)
     structure = CONTRACT[name].get("structure")
     with pyst.warnings.ignore(pyst.warnings.ConditioningWarning):
-        if name.startswith("solve"):
+        if name == "solve" or structure is not None:
             kind = structure or "general"
             for dtype, n, a in cases(kind):
                 b = rng.standard_normal((n, 3)).astype(dtype)
@@ -281,6 +281,129 @@ def measure(name: str) -> float:
                     left = rng.standard_normal((20, k)).astype(dtype)
                     right = rng.standard_normal((k, 15)).astype(dtype)
                     worst = max(worst, abs(L.rank(pyst.asarray(left @ right)) - k))
+        elif name == "ldl":
+            for dtype, n, a in cases("hermitian"):
+                for hermitian in (True, False):
+                    kind = "hermitian" if hermitian else "symmetric"
+                    m = read_matrix(a, kind)
+                    l, d, perm = L.ldl(pyst.asarray(a), hermitian=hermitian)
+                    l, d, p = l.to_numpy().astype(complex), d.to_numpy(), perm.to_numpy()
+                    adj = l.conj().T if hermitian else l.T
+                    worst = max(worst, factor_error(m[p][:, p], l @ d @ adj, n, dtype))
+        elif name == "cholesky_update":
+            for dtype, n, a in cases("positive_definite"):
+                v = (0.3 * rng.standard_normal(n)).astype(dtype)
+                m = read_matrix(a, "positive_definite").astype(complex)
+                vv = np.outer(v, v.conj()).astype(complex)
+                c = L.cholesky(pyst.asarray(a))
+                up = L.cholesky_update(c, pyst.asarray(v)).to_numpy().astype(complex)
+                worst = max(worst, factor_error(m + vv, up @ up.conj().T, n, dtype))
+                factor = up if np.dtype(dtype).kind == "c" else up.real
+                down = L.cholesky_update(
+                    pyst.asarray(factor.astype(dtype)), pyst.asarray(v), downdate=True
+                )
+                down = down.to_numpy().astype(complex)
+                worst = max(worst, factor_error(m, down @ down.conj().T, n, dtype))
+        elif name in ("solve_banded", "solve_banded_positive_definite"):
+            pd = name.endswith("definite")
+            for dtype, n, a in cases("positive_definite" if pd else "general"):
+                for lo, up in ((1, 0), (1, 1), (2, 3)) if not pd else ((1, 0), (3, 0)):
+                    band = np.array(
+                        [[a[i, j] if -up <= i - j <= lo else 0 for j in range(n)] for i in range(n)]
+                    )
+                    band = band + 2 * np.abs(band).sum(axis=1).max() * np.eye(n) * (
+                        1 if pd else 0.5
+                    )
+                    band = band.astype(dtype)
+                    ab = np.zeros((lo + up + 1, n), dtype=dtype)
+                    for i in range(n):
+                        for j in range(n):
+                            if -up <= i - j <= lo:
+                                ab[up + i - j, j] = band[i, j]
+                    b = rng.standard_normal(n).astype(dtype)
+                    structure = "positive_definite" if pd else "general"
+                    x = L.solve_banded(
+                        pyst.asarray(ab), pyst.asarray(b), lower=lo, upper=up, structure=structure
+                    )
+                    m = band if not pd else np.tril(band) + np.tril(band, -1).conj().T
+                    worst = max(worst, solve_error(m, x.to_numpy(), b, n, dtype))
+        elif name == "solve_toeplitz":
+            for dtype in DTYPES:
+                for n in SIZES:
+                    real = np.dtype(dtype).kind == "f"
+                    # Symmetric positive definite (autocovariances) and diagonally dominant cases.
+                    lag = 0.7 ** np.arange(n)
+                    for c, r in ((lag, lag), (rng.standard_normal(n), rng.standard_normal(n))):
+                        c = c.astype(dtype)
+                        r = r.astype(dtype)
+                        if not real:
+                            c = c + 0j
+                        c[0] = r[0] = 1.0 + (0 if c is lag else 2 * n**0.5)
+                        t = np.array(
+                            [[c[i - j] if i >= j else r[j - i] for j in range(n)] for i in range(n)]
+                        )
+                        b = rng.standard_normal(n).astype(dtype)
+                        x = L.solve_toeplitz(pyst.asarray(c), pyst.asarray(r), pyst.asarray(b))
+                        worst = max(worst, solve_error(t, x.to_numpy(), b, n, dtype))
+        elif name == "matrix_power":
+            import mpmath
+
+            for dtype in DTYPES:
+                for n in (2, 5, 12):
+                    a = (rng.standard_normal((n, n)) / math.sqrt(n)).astype(dtype)
+                    for k in (2, 7, -3):
+                        got = L.matrix_power(pyst.asarray(a), k).to_numpy().astype(complex)
+                        exact = mpmath.matrix(a.astype(complex).tolist()) ** k
+                        ref = np.array(exact.tolist(), dtype=complex)
+                        scale = (
+                            norm(a) ** abs(k)
+                            if k > 0
+                            else norm(np.linalg.inv(a.astype(complex))) ** abs(k)
+                        )
+                        worst = max(worst, norm(got - ref) / (scale * abs(k) * n * eps(dtype)))
+        elif name == "cross":
+            for dtype in DTYPES:
+                u = rng.standard_normal((50, 3)).astype(dtype)
+                v = rng.standard_normal((50, 3)).astype(dtype)
+                got = L.cross(pyst.asarray(u), pyst.asarray(v)).to_numpy().astype(complex)
+                ref = np.cross(u.astype(complex), v.astype(complex))
+                scale = np.linalg.norm(u.astype(complex), axis=1) * np.linalg.norm(
+                    v.astype(complex), axis=1
+                )
+                worst = max(
+                    worst, float(np.max(np.abs(got - ref).max(axis=1) / (scale * eps(dtype))))
+                )
+        elif name in ("kron", "block_diag", "toeplitz", "circulant", "hankel"):
+            for dtype in DTYPES:
+                a = rng.standard_normal((3, 4)).astype(dtype)
+                b = rng.standard_normal((2, 5)).astype(dtype)
+                c = rng.standard_normal(6).astype(dtype)
+                if name == "kron":
+                    got, ref = L.kron(pyst.asarray(a), pyst.asarray(b)), np.kron(a, b)
+                elif name == "block_diag":
+                    got = L.block_diag(pyst.asarray(a), pyst.asarray(b))
+                    ref = np.zeros((5, 9), dtype=dtype)
+                    ref[:3, :4], ref[3:, 4:] = a, b
+                elif name == "toeplitz":
+                    got = L.toeplitz(pyst.asarray(c), pyst.asarray(c[::-1].copy()))
+                    ref = np.array(
+                        [
+                            [c[i - j] if i >= j else c[::-1][j - i] for j in range(6)]
+                            for i in range(6)
+                        ]
+                    )
+                elif name == "circulant":
+                    got = L.circulant(pyst.asarray(c))
+                    ref = np.array([[c[(i - j) % 6] for j in range(6)] for i in range(6)])
+                else:
+                    got = L.hankel(pyst.asarray(c), pyst.asarray(c))
+                    ref = np.array(
+                        [
+                            [c[i + j] if i + j < 6 else c[i + j - 5] for j in range(6)]
+                            for i in range(6)
+                        ]
+                    )
+                worst = max(worst, float(np.max(np.abs(got.to_numpy() - ref))))
         else:
             raise KeyError(name)
     return worst

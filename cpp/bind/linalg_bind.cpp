@@ -51,14 +51,15 @@ nb::object named(const char* cls, Args&&... args) {
     return nb::module_::import_("pystat.linalg.results").attr(cls)(std::forward<Args>(args)...);
 }
 
-void warn_conditioning(const char* function, const la::Conditioning& c) {
+void warn_conditioning(
+    const char* function, const la::Conditioning& c,
+    const char* what =
+        "matrices were nearly singular (smallest reciprocal condition number %.2g)") {
     if (c.nearly_singular == 0) {
         return;
     }
-    char text[160];
-    std::snprintf(text, sizeof(text),
-                  "matrices were nearly singular (smallest reciprocal condition number %.2g)",
-                  c.smallest);
+    char text[200];
+    std::snprintf(text, sizeof(text), what, c.smallest);
     WarningFlags flags;
     flags.add(Warning::Conditioning, c.nearly_singular);
     flags.total = c.total;
@@ -370,6 +371,124 @@ void bind_linalg(nb::module_& parent) {
         nb::arg("a"), nb::kw_only(), nb::arg("ord") = 2, nb::arg("estimate") = false,
         "Condition number: from singular values (ord=2), exactly from the inverse (1, inf, "
         "\"fro\"), or the 1-norm estimate after LU (estimate=True).");
+    m.def(
+        "cross",
+        [](nb::handle a, nb::handle b, int axis) {
+            return nb::cast(
+                la::cross(array_arg(a, "cross", "a"), array_arg(b, "cross", "b"), axis));
+        },
+        nb::arg("a"), nb::arg("b"), nb::kw_only(), nb::arg("axis") = -1,
+        "Vector products of the 3-vectors along `axis`, broadcasting.");
+    m.def(
+        "kron",
+        [](nb::handle a, nb::handle b) {
+            return nb::cast(la::kron(array_arg(a, "kron", "a"), array_arg(b, "kron", "b")));
+        },
+        nb::arg("a"), nb::arg("b"), "Kronecker product of the matrices in the last two axes.");
+    m.def(
+        "block_diag",
+        [](nb::args arrays) {
+            std::vector<NDArray> blocks;
+            for (nb::handle h : arrays) {
+                blocks.push_back(array_arg(h, "block_diag", "arrays"));
+            }
+            return nb::cast(la::block_diag(blocks));
+        },
+        "Block-diagonal matrix of the given matrices, leading axes broadcast.");
+    m.def(
+        "toeplitz",
+        [](nb::handle c, nb::handle r) {
+            NDArray rr;
+            if (!r.is_none()) {
+                rr = array_arg(r, "toeplitz", "r");
+            }
+            return nb::cast(
+                la::toeplitz(array_arg(c, "toeplitz", "c"), r.is_none() ? nullptr : &rr));
+        },
+        nb::arg("c"), nb::arg("r") = nb::none(),
+        "Toeplitz matrix with first column c and first row r (r[0] is not read; without r, "
+        "conj(c), a Hermitian Toeplitz matrix).");
+    m.def(
+        "circulant",
+        [](nb::handle c) { return nb::cast(la::circulant(array_arg(c, "circulant", "c"))); },
+        nb::arg("c"), "Circulant matrix with first column c.");
+    m.def(
+        "hankel",
+        [](nb::handle c, nb::handle r) {
+            NDArray rr;
+            if (!r.is_none()) {
+                rr = array_arg(r, "hankel", "r");
+            }
+            return nb::cast(la::hankel(array_arg(c, "hankel", "c"), r.is_none() ? nullptr : &rr));
+        },
+        nb::arg("c"), nb::arg("r") = nb::none(),
+        "Hankel matrix with first column c and last row r (r[0] is not read; zeros without r).");
+    m.def(
+        "matrix_power",
+        [](nb::handle a, std::int64_t n) {
+            la::Conditioning c;
+            NDArray x = la::matrix_power(array_arg(a, "matrix_power", "a"), n, c);
+            warn_conditioning("matrix_power", c);
+            return nb::cast(x);
+        },
+        nb::arg("a"), nb::arg("n"),
+        "Integer matrix power by repeated squaring; a negative n inverts first.");
+    m.def(
+        "ldl",
+        [](nb::handle a, nb::handle hermitian) {
+            NDArray l;
+            NDArray d;
+            NDArray perm;
+            la::ldl(array_arg(a, "ldl", "a"), flag(hermitian, "ldl", "hermitian"), l, d, perm);
+            return named("LDL", nb::cast(l), nb::cast(d), nb::cast(perm));
+        },
+        nb::arg("a"), nb::kw_only(), nb::arg("hermitian") = true,
+        "Bunch-Kaufman factorization a[perm][:, perm] = l @ d @ l^H of a symmetric or Hermitian "
+        "matrix (its lower triangle).");
+    m.def(
+        "cholesky_update",
+        [](nb::handle c, nb::handle v, nb::handle downdate, nb::handle upper) {
+            return nb::cast(la::cholesky_update(array_arg(c, "cholesky_update", "c"),
+                                                array_arg(v, "cholesky_update", "v"),
+                                                flag(downdate, "cholesky_update", "downdate"),
+                                                flag(upper, "cholesky_update", "upper")));
+        },
+        nb::arg("c"), nb::arg("v"), nb::kw_only(), nb::arg("downdate") = false,
+        nb::arg("upper") = false,
+        "Cholesky factor of a + v v^H (a - v v^H with downdate=True) from the factor c of a.");
+    m.def(
+        "solve_banded",
+        [](nb::handle ab, nb::handle b, std::int64_t lower, std::int64_t upper,
+           const std::string& structure) {
+            if (structure != "general" && structure != "positive_definite") {
+                throw ValueError(
+                    "solve_banded: structure must be \"general\" or \"positive_definite\"");
+            }
+            la::Conditioning c;
+            NDArray x = la::solve_banded(array_arg(ab, "solve_banded", "ab"),
+                                         array_arg(b, "solve_banded", "b"), lower, upper,
+                                         structure == "positive_definite", c);
+            warn_conditioning("solve_banded", c);
+            return nb::cast(x);
+        },
+        nb::arg("ab"), nb::arg("b"), nb::kw_only(), nb::arg("lower"), nb::arg("upper"),
+        nb::arg("structure") = "general",
+        "Solve a banded system in LAPACK band storage ab[upper + i - j, j] = a[i, j].");
+    m.def(
+        "solve_toeplitz",
+        [](nb::handle c, nb::handle r, nb::handle b) {
+            la::Conditioning cond;
+            NDArray x = la::solve_toeplitz(array_arg(c, "solve_toeplitz", "c"),
+                                           array_arg(r, "solve_toeplitz", "r"),
+                                           array_arg(b, "solve_toeplitz", "b"), cond);
+            warn_conditioning(
+                "solve_toeplitz", cond,
+                "matrices had a nearly singular leading minor (smallest pivot ratio %.2g)");
+            return nb::cast(x);
+        },
+        nb::arg("c"), nb::arg("r"), nb::arg("b"),
+        "Solve a Toeplitz system (first column c, first row r) by Levinson's recursion in "
+        "O(n^2).");
 }
 
 } // namespace pyst::bind

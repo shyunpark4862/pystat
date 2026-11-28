@@ -113,3 +113,35 @@ lands.
   float64 and complex128 and pystat's blocks of `kBlockElements` with eight double accumulators
   otherwise (combined in block order); when a plain sum over- or underflows the norm is
   recomputed scaled by the largest magnitude.
+
+## 4. Builders, powers, LDL, Cholesky updates, banded and Toeplitz systems
+
+- Builders write each row as one contiguous copy: `toeplitz(c, r=None)` (first column c, first
+  row r with r[0] not read; without r the first row is `conj(c)`, a Hermitian Toeplitz matrix),
+  `hankel(c, r=None)` (first column c, last row r with r[0] not read, zeros without r) and
+  `circulant(c)` (first column c) from one auxiliary vector; `kron` and `block_diag` (at least
+  one matrix, leading axes broadcast) and `cross` (3-vectors along `axis`) broadcast as usual.
+- `matrix_power(a, n)`: repeated squaring with `gemm`, `n < 0` through `inv` (so a singular
+  matrix raises and a nearly singular one warns).
+- `ldl(a, *, hermitian=True)`: Bunch–Kaufman (`sytrf`/`hetrf`) on the lower triangle; the factor
+  is `L = P(1) L(1) P(2) L(2) ...`, and with q the composition of the interchanges `L[q]` is unit
+  lower triangular: column k of it holds the multipliers of step k permuted by the interchanges
+  of all later steps, applied in O(n²). Returns `LDL(l, d, perm)` with
+  `a[perm][:, perm] = l @ d @ lᴴ` (`lᵀ` for complex symmetric input), d with 1 × 1 and 2 × 2
+  blocks, so its inertia is that of a.
+- `cholesky_update(c, v, *, downdate, upper)`: for each column the rotation (update) or
+  hyperbolic rotation (downdate) `a' = c a ± s̄ x`, `x' = c x − s a` with
+  `c = L[k, k]/r`, `s = x[k]/r`, `r = √(L[k, k]² ± |x[k]|²)`; a downdate that leaves the matrix
+  not positive definite raises `LinAlgError`.
+- `solve_banded(ab, b, *, lower, upper, structure)`: LAPACK band storage
+  `ab[upper + i − j, j] = a[i, j]` (`structure="positive_definite"` reads the lower band, upper
+  = 0). General bands use `gbtrf`/`gbtrs`, positive definite bands `pbtrf`/`pbtrs`. Tridiagonal
+  matrices are solved by pystat in two passes, factor and forward elimination of all columns
+  together, then back substitution, with gttrf's pivoting (and pttrf's L D Lᴴ for the positive
+  definite case): LAPACK's tridiagonal factorization takes about 5 ns per row, as long as a whole
+  solve should. The probes of section 1 ride along; near the threshold LAPACK's factors and
+  estimators (`gtcon`, `ptcon`, `gbcon`, `pbcon`) decide.
+- `solve_toeplitz(c, r, b)`: Levinson–Trench recursion with forward and backward vectors in
+  O(n²) per right-hand side. A leading minor that is exactly singular raises `LinAlgError`; the
+  ratio `|1 − ε_f ε_g|` of consecutive pivots below epsilon gives a `ConditioningWarning` naming
+  the smallest ratio.

@@ -86,7 +86,7 @@ tolerance = 3.0
 [svd]
 function = "pystat.linalg.svd"
 measure = "max(||a - u s vh|| / (||a|| n eps), orthogonality of u and v)"
-tolerance = 6.0
+tolerance = 2.0
 
 [eig_hermitian]
 function = "pystat.linalg.eig"
@@ -136,4 +136,64 @@ tolerance = 1.0
 [rank]
 function = "pystat.linalg.rank"
 measure = "|rank - k| on products of random n x k and k x m factors"
+tolerance = 0.0
+
+[ldl]
+function = "pystat.linalg.ldl"
+measure = "||a[perm][:, perm] - l d l^H|| / (||a|| n eps), Hermitian and complex symmetric"
 tolerance = 1.0
+
+[cholesky_update]
+function = "pystat.linalg.cholesky_update"
+measure = "||a +- v v^H - c c^H|| / (||a|| n eps), update then downdate"
+tolerance = 3.0
+
+[solve_banded]
+function = "pystat.linalg.solve_banded"
+measure = "||a x - b|| / ((||a|| ||x|| + ||b||) n eps), bands (1, 0), (1, 1), (2, 3)"
+tolerance = 1.0
+
+[solve_banded_positive_definite]
+function = "pystat.linalg.solve_banded"
+measure = "the same, positive definite bands 1 and 3"
+tolerance = 1.0
+
+[solve_toeplitz]
+function = "pystat.linalg.solve_toeplitz"
+measure = "||t x - b|| / ((||t|| ||x|| + ||b||) n eps), autocovariance and diagonally dominant Toeplitz matrices"
+tolerance = 1.0
+
+[matrix_power]
+function = "pystat.linalg.matrix_power"
+measure = "||p - exact|| / (||a||^|k| |k| n eps), exact by mpmath"
+tolerance = 2.0
+
+[cross]
+function = "pystat.linalg.cross"
+measure = "|w - exact| / (|u| |v| eps), largest component"
+tolerance = 1.0
+
+[kron]
+function = "pystat.linalg.kron"
+measure = "largest absolute difference from the exact products (correctly rounded)"
+tolerance = 0.0
+
+[block_diag]
+function = "pystat.linalg.block_diag"
+measure = "exact"
+tolerance = 0.0
+
+[toeplitz]
+function = "pystat.linalg.toeplitz"
+measure = "exact"
+tolerance = 0.0
+
+[circulant]
+function = "pystat.linalg.circulant"
+measure = "exact"
+tolerance = 0.0
+
+[hankel]
+function = "pystat.linalg.hankel"
+measure = "exact"
+tolerance = 0.0

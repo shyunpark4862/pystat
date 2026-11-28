@@ -108,4 +108,40 @@ NDArray vector_norm(const NDArray& x, double p, const std::vector<int>& axes, bo
  * the inverse; `estimate` gives the 1-norm LAPACK estimate after LU. */
 NDArray cond(const NDArray& a, MatrixOrd ord, bool estimate);
 
+/** Vector products of 3-vectors along `axis`, broadcasting. */
+NDArray cross(const NDArray& a, const NDArray& b, int axis);
+
+/** Kronecker products of the last two axes. */
+NDArray kron(const NDArray& a, const NDArray& b);
+
+/** The block-diagonal matrix of the given matrices (leading axes broadcast). */
+NDArray block_diag(const std::vector<NDArray>& blocks);
+
+/** Toeplitz matrix of first column c and first row r (r[0] not read; conj(c) without r). */
+NDArray toeplitz(const NDArray& c, const NDArray* r);
+
+/** Circulant matrix of first column c. */
+NDArray circulant(const NDArray& c);
+
+/** Hankel matrix of first column c and last row r (r[0] not read; zeros without r). */
+NDArray hankel(const NDArray& c, const NDArray* r);
+
+/** a^power by repeated squaring; a negative power inverts first. */
+NDArray matrix_power(const NDArray& a, std::int64_t power, Conditioning& conditioning);
+
+/** Bunch–Kaufman: a[perm][:, perm] = l d lᴴ (lᵀ when not Hermitian), l unit lower
+ * triangular, d block diagonal with 1 x 1 and 2 x 2 blocks. */
+void ldl(const NDArray& a, bool hermitian, NDArray& l, NDArray& d, NDArray& perm);
+
+/** The Cholesky factor of a ± v vᴴ from the factor c of a, in O(n²). */
+NDArray cholesky_update(const NDArray& c, const NDArray& v, bool downdate, bool upper);
+
+/** Banded systems in LAPACK band storage ab[upper + i - j, j] = a[i, j]. */
+NDArray solve_banded(const NDArray& ab, const NDArray& b, std::int64_t lower, std::int64_t upper,
+                     bool positive_definite, Conditioning& conditioning);
+
+/** Toeplitz systems by Levinson's recursion; `conditioning` collects |1 - ef eg|. */
+NDArray solve_toeplitz(const NDArray& c, const NDArray& r, const NDArray& b,
+                       Conditioning& conditioning);
+
 } // namespace pyst::linalg

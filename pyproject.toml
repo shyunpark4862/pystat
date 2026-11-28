@@ -22,6 +22,9 @@ dev = [
     "hypothesis",
     "python-flint",
     "mpmath",
+    # Comparators and cross-checks in tests and benchmarks.
+    "numpy",
+    "scipy",
     "ruff==0.16.6",
     "clang-format==23.1.5",
 ]
