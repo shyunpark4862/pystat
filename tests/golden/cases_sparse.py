@@ -58,6 +58,7 @@ def cases():
     yield from structure_cases()
     yield from product_cases()
     yield from factor_cases()
+    yield from iterative_cases()
 
 
 def element_cases():
@@ -188,3 +189,42 @@ def factor_cases():
             S.factorize(a.astype(pyst.float32), kind="cholesky"), b.astype(pyst.float32)
         ),
     )
+
+
+def _laplacian(g):
+    t = S.from_diagonals(
+        pyst.array([[-1.0] * g, [2.0] * g, [-1.0] * g]), pyst.array([-1, 0, 1]), (g, g)
+    )
+    eye = S.from_diagonals(pyst.full(g, 1.0), 0, (g, g))
+    return pyst.linalg.kron(eye, t) + pyst.linalg.kron(t, eye)
+
+
+def iterative_cases():
+    a = _laplacian(150)
+    n = 150 * 150
+    b = pyst.random.uniform(n, rng=pyst.random.Generator(61)) - 0.5
+    skew = a + S.from_diagonals(pyst.full(n, 0.3), 1, (n, n))
+    yield "cg", lambda: tuple(S.iterative_solve(a, b, method="cg"))
+    yield (
+        "cg ic0",
+        lambda: tuple(
+            S.iterative_solve(
+                a, b, method="cg", preconditioner=S.incomplete_factorize(a, kind="cholesky")
+            )
+        ),
+    )
+    yield "minres", lambda: tuple(S.iterative_solve(a, b, method="minres"))
+    yield (
+        "gmres ilu0",
+        lambda: tuple(
+            S.iterative_solve(
+                skew, b, method="gmres", restart=20, preconditioner=S.incomplete_factorize(skew)
+            )
+        ),
+    )
+    yield "bicgstab", lambda: tuple(S.iterative_solve(skew, b, method="bicgstab"))
+    tall = pyst.concat([a, S.from_diagonals(pyst.full(n, 0.5), 0, (n, n))])
+    bb = pyst.random.uniform(2 * n, rng=pyst.random.Generator(62))
+    yield "lsmr", lambda: tuple(S.iterative_least_squares(tall, bb, damp=0.1))
+    yield "one_norm_estimate", lambda: S.one_norm_estimate(skew)
+    yield "expm_multiply", lambda: S.expm_multiply(-a, b, t=pyst.array([0.5, 0.1, 1.0]))

@@ -50,3 +50,23 @@ function = "pystat.sparse.factor_solve"
 kind = "qr"
 measure = "||a x - b|| / ((||a|| ||x|| + ||b||) n eps) and ||x - x_mn|| / (||x_mn|| n eps cond) for wide a, x_mn the dense minimum-norm solution"
 tolerance = 1.0
+
+[iterative_solve]
+function = "pystat.sparse.iterative_solve"
+measure = "||b - a x|| / max(rtol ||b||, atol) for converged runs of cg, minres, gmres and bicgstab (with and without preconditioners)"
+tolerance = 1.0
+
+[iterative_least_squares]
+function = "pystat.sparse.iterative_least_squares"
+measure = "||x - x_ls|| / (||x_ls|| cond(a) sqrt(eps)), x_ls the dense least-squares solution"
+tolerance = 6.0
+
+[expm_multiply]
+function = "pystat.sparse.expm_multiply"
+measure = "||y - y_ref||_inf / (||y_ref||_inf max(1, ||t a||_1) eps), y_ref from the exponential in 30-digit arithmetic (dense float64 above 20 rows)"
+tolerance = 7.0
+
+[one_norm_estimate]
+function = "pystat.sparse.one_norm_estimate"
+measure = "exact / estimate (the estimate never exceeds the exact 1-norm)"
+tolerance = 1.0

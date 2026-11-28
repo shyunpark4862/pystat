@@ -590,6 +590,9 @@ std::int64_t Factor::nnz() const {
     if (kind == "qr") {
         return qr_nnz(*this);
     }
+    if (kind == "incomplete_lu" || kind == "incomplete_cholesky") {
+        return incomplete_nnz(*this);
+    }
     const Symbolic& s = *symbolic;
     std::int64_t total = 0;
     for (std::int64_t k = 0; k < s.supernodes(); ++k) {
@@ -646,6 +649,31 @@ Factor factorize(const SparseMatrix& a, const std::string& kind, const std::stri
     return out;
 }
 
+Factor incomplete_factorize(const SparseMatrix& a, const std::string& kind) {
+    const char* function = "incomplete_factorize";
+    if (kind != "lu" && kind != "cholesky") {
+        throw ValueError("incomplete_factorize: kind must be \"lu\" or \"cholesky\", got \"" +
+                         kind + "\"");
+    }
+    check_square(a, function);
+    Factor out;
+    out.kind = kind == "lu" ? "incomplete_lu" : "incomplete_cholesky";
+    out.ordering = "natural";
+    out.rows = a.rows;
+    out.cols = a.cols;
+    out.dtype = compute_of(a.dtype());
+    auto sym = std::make_shared<Symbolic>();
+    sym->n = a.rows;
+    sym->perm.resize(u(a.rows));
+    std::iota(sym->perm.begin(), sym->perm.end(), 0);
+    sym->a_csr = a.csr;
+    sym->a_indptr = a.indptr.copy();
+    sym->a_indices = a.indices.copy();
+    out.symbolic = sym;
+    incomplete_numeric(out, a, function);
+    return out;
+}
+
 Factor refactorize(const Factor& f, const SparseMatrix& a) {
     const char* function = "refactorize";
     const Symbolic& s = *f.symbolic;
@@ -666,7 +694,9 @@ Factor refactorize(const Factor& f, const SparseMatrix& a) {
                         std::string(info(f.dtype).name) + ", got " +
                         std::string(info(a.dtype()).name));
     }
-    if (f.kind == "qr") {
+    if (f.kind == "incomplete_lu" || f.kind == "incomplete_cholesky") {
+        incomplete_numeric(out, a, function);
+    } else if (f.kind == "qr") {
         qr_numeric(out, a, function);
     } else if (f.kind == "lu") {
         lu_numeric(out, a, function);
@@ -797,7 +827,16 @@ NDArray factor_solve(const Factor& f, const NDArray& b, bool transpose) {
                     static_cast<std::size_t>(k * item));
     }
     bool conjugate = transpose && (d == DType::Complex64 || d == DType::Complex128);
-    if (f.kind == "ldlt") {
+    if (f.kind == "incomplete_lu" || f.kind == "incomplete_cholesky") {
+        bool hermitian = f.kind == "incomplete_cholesky";
+        if (hermitian && conjugate) {
+            work = unary(Unary::Conj, work, nullptr, "factor_solve");
+        }
+        incomplete_solve(f, work, k, transpose && !hermitian);
+        if (hermitian && conjugate) {
+            work = unary(Unary::Conj, work, nullptr, "factor_solve");
+        }
+    } else if (f.kind == "ldlt") {
         if (conjugate) {
             work = unary(Unary::Conj, work, nullptr, "factor_solve");
         }
@@ -835,6 +874,10 @@ NDArray factor_solve(const Factor& f, const NDArray& b, bool transpose) {
 }
 
 void factor_logdet(const Factor& f, NDArray& sign, NDArray& logabsdet) {
+    if (f.kind == "incomplete_lu" || f.kind == "incomplete_cholesky") {
+        throw ValueError("factor_logdet: an incomplete factorization does not give the "
+                         "determinant; use factorize");
+    }
     const Symbolic& s = *f.symbolic;
     double total = 0;
     double sign_value = 1;

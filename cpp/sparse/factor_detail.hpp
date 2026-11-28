@@ -102,4 +102,13 @@ void qr_logdet(const Factor& f, double& logabs, std::complex<double>& phase);
 /** Stored entries of V and R. */
 std::int64_t qr_nnz(const Factor& f);
 
+/** ILU(0) or IC(0) of a (out.kind "incomplete_lu" or "incomplete_cholesky"). */
+void incomplete_numeric(Factor& out, const SparseMatrix& a, const char* function);
+
+/** Apply the incomplete factors' solve in place (rows of work in a's numbering). */
+void incomplete_solve(const Factor& f, NDArray& work, std::int64_t k, bool transpose);
+
+/** Stored entries of the incomplete factors. */
+std::int64_t incomplete_nnz(const Factor& f);
+
 } // namespace pyst::sparse::detail

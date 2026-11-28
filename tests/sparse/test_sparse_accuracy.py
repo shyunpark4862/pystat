@@ -252,7 +252,100 @@ def qr_minimum_norm_errors():
             yield norm(x - exact) / (norm(exact) * cols * eps(dtype) * cond)
 
 
+def operators():
+    g = 30
+    t = ss.diags([-1.0, 2.0, -1.0], [-1, 0, 1], shape=(g, g))
+    eye = ss.eye(g)
+    lap = (ss.kron(eye, t) + ss.kron(t, eye)).tocsr()
+    n = g * g
+    skew = ss.diags([0.3], [1], shape=(n, n))
+    yield "cg", lap
+    yield "minres", lap - ss.eye(n) * 0.37
+    yield "gmres", lap + skew
+    yield "bicgstab", lap + skew
+
+
+def iterative_errors():
+    rng = np.random.default_rng(15)
+    for dtype in (np.float64, np.complex128, np.float32):
+        for method, m in operators():
+            a = to_pyst(m.tocsc(), dtype, "csr")
+            b = rng.standard_normal(m.shape[0]).astype(dtype)
+            rtol = float(np.sqrt(np.finfo(dtype).eps))
+            for pre in (None, S.incomplete_factorize(a, kind="lu")):
+                if method in ("cg", "minres") and pre is not None:
+                    continue
+                r = S.iterative_solve(a, pyst.asarray(b), method=method, preconditioner=pre)
+                if r.converged:
+                    yield r.residual_norm / (rtol * np.linalg.norm(b.astype(np.complex128)))
+
+
+def lsmr_errors():
+    rng = np.random.default_rng(16)
+    for dtype in (np.float64, np.complex128):
+        for m in rectangular_matrices(dtype, True):
+            if m.shape[0] < 6:
+                continue
+            b = rng.standard_normal(m.shape[0]).astype(dtype)
+            r = S.iterative_least_squares(to_pyst(m, dtype), pyst.asarray(b))
+            dense = m.astype(np.complex128).toarray()
+            exact = np.linalg.lstsq(dense, b, rcond=None)[0]
+            cond = np.linalg.cond(dense)
+            yield np.linalg.norm(r.x.to_numpy() - exact) / (
+                np.linalg.norm(exact) * cond * np.sqrt(np.finfo(dtype).eps)
+            )
+
+
+def exact_expm_times(a, b):
+    """exp(a) b in 30-digit arithmetic (mpmath), rounded to complex128."""
+    import mpmath
+
+    mpmath.mp.dps = 30
+    e = mpmath.expm(mpmath.matrix(a.tolist()))
+    v = e * mpmath.matrix([complex(x) for x in b])
+    return np.array([complex(v[i]) for i in range(len(b))])
+
+
+def expm_errors():
+    import scipy.linalg as sla
+
+    rng = np.random.default_rng(17)
+    for n in (1, 5, 20, 300):
+        for dtype in (np.float64, np.complex128):
+            m = ss.random(n, n, density=min(1.0, 5.0 / n), random_state=rng) - ss.eye(n) * 0.5
+            if np.dtype(dtype).kind == "c":
+                m = m + 1j * ss.random(n, n, density=min(1.0, 3.0 / n), random_state=rng)
+            b = rng.standard_normal(n)
+            for t in (0.1, 1.0, 5.0):
+                y = S.expm_multiply(to_pyst(m, dtype), pyst.asarray(b), t=t).to_numpy()
+                ref = (
+                    exact_expm_times(t * m.toarray(), b)
+                    if n <= 60
+                    else sla.expm(t * m.toarray()) @ b
+                )
+                scale = max(1.0, t * float(abs(m).sum(axis=0).max()))
+                yield np.abs(y - ref).max() / (np.abs(ref).max() * scale * np.finfo(float).eps)
+
+
+def norm_estimate_errors():
+    rng = np.random.default_rng(18)
+    for n in (1, 4, 30, 300, 2000):
+        for dtype in (np.float64, np.complex128):
+            m = ss.random(n, n, density=min(1.0, 6.0 / n), random_state=rng) - ss.eye(n)
+            if np.dtype(dtype).kind == "c":
+                m = m + 1j * ss.random(n, n, density=min(1.0, 3.0 / n), random_state=rng)
+            exact = float(abs(m).sum(axis=0).max())
+            est = S.one_norm_estimate(to_pyst(m, dtype))
+            if est > exact * (1 + 1e-12):
+                yield float("inf")
+            yield exact / est
+
+
 MEASURES = {
+    "iterative_solve": iterative_errors,
+    "iterative_least_squares": lsmr_errors,
+    "expm_multiply": expm_errors,
+    "one_norm_estimate": norm_estimate_errors,
     "factor_solve_qr_least_squares": qr_least_squares_errors,
     "factor_solve_qr_minimum_norm": qr_minimum_norm_errors,
     "factor_solve_lu": lu_solve_errors,

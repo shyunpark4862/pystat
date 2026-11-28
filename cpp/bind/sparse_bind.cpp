@@ -5,6 +5,7 @@
  */
 
 #include <cstdio>
+#include <optional>
 #include <string>
 
 #include <nanobind/nanobind.h>
@@ -12,12 +13,14 @@
 
 #include "array/cast.hpp"
 #include "array/elementwise.hpp"
+#include "array/matmul.hpp"
 #include "array/ndarray.hpp"
 #include "base/error.hpp"
 #include "bind/bindings.hpp"
 #include "bind/convert.hpp"
 #include "sparse/arith.hpp"
 #include "sparse/factor.hpp"
+#include "sparse/iterative.hpp"
 #include "sparse/matrix.hpp"
 #include "sparse/product.hpp"
 #include "sparse/structure.hpp"
@@ -314,6 +317,130 @@ const sp::Factor& factor_arg(nb::handle h, const char* function) {
     return nb::cast<const sp::Factor&>(h);
 }
 
+DType floating(DType d) {
+    switch (d) {
+    case DType::Float32:
+    case DType::Float64:
+    case DType::Complex64:
+    case DType::Complex128:
+        return d;
+    default:
+        return DType::Float64;
+    }
+}
+
+bool complex_dtype(DType d) {
+    return d == DType::Complex64 || d == DType::Complex128;
+}
+
+/**
+ * An operator argument: a SparseMatrix, a two-dimensional dense array, a LinearOperator, or
+ * (for preconditioners) a Factor. The returned Operator keeps references to Python objects, so
+ * it lives only while the call runs (the GIL stays held).
+ */
+sp::Operator operator_arg(nb::handle h, const char* function, const char* name, bool allow_factor) {
+    sp::Operator op;
+    if (is_sparse(h)) {
+        SparseMatrix a = nb::cast<SparseMatrix>(h);
+        op.rows = a.rows;
+        op.cols = a.cols;
+        op.dtype = floating(a.dtype());
+        op.apply = [a](const NDArray& x) {
+            return sp::times_dense(a, x);
+        };
+        op.adjoint = [a](const NDArray& y) {
+            if (complex_dtype(a.dtype())) {
+                NDArray c = unary(Unary::Conj, y, nullptr, "adjoint");
+                return unary(Unary::Conj, sp::times_dense(a.transposed(), c), nullptr, "adjoint");
+            }
+            return sp::times_dense(a.transposed(), y);
+        };
+        return op;
+    }
+    if (nb::isinstance<NDArray>(h)) {
+        NDArray a = nb::cast<NDArray>(h);
+        if (a.ndim() != 2) {
+            throw ValueError(std::string(function) + ": a dense '" + name +
+                             "' must be two-dimensional");
+        }
+        op.rows = a.shape()[0];
+        op.cols = a.shape()[1];
+        op.dtype = floating(a.dtype());
+        op.apply = [a](const NDArray& x) {
+            return matmul(a, x);
+        };
+        NDArray ah = complex_dtype(a.dtype())
+                         ? unary(Unary::Conj, a.reversed_axes(), nullptr, "adjoint")
+                         : a.reversed_axes();
+        op.adjoint = [ah](const NDArray& y) {
+            return matmul(ah, y);
+        };
+        return op;
+    }
+    if (allow_factor && nb::isinstance<sp::Factor>(h)) {
+        sp::Factor f = nb::cast<sp::Factor>(h);
+        op.rows = f.rows;
+        op.cols = f.cols;
+        op.dtype = f.dtype;
+        op.apply = [f](const NDArray& x) {
+            return sp::factor_solve(f, x, false);
+        };
+        return op;
+    }
+    nb::object cls = nb::module_::import_("pystat.sparse").attr("LinearOperator");
+    if (nb::isinstance(h, cls)) {
+        nb::tuple shape = nb::borrow<nb::tuple>(h.attr("shape"));
+        op.rows = nb::cast<std::int64_t>(shape[0]);
+        op.cols = nb::cast<std::int64_t>(shape[1]);
+        op.dtype = dtype_arg(h.attr("dtype"), function, name);
+        nb::object obj = nb::borrow(h);
+        op.apply = [obj](const NDArray& x) {
+            return nb::cast<NDArray>(obj.attr("_apply")(nb::cast(x)));
+        };
+        if (!h.attr("rmatvec").is_none()) {
+            op.adjoint = [obj](const NDArray& y) {
+                return nb::cast<NDArray>(obj.attr("_apply_adjoint")(nb::cast(y)));
+            };
+        }
+        return op;
+    }
+    throw TypeError(std::string(function) + ": '" + name +
+                    "' must be a sparse matrix, a two-dimensional pystat.ndarray or a "
+                    "LinearOperator" +
+                    (allow_factor ? " or a Factor" : "") + ", got " +
+                    nb::type_name(h.type()).c_str());
+}
+
+nb::object iterative_result(const sp::IterativeResult& r, const char* function) {
+    if (!r.converged) {
+        nb::object warning = nb::module_::import_("pystat.warnings").attr("ConvergenceWarning");
+        std::string message = std::string(function) + ": no convergence in " +
+                              std::to_string(r.iterations) + " iterations (residual norm " +
+                              std::to_string(r.residual_norm) +
+                              "); raise max_iter, loosen rtol or add a preconditioner";
+        if (PyErr_WarnEx(warning.ptr(), message.c_str(), 1) != 0) {
+            throw nb::python_error();
+        }
+    }
+    nb::object cls = nb::module_::import_("pystat.sparse.results").attr("IterativeResult");
+    return cls(nb::cast(r.x), nb::cast(r.converged), nb::cast(r.iterations),
+               nb::cast(r.residual_norm));
+}
+
+std::optional<double> optional_float(nb::handle h) {
+    if (h.is_none()) {
+        return std::nullopt;
+    }
+    return nb::cast<double>(h);
+}
+
+std::optional<std::int64_t> optional_index(nb::handle h, const char* function, const char* name) {
+    if (h.is_none()) {
+        return std::nullopt;
+    }
+    return index_arg(h, function, name);
+}
+
 /** A zero-dimensional zero of dtype d. */
 NDArray zero_of(DType d) {
     NDArray z = NDArray::allocate(d, {1}, true);
@@ -607,6 +734,14 @@ void bind_sparse(nb::module_& parent) {
         "definite and kind=\"ldlt\" for Hermitian indefinite matrices (both read the lower "
         "triangle).");
     m.def(
+        "incomplete_factorize",
+        [](nb::handle a, const std::string& kind) {
+            return sp::incomplete_factorize(matrix_arg(a, "incomplete_factorize"), kind);
+        },
+        nb::arg("a"), nb::kw_only(), nb::arg("kind") = "lu",
+        "ILU(0) (kind=\"lu\") or IC(0) (kind=\"cholesky\") on a's own pattern, a Factor for "
+        "preconditioning iterative_solve.");
+    m.def(
         "refactorize",
         [](nb::handle f, nb::handle a) {
             return sp::refactorize(factor_arg(f, "refactorize"), matrix_arg(a, "refactorize"));
@@ -630,6 +765,58 @@ void bind_sparse(nb::module_& parent) {
             return cls(first_to_python(sign), first_to_python(value));
         },
         nb::arg("factor"), "Sign and logarithm of |det(a)| from a factorization of a.");
+
+    m.def(
+        "iterative_solve",
+        [](nb::handle a, nb::handle b, const std::string& method, nb::handle x0, nb::handle rtol,
+           double atol, nb::handle max_iter, nb::handle restart, nb::handle preconditioner) {
+            const char* f = "iterative_solve";
+            sp::Operator op = operator_arg(a, f, "a", false);
+            sp::IterativeOptions o;
+            o.method = method;
+            o.rtol = optional_float(rtol);
+            o.atol = atol;
+            o.max_iter = optional_index(max_iter, f, "max_iter");
+            o.restart = optional_index(restart, f, "restart");
+            if (!x0.is_none()) {
+                o.x0 = array_arg(x0, f, "x0");
+            }
+            sp::Operator pre;
+            if (!preconditioner.is_none()) {
+                pre = operator_arg(preconditioner, f, "preconditioner", true);
+                if (pre.rows != op.rows || pre.cols != op.rows) {
+                    throw ValueError("iterative_solve: the preconditioner must have the shape of "
+                                     "a");
+                }
+                o.preconditioner = &pre;
+            }
+            return iterative_result(sp::iterative_solve(op, array_arg(b, f, "b"), o), f);
+        },
+        nb::arg("a"), nb::arg("b"), nb::kw_only(), nb::arg("method"), nb::arg("x0") = nb::none(),
+        nb::arg("rtol") = nb::none(), nb::arg("atol") = 0.0, nb::arg("max_iter") = nb::none(),
+        nb::arg("restart") = nb::none(), nb::arg("preconditioner") = nb::none(),
+        "Solve a x = b by a Krylov method: \"cg\" (Hermitian positive definite), \"minres\" "
+        "(Hermitian), \"gmres\" or \"bicgstab\" (general); stops when ||b - a x|| <= max(rtol "
+        "||b||, atol), rtol = sqrt(eps) by default.");
+    m.def(
+        "iterative_least_squares",
+        [](nb::handle a, nb::handle b, double damp, nb::handle atol, nb::handle btol,
+           nb::handle max_iter, nb::handle x0) {
+            const char* f = "iterative_least_squares";
+            sp::Operator op = operator_arg(a, f, "a", false);
+            NDArray start;
+            if (!x0.is_none()) {
+                start = array_arg(x0, f, "x0");
+            }
+            return iterative_result(sp::lsmr(op, array_arg(b, f, "b"), damp, optional_float(atol),
+                                             optional_float(btol),
+                                             optional_index(max_iter, f, "max_iter"), start),
+                                    f);
+        },
+        nb::arg("a"), nb::arg("b"), nb::kw_only(), nb::arg("damp") = 0.0,
+        nb::arg("atol") = nb::none(), nb::arg("btol") = nb::none(),
+        nb::arg("max_iter") = nb::none(), nb::arg("x0") = nb::none(),
+        "LSMR for min ||a x - b||^2 + damp^2 ||x||^2 (atol and btol default to sqrt(eps)).");
 
     m.def(
         "from_coordinates",
