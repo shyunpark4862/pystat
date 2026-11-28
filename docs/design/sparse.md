@@ -94,3 +94,24 @@ Sections are written when their group lands.
 - **Unary operators and functions**: `-a`, `+a`, `abs(a)`, `round(a, ndigits)` and every
   element-wise function of `pyst` with f(0) = 0 apply to the stored values; `out=` is not
   accepted for sparse input.
+
+## 4. Reductions
+
+- `pyst.sum`, `mean`, `var`, `std`, `min`, `max`, `argmin`, `argmax`, `any` and `all` accept a
+  `SparseMatrix` with `axis` None, 0, 1 or (0, 1), `keepdims`, `nan` and `ddof`; the result is a
+  Python scalar or a dense one-dimensional array, with the dtype of the dense reduction.
+  `weights` and `out` are not accepted; `prod` and `log_sum_exp` are not zero at zero and raise
+  `TypeError` naming `to_dense`.
+- **Implicit zeros are values.** Each line is reduced as its stored values together with its
+  unstored zeros: means and variances count them as observations, `min` of a line with an
+  unstored entry is at most 0, and `argmin`/`argmax` return the first index in the line, which
+  may be the first unstored position. `nan` follows the policy of the dense reductions; complex
+  values are ordered by real, then imaginary part, as for arrays.
+- **Along the compressed axis** (rows of CSR, columns of CSC) every line is reduced by one
+  thread, sums pairwise. **Across it**, sums and moments use per-block buffers: the lines are cut
+  into blocks of about 2¹⁸ stored values (boundaries from the data only), each block accumulates
+  compensated (Neumaier) sums per position, and the buffers are added in block order; integer
+  sums are exact in int64. Variances take two passes (means, then squared deviations, plus the
+  unstored zeros' share). The other reductions across the compressed axis transpose the storage
+  first. The whole-matrix reductions combine the line results pairwise in line order (C order
+  for `argmin` and `argmax`). Every result is independent of the thread count.

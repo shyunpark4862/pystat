@@ -54,6 +54,7 @@ def cases():
         ),
     )
     yield from element_cases()
+    yield from reduce_cases()
 
 
 def element_cases():
@@ -71,3 +72,15 @@ def element_cases():
     yield "sqrt", lambda: pyst.sqrt(a)
     yield "round", lambda: round(a, 3)
     yield "and", lambda: (a > 0.2) & (b > 0.2)
+
+
+def reduce_cases():
+    a = S.random((5000, 3000), 0.02, rng=pyst.random.Generator(21))
+    c = a.asformat("csc")
+    for f in ("sum", "mean", "var", "std", "min", "max", "argmin", "argmax", "any", "all"):
+        fn = getattr(pyst, f)
+        yield f"{f} rows", lambda fn=fn: fn(a, axis=1)
+        yield f"{f} columns", lambda fn=fn: fn(a, axis=0)
+        yield f"{f} all", lambda fn=fn: fn(c)
+    yield "sum columns csc", lambda: pyst.sum(c, axis=0)
+    yield "var rows csc ddof", lambda: pyst.var(c, axis=1, ddof=1)

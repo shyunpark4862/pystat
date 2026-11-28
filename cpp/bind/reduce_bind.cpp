@@ -16,6 +16,7 @@
 #include "base/error.hpp"
 #include "bind/bindings.hpp"
 #include "bind/convert.hpp"
+#include "sparse/reduce.hpp"
 
 namespace pyst::bind {
 
@@ -90,6 +91,27 @@ nb::object result(const NDArray& r) {
 nb::object run(Reduce op, nb::handle x, nb::handle axis, nb::handle keepdims,
                const std::string& nan, nb::handle ddof, nb::handle weights, nb::handle out,
                const char* name) {
+    if (is_sparse(x)) {
+        if (!weights.is_none()) {
+            throw TypeError(std::string(name) + ": weights are not accepted for sparse matrices");
+        }
+        if (!out.is_none()) {
+            throw ValueError(std::string(name) + ": out cannot be used with a sparse matrix");
+        }
+        const auto& a = nb::cast<const sparse::SparseMatrix&>(x);
+        std::vector<int> axes = axes_arg(axis, 2, name);
+        std::optional<int> ax;
+        if (axes.size() == 1) {
+            ax = axes[0];
+        }
+        bool keep = bool_arg(keepdims, name, "keepdims");
+        NDArray r = sparse::reduce(a, op, ax, keep, nan_arg(nan, name),
+                                   ddof.is_none() ? 0 : index_arg(ddof, name, "ddof"), name);
+        if (keep && !ax) {
+            r = r.reshaped({1, 1});
+        }
+        return result(r);
+    }
     NDArray a = array_arg(x, name);
     ReduceOptions o;
     o.axes = axes_arg(axis, a.ndim(), name);

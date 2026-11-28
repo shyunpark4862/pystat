@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: MIT
+"""Reductions of sparse matrices against the same reductions of the dense matrix."""
+
+import numpy as np
+import pytest
+
+import pystat as pyst
+
+S = pyst.sparse
+FUNCTIONS = ["sum", "mean", "var", "std", "min", "max", "argmin", "argmax", "any", "all"]
+
+
+def matrices():
+    rng = np.random.default_rng(0)
+    for shape, density in [
+        ((7, 5), 0.3),
+        ((1, 9), 0.5),
+        ((9, 1), 0.9),
+        ((6, 6), 1.0),
+        ((5, 4), 0.0),
+        ((0, 3), 0.5),
+    ]:
+        x = rng.standard_normal(shape) * (rng.random(shape) < density)
+        x[x > 1.5] = np.nan
+        yield f"{shape}-float64", x
+        yield f"{shape}-float32", x.astype(np.float32)
+        yield f"{shape}-int64", np.nan_to_num(x * 3).round().astype(np.int64)
+        yield f"{shape}-bool", np.nan_to_num(x) != 0
+        yield f"{shape}-complex", x + 1j * np.roll(x, 1)
+
+
+def call(f, x, **kw):
+    try:
+        r = getattr(pyst, f)(x, **kw)
+    except (TypeError, ValueError) as e:
+        return type(e)
+    return r.to_numpy() if isinstance(r, pyst.ndarray) else r
+
+
+@pytest.mark.parametrize(("label", "x"), list(matrices()))
+@pytest.mark.parametrize("f", FUNCTIONS)
+def test_matches_dense(label, x, f):
+    dense = pyst.asarray(x)
+    for format in ("csr", "csc"):
+        a = S.from_dense(dense, format=format)
+        for axis in (None, 0, 1, (0, 1)):
+            for keepdims in (False, True):
+                for nan in (None,) if f in ("any", "all") else ("propagate", "omit", "raise"):
+                    kw = {"axis": axis, "keepdims": keepdims}
+                    if nan:
+                        kw["nan"] = nan
+                    if f in ("var", "std"):
+                        kw["ddof"] = 1
+                    want, got = call(f, dense, **kw), call(f, a, **kw)
+                    if isinstance(want, type):
+                        assert got is want, (format, kw)
+                        continue
+                    assert type(got) is type(want), (format, kw)
+                    w, g = np.asarray(want), np.asarray(got)
+                    assert g.dtype == w.dtype and g.shape == w.shape, (format, kw)
+                    assert np.allclose(g, w, rtol=1e-12, atol=1e-14, equal_nan=True), (format, kw)
+
+
+def test_implicit_zeros_count_as_observations():
+    a = S.from_coordinates(
+        pyst.asarray(np.array([0, 0])),
+        pyst.asarray(np.array([0, 3])),
+        pyst.asarray(np.array([4.0, 8.0])),
+        (2, 4),
+    )
+    assert pyst.mean(a) == 1.5
+    assert pyst.mean(a, axis=1).to_numpy().tolist() == [3.0, 0.0]
+    assert pyst.min(a, axis=0).to_numpy().tolist() == [0.0, 0.0, 0.0, 0.0]
+    assert pyst.argmin(a, axis=1).to_numpy().tolist() == [1, 0]
+    assert pyst.sum(a != 0, axis=0).to_numpy().tolist() == [1, 0, 0, 1]
+
+
+def test_rejected():
+    a = S.random((5, 5), 0.5)
+    with pytest.raises(TypeError, match="to_dense"):
+        pyst.prod(a)
+    with pytest.raises(TypeError, match="weights"):
+        pyst.mean(a, weights=pyst.full((5, 5), 1.0))
+    with pytest.raises(ValueError, match="out"):
+        pyst.sum(a, axis=0, out=pyst.full(5, 0.0))

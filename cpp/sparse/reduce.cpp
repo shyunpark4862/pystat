@@ -1,0 +1,676 @@
+// SPDX-License-Identifier: MIT
+/**
+ * @file
+ * Reductions of sparse matrices (docs/design/sparse.md section 4): every line is reduced as its
+ * stored values together with its implicit zeros, so results follow the dense definitions.
+ */
+
+#include "sparse/reduce.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <limits>
+#include <vector>
+
+#include "array/cast.hpp"
+#include "array/iterate.hpp"
+#include "base/error.hpp"
+#include "base/thread_pool.hpp"
+
+namespace pyst::sparse {
+
+namespace {
+
+template <class F>
+void each_line(std::int64_t lines, std::int64_t nnz, F f) {
+    if (lines == 0) {
+        return;
+    }
+    std::int64_t work = nnz + lines;
+    if (work < kSerialElements) {
+        for (std::int64_t i = 0; i < lines; ++i) {
+            f(i);
+        }
+        return;
+    }
+    std::int64_t per = std::max<std::int64_t>(1, kBlockElements * lines / work);
+    parallel_for((lines + per - 1) / per, [&](std::int64_t b) {
+        for (std::int64_t i = b * per; i < std::min(lines, (b + 1) * per); ++i) {
+            f(i);
+        }
+    });
+}
+
+template <class T>
+bool is_nan(T v) {
+    if constexpr (std::is_floating_point_v<T>) {
+        return std::isnan(v);
+    } else if constexpr (requires { v.real(); }) {
+        return std::isnan(v.real()) || std::isnan(v.imag());
+    } else {
+        return false;
+    }
+}
+
+/** The order of the dense reductions: complex values compare by real, then imaginary part. */
+template <class T>
+bool less(T x, T y) {
+    if constexpr (requires { x.real(); }) {
+        return x.real() < y.real() || (x.real() == y.real() && x.imag() < y.imag());
+    } else {
+        return x < y;
+    }
+}
+
+template <class T>
+T nan_value() {
+    if constexpr (requires(T z) { z.real(); }) {
+        using R = typename T::value_type;
+        return T(std::numeric_limits<R>::quiet_NaN(), std::numeric_limits<R>::quiet_NaN());
+    } else if constexpr (std::is_floating_point_v<T>) {
+        return std::numeric_limits<T>::quiet_NaN();
+    } else {
+        return T(0);
+    }
+}
+
+/** Pairwise sum of n values of a(t) for t in [lo, lo + n). */
+template <class A, class Get>
+A pairwise(std::int64_t lo, std::int64_t n, Get get) {
+    if (n <= 64) {
+        A s{};
+        for (std::int64_t t = lo; t < lo + n; ++t) {
+            s += get(t);
+        }
+        return s;
+    }
+    std::int64_t half = n / 2;
+    return pairwise<A>(lo, half, get) + pairwise<A>(lo + half, n - half, get);
+}
+
+/** The smallest index in [0, width) that line [s, e) of idx does not store, or width. */
+std::int64_t first_gap(const std::int32_t* idx, std::int64_t s, std::int64_t e,
+                       std::int64_t width) {
+    std::int64_t k = 0;
+    for (std::int64_t t = s; t < e; ++t, ++k) {
+        if (idx[t] != k) {
+            return k;
+        }
+    }
+    return k < width ? k : width;
+}
+
+[[noreturn]] void raise_nan(const std::string& name) {
+    throw ValueError(name + ": the input contains nan and nan=\"raise\"");
+}
+
+/** The dtype of the dense reduction of an array of dtype d (one probe on a 1 x 1 array). */
+DType result_dtype(Reduce op, DType d, const std::string& name) {
+    NDArray probe = NDArray::allocate(d, {1, 1}, true);
+    ReduceOptions o;
+    o.axes = {1};
+    return pyst::reduce(op, probe, o, name).dtype();
+}
+
+/**
+ * Reduce every major line of `a` (length `width` each, implicit zeros included). The result has
+ * one value per line, in dtype `out`.
+ */
+template <class T>
+NDArray reduce_lines(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int64_t ddof, DType out,
+                     const std::string& name) {
+    std::int64_t lines = a.major();
+    std::int64_t width = a.minor();
+    const T* v = reinterpret_cast<const T*>(a.data.data());
+    const std::int64_t* p = a.ptr();
+    const std::int32_t* ix = a.idx();
+    constexpr bool kComplex = requires(T z) { z.real(); };
+    constexpr bool kFloat = std::is_floating_point_v<T> || kComplex;
+    using Acc =
+        std::conditional_t<kComplex, std::complex<double>,
+                           std::conditional_t<std::is_floating_point_v<T>, double, std::int64_t>>;
+    bool omit = nan == NanPolicy::Omit;
+    bool raise = nan == NanPolicy::Raise;
+    if (raise && kFloat) {
+        for (std::int64_t t = 0; t < a.nnz(); ++t) {
+            if (is_nan(v[t])) {
+                raise_nan(name);
+            }
+        }
+    }
+    auto keep = [&](std::int64_t t) {
+        return !(omit && is_nan(v[t]));
+    };
+    NDArray result;
+    switch (op) {
+    case Reduce::Sum:
+    case Reduce::Mean:
+    case Reduce::Var:
+    case Reduce::Std: {
+        bool mean_like = op != Reduce::Sum;
+        if (mean_like && width == 0 && lines > 0) {
+            throw ValueError(name + ": the input is empty along the reduced axes");
+        }
+        using M = std::conditional_t<kComplex, std::complex<double>, double>;
+        std::vector<M> stats(static_cast<std::size_t>(lines));
+        std::vector<Acc> sums(static_cast<std::size_t>(lines));
+        each_line(lines, a.nnz(), [&](std::int64_t i) {
+            std::int64_t s = p[i], n = p[i + 1] - p[i];
+            Acc sum = pairwise<Acc>(
+                s, n, [&](std::int64_t t) { return keep(t) ? static_cast<Acc>(v[t]) : Acc{}; });
+            sums[static_cast<std::size_t>(i)] = sum;
+            if (!mean_like) {
+                return;
+            }
+            std::int64_t dropped = 0;
+            if (omit) {
+                for (std::int64_t t = s; t < s + n; ++t) {
+                    dropped += keep(t) ? 0 : 1;
+                }
+            }
+            double count = static_cast<double>(width - dropped);
+            M mean = static_cast<M>(sum) / count;
+            if (op == Reduce::Mean) {
+                stats[static_cast<std::size_t>(i)] = mean;
+                return;
+            }
+            // Squared deviations of the stored values, plus the implicit zeros' (0 - mean)^2.
+            double dev = pairwise<double>(s, n, [&](std::int64_t t) {
+                if (!keep(t)) {
+                    return 0.0;
+                }
+                M d = static_cast<M>(v[t]) - mean;
+                if constexpr (kComplex) {
+                    return std::norm(d);
+                } else {
+                    return d * d;
+                }
+            });
+            double zeros = count - static_cast<double>(n - dropped);
+            if constexpr (kComplex) {
+                dev += zeros * std::norm(mean);
+            } else {
+                dev += zeros * mean * mean;
+            }
+            double var = dev / (count - static_cast<double>(ddof));
+            stats[static_cast<std::size_t>(i)] = op == Reduce::Std ? std::sqrt(var) : var;
+        });
+        if (mean_like && width - ddof <= 0) {
+            throw ValueError(name + ": needs more than ddof=" + std::to_string(ddof) +
+                             " observations, got " + std::to_string(width));
+        }
+        DType compute = !mean_like ? (kComplex                      ? DType::Complex128
+                                      : std::is_floating_point_v<T> ? DType::Float64
+                                                                    : DType::Int64)
+                        : (kComplex && op == Reduce::Mean) ? DType::Complex128
+                                                           : DType::Float64;
+        result = NDArray::allocate(compute, {lines});
+        for (std::int64_t i = 0; i < lines; ++i) {
+            if (!mean_like) {
+                reinterpret_cast<Acc*>(result.data())[i] = sums[static_cast<std::size_t>(i)];
+            } else if constexpr (kComplex) {
+                if (op == Reduce::Mean) {
+                    reinterpret_cast<std::complex<double>*>(result.data())[i] =
+                        stats[static_cast<std::size_t>(i)];
+                } else {
+                    reinterpret_cast<double*>(result.data())[i] =
+                        stats[static_cast<std::size_t>(i)].real();
+                }
+            } else {
+                reinterpret_cast<double*>(result.data())[i] = stats[static_cast<std::size_t>(i)];
+            }
+        }
+        break;
+    }
+    case Reduce::Any:
+    case Reduce::All: {
+        result = NDArray::allocate(DType::Bool, {lines});
+        bool* r = reinterpret_cast<bool*>(result.data());
+        each_line(lines, a.nnz(), [&](std::int64_t i) {
+            bool any = false, all = p[i + 1] - p[i] == width;
+            for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
+                bool nonzero = !(v[t] == T(0));
+                any = any || nonzero;
+                all = all && nonzero;
+            }
+            r[i] = op == Reduce::Any ? any : all;
+        });
+        break;
+    }
+    default: {
+        {
+            if (width == 0) {
+                throw ValueError(name + ": the input is empty along the reduced axes");
+            }
+            bool largest = op == Reduce::Max || op == Reduce::ArgMax;
+            bool arg = op == Reduce::ArgMin || op == Reduce::ArgMax;
+            result = NDArray::allocate(arg ? DType::Int64 : a.dtype(), {lines});
+            each_line(lines, a.nnz(), [&](std::int64_t i) {
+                std::int64_t s = p[i], e = p[i + 1];
+                // The best stored value (first in index order), nan first under "propagate".
+                std::int64_t best = -1;
+                for (std::int64_t t = s; t < e; ++t) {
+                    if (is_nan(v[t])) {
+                        if (!omit) {
+                            best = t;
+                            break;
+                        }
+                        continue;
+                    }
+                    if (best < 0 || (largest ? less(v[best], v[t]) : less(v[t], v[best]))) {
+                        best = t;
+                    }
+                }
+                std::int64_t gap = first_gap(ix, s, e, width);
+                T value{};
+                std::int64_t index = 0;
+                bool zero_wins;
+                if (best < 0) {
+                    zero_wins = gap < width;
+                } else if (is_nan(v[best])) {
+                    zero_wins = false;
+                } else if (gap >= width) {
+                    zero_wins = false;
+                } else if (v[best] == T(0)) {
+                    zero_wins = gap < ix[best];
+                } else {
+                    zero_wins = largest ? less(v[best], T(0)) : less(T(0), v[best]);
+                }
+                if (zero_wins) {
+                    value = T(0);
+                    index = gap;
+                } else if (best >= 0) {
+                    value = v[best];
+                    index = ix[best];
+                } else {
+                    // Only nan values under "omit": the result is nan, as for dense input.
+                    value = nan_value<T>();
+                    index = 0;
+                }
+                if (arg) {
+                    reinterpret_cast<std::int64_t*>(result.data())[i] = index;
+                } else {
+                    reinterpret_cast<T*>(result.data())[i] = value;
+                }
+            });
+        }
+        break;
+    }
+    }
+    if (result.dtype() == out) {
+        return result;
+    }
+    WarningFlags ignored;
+    return cast(result, out, ignored);
+}
+
+/** Mean, Var or Std of the whole matrix: the global sum and count, then the squared deviations
+ * of the stored values per line, plus those of the implicit zeros. */
+template <class T>
+NDArray whole_moments(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int64_t ddof, DType out,
+                      const std::string& name) {
+    constexpr bool kComplex = requires(T z) { z.real(); };
+    using M = std::conditional_t<kComplex, std::complex<double>, double>;
+    if (a.rows == 0 || a.cols == 0) {
+        throw ValueError(name + ": the input is empty along the reduced axes");
+    }
+    const T* v = reinterpret_cast<const T*>(a.data.data());
+    const std::int64_t* p = a.ptr();
+    std::int64_t lines = a.major();
+    bool omit = nan == NanPolicy::Omit;
+    if (nan == NanPolicy::Raise) {
+        for (std::int64_t t = 0; t < a.nnz(); ++t) {
+            if (is_nan(v[t])) {
+                raise_nan(name);
+            }
+        }
+    }
+    auto keep = [&](std::int64_t t) {
+        return !(omit && is_nan(v[t]));
+    };
+    std::vector<M> sums(static_cast<std::size_t>(lines));
+    std::vector<std::int64_t> kept(static_cast<std::size_t>(lines));
+    each_line(lines, a.nnz(), [&](std::int64_t i) {
+        sums[static_cast<std::size_t>(i)] = pairwise<M>(p[i], p[i + 1] - p[i], [&](std::int64_t t) {
+            return keep(t) ? static_cast<M>(v[t]) : M{};
+        });
+        std::int64_t k = 0;
+        for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
+            k += keep(t) ? 1 : 0;
+        }
+        kept[static_cast<std::size_t>(i)] = k;
+    });
+    std::int64_t stored = 0;
+    std::int64_t dropped = 0;
+    for (std::int64_t i = 0; i < lines; ++i) {
+        stored += kept[static_cast<std::size_t>(i)];
+        dropped += p[i + 1] - p[i] - kept[static_cast<std::size_t>(i)];
+    }
+    double count =
+        static_cast<double>(a.rows) * static_cast<double>(a.cols) - static_cast<double>(dropped);
+    M total =
+        pairwise<M>(0, lines, [&](std::int64_t i) { return sums[static_cast<std::size_t>(i)]; });
+    M mean = total / count;
+    NDArray result;
+    if (op == Reduce::Mean) {
+        result = NDArray::allocate(kComplex ? DType::Complex128 : DType::Float64, {});
+        *reinterpret_cast<M*>(result.data()) = mean;
+    } else {
+        if (count - static_cast<double>(ddof) <= 0) {
+            throw ValueError(name + ": needs more than ddof=" + std::to_string(ddof) +
+                             " observations, got " +
+                             std::to_string(static_cast<std::int64_t>(count)));
+        }
+        auto square = [](M d) {
+            if constexpr (kComplex) {
+                return std::norm(d);
+            } else {
+                return d * d;
+            }
+        };
+        std::vector<double> devs(static_cast<std::size_t>(lines));
+        each_line(lines, a.nnz(), [&](std::int64_t i) {
+            devs[static_cast<std::size_t>(i)] =
+                pairwise<double>(p[i], p[i + 1] - p[i], [&](std::int64_t t) {
+                    return keep(t) ? square(static_cast<M>(v[t]) - mean) : 0.0;
+                });
+        });
+        double dev = pairwise<double>(
+            0, lines, [&](std::int64_t i) { return devs[static_cast<std::size_t>(i)]; });
+        dev += (count - static_cast<double>(stored)) * square(mean);
+        double var = dev / (count - static_cast<double>(ddof));
+        result = NDArray::allocate(DType::Float64, {});
+        *reinterpret_cast<double*>(result.data()) = op == Reduce::Std ? std::sqrt(var) : var;
+    }
+    if (result.dtype() == out) {
+        return result;
+    }
+    WarningFlags ignored;
+    return cast(result, out, ignored);
+}
+
+/** A compensated (Neumaier) sum, for accumulating across lines without a pairwise tree. */
+template <class M>
+struct Compensated {
+    M sum{};
+    M err{};
+    void add(M x) {
+        if constexpr (requires { x.real(); }) {
+            double r = sum.real(), i = sum.imag(), er = err.real(), ei = err.imag();
+            step(r, er, x.real());
+            step(i, ei, x.imag());
+            sum = M(r, i);
+            err = M(er, ei);
+        } else {
+            step(sum, err, x);
+        }
+    }
+    M value() const { return sum + err; }
+    static void step(double& s, double& e, double x) {
+        double t = s + x;
+        e += std::fabs(s) >= std::fabs(x) ? (s - t) + x : (x - t) + s;
+        s = t;
+    }
+};
+
+/**
+ * Sum, Mean, Var or Std across the major lines (one result per minor index). The lines are cut
+ * into blocks of about 2^18 stored values (boundaries depend on the data only); each block
+ * accumulates into its own compensated buffer and the buffers are added in block order, so the
+ * result does not depend on the thread count.
+ */
+template <class T>
+NDArray cross_moments(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int64_t ddof, DType out,
+                      const std::string& name) {
+    constexpr bool kComplex = requires(T z) { z.real(); };
+    constexpr bool kInt = !kComplex && !std::is_floating_point_v<T>;
+    using M = std::conditional_t<kComplex, std::complex<double>, double>;
+    std::int64_t lines = a.major();
+    std::int64_t width = a.minor();
+    const T* v = reinterpret_cast<const T*>(a.data.data());
+    const std::int64_t* p = a.ptr();
+    const std::int32_t* ix = a.idx();
+    bool omit = nan == NanPolicy::Omit;
+    if (nan == NanPolicy::Raise) {
+        for (std::int64_t t = 0; t < a.nnz(); ++t) {
+            if (is_nan(v[t])) {
+                raise_nan(name);
+            }
+        }
+    }
+    bool mean_like = op != Reduce::Sum;
+    if (mean_like && lines == 0 && width > 0) {
+        throw ValueError(name + ": the input is empty along the reduced axes");
+    }
+    // Block boundaries by stored values.
+    constexpr std::int64_t kBlockValues = std::int64_t{1} << 18;
+    std::vector<std::int64_t> bounds{0};
+    for (std::int64_t i = 0; i < lines; ++i) {
+        if (p[i + 1] - p[bounds.back()] >= kBlockValues) {
+            bounds.push_back(i + 1);
+        }
+    }
+    if (bounds.back() != lines) {
+        bounds.push_back(lines);
+    }
+    std::int64_t blocks = static_cast<std::int64_t>(bounds.size()) - 1;
+    auto keep = [&](std::int64_t t) {
+        return !(omit && is_nan(v[t]));
+    };
+    // Integer sums are exact in int64 (wrapping like the dense sum).
+    if constexpr (kInt) {
+        if (!mean_like) {
+            std::vector<std::int64_t> buf(
+                static_cast<std::size_t>(std::max<std::int64_t>(blocks, 1) * width), 0);
+            parallel_for(blocks, [&](std::int64_t b) {
+                std::int64_t* r = buf.data() + b * width;
+                for (std::int64_t t = p[bounds[static_cast<std::size_t>(b)]];
+                     t < p[bounds[static_cast<std::size_t>(b + 1)]]; ++t) {
+                    r[ix[t]] = static_cast<std::int64_t>(
+                        static_cast<std::uint64_t>(r[ix[t]]) +
+                        static_cast<std::uint64_t>(static_cast<std::int64_t>(v[t])));
+                }
+            });
+            NDArray result = NDArray::allocate(DType::Int64, {width});
+            auto* o = reinterpret_cast<std::int64_t*>(result.data());
+            for (std::int64_t j = 0; j < width; ++j) {
+                std::uint64_t total = 0;
+                for (std::int64_t b = 0; b < blocks; ++b) {
+                    total +=
+                        static_cast<std::uint64_t>(buf[static_cast<std::size_t>(b * width + j)]);
+                }
+                o[j] = static_cast<std::int64_t>(total);
+            }
+            WarningFlags ignored;
+            return result.dtype() == out ? result : cast(result, out, ignored);
+        }
+    }
+    auto accumulate = [&](auto value_of, std::vector<Compensated<M>>& buf,
+                          std::vector<std::int64_t>* dropped) {
+        buf.assign(static_cast<std::size_t>(std::max<std::int64_t>(blocks, 1) * width), {});
+        if (dropped) {
+            dropped->assign(static_cast<std::size_t>(std::max<std::int64_t>(blocks, 1) * width), 0);
+        }
+        parallel_for(blocks, [&](std::int64_t b) {
+            Compensated<M>* r = buf.data() + b * width;
+            std::int64_t* d = dropped ? dropped->data() + b * width : nullptr;
+            for (std::int64_t t = p[bounds[static_cast<std::size_t>(b)]];
+                 t < p[bounds[static_cast<std::size_t>(b + 1)]]; ++t) {
+                if (!keep(t)) {
+                    if (d) {
+                        ++d[ix[t]];
+                    }
+                    continue;
+                }
+                r[ix[t]].add(value_of(t, ix[t]));
+            }
+        });
+    };
+    auto combine = [&](const std::vector<Compensated<M>>& buf, std::int64_t j) {
+        Compensated<M> c;
+        for (std::int64_t b = 0; b < blocks; ++b) {
+            const Compensated<M>& x = buf[static_cast<std::size_t>(b * width + j)];
+            c.add(x.sum);
+            c.add(x.err);
+        }
+        return c.value();
+    };
+    std::vector<Compensated<M>> sums;
+    std::vector<std::int64_t> dropped;
+    accumulate([&](std::int64_t t, std::int32_t) { return static_cast<M>(v[t]); }, sums,
+               omit ? &dropped : nullptr);
+    std::vector<M> total(static_cast<std::size_t>(width));
+    std::vector<double> count(static_cast<std::size_t>(width), static_cast<double>(lines));
+    std::vector<double> stored(static_cast<std::size_t>(width), 0);
+    if (op == Reduce::Var || op == Reduce::Std) {
+        for (std::int64_t t = 0; t < a.nnz(); ++t) {
+            stored[static_cast<std::size_t>(ix[t])] += keep(t) ? 1 : 0;
+        }
+    }
+    for (std::int64_t j = 0; j < width; ++j) {
+        total[static_cast<std::size_t>(j)] = combine(sums, j);
+        if (omit) {
+            for (std::int64_t b = 0; b < blocks; ++b) {
+                count[static_cast<std::size_t>(j)] -=
+                    static_cast<double>(dropped[static_cast<std::size_t>(b * width + j)]);
+            }
+        }
+    }
+    NDArray result;
+    if (!mean_like) {
+        result = NDArray::allocate(kComplex ? DType::Complex128 : DType::Float64, {width});
+        std::copy(total.begin(), total.end(), reinterpret_cast<M*>(result.data()));
+    } else {
+        std::vector<M> mean(static_cast<std::size_t>(width));
+        for (std::int64_t j = 0; j < width; ++j) {
+            mean[static_cast<std::size_t>(j)] =
+                total[static_cast<std::size_t>(j)] / count[static_cast<std::size_t>(j)];
+        }
+        if (op == Reduce::Mean) {
+            result = NDArray::allocate(kComplex ? DType::Complex128 : DType::Float64, {width});
+            std::copy(mean.begin(), mean.end(), reinterpret_cast<M*>(result.data()));
+        } else {
+            if (static_cast<double>(lines - ddof) <= 0 && width > 0) {
+                throw ValueError(name + ": needs more than ddof=" + std::to_string(ddof) +
+                                 " observations, got " + std::to_string(lines));
+            }
+            auto square = [](M d) -> M {
+                if constexpr (kComplex) {
+                    return M(std::norm(d), 0);
+                } else {
+                    return d * d;
+                }
+            };
+            std::vector<Compensated<M>> devs;
+            accumulate(
+                [&](std::int64_t t, std::int32_t j) {
+                    return square(static_cast<M>(v[t]) - mean[static_cast<std::size_t>(j)]);
+                },
+                devs, nullptr);
+            result = NDArray::allocate(DType::Float64, {width});
+            auto* o = reinterpret_cast<double*>(result.data());
+            for (std::int64_t j = 0; j < width; ++j) {
+                auto ju = static_cast<std::size_t>(j);
+                M dev = combine(devs, j) + (count[ju] - stored[ju]) * square(mean[ju]);
+                double var;
+                if constexpr (kComplex) {
+                    var = dev.real() / (count[ju] - static_cast<double>(ddof));
+                } else {
+                    var = dev / (count[ju] - static_cast<double>(ddof));
+                }
+                o[j] = op == Reduce::Std ? std::sqrt(var) : var;
+            }
+        }
+    }
+    WarningFlags ignored;
+    return result.dtype() == out ? result : cast(result, out, ignored);
+}
+
+} // namespace
+
+NDArray reduce(const SparseMatrix& a, Reduce op, std::optional<int> axis, bool keepdims,
+               NanPolicy nan, std::int64_t ddof, const std::string& name) {
+    switch (op) {
+    case Reduce::Prod:
+    case Reduce::LogSumExp:
+        throw TypeError(name + ": not defined for sparse matrices (its value at zero is not "
+                               "zero); convert with pyst.sparse.to_dense(a) first");
+    default:
+        break;
+    }
+    DType out = result_dtype(op, a.dtype(), name);
+    if (!axis) {
+        // The whole matrix, in C order for the arg- reductions.
+        SparseMatrix c =
+            (op == Reduce::ArgMin || op == Reduce::ArgMax) && !a.csr ? asformat(a, true) : a;
+        // The lines are reduced, then their results combined.
+        if (op == Reduce::Sum || op == Reduce::Any || op == Reduce::All) {
+            NDArray per = visit_numeric(c.dtype(), [&]<class T>() {
+                return reduce_lines<T>(c, op, nan, 0, op == Reduce::Sum ? out : DType::Bool, name);
+            });
+            ReduceOptions o;
+            o.nan = NanPolicy::Propagate;
+            if (op == Reduce::All && c.minor() == 0) {
+                NDArray t = NDArray::allocate(DType::Bool, {}, false);
+                *reinterpret_cast<bool*>(t.data()) = true;
+                return t;
+            }
+            return pyst::reduce(op, per, o, name);
+        }
+        if (op == Reduce::Mean || op == Reduce::Var || op == Reduce::Std) {
+            return visit_numeric(c.dtype(), [&]<class T>() {
+                return whole_moments<T>(c, op, nan, ddof, out, name);
+            });
+        }
+        // Min, Max, ArgMin, ArgMax: reduce rows (C order), then pick among the row results.
+        SparseMatrix rows = c.csr ? c : asformat(c, true);
+        if (rows.rows * rows.cols == 0) {
+            throw ValueError(name + ": the input is empty along the reduced axes");
+        }
+        bool arg = op == Reduce::ArgMin || op == Reduce::ArgMax;
+        NDArray value = visit_numeric(rows.dtype(), [&]<class T>() {
+            return reduce_lines<T>(rows,
+                                   arg ? (op == Reduce::ArgMin ? Reduce::Min : Reduce::Max) : op,
+                                   nan, 0, rows.dtype(), name);
+        });
+        NDArray where =
+            arg ? visit_numeric(rows.dtype(),
+                                [&]<class T>() {
+                                    return reduce_lines<T>(rows, op, nan, 0, DType::Int64, name);
+                                })
+                : NDArray();
+        ReduceOptions o;
+        o.nan = nan == NanPolicy::Omit ? NanPolicy::Omit : NanPolicy::Propagate;
+        if (!arg) {
+            return pyst::reduce(op, value, o, name);
+        }
+        NDArray k = pyst::reduce(op, value, o, name);
+        std::int64_t row = *reinterpret_cast<std::int64_t*>(k.data());
+        NDArray flat_index = NDArray::allocate(DType::Int64, {});
+        *reinterpret_cast<std::int64_t*>(flat_index.data()) =
+            row * rows.cols + reinterpret_cast<const std::int64_t*>(where.data())[row];
+        return flat_index;
+    }
+    // Axis 1 reduces within rows (CSR lines), axis 0 within columns (CSC lines). Sums and
+    // moments across the lines use block buffers; the other reductions transpose the storage.
+    bool want_csr = *axis == 1;
+    bool moments =
+        op == Reduce::Sum || op == Reduce::Mean || op == Reduce::Var || op == Reduce::Std;
+    NDArray r;
+    if (a.csr != want_csr && moments) {
+        r = visit_numeric(a.dtype(),
+                          [&]<class T>() { return cross_moments<T>(a, op, nan, ddof, out, name); });
+    } else {
+        SparseMatrix lines = a.csr == want_csr ? a : asformat(a, want_csr);
+        r = visit_numeric(lines.dtype(), [&]<class T>() {
+            return reduce_lines<T>(lines, op, nan, ddof, out, name);
+        });
+    }
+    if (keepdims) {
+        return r.reshaped(*axis == 1 ? Shape{a.rows, 1} : Shape{1, a.cols});
+    }
+    return r;
+}
+
+} // namespace pyst::sparse
