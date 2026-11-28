@@ -28,8 +28,9 @@
   library now uses its own algorithm. Other complex functions need the accuracy sweep of step 5.
 - String heap reads are lock-free and parallel string copies give the same heap layout at any
   thread count; casts from numbers to strings still build strings on one thread.
-- Strided reductions convert through temporary arrays (marked with a TODO for the optimization
-  step); mixed-dtype element-wise operations cast on load per chunk.
+- Mixed-dtype element-wise operations cast on load per chunk. Reductions no longer copy strided
+  input; at one thread axis-0 sums and max of a large C-ordered matrix are still 1.3 and 1.8
+  times slower than numpy (tiled lanes; step 6), at 10 threads 4 and 3.5 times faster.
 - `pyst.random` (first measurements, 10 threads): uniform, integers and the internal samplers are
   2 to 7 times faster than numpy, weighted `choice` 65 times. `permutation` is level with numpy,
   and `choice(replace=False)` for k above n/16 is 1.5 to 2 times slower (serial partial

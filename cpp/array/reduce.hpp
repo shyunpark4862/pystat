@@ -4,8 +4,8 @@
  * Reductions and cumulative operations over chosen axes.
  *
  * Sums are pairwise within fixed-size chunks, and chunk results are combined pairwise in index
- * order; chunk boundaries depend only on the data size, so results do not depend on the thread
- * count (conventions section 8).
+ * order; the evaluation order depends only on the values and the shape, so results depend neither
+ * on the thread count nor on the memory layout (conventions section 8; reduce_engine.hpp).
  */
 
 #pragma once

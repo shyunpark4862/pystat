@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
  * @file
- * Reduction and scan kernels.
+ * Reductions, scans and softmax: argument checks, result types and the sum-like, extreme-value
+ * and logical reductions. Var, Std and LogSumExp are in reduce_moments.cpp; the evaluation order
+ * is described in reduce_engine.hpp.
  */
 
 #include "array/reduce.hpp"
@@ -18,6 +20,7 @@
 
 #include "array/cast.hpp"
 #include "array/iterate.hpp"
+#include "array/reduce_engine.hpp"
 #include "array/string_heap.hpp"
 #include "base/error.hpp"
 #include "base/thread_pool.hpp"
@@ -26,13 +29,7 @@ namespace pyst {
 
 namespace {
 
-template <class T>
-inline constexpr bool is_complex_v = false;
-template <class T>
-inline constexpr bool is_complex_v<std::complex<T>> = true;
-
-/** Elements of one chunk of a row; chunks are the unit of parallel work and of combination. */
-constexpr std::int64_t kChunk = 8192;
+using namespace reduce_detail;
 
 template <class F>
 decltype(auto) visit(DType d, F&& f) {
@@ -68,71 +65,6 @@ struct Acc {
 template <class T>
 using acc_t = typename Acc<T>::type;
 
-template <class T>
-bool is_nan(T v) {
-    if constexpr (is_complex_v<T>) {
-        return std::isnan(v.real()) || std::isnan(v.imag());
-    } else if constexpr (std::is_floating_point_v<T>) {
-        return std::isnan(v);
-    } else {
-        return false;
-    }
-}
-
-template <class A>
-A wrap_mul(A x, A y) {
-    if constexpr (std::is_same_v<A, std::int64_t>) {
-        return static_cast<A>(static_cast<std::uint64_t>(x) * static_cast<std::uint64_t>(y));
-    } else {
-        return x * y;
-    }
-}
-
-template <class A>
-A wrap_add(A x, A y) {
-    if constexpr (std::is_same_v<A, std::int64_t>) {
-        return static_cast<A>(static_cast<std::uint64_t>(x) + static_cast<std::uint64_t>(y));
-    } else {
-        return x + y;
-    }
-}
-
-/**
- * Pairwise combination of map(p[0..n)) with `op`: eight running partial results for runs up to
- * 128 elements, halves above. The grouping depends only on n, so results are reproducible.
- */
-template <class A, class T, class Map, class Op>
-A pairwise(const T* p, std::int64_t n, A identity, Map map, Op op) {
-    if (n < 8) {
-        A s = identity;
-        for (std::int64_t i = 0; i < n; ++i) {
-            s = op(s, map(p[i]));
-        }
-        return s;
-    }
-    if (n <= 128) {
-        A r[8];
-        for (int k = 0; k < 8; ++k) {
-            r[k] = map(p[k]);
-        }
-        std::int64_t i = 8;
-        for (; i + 8 <= n; i += 8) {
-            for (int k = 0; k < 8; ++k) {
-                r[k] = op(r[k], map(p[i + k]));
-            }
-        }
-        A s = op(op(op(r[0], r[1]), op(r[2], r[3])), op(op(r[4], r[5]), op(r[6], r[7])));
-        for (; i < n; ++i) {
-            s = op(s, map(p[i]));
-        }
-        return s;
-    }
-    std::int64_t half = n / 2;
-    half -= half % 8;
-    return op(pairwise<A>(p, half, identity, map, op),
-              pairwise<A>(p + half, n - half, identity, map, op));
-}
-
 /** x arranged as a contiguous (rows, cols) array: kept axes outside, reduced axes inside. */
 struct Arranged {
     NDArray data;
@@ -141,6 +73,7 @@ struct Arranged {
     Shape kept;
 };
 
+/** A contiguous copy with the reduced axes innermost, for string reductions and scans only. */
 Arranged arrange(const NDArray& x, const std::vector<int>& axes) {
     std::vector<bool> reduced(static_cast<std::size_t>(x.ndim()), axes.empty());
     for (int a : axes) {
@@ -162,8 +95,6 @@ Arranged arrange(const NDArray& x, const std::vector<int>& axes) {
         }
     }
     NDArray view = x.transposed(order);
-    // TODO: reduce strided views in place instead of through a contiguous copy; an optimization
-    // of the benchmark cycle.
     r.data = view.c_contiguous() ? view : view.copy();
     return r;
 }
@@ -181,43 +112,6 @@ Shape result_shape(const NDArray& x, const std::vector<int>& axes, bool keepdims
         }
     }
     return s;
-}
-
-/**
- * Evaluate `chunk(row, begin, end)` for every chunk of every row in parallel, then
- * `finish(row, partials, count)` for every row. Work splits depend on rows and cols only.
- */
-template <class P, class ChunkFn, class FinishFn>
-void per_row(std::int64_t rows, std::int64_t cols, ChunkFn chunk, FinishFn finish) {
-    std::int64_t chunks = cols == 0 ? 1 : (cols + kChunk - 1) / kChunk;
-    std::int64_t tasks = rows * chunks;
-    std::vector<P> partial(static_cast<std::size_t>(tasks));
-    std::int64_t per_task = std::max<std::int64_t>(1, std::min(cols, kChunk));
-    std::int64_t tasks_per_block = rows * cols < kSerialElements
-                                       ? tasks
-                                       : std::max<std::int64_t>(1, kBlockElements / per_task);
-    std::int64_t blocks = tasks == 0 ? 0 : (tasks + tasks_per_block - 1) / tasks_per_block;
-    parallel_for(blocks, [&](std::int64_t b) {
-        std::int64_t last = std::min(tasks, (b + 1) * tasks_per_block);
-        for (std::int64_t t = b * tasks_per_block; t < last; ++t) {
-            std::int64_t row = t / chunks, c = t % chunks;
-            partial[static_cast<std::size_t>(t)] =
-                chunk(row, c * kChunk, std::min(cols, (c + 1) * kChunk));
-        }
-    });
-    std::int64_t row_block =
-        std::max<std::int64_t>(1, kBlockElements / std::max<std::int64_t>(1, chunks));
-    parallel_for((rows + row_block - 1) / row_block, [&](std::int64_t b) {
-        std::int64_t last = std::min(rows, (b + 1) * row_block);
-        for (std::int64_t row = b * row_block; row < last; ++row) {
-            finish(row, partial.data() + row * chunks, chunks);
-        }
-    });
-}
-
-template <class A, class Op>
-A combine_pairwise(const A* p, std::int64_t n, A identity, Op op) {
-    return pairwise<A>(p, n, identity, [](A v) { return v; }, op);
 }
 
 template <class T>
@@ -295,6 +189,573 @@ bool any_nan(const Arranged& a) {
     return false;
 }
 
+/** True when some element of x is nan; a parallel strided scan. */
+template <class T>
+bool has_nan(const NDArray& x) {
+    if constexpr (std::is_floating_point_v<T> || is_complex_v<T>) {
+        std::atomic<bool> found{false};
+        strided_loop<1>(x.shape(), {x.data()}, {x.strides()},
+                        [&](std::int64_t, const std::array<char*, 1>& p,
+                            const std::array<std::int64_t, 1>& s, std::int64_t n) {
+                            if (found.load(std::memory_order_relaxed)) {
+                                return;
+                            }
+                            bool f = with_loader<T>(p[0], s[0], [&](auto at) {
+                                bool any = false;
+                                for (std::int64_t i = 0; i < n; ++i) {
+                                    any = any || is_nan(at(i));
+                                }
+                                return any;
+                            });
+                            if (f) {
+                                found = true;
+                            }
+                        });
+        return found;
+    } else {
+        (void)x;
+        return false;
+    }
+}
+
+/** Byte range [lo, hi) covered by the elements of a. */
+std::pair<const char*, const char*> byte_range(const NDArray& a) {
+    const char* lo = a.data();
+    const char* hi = a.data() + a.itemsize();
+    for (std::size_t d = 0; d < a.shape().size(); ++d) {
+        if (a.shape()[d] == 0) {
+            return {a.data(), a.data()};
+        }
+        std::int64_t span = a.strides()[d] * (a.shape()[d] - 1);
+        (span < 0 ? lo : hi) += span;
+    }
+    return {lo, hi};
+}
+
+/** True when the elements of a and b may share bytes. */
+bool may_overlap(const NDArray& a, const NDArray& b) {
+    auto [alo, ahi] = byte_range(a);
+    auto [blo, bhi] = byte_range(b);
+    return alo != ahi && blo != bhi && alo < bhi && blo < ahi;
+}
+
+// Policies of the sum-like reductions (reduce_engine.hpp describes the interface).
+
+/** Sum or product of T in accumulator A; nan contributes the identity under omit. */
+template <class T, class A, bool Omit, bool Product>
+struct SumPolicy {
+    using P = A;
+    static constexpr int kOperands = 1;
+    static constexpr bool kTree = true;
+
+    P identity() const {
+        if constexpr (Product) {
+            return A{1};
+        } else {
+            return A{};
+        }
+    }
+    P combine(const P& a, const P& b) const {
+        if constexpr (Product) {
+            return wrap_mul(a, b);
+        } else {
+            return wrap_add(a, b);
+        }
+    }
+    P leaf(T v) const {
+        if constexpr (Omit) {
+            if (is_nan(v)) {
+                return identity();
+            }
+        }
+        return static_cast<A>(v);
+    }
+    P line(const Ptrs<1>& p, const Steps<1>& s, std::int64_t, std::int64_t n) const {
+        return with_loader<T>(p[0], s[0], [&](auto at) {
+            return pairwise<P>(
+                0, n, identity(), [&](std::int64_t i) { return leaf(at(i)); },
+                [this](const P& a, const P& b) { return combine(a, b); });
+        });
+    }
+    void row(const Ptrs<1>& p, const Steps<1>& s, std::int64_t, std::int64_t nl, P* dst,
+             bool init) const {
+        if (s[0] == static_cast<std::int64_t>(sizeof(T))) {
+            // Adjacent lanes: restrict-qualified pointers let the loop vectorize without
+            // overlap checks.
+            const T* __restrict q = reinterpret_cast<const T*>(p[0]);
+            P* __restrict d = dst;
+            if (init) {
+                for (std::int64_t l = 0; l < nl; ++l) {
+                    d[l] = leaf(q[l]);
+                }
+            } else {
+                for (std::int64_t l = 0; l < nl; ++l) {
+                    d[l] = combine(d[l], leaf(q[l]));
+                }
+            }
+            return;
+        }
+        Strided<T> at{p[0], s[0]};
+        for (std::int64_t l = 0; l < nl; ++l) {
+            dst[l] = init ? leaf(at(l)) : combine(dst[l], leaf(at(l)));
+        }
+    }
+};
+
+/** A sum and the number of values that entered it (nan="omit"). */
+template <class A>
+struct SumCount {
+    A sum{};
+    std::int64_t count = 0;
+};
+
+template <class T, class A>
+struct OmitSumPolicy {
+    using P = SumCount<A>;
+    static constexpr int kOperands = 1;
+    static constexpr bool kTree = true;
+
+    P identity() const { return P{}; }
+    P combine(const P& a, const P& b) const { return P{a.sum + b.sum, a.count + b.count}; }
+    P leaf(T v) const { return is_nan(v) ? P{} : P{static_cast<A>(v), 1}; }
+    P line(const Ptrs<1>& p, const Steps<1>& s, std::int64_t, std::int64_t n) const {
+        return with_loader<T>(p[0], s[0], [&](auto at) {
+            return pairwise<P>(
+                0, n, identity(), [&](std::int64_t i) { return leaf(at(i)); },
+                [this](const P& a, const P& b) { return combine(a, b); });
+        });
+    }
+    void row(const Ptrs<1>& p, const Steps<1>& s, std::int64_t, std::int64_t nl, P* dst,
+             bool init) const {
+        with_loader<T>(p[0], s[0], [&](auto at) {
+            for (std::int64_t l = 0; l < nl; ++l) {
+                dst[l] = init ? leaf(at(l)) : combine(dst[l], leaf(at(l)));
+            }
+            return 0;
+        });
+    }
+};
+
+/** A weighted sum, the sum of the weights and the number of values that entered them. */
+template <class W>
+struct WeightedSum {
+    W sum{};
+    double weight = 0;
+    std::int64_t count = 0;
+};
+
+/** sum(w * x), sum(w) over x and float64 weights broadcast to x. */
+template <class T, class W, bool Omit>
+struct WeightedSumPolicy {
+    using P = WeightedSum<W>;
+    static constexpr int kOperands = 2;
+    static constexpr bool kTree = true;
+
+    P identity() const { return P{}; }
+    P combine(const P& a, const P& b) const {
+        return P{a.sum + b.sum, a.weight + b.weight, a.count + b.count};
+    }
+    P leaf(T v, double w) const {
+        if constexpr (Omit) {
+            if (is_nan(v)) {
+                return P{};
+            }
+        }
+        return P{static_cast<W>(v) * w, w, 1};
+    }
+    P line(const Ptrs<2>& p, const Steps<2>& s, std::int64_t, std::int64_t n) const {
+        return with_loader<T>(p[0], s[0], [&](auto at) {
+            return with_loader<double>(p[1], s[1], [&](auto wt) {
+                return pairwise<P>(
+                    0, n, identity(), [&](std::int64_t i) { return leaf(at(i), wt(i)); },
+                    [this](const P& a, const P& b) { return combine(a, b); });
+            });
+        });
+    }
+    void row(const Ptrs<2>& p, const Steps<2>& s, std::int64_t, std::int64_t nl, P* dst,
+             bool init) const {
+        with_loader<T>(p[0], s[0], [&](auto at) {
+            return with_loader<double>(p[1], s[1], [&](auto wt) {
+                for (std::int64_t l = 0; l < nl; ++l) {
+                    P v = leaf(at(l), wt(l));
+                    dst[l] = init ? v : combine(dst[l], v);
+                }
+                return 0;
+            });
+        });
+    }
+};
+
+/** The best value so far and its flat index; index -1 when no value entered yet. */
+template <class T>
+struct Best {
+    T value{};
+    std::int64_t index = -1;
+};
+
+/**
+ * min, max, argmin and argmax: the first best value in index order; under propagate the first
+ * nan. combine() is order-free (ties go to the smaller index), so every evaluation order of a
+ * line gives the same result.
+ */
+template <class T, bool Max, bool Omit>
+struct ExtremePolicy {
+    using P = Best<T>;
+    static constexpr int kOperands = 1;
+    static constexpr bool kTree = false;
+
+    static bool better(T x, T y) {
+        if constexpr (is_complex_v<T>) {
+            // Ordered by real part, then imaginary part.
+            if constexpr (Max) {
+                return x.real() > y.real() || (x.real() == y.real() && x.imag() > y.imag());
+            } else {
+                return x.real() < y.real() || (x.real() == y.real() && x.imag() < y.imag());
+            }
+        } else if constexpr (Max) {
+            return x > y;
+        } else {
+            return x < y;
+        }
+    }
+    P identity() const { return P{}; }
+    P combine(const P& a, const P& b) const {
+        if (a.index < 0) {
+            return b;
+        }
+        if (b.index < 0) {
+            return a;
+        }
+        bool an = is_nan(a.value), bn = is_nan(b.value);
+        if (an || bn) {
+            if (an && bn) {
+                return a.index < b.index ? a : b;
+            }
+            return an ? a : b;
+        }
+        if (better(a.value, b.value)) {
+            return a;
+        }
+        if (better(b.value, a.value)) {
+            return b;
+        }
+        return a.index < b.index ? a : b;
+    }
+    P lift(const P& v, std::int64_t i, std::int64_t inner) const {
+        return v.index < 0 ? v : P{v.value, i * inner + v.index};
+    }
+    // Rows and lines arrive in increasing index order, so a strictly better value (or, under
+    // propagate, the first nan) is the only one that replaces the best so far.
+    static void update(P& best, T v, std::int64_t i) {
+        bool replace;
+        if constexpr (Omit) {
+            replace = !is_nan(v) && (best.index < 0 || better(v, best.value));
+        } else {
+            replace = !is_nan(best.value) && (is_nan(v) || better(v, best.value));
+        }
+        // Selects rather than a branch, so that the loop over lanes vectorizes.
+        best.value = replace ? v : best.value;
+        best.index = replace ? i : best.index;
+    }
+    P line(const Ptrs<1>& p, const Steps<1>& s, std::int64_t lo, std::int64_t n) const {
+        return with_loader<T>(p[0], s[0], [&](auto at) {
+            P best;
+            std::int64_t i = 0;
+            if constexpr (!Omit) {
+                best = P{at(0), lo};
+                i = 1;
+            }
+            for (; i < n; ++i) {
+                T v = at(i);
+                if constexpr (!Omit) {
+                    if (is_nan(v)) {
+                        return P{v, lo + i};
+                    }
+                }
+                update(best, v, lo + i);
+                if constexpr (!Omit) {
+                    if (is_nan(best.value)) {
+                        return best;
+                    }
+                }
+            }
+            return best;
+        });
+    }
+    void row(const Ptrs<1>& p, const Steps<1>& s, std::int64_t i, std::int64_t nl, P* dst,
+             bool init) const {
+        with_loader<T>(p[0], s[0], [&](auto at) {
+            if (init) {
+                for (std::int64_t l = 0; l < nl; ++l) {
+                    T v = at(l);
+                    dst[l] = Omit && is_nan(v) ? P{} : P{v, i};
+                }
+            } else {
+                for (std::int64_t l = 0; l < nl; ++l) {
+                    update(dst[l], at(l), i);
+                }
+            }
+            return 0;
+        });
+    }
+};
+
+/**
+ * min and max without nan="omit": the value alone. Folds run in index order, so a value replaces
+ * the best so far only when strictly better (or the first nan), which keeps the first of equal
+ * values, as the index-tracking policy does.
+ */
+template <class T, bool Max>
+struct ValuePolicy {
+    using P = T;
+    static constexpr int kOperands = 1;
+    static constexpr bool kTree = false;
+
+    static bool replaces(T best, T v) {
+        return !is_nan(best) && (is_nan(v) || ExtremePolicy<T, Max, false>::better(v, best));
+    }
+    P identity() const { return T{}; }
+    P combine(const P& a, const P& b) const { return replaces(a, b) ? b : a; }
+    P line(const Ptrs<1>& p, const Steps<1>& s, std::int64_t, std::int64_t n) const {
+        return with_loader<T>(p[0], s[0], [&](auto at) {
+            T best = at(0);
+            for (std::int64_t i = 1; i < n && !is_nan(best); ++i) {
+                T v = at(i);
+                best = replaces(best, v) ? v : best;
+            }
+            return best;
+        });
+    }
+    void row(const Ptrs<1>& p, const Steps<1>& s, std::int64_t, std::int64_t nl, P* dst,
+             bool init) const {
+        if (s[0] == static_cast<std::int64_t>(sizeof(T))) {
+            const T* __restrict q = reinterpret_cast<const T*>(p[0]);
+            P* __restrict d = dst;
+            if (init) {
+                std::memcpy(d, q, static_cast<std::size_t>(nl) * sizeof(T));
+                return;
+            }
+            for (std::int64_t l = 0; l < nl; ++l) {
+                T v = q[l];
+                T b = d[l];
+                d[l] = replaces(b, v) ? v : b;
+            }
+            return;
+        }
+        Strided<T> at{p[0], s[0]};
+        for (std::int64_t l = 0; l < nl; ++l) {
+            T v = at(l);
+            dst[l] = init || replaces(dst[l], v) ? v : dst[l];
+        }
+    }
+};
+
+/** any (Any) or all: whether some or every element is nonzero. */
+template <class T, bool Any>
+struct LogicalPolicy {
+    using P = std::uint8_t;
+    static constexpr int kOperands = 1;
+    static constexpr bool kTree = false;
+
+    P identity() const { return Any ? 0 : 1; }
+    P combine(const P& a, const P& b) const { return static_cast<P>(Any ? (a | b) : (a & b)); }
+    P line(const Ptrs<1>& p, const Steps<1>& s, std::int64_t, std::int64_t n) const {
+        return with_loader<T>(p[0], s[0], [&](auto at) -> P {
+            for (std::int64_t i = 0; i < n; ++i) {
+                if ((at(i) != T{}) == Any) {
+                    return Any ? 1 : 0;
+                }
+            }
+            return Any ? 0 : 1;
+        });
+    }
+    void row(const Ptrs<1>& p, const Steps<1>& s, std::int64_t, std::int64_t nl, P* dst,
+             bool init) const {
+        with_loader<T>(p[0], s[0], [&](auto at) {
+            for (std::int64_t l = 0; l < nl; ++l) {
+                auto v = static_cast<P>(at(l) != T{});
+                dst[l] = init ? v : combine(dst[l], v);
+            }
+            return 0;
+        });
+    }
+};
+
+/** Run `policy` over the job's input and call finish(index, partial) for every result. */
+template <class Policy, class Finish>
+void run(const Job& job, const Policy& policy, const Finish& finish) {
+    reduce_axes(job.x, job.axes, policy, finish);
+}
+
+/** The same with the job's weights as the second operand. */
+template <class Policy, class Finish>
+void run_weighted(const Job& job, const Policy& policy, const Finish& finish) {
+    Source<2> s;
+    s.shape = job.x.shape;
+    s.base = {job.x.base[0], job.weights};
+    s.strides = {job.x.strides[0], job.weight_strides};
+    reduce_axes(s, job.axes, policy, finish);
+}
+
+template <class T>
+void reduce_sum_like(Reduce op, const Job& job, Outcome& outcome) {
+    using A = acc_t<T>;
+    const Target& out = job.target;
+    auto store_sum = [&out](std::int64_t i, A v) {
+        if constexpr (is_complex_v<T> || std::is_floating_point_v<T>) {
+            out.put(i, static_cast<T>(v));
+        } else {
+            out.put(i, static_cast<std::int64_t>(v));
+        }
+    };
+    auto flag_nan = [&outcome](bool nan) {
+        if (nan) {
+            outcome.maybe_nan.store(true, std::memory_order_relaxed);
+        }
+    };
+    if (op == Reduce::Sum || op == Reduce::Prod) {
+        auto go = [&]<bool Omit, bool Product>() {
+            run(job, SumPolicy<T, A, Omit, Product>{}, [&](std::int64_t i, const A& v) {
+                flag_nan(is_nan(v));
+                store_sum(i, v);
+            });
+        };
+        if (op == Reduce::Sum) {
+            job.omit ? go.template operator()<true, false>()
+                     : go.template operator()<false, false>();
+        } else {
+            job.omit ? go.template operator()<true, true>() : go.template operator()<false, true>();
+        }
+        return;
+    }
+    // Mean.
+    auto store_mean = [&out](std::int64_t i, auto m) {
+        if constexpr (is_complex_v<T>) {
+            out.put(i, static_cast<T>(m));
+        } else if constexpr (std::is_same_v<T, float>) {
+            out.put(i, static_cast<float>(m));
+        } else {
+            out.put(i, static_cast<double>(m));
+        }
+    };
+    if (job.weights != nullptr) {
+        using W = std::conditional_t<is_complex_v<T>, std::complex<double>, double>;
+        auto go = [&]<bool Omit>() {
+            run_weighted(job, WeightedSumPolicy<T, W, Omit>{},
+                         [&](std::int64_t i, const WeightedSum<W>& p) {
+                             if (p.count == 0) {
+                                 outcome.omitted_all = true;
+                             }
+                             W m = p.sum / p.weight;
+                             flag_nan(is_nan(m));
+                             store_mean(i, m);
+                         });
+        };
+        job.omit ? go.template operator()<true>() : go.template operator()<false>();
+        return;
+    }
+    // The mean of integers sums in float64 (2^62 + 2^62 does not wrap).
+    using M = std::conditional_t<std::is_integral_v<T>, double, A>;
+    auto divide = [](M total, double n) {
+        if constexpr (is_complex_v<T>) {
+            return std::complex<double>(total) / n;
+        } else {
+            return static_cast<double>(total) / n;
+        }
+    };
+    if (job.omit) {
+        run(job, OmitSumPolicy<T, M>{}, [&](std::int64_t i, const SumCount<M>& p) {
+            if (p.count == 0) {
+                outcome.omitted_all = true;
+            }
+            store_mean(i, divide(p.sum, static_cast<double>(p.count)));
+        });
+        return;
+    }
+    const auto n = static_cast<double>(job.count);
+    run(job, SumPolicy<T, M, false, false>{}, [&](std::int64_t i, const M& total) {
+        flag_nan(is_nan(total));
+        store_mean(i, divide(total, n));
+    });
+}
+
+template <class T>
+void reduce_extreme(Reduce op, const Job& job, Outcome& outcome) {
+    const Target& out = job.target;
+    bool arg = op == Reduce::ArgMin || op == Reduce::ArgMax;
+    auto finish = [&](std::int64_t i, const Best<T>& best) {
+        if (best.index < 0) {
+            outcome.omitted_all = true;
+        } else if (is_nan(best.value)) {
+            outcome.maybe_nan.store(true, std::memory_order_relaxed);
+        }
+        if (arg) {
+            out.put(i, best.index < 0 ? std::int64_t{0} : best.index);
+        } else {
+            out.put(i, best.value);
+        }
+    };
+    auto go = [&]<bool Max>() {
+        if (job.omit) {
+            run(job, ExtremePolicy<T, Max, true>{}, finish);
+        } else if (arg || std::is_same_v<T, bool>) {
+            run(job, ExtremePolicy<T, Max, false>{}, finish);
+        } else if constexpr (!std::is_same_v<T, bool>) {
+            // (Partial results are stored in vectors, which for bool would be bit vectors.)
+            run(job, ValuePolicy<T, Max>{}, [&](std::int64_t i, const T& v) {
+                if (is_nan(v)) {
+                    outcome.maybe_nan.store(true, std::memory_order_relaxed);
+                }
+                out.put(i, v);
+            });
+        }
+    };
+    if (op == Reduce::Max || op == Reduce::ArgMax) {
+        go.template operator()<true>();
+    } else {
+        go.template operator()<false>();
+    }
+}
+
+template <class T>
+void reduce_logical(Reduce op, const Job& job) {
+    const Target& out = job.target;
+    auto finish = [&out](std::int64_t i, std::uint8_t v) {
+        out.put(i, v != 0);
+    };
+    if (op == Reduce::Any) {
+        run(job, LogicalPolicy<T, true>{}, finish);
+    } else {
+        run(job, LogicalPolicy<T, false>{}, finish);
+    }
+}
+
+/** Fill every result of a reduction over no elements with the identity of `op`. */
+void fill_identity(Reduce op, DType rd, const Target& out, std::int64_t outputs) {
+    for (std::int64_t i = 0; i < outputs; ++i) {
+        switch (rd) {
+        case DType::Bool:
+            out.put(i, op == Reduce::All);
+            break;
+        case DType::Int64:
+            out.put(i, std::int64_t{op == Reduce::Prod ? 1 : 0});
+            break;
+        case DType::Float32:
+            out.put(i, op == Reduce::Prod ? 1.0f : 0.0f);
+            break;
+        case DType::Float64:
+            out.put(i, op == Reduce::Prod ? 1.0 : 0.0);
+            break;
+        case DType::Complex64:
+            out.put(i, std::complex<float>(op == Reduce::Prod ? 1.0f : 0.0f));
+            break;
+        default:
+            out.put(i, std::complex<double>(op == Reduce::Prod ? 1.0 : 0.0));
+            break;
+        }
+    }
+}
+
 } // namespace
 
 std::vector<int> normalize_axes(const std::vector<std::int64_t>& axes, int ndim,
@@ -365,442 +826,201 @@ NDArray reduce_strings(Reduce op, const NDArray& x_in, const ReduceOptions& o,
     return deliver(shaped, prepare(shape, shaped.dtype(), o.out, name));
 }
 
+DType reduce_dtype(Reduce op, DType d) {
+    switch (op) {
+    case Reduce::Sum:
+    case Reduce::Prod:
+        return sum_dtype(d);
+    case Reduce::Mean:
+        return mean_dtype(d);
+    case Reduce::Min:
+    case Reduce::Max:
+        return d;
+    case Reduce::ArgMin:
+    case Reduce::ArgMax:
+        return DType::Int64;
+    case Reduce::Any:
+    case Reduce::All:
+        return DType::Bool;
+    case Reduce::Var:
+    case Reduce::Std:
+    case Reduce::LogSumExp:
+        break;
+    }
+    return mean_dtype(real_dtype(d));
+}
+
+/** A target over the kept axes of `result`, an array of the result's shape. */
+Target target_of(const NDArray& result, const std::vector<bool>& reduced, bool keepdims) {
+    Target t;
+    t.base = result.data();
+    t.itemsize = result.itemsize();
+    for (std::size_t d = 0; d < result.shape().size(); ++d) {
+        if (keepdims && reduced[d]) {
+            continue;
+        }
+        t.shape.push_back(result.shape()[d]);
+        t.strides.push_back(result.strides()[d]);
+    }
+    t.contiguous = t.strides == c_strides(t.shape, t.itemsize);
+    return t;
+}
+
 } // namespace
 
 NDArray reduce(Reduce op, const NDArray& x_in, const ReduceOptions& o, const std::string& name) {
     if (x_in.dtype() == DType::String) {
         return reduce_strings(op, x_in, o, name);
     }
-    Arranged a = arrange(x_in, o.axes);
-    Shape shape = result_shape(x_in, o.axes, o.keepdims, a.kept);
-    // Set when nan="omit" leaves a line without values: like an empty reduction.
-    std::atomic<bool> omitted_all{false};
-    // Set when the (weighted) count of observations is not above ddof.
-    std::atomic<bool> too_few{false};
-    const std::int64_t rows = a.rows, cols = a.cols;
+    const NDArray x = x_in.ndim() == 0 ? x_in.reshaped({1}) : x_in;
+    const auto nd = static_cast<std::size_t>(x.ndim());
+    std::vector<bool> reduced(nd, o.axes.empty());
+    for (int a : o.axes) {
+        reduced[static_cast<std::size_t>(a)] = true;
+    }
+    Job job;
+    job.x.shape = x.shape();
+    job.x.base[0] = x.data();
+    job.x.strides[0] = x.strides();
+    job.omit = o.nan == NanPolicy::Omit;
+    job.ddof = o.ddof;
+    bool empty_kept = false, empty_reduced = false;
+    for (std::size_t d = 0; d < nd; ++d) {
+        std::int64_t e = x.shape()[d];
+        if (reduced[d]) {
+            empty_reduced = empty_reduced || e == 0;
+            if (e != 1) {
+                job.axes.push_back(static_cast<int>(d));
+            }
+        } else {
+            empty_kept = empty_kept || e == 0;
+            job.kept.push_back(e);
+        }
+    }
+    if (job.axes.empty()) {
+        // Every reduced axis has extent 1: reduce the last of them.
+        for (std::size_t d = nd; d-- > 0;) {
+            if (reduced[d]) {
+                job.axes.push_back(static_cast<int>(d));
+                break;
+            }
+        }
+    }
+    job.count = 1;
+    job.outputs = 1;
+    // With a zero extent on one side the other product may exceed int64 (a shape such as
+    // (2^62, 2^62, 0)); it saturates, and is used only when the result is not empty.
+    for (std::size_t d = 0; d < nd; ++d) {
+        std::int64_t& product = reduced[d] ? job.count : job.outputs;
+        if (__builtin_mul_overflow(product, x.shape()[d], &product)) {
+            product = std::numeric_limits<std::int64_t>::max();
+        }
+    }
+    if (empty_reduced) {
+        job.count = 0;
+    }
+    if (empty_kept) {
+        job.outputs = 0;
+    }
+    Shape shape = result_shape(x, o.axes, o.keepdims, job.kept);
     bool no_identity =
         op != Reduce::Sum && op != Reduce::Prod && op != Reduce::Any && op != Reduce::All;
-    if (cols == 0 && no_identity && rows > 0) {
+    bool moments = op == Reduce::Var || op == Reduce::Std;
+    if (job.count == 0 && no_identity && job.outputs > 0) {
         throw ValueError(name + ": the input is empty along the reduced axes");
     }
-    if ((op == Reduce::Var || op == Reduce::Std) && o.ddof < 0) {
+    if (moments && o.ddof < 0) {
         throw ValueError(name + ": ddof must be non-negative, got " + std::to_string(o.ddof) +
                          "; give ddof >= 0");
     }
-    if ((op == Reduce::Var || op == Reduce::Std) && cols - o.ddof <= 0 && rows > 0 &&
-        o.weights == nullptr) {
+    if (moments && job.count - o.ddof <= 0 && job.outputs > 0 && o.weights == nullptr) {
         throw ValueError(name + ": needs more than ddof=" + std::to_string(o.ddof) +
-                         " observations, got " + std::to_string(cols));
+                         " observations, got " + std::to_string(job.count));
     }
-    Arranged w;
+    bool complex_input = x.dtype() == DType::Complex64 || x.dtype() == DType::Complex128;
+    if (op == Reduce::LogSumExp && complex_input) {
+        throw TypeError(name + ": not defined for complex dtypes");
+    }
+    NDArray weights;
     if (o.weights != nullptr) {
-        if (op != Reduce::Mean && op != Reduce::Var && op != Reduce::Std &&
-            op != Reduce::LogSumExp) {
+        if (op != Reduce::Mean && !moments && op != Reduce::LogSumExp) {
             throw ValueError(name + ": weights are not accepted");
         }
-        Shape joint = broadcast_shapes(o.weights->shape(), x_in.shape(), name.c_str());
-        if (joint != x_in.shape()) {
+        Shape joint = broadcast_shapes(o.weights->shape(), x.shape(), name.c_str());
+        if (joint != x.shape()) {
             throw ValueError(name + ": weights must broadcast to the shape of x");
         }
-        NDArray full = NDArray::allocate(DType::Float64, x_in.shape());
-        WarningFlags ignored;
-        cast_into(*o.weights, full, ignored);
-        w = arrange(full, o.axes);
+        // Cast in the weights' own shape (usually far smaller than x); broadcast on load.
+        weights = *o.weights;
+        if (weights.dtype() != DType::Float64) {
+            WarningFlags ignored;
+            weights = cast(weights, DType::Float64, ignored);
+        }
+        job.weights = weights.data();
+        job.weight_strides = broadcast_strides(weights, x.shape());
     }
-    NDArray result;
-    visit(x_in.dtype(), [&]<class T>() {
-        using A = acc_t<T>;
-        const T* data = reinterpret_cast<const T*>(a.data.data());
-        const double* weights =
-            o.weights ? reinterpret_cast<const double*>(w.data.data()) : nullptr;
-        if (o.nan == NanPolicy::Raise && any_nan<T>(a)) {
-            throw ValueError(name + ": the input contains nan and nan=\"raise\"");
-        }
-        bool omit = o.nan == NanPolicy::Omit;
-        auto row_ptr = [&](std::int64_t row) {
-            return data + row * cols;
-        };
-
-        switch (op) {
-        case Reduce::Sum:
-        case Reduce::Mean: {
-            bool mean = op == Reduce::Mean;
-            DType rd = mean ? mean_dtype(x_in.dtype()) : sum_dtype(x_in.dtype());
-            NDArray r = NDArray::allocate(rd, a.kept);
-            struct P {
-                A sum{};
-                // Weighted sums are real or complex even for integer data.
-                std::conditional_t<is_complex_v<T>, std::complex<double>, double> wsum{};
-                double weight = 0;
-                std::int64_t count = 0;
-                // The mean of integers: float64 sums (integers are widened, so 2^62 + 2^62 does
-                // not wrap).
-                double fsum = 0;
-            };
-            constexpr bool kInteger = std::is_integral_v<T>;
-            per_row<P>(
-                rows, cols,
-                [&](std::int64_t row, std::int64_t b, std::int64_t e) {
-                    P p;
-                    const T* q = row_ptr(row) + b;
-                    std::int64_t n = e - b;
-                    if (weights != nullptr) {
-                        const double* wq = weights + row * cols + b;
-                        for (std::int64_t i = 0; i < n; ++i) {
-                            if (omit && is_nan(q[i])) {
-                                continue;
-                            }
-                            using W = decltype(p.wsum);
-                            p.wsum += static_cast<W>(q[i]) * wq[i];
-                            p.weight += wq[i];
-                        }
-                        return p;
-                    }
-                    bool float_mean = false;
-                    if constexpr (kInteger) {
-                        if (mean) {
-                            p.fsum = pairwise<double>(
-                                q, n, 0.0, [](T v) { return static_cast<double>(v); },
-                                [](double s, double t) { return s + t; });
-                            float_mean = true;
-                        }
-                    }
-                    if (!float_mean) {
-                        p.sum = pairwise<A>(
-                            q, n, A{},
-                            [omit](T v) { return omit && is_nan(v) ? A{} : static_cast<A>(v); },
-                            [](A s, A t) { return wrap_add(s, t); });
-                    }
-                    p.count = n;
-                    if (omit) {
-                        for (std::int64_t i = 0; i < n; ++i) {
-                            p.count -= is_nan(q[i]) ? 1 : 0;
-                        }
-                    }
-                    return p;
-                },
-                [&](std::int64_t row, const P* p, std::int64_t n) {
-                    std::vector<A> sums(static_cast<std::size_t>(n));
-                    std::vector<double> fsums(static_cast<std::size_t>(n));
-                    std::int64_t count = 0;
-                    double weight = 0;
-                    decltype(p[0].wsum) wtotal{};
-                    for (std::int64_t k = 0; k < n; ++k) {
-                        sums[static_cast<std::size_t>(k)] = p[k].sum;
-                        fsums[static_cast<std::size_t>(k)] = p[k].fsum;
-                        count += p[k].count;
-                        weight += p[k].weight;
-                        wtotal += p[k].wsum;
-                    }
-                    if (weights != nullptr) {
-                        auto m = wtotal / weight;
-                        if constexpr (is_complex_v<T>) {
-                            store(r.data(), row, static_cast<T>(m));
-                        } else if constexpr (std::is_same_v<T, float>) {
-                            store(r.data(), row, static_cast<float>(m));
-                        } else {
-                            store(r.data(), row, static_cast<double>(m));
-                        }
-                        return;
-                    }
-                    A total = combine_pairwise<A>(sums.data(), n, A{},
-                                                  [](A s, A t) { return wrap_add(s, t); });
-                    if (!mean) {
-                        if constexpr (is_complex_v<T>) {
-                            store(r.data(), row, static_cast<T>(total));
-                        } else if constexpr (std::is_floating_point_v<T>) {
-                            store(r.data(), row, static_cast<T>(total));
-                        } else {
-                            store(r.data(), row, static_cast<std::int64_t>(total));
-                        }
-                        return;
-                    }
-                    double denominator = weights != nullptr ? weight : static_cast<double>(count);
-                    if (weights == nullptr && count == 0) {
-                        omitted_all = true;
-                    }
-                    if constexpr (kInteger) {
-                        double ftotal = combine_pairwise<double>(
-                            fsums.data(), n, 0.0, [](double s, double t) { return s + t; });
-                        store(r.data(), row, ftotal / denominator);
-                    } else if constexpr (is_complex_v<T>) {
-                        std::complex<double> m = std::complex<double>(total) / denominator;
-                        store(r.data(), row, static_cast<T>(m));
-                    } else {
-                        double m = static_cast<double>(total) / denominator;
-                        if constexpr (std::is_same_v<T, float>) {
-                            store(r.data(), row, static_cast<float>(m));
-                        } else {
-                            store(r.data(), row, m);
-                        }
-                    }
-                });
-            result = r;
-            return;
-        }
-        case Reduce::Prod: {
-            NDArray r = NDArray::allocate(sum_dtype(x_in.dtype()), a.kept);
-            per_row<A>(
-                rows, cols,
-                [&](std::int64_t row, std::int64_t b, std::int64_t e) {
-                    return pairwise<A>(
-                        row_ptr(row) + b, e - b, A{1},
-                        [omit](T v) { return omit && is_nan(v) ? A{1} : static_cast<A>(v); },
-                        [](A s, A t) { return wrap_mul(s, t); });
-                },
-                [&](std::int64_t row, const A* p, std::int64_t n) {
-                    A total =
-                        combine_pairwise<A>(p, n, A{1}, [](A s, A t) { return wrap_mul(s, t); });
-                    if constexpr (std::is_floating_point_v<T> || is_complex_v<T>) {
-                        store(r.data(), row, static_cast<T>(total));
-                    } else {
-                        store(r.data(), row, static_cast<std::int64_t>(total));
-                    }
-                });
-            result = r;
-            return;
-        }
-        case Reduce::Any:
-        case Reduce::All: {
-            bool any = op == Reduce::Any;
-            NDArray r = NDArray::allocate(DType::Bool, a.kept);
-            per_row<char>(
-                rows, cols,
-                [&](std::int64_t row, std::int64_t b, std::int64_t e) -> char {
-                    const T* q = row_ptr(row);
-                    for (std::int64_t i = b; i < e; ++i) {
-                        if ((q[i] != T{}) == any) {
-                            return any ? 1 : 0;
-                        }
-                    }
-                    return any ? 0 : 1;
-                },
-                [&](std::int64_t row, const char* p, std::int64_t n) {
-                    bool v = !any;
-                    for (std::int64_t k = 0; k < n; ++k) {
-                        v = any ? (v || p[k] != 0) : (v && p[k] != 0);
-                    }
-                    store(r.data(), row, v);
-                });
-            result = r;
-            return;
-        }
-        case Reduce::Min:
-        case Reduce::Max:
-        case Reduce::ArgMin:
-        case Reduce::ArgMax: {
-            if constexpr (is_complex_v<T>) {
-                if (op == Reduce::Min || op == Reduce::Max || op == Reduce::ArgMin ||
-                    op == Reduce::ArgMax) {
-                    // Ordered by real part, then imaginary part.
-                }
+    const DType rd = reduce_dtype(op, x.dtype());
+    NDArray target;
+    if (o.out != nullptr) {
+        target = prepare(shape, rd, o.out, name);
+    }
+    // Results go straight into out unless out shares memory with an input, or an error found
+    // during the reduction must leave out untouched.
+    bool may_fail = o.nan != NanPolicy::Propagate || (moments && o.weights != nullptr);
+    bool direct = o.out != nullptr && !may_fail && !may_overlap(target, x) &&
+                  (o.weights == nullptr || !may_overlap(target, weights));
+    NDArray result = direct ? target : NDArray::allocate(rd, job.kept);
+    job.target = target_of(result, reduced, o.keepdims && direct);
+    Outcome outcome;
+    if (job.outputs > 0 && job.count == 0) {
+        fill_identity(op, rd, job.target, job.outputs);
+    } else if (job.outputs > 0) {
+        visit(x.dtype(), [&]<class T>() {
+            switch (op) {
+            case Reduce::Sum:
+            case Reduce::Prod:
+            case Reduce::Mean:
+                reduce_sum_like<T>(op, job, outcome);
+                return;
+            case Reduce::Min:
+            case Reduce::Max:
+            case Reduce::ArgMin:
+            case Reduce::ArgMax:
+                reduce_extreme<T>(op, job, outcome);
+                return;
+            case Reduce::Any:
+            case Reduce::All:
+                reduce_logical<T>(op, job);
+                return;
+            case Reduce::Var:
+            case Reduce::Std:
+            case Reduce::LogSumExp:
+                reduce_moments<T>(op == Reduce::LogSumExp, op == Reduce::Std, job, outcome);
+                return;
             }
-            bool want_max = op == Reduce::Max || op == Reduce::ArgMax;
-            bool arg = op == Reduce::ArgMin || op == Reduce::ArgMax;
-            auto better = [want_max](T x, T y) {
-                if constexpr (is_complex_v<T>) {
-                    bool less =
-                        x.real() < y.real() || (x.real() == y.real() && x.imag() < y.imag());
-                    bool greater =
-                        x.real() > y.real() || (x.real() == y.real() && x.imag() > y.imag());
-                    return want_max ? greater : less;
-                } else {
-                    return want_max ? x > y : x < y;
-                }
-            };
-            struct P {
-                T value{};
-                std::int64_t index = -1; ///< -1: no value yet (all nan under omit)
-                bool nan = false;
-            };
-            NDArray r = NDArray::allocate(arg ? DType::Int64 : x_in.dtype(), a.kept);
-            per_row<P>(
-                rows, cols,
-                [&](std::int64_t row, std::int64_t b, std::int64_t e) {
-                    P p;
-                    const T* q = row_ptr(row);
-                    for (std::int64_t i = b; i < e; ++i) {
-                        if (is_nan(q[i])) {
-                            if (!omit) {
-                                p.value = q[i];
-                                p.index = i;
-                                p.nan = true;
-                                return p;
-                            }
-                            continue;
-                        }
-                        if (p.index < 0 || better(q[i], p.value)) {
-                            p.value = q[i];
-                            p.index = i;
-                        }
-                    }
-                    return p;
-                },
-                [&](std::int64_t row, const P* p, std::int64_t n) {
-                    P best;
-                    for (std::int64_t k = 0; k < n; ++k) {
-                        if (p[k].nan) {
-                            best = p[k];
-                            break;
-                        }
-                        if (p[k].index >= 0 && (best.index < 0 || better(p[k].value, best.value))) {
-                            best = p[k];
-                        }
-                    }
-                    if (best.index < 0) {
-                        omitted_all = true;
-                    }
-                    if (arg) {
-                        store(r.data(), row, best.index < 0 ? std::int64_t{0} : best.index);
-                    } else if (best.index < 0) {
-                        if constexpr (std::is_floating_point_v<T>) {
-                            store(r.data(), row, std::numeric_limits<T>::quiet_NaN());
-                        } else if constexpr (is_complex_v<T>) {
-                            using Q = typename T::value_type;
-                            store(r.data(), row,
-                                  T(std::numeric_limits<Q>::quiet_NaN(),
-                                    std::numeric_limits<Q>::quiet_NaN()));
-                        }
-                    } else {
-                        store(r.data(), row, best.value);
-                    }
-                });
-            result = r;
-            return;
-        }
-        case Reduce::Var:
-        case Reduce::Std:
-        case Reduce::LogSumExp: {
-            using R =
-                std::conditional_t<is_complex_v<T> || std::is_floating_point_v<T>,
-                                   std::conditional_t<std::is_same_v<T, float> ||
-                                                          std::is_same_v<T, std::complex<float>>,
-                                                      float, double>,
-                                   double>;
-            DType rd = op == Reduce::LogSumExp ? mean_dtype(real_dtype(x_in.dtype()))
-                                               : mean_dtype(real_dtype(x_in.dtype()));
-            if (op == Reduce::LogSumExp && is_complex_v<T>) {
-                throw TypeError(name + ": not defined for complex dtypes");
-            }
-            NDArray r = NDArray::allocate(rd, a.kept);
-            auto rows_block =
-                std::max<std::int64_t>(1, kBlockElements / std::max<std::int64_t>(1, cols));
-            parallel_for((rows + rows_block - 1) / rows_block, [&](std::int64_t blk) {
-                std::int64_t last = std::min(rows, (blk + 1) * rows_block);
-                for (std::int64_t row = blk * rows_block; row < last; ++row) {
-                    const T* q = row_ptr(row);
-                    const double* wq = weights ? weights + row * cols : nullptr;
-                    auto keep = [&](std::int64_t i) {
-                        return !(omit && is_nan(q[i]));
-                    };
-                    if (op == Reduce::LogSumExp) {
-                        double m = -std::numeric_limits<double>::infinity();
-                        bool nan = false;
-                        for (std::int64_t i = 0; i < cols; ++i) {
-                            if (!keep(i)) {
-                                continue;
-                            }
-                            if constexpr (!is_complex_v<T>) {
-                                double v = static_cast<double>(q[i]);
-                                nan = nan || std::isnan(v);
-                                m = std::max(m, v);
-                            }
-                        }
-                        double s = 0;
-                        if constexpr (!is_complex_v<T>) {
-                            std::vector<double> terms;
-                            terms.reserve(static_cast<std::size_t>(cols));
-                            for (std::int64_t i = 0; i < cols; ++i) {
-                                if (keep(i)) {
-                                    double t = std::isinf(m)
-                                                   ? (static_cast<double>(q[i]) == m ? 1.0 : 0.0)
-                                                   : std::exp(static_cast<double>(q[i]) - m);
-                                    terms.push_back(wq ? wq[i] * t : t);
-                                }
-                            }
-                            s = combine_pairwise<double>(
-                                terms.data(), static_cast<std::int64_t>(terms.size()), 0.0,
-                                [](double u, double v) { return u + v; });
-                        }
-                        double v = nan ? std::numeric_limits<double>::quiet_NaN() : m + std::log(s);
-                        store(r.data(), row, static_cast<R>(v));
-                        continue;
-                    }
-                    // Two passes: the mean, then the sum of squared deviations from it.
-                    using M = std::conditional_t<is_complex_v<T>, std::complex<double>, double>;
-                    std::vector<M> values;
-                    std::vector<double> ws;
-                    for (std::int64_t i = 0; i < cols; ++i) {
-                        if (keep(i)) {
-                            values.push_back(static_cast<M>(q[i]));
-                            ws.push_back(wq ? wq[i] : 1.0);
-                        }
-                    }
-                    std::int64_t n = static_cast<std::int64_t>(values.size());
-                    if (n == 0) {
-                        omitted_all = true;
-                    }
-                    std::vector<M> weighted(values.size());
-                    for (std::size_t i = 0; i < values.size(); ++i) {
-                        weighted[i] = values[i] * ws[i];
-                    }
-                    M total = combine_pairwise<M>(weighted.data(), n, M{},
-                                                  [](M u, M v) { return u + v; });
-                    double wsum = combine_pairwise<double>(
-                        ws.data(), n, 0.0, [](double u, double v) { return u + v; });
-                    M mean = total / wsum;
-                    // Corrected two-pass algorithm (Chan, Golub and LeVeque): the sum of the
-                    // weighted deviations c is zero in exact arithmetic, and subtracting
-                    // |c|^2 / sum(w) removes the first-order effect of the rounded mean.
-                    std::vector<double> squares(values.size());
-                    std::vector<M> deviations(values.size());
-                    for (std::size_t i = 0; i < values.size(); ++i) {
-                        M d = values[i] - mean;
-                        deviations[i] = ws[i] * d;
-                        if constexpr (is_complex_v<T>) {
-                            squares[i] = ws[i] * std::norm(d);
-                        } else {
-                            squares[i] = ws[i] * d * d;
-                        }
-                    }
-                    double ss = combine_pairwise<double>(squares.data(), n, 0.0,
-                                                         [](double u, double v) { return u + v; });
-                    M correction = combine_pairwise<M>(deviations.data(), n, M{},
-                                                       [](M u, M v) { return u + v; });
-                    if constexpr (is_complex_v<T>) {
-                        ss -= std::norm(correction) / wsum;
-                    } else {
-                        ss -= correction * correction / wsum;
-                    }
-                    double denominator = wsum - static_cast<double>(o.ddof);
-                    if (n > 0 && !(denominator > 0)) {
-                        too_few = true;
-                    }
-                    double var = denominator > 0 ? ss / denominator
-                                                 : std::numeric_limits<double>::quiet_NaN();
-                    store(r.data(), row, static_cast<R>(op == Reduce::Std ? std::sqrt(var) : var));
-                }
-            });
-            result = r;
-            return;
-        }
-        }
-    });
-    if (omitted_all) {
+        });
+    }
+    if (o.nan == NanPolicy::Raise && outcome.maybe_nan &&
+        visit(x.dtype(), [&]<class T>() { return has_nan<T>(x); })) {
+        throw ValueError(name + ": the input contains nan and nan=\"raise\"");
+    }
+    if (outcome.omitted_all) {
         throw ValueError(name + ": every value along the reduced axes is nan, so nothing is left "
                                 "after nan=\"omit\"; reduce fewer values or use "
                                 "nan=\"propagate\"");
     }
-    if (too_few) {
+    if (outcome.too_few) {
         throw ValueError(name + ": needs more than ddof=" + std::to_string(o.ddof) +
                          " observations (or a total weight above ddof); use a smaller ddof");
+    }
+    if (direct) {
+        return target;
     }
     NDArray shaped =
         result.with_geometry(result.offset(), shape, contiguous_strides(shape, result.itemsize()));
     if (o.out == nullptr) {
         return shaped;
     }
-    NDArray target = prepare(shape, shaped.dtype(), o.out, name);
     return deliver(shaped, target);
 }
 

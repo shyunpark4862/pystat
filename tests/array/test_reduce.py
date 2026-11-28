@@ -154,3 +154,125 @@ def test_out_argument():
     assert values(out) == [3.0, 5.0, 7.0]
     with pytest.raises(ValueError, match="out must have"):
         pyst.sum(x, axis=0, out=pyst.zeros(2))
+
+
+def bits(r):
+    return r.to_numpy().tobytes() if isinstance(r, pyst.ndarray) else float(r).hex()
+
+
+def layouts(a):
+    """The same values in C order, in Fortran order and as a reversed view."""
+    yield pyst.asarray(a)
+    yield pyst.asarray(np.asfortranarray(a))
+    yield pyst.asarray(np.ascontiguousarray(a[::-1, ::-1]))[::-1, ::-1]
+
+
+@pytest.mark.parametrize("axis", [None, 0, 1, (0, 2), (1, 2)])
+def test_results_do_not_depend_on_the_memory_layout(axis):
+    a = np.random.default_rng(2).standard_normal((30, 40, 50)) + 10.0
+    a[3, 4, 5] = -0.0
+    functions = (pyst.sum, pyst.mean, pyst.var, pyst.std, pyst.max, pyst.log_sum_exp)
+    seen = {f: set() for f in functions}
+    for x in layouts(a):
+        for f in functions:
+            seen[f].add(bits(f(x, axis=axis)))
+    assert all(len(s) == 1 for s in seen.values())
+    if not isinstance(axis, tuple):
+        assert len({bits(pyst.argmax(x, axis=axis)) for x in layouts(a)}) == 1
+
+
+@pytest.mark.serial
+def test_outer_axis_and_strided_results_do_not_depend_on_thread_count():
+    a = np.random.default_rng(3).standard_normal((3000, 700))
+    x, xt = pyst.asarray(a), pyst.asarray(a).T
+    before = pyst.get_num_threads()
+    seen = set()
+    try:
+        for threads in (1, 3, before):
+            pyst.set_num_threads(threads)
+            seen.add(
+                tuple(
+                    bits(r)
+                    for r in (
+                        pyst.sum(x, axis=0),
+                        pyst.var(x, axis=0),
+                        pyst.argmin(x, axis=0),
+                        pyst.sum(xt),
+                        pyst.var(xt, axis=1),
+                        pyst.log_sum_exp(xt),
+                    )
+                )
+            )
+    finally:
+        pyst.set_num_threads(before)
+    assert len(seen) == 1
+
+
+def test_outer_axis_reductions_match_numpy():
+    a = np.random.default_rng(4).standard_normal((2001, 37))
+    a[5, 3] = np.nan
+    for x in layouts(a):
+        assert np.allclose(pyst.sum(x, axis=0, nan="omit").to_numpy(), np.nansum(a, axis=0))
+        assert np.allclose(pyst.var(x, axis=0, nan="omit").to_numpy(), np.nanvar(a, axis=0))
+        assert pyst.argmax(x, axis=0, nan="omit").to_numpy().tolist() == list(
+            np.nanargmax(a, axis=0)
+        )
+        assert pyst.argmax(x, axis=0).to_numpy()[3] == 5
+        assert np.allclose(pyst.max(x, axis=1).to_numpy(), np.max(a, axis=1), equal_nan=True)
+
+
+def test_nan_raise_checks_values_not_results():
+    with pytest.raises(ValueError, match='nan="raise"'):
+        pyst.var(pyst.asarray(np.array([[1.0, 2.0], [np.nan, 3.0]])), axis=0, nan="raise")
+    # inf - inf gives nan without a nan in the input.
+    assert math.isnan(pyst.sum(pyst.array([math.inf, -math.inf]), nan="raise"))
+    assert pyst.max(pyst.array([1.0, 2.0]), nan="raise") == 2.0
+
+
+def test_weights_broadcast():
+    a = np.random.default_rng(5).standard_normal((40, 30))
+    w_row = np.random.default_rng(6).random(30)
+    w_col = np.random.default_rng(7).random((40, 1))
+    for x in layouts(a):
+        got = pyst.mean(x, axis=1, weights=pyst.asarray(w_row)).to_numpy()
+        assert np.allclose(got, np.average(a, axis=1, weights=np.broadcast_to(w_row, a.shape)))
+        got = pyst.mean(x, axis=0, weights=pyst.asarray(w_col)).to_numpy()
+        assert np.allclose(got, np.average(a, axis=0, weights=np.broadcast_to(w_col, a.shape)))
+    counts = pyst.arange(1, 31).astype("int32")
+    assert np.allclose(
+        pyst.mean(pyst.asarray(a), axis=1, weights=counts).to_numpy(),
+        np.average(a, axis=1, weights=np.broadcast_to(np.arange(1, 31), a.shape)),
+    )
+    with pytest.raises(ValueError, match="nothing is left"):
+        pyst.mean(pyst.array([math.nan]), weights=pyst.array([1.0]), nan="omit")
+
+
+def test_out_views_and_overlap():
+    a = np.random.default_rng(8).standard_normal((50, 40))
+    x = pyst.asarray(a)
+    rows = pyst.zeros((3, 40))
+    pyst.sum(x, axis=0, out=rows[1])
+    assert np.allclose(rows.to_numpy()[1], a.sum(axis=0)) and not rows.to_numpy()[0].any()
+    column = pyst.zeros((40, 2))
+    pyst.var(x, axis=0, out=column[:, 1])
+    assert np.allclose(column.to_numpy()[:, 1], a.var(axis=0))
+    keep = pyst.zeros((1, 40))
+    pyst.mean(x, axis=0, keepdims=True, out=keep)
+    assert np.allclose(keep.to_numpy(), a.mean(axis=0, keepdims=True))
+    # out is a row of the input itself.
+    y = pyst.asarray(a.copy())
+    pyst.sum(y, axis=0, out=y[0])
+    assert np.allclose(y.to_numpy()[0], a.sum(axis=0))
+    # An error leaves out untouched.
+    target = pyst.full((40,), 7.0)
+    with pytest.raises(ValueError):
+        pyst.sum(pyst.asarray(np.full((2, 40), np.nan)), axis=0, nan="raise", out=target)
+    assert target.to_numpy().tolist() == [7.0] * 40
+
+
+def test_empty_reduced_axes_give_the_identity_per_result():
+    z = pyst.zeros((0, 3))
+    assert pyst.all(z, axis=0).to_numpy().tolist() == [True] * 3
+    assert pyst.sum(z, axis=0).to_numpy().tolist() == [0.0] * 3
+    assert pyst.prod(z, axis=0).to_numpy().tolist() == [1.0] * 3
+    assert pyst.sum(z, axis=1).shape == (0,)

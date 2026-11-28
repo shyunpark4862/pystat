@@ -82,6 +82,26 @@ so each one names the measurement that confirms it in step 6 of the layer cycle.
 - Reductions use pairwise summation within fixed-size blocks and combine blocks in a fixed order
   (conventions section 8), so the result does not depend on the thread count and is more accurate
   than a running sum.
+- The evaluation order of a reduction is a function of the values and the shape only, never of
+  the memory layout: `x`, `x.copy()` and a transposed or reversed view holding the same values give
+  the same bits. Several reduced axes are reduced one at a time, the last first, each over the
+  partial results of the one after it. Along one axis, sums, products and means split the axis
+  into chunks of 8192 elements, sum each pairwise and combine the chunk results pairwise; var, std
+  and log_sum_exp use one pairwise tree over the whole axis whose subtrees of at most 8192 elements
+  are the parallel work. Min, max, argmin, argmax, any and all fold in index order (first of equal
+  values, first nan).
+- No reduction copies its input. When the reduced axis is the most contiguous one, each line is
+  reduced along memory. Otherwise a tile of neighbouring results along the most contiguous kept
+  axis is computed together, one row of the reduced axis at a time, evaluating the same tree for
+  every lane (axis-0 sums of a C-ordered matrix, full sums of a transposed one).
+- Var and std take two passes (the mean, then the corrected sum of squared deviations), log_sum_exp
+  two (the largest value, then the sum of exponentials); each pass is chunked and parallel like a
+  sum, so a full reduction of one long axis uses every thread, and no pass allocates per line.
+- Weights are converted to float64 in their own shape and broadcast on load. `nan="raise"` costs
+  no extra pass: a nan in the input makes some result nan, and only then is the input searched.
+- Results go straight into `out` unless `out` shares memory with an input or the call can still
+  fail after the reduction (`nan="omit"` or `"raise"`, weighted var and std); then they are
+  written to a new array first and copied, so `out` is untouched on error.
 
 ## 5. Threads
 
