@@ -144,4 +144,16 @@ NDArray solve_banded(const NDArray& ab, const NDArray& b, std::int64_t lower, st
 NDArray solve_toeplitz(const NDArray& c, const NDArray& r, const NDArray& b,
                        Conditioning& conditioning);
 
+/** Rank-one update: the factors of a + u vᴴ from those of a (complete or thin). */
+void qr_update(const NDArray& q, const NDArray& r, const NDArray& u, const NDArray& v,
+               NDArray& q_out, NDArray& r_out);
+
+/** Insert rows (axis 0) or columns (axis 1) x before index k. */
+void qr_insert(const NDArray& q, const NDArray& r, const NDArray& x, std::int64_t k, int axis,
+               NDArray& q_out, NDArray& r_out);
+
+/** Delete `count` rows (axis 0) or columns (axis 1) from index k on. */
+void qr_delete(const NDArray& q, const NDArray& r, std::int64_t k, std::int64_t count, int axis,
+               NDArray& q_out, NDArray& r_out);
+
 } // namespace pyst::linalg

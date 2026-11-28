@@ -404,6 +404,41 @@ def measure(name: str) -> float:
                         ]
                     )
                 worst = max(worst, float(np.max(np.abs(got.to_numpy() - ref))))
+        elif name in ("qr_update", "qr_insert", "qr_delete"):
+            for dtype, a in rectangular_cases():
+                m, n = a.shape
+                real = np.dtype(dtype).kind == "f"
+
+                def draw(*shape, real=real, dtype=dtype):
+                    z = rng.standard_normal(shape)
+                    return (z if real else z + 1j * rng.standard_normal(shape)).astype(dtype)
+
+                for mode in ("complete", "reduced"):
+                    q, r = L.qr(pyst.asarray(a), mode=mode)
+                    if name == "qr_update":
+                        u, v = draw(m), draw(n)
+                        q2, r2 = L.qr_update(q, r, pyst.asarray(u), pyst.asarray(v))
+                        target = a.astype(complex) + np.outer(u, v.conj())
+                    elif name == "qr_insert":
+                        x = draw(n)
+                        q2, r2 = L.qr_insert(q, r, pyst.asarray(x), m // 2, axis=0)
+                        target = np.insert(a.astype(complex), m // 2, x, axis=0)
+                        q3, r3 = L.qr_insert(q, r, pyst.asarray(draw(m)), n // 2, axis=1)
+                        worst = max(
+                            worst, orthogonality(q3.to_numpy().astype(complex), max(m, n), dtype)
+                        )
+                    else:
+                        if m < 2 or n < 2:
+                            continue
+                        q2, r2 = L.qr_delete(q, r, m // 2, axis=0)
+                        target = np.delete(a.astype(complex), m // 2, axis=0)
+                    q2 = q2.to_numpy().astype(complex)
+                    size = max(m, n)
+                    worst = max(
+                        worst,
+                        factor_error(target, q2 @ r2.to_numpy(), size, dtype),
+                        orthogonality(q2, size, dtype),
+                    )
         else:
             raise KeyError(name)
     return worst

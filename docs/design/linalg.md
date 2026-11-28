@@ -145,3 +145,24 @@ lands.
   O(n²) per right-hand side. A leading minor that is exactly singular raises `LinAlgError`; the
   ratio `|1 − ε_f ε_g|` of consecutive pivots below epsilon gives a `ConditioningWarning` naming
   the smallest ratio.
+
+## 5. Updates of QR factorizations
+
+- `qr_update(q, r, u, v)`, `qr_insert(q, r, x, k, *, axis)` and `qr_delete(q, r, k, *, count,
+  axis)` take the complete (q square) or thin (`mode="reduced"`, q of m × n with m > n) factors
+  of `qr` and return the factors of the changed matrix in the same form, as `QR(q, r)`. The
+  rank-one update is `a + u vᴴ`. All work is O((m + n) n) Givens rotations: rotations of rows of
+  r and, for each, of two columns of q.
+- Internally q is column-major, so that each rotation of its columns is one BLAS `rot` over
+  contiguous memory and an appended column goes at the end; the input and output are
+  transposed in cache-sized tiles.
+- A thin factor first grows by one orthonormal column where the change leaves its column space:
+  the residual of u or of an inserted column after two Gram–Schmidt passes against q ("twice is
+  enough", with BLAS `gemv`); when the residual vanishes (u or the column lies in the span of
+  q), any unit vector orthogonal to q serves, taken from the coordinate vector of the row of q
+  with the smallest norm. The complete algorithm then runs on the grown factor, and its last
+  column of q and last row of r, which ends up zero, are dropped.
+- Row deletion gathers row k of q into the last column by rotations between each column and the
+  last, which leaves r upper triangular in its other rows; then row k and the last column of q
+  and the last row of r go. A thin factor is first grown by `(e_k − q qᴴ e_k)` normalized, which
+  makes row k of the grown q a unit vector.

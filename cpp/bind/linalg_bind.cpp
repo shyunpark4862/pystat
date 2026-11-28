@@ -489,6 +489,41 @@ void bind_linalg(nb::module_& parent) {
         nb::arg("c"), nb::arg("r"), nb::arg("b"),
         "Solve a Toeplitz system (first column c, first row r) by Levinson's recursion in "
         "O(n^2).");
+    m.def(
+        "qr_update",
+        [](nb::handle q, nb::handle r, nb::handle u, nb::handle v) {
+            NDArray qo;
+            NDArray ro;
+            la::qr_update(array_arg(q, "qr_update", "q"), array_arg(r, "qr_update", "r"),
+                          array_arg(u, "qr_update", "u"), array_arg(v, "qr_update", "v"), qo, ro);
+            return named("QR", nb::cast(qo), nb::cast(ro));
+        },
+        nb::arg("q"), nb::arg("r"), nb::arg("u"), nb::arg("v"),
+        "QR factors of a + u v^H from the factors (complete or thin) of a, in O(n^2).");
+    m.def(
+        "qr_insert",
+        [](nb::handle q, nb::handle r, nb::handle x, std::int64_t k, int axis) {
+            NDArray qo;
+            NDArray ro;
+            la::qr_insert(array_arg(q, "qr_insert", "q"), array_arg(r, "qr_insert", "r"),
+                          array_arg(x, "qr_insert", "x"), k, axis, qo, ro);
+            return named("QR", nb::cast(qo), nb::cast(ro));
+        },
+        nb::arg("q"), nb::arg("r"), nb::arg("x"), nb::arg("k"), nb::kw_only(), nb::arg("axis"),
+        "QR factors after inserting rows (axis=0) or columns (axis=1) x before index k.");
+    m.def(
+        "qr_delete",
+        [](nb::handle q, nb::handle r, std::int64_t k, std::int64_t count, int axis) {
+            NDArray qo;
+            NDArray ro;
+            la::qr_delete(array_arg(q, "qr_delete", "q"), array_arg(r, "qr_delete", "r"), k, count,
+                          axis, qo, ro);
+            return named("QR", nb::cast(qo), nb::cast(ro));
+        },
+        nb::arg("q"), nb::arg("r"), nb::arg("k"), nb::kw_only(), nb::arg("count") = 1,
+        nb::arg("axis"),
+        "QR factors after deleting `count` rows (axis=0) or columns (axis=1) "
+        "from index k on.");
 }
 
 } // namespace pyst::bind

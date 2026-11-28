@@ -197,3 +197,18 @@ tolerance = 0.0
 function = "pystat.linalg.hankel"
 measure = "exact"
 tolerance = 0.0
+
+[qr_update]
+function = "pystat.linalg.qr_update"
+measure = "max(||a + u v^H - q r|| / (||a + u v^H|| n eps), ||q^H q - I|| / (n eps)), complete and thin factors"
+tolerance = 3.0
+
+[qr_insert]
+function = "pystat.linalg.qr_insert"
+measure = "the same after inserting a row and a column"
+tolerance = 3.0
+
+[qr_delete]
+function = "pystat.linalg.qr_delete"
+measure = "the same after deleting a row"
+tolerance = 2.0

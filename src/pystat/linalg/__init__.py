@@ -34,6 +34,9 @@ matrix_norm = _impl.matrix_norm
 matrix_power = _impl.matrix_power
 pinv = _impl.pinv
 qr = _impl.qr
+qr_delete = _impl.qr_delete
+qr_insert = _impl.qr_insert
+qr_update = _impl.qr_update
 rank = _impl.rank
 solve = _impl.solve
 solve_banded = _impl.solve_banded
@@ -65,6 +68,9 @@ __all__ = [
     "matrix_power",
     "pinv",
     "qr",
+    "qr_delete",
+    "qr_insert",
+    "qr_update",
     "rank",
     "results",
     "solve",
