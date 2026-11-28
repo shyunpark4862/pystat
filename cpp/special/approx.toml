@@ -247,3 +247,19 @@ split = true
 [e_dd]
 value = "exp(1)"
 split = true
+
+# --- Owen's T -----------------------------------------------------------------------------------
+
+# 20-point Gauss-Legendre nodes (decreasing, on (-1, 1)) and weights.
+[gauss_legendre_nodes]
+values = "gl_node(arb(20), k)"
+k = [0, 19]
+
+[gauss_legendre_weights]
+values = "gl_weight(arb(20), k)"
+k = [0, 19]
+
+# 1 / sqrt(2) as a double-double.
+[inv_sqrt2]
+value = "1 / sqrt(2)"
+split = true

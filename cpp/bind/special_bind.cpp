@@ -399,6 +399,9 @@ void bind_special(nb::module_& parent) {
         nb::arg("a"), nb::arg("b"), nb::arg("p"), nb::kw_only(), nb::arg("upper") = false, out,
         "Return the x with beta_inc(a, b, x) = p (with `upper=True`, the x with "
         "1 - I_x(a, b) = p).");
+    PYST_BINARY(owens_t, "h", "a", kDomainOwensT,
+                "Return Owen's T function T(h, a) = 1/(2 pi) * integral_0^a exp(-h**2 (1 + x**2) / "
+                "2) / (1 + x**2) dx.");
     PYST_UNARY(ei, kDomainEi, "Return the exponential integral Ei(x).");
     PYST_BINARY(en, "n", "x", kDomainEn,
                 "Return the generalized exponential integral E_n(x) for integer n >= 0 and "

@@ -1406,3 +1406,35 @@ m = [0.0, 0.99]
 sampling = "uniform"
 points = 600
 sweep_points = 20000
+
+# --- Owen's T -------------------------------------------------------------------------------------
+
+# owens_t is the reference generator's rigorous integral (|a| <= 1) with the identity for |a| > 1.
+# Beyond |h| = 37 the value underflows.
+[owens_t]
+function = "pystat.special.owens_t"
+reference = "arb"
+expression = "owens_t(h, a)"
+inputs = ["h", "a"]
+tolerance_ulp = 4
+
+[[owens_t.domain]]
+h = [-37.0, 37.0]
+a = [-1e6, 1e6]
+sampling = "uniform"
+points = 500
+sweep_points = 10000
+
+[[owens_t.domain]]
+h = [-37.0, 37.0]
+a = [-1e6, 1e6]
+sampling = "log-symmetric"
+points = 500
+sweep_points = 10000
+
+[[owens_t.domain]]
+h = [-37.0, 37.0]
+a = [-2.0, 2.0]
+sampling = "uniform"
+points = 500
+sweep_points = 10000

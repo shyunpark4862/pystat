@@ -230,6 +230,28 @@ def _jacobi(which: int):
     return call
 
 
+def _owens_t(h: object, a: object) -> object:
+    """Owen's T by rigorous integration for |a| <= 1, and for |a| > 1 by the identity
+    T(h, a) = (Q(h) + Q(ah)) / 2 - Q(h) Q(ah) - T(ah, 1/a), Q the upper normal tail."""
+    import flint
+
+    arb = flint.arb
+    h = abs(h)
+    sign = -1 if float(a.mid()) < 0 else 1
+    a = abs(a)
+    if float(a.mid()) <= 1:
+        value = flint.acb.integral(
+            lambda x, _: (-(h * h) * (1 + x * x) / 2).exp() / (1 + x * x), 0, a
+        ).real / (2 * arb.pi())
+        return sign * value
+
+    def q(x: object) -> object:
+        return (x / arb(2).sqrt()).erfc() / 2
+
+    qh, qah = q(h), q(a * h)
+    return sign * ((qh + qah) / 2 - qh * qah - _owens_t(a * h, 1 / a))
+
+
 def _arb_namespace(flint_module: object) -> dict:
     arb = flint_module.arb  # type: ignore[attr-defined]
 
@@ -258,6 +280,7 @@ def _arb_namespace(flint_module: object) -> dict:
         "elliptic_pi_inc",
     ):
         namespace[name] = _acb_real(name)
+    namespace["owens_t"] = _owens_t
     namespace["jacobi_sn"] = _jacobi(0)
     namespace["jacobi_cn"] = _jacobi(1)
     namespace["jacobi_dn"] = _jacobi(2)

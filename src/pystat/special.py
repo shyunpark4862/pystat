@@ -44,6 +44,7 @@ log_gamma = _impl.log_gamma
 log_sub_exp = _impl.log_sub_exp
 logistic = _impl.logistic
 logit = _impl.logit
+owens_t = _impl.owens_t
 pochhammer = _impl.pochhammer
 polygamma = _impl.polygamma
 reciprocal_gamma = _impl.reciprocal_gamma
@@ -87,6 +88,7 @@ __all__ = [
     "log_sub_exp",
     "logistic",
     "logit",
+    "owens_t",
     "pochhammer",
     "polygamma",
     "reciprocal_gamma",

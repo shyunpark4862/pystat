@@ -50,6 +50,12 @@ def _namespace(**values: object) -> _Namespace:
     space["pi"] = flint.arb.pi()
     space["arb"] = flint.arb
     space["euler"] = flint.arb.const_euler()
+    space["gl_node"] = lambda n, k: flint.arb.legendre_p_root(
+        int(n.unique_fmpz()), int(k.unique_fmpz()), weight=True
+    )[0]
+    space["gl_weight"] = lambda n, k: flint.arb.legendre_p_root(
+        int(n.unique_fmpz()), int(k.unique_fmpz()), weight=True
+    )[1]
     space["bernoulli"] = lambda n: flint.arb.bernoulli(int(n.unique_fmpz()))
     space.update(values)
     return space

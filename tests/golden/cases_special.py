@@ -60,4 +60,6 @@ def cases():
     yield "elliptic_e incomplete", lambda: S.elliptic_e(0.7, x)
     yield "elliptic_pi", lambda: S.elliptic_pi(p * 0.9, 0.5)
     yield "jacobi_elliptic", lambda: S.jacobi_elliptic(x * 3.0, 0.8)
+    yield "owens_t", lambda: S.owens_t(x, 0.6)
+    yield "owens_t large a", lambda: S.owens_t(1.5, a)
     yield "gcd", lambda: S.gcd(pyst.arange(100_000), 360)

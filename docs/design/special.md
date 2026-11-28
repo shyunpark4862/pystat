@@ -204,3 +204,15 @@ function. Functions are added in dependency order; each section is written when 
   circular and hyperbolic functions; m > 1 and m < 0 use the reciprocal and imaginary modulus
   transformations. The guaranteed domain stops at m = 0.99, where the asin steps become
   ill-conditioned. sn and cn are measured against the envelope 1.
+
+## 10. Owen's T
+
+- For 0 < a ≤ 1, `T(h, a) = e^(−h²/2) / (2π) ∫₀ᵃ e^(−h²x²/2) / (1 + x²) dx`: the integrand is
+  positive, so composite 20-point Gauss–Legendre keeps relative accuracy. Panels are at most 1/h
+  wide and end at 10/h, beyond which the integrand is below e⁻⁵⁰ of its value at 0. The prefactor
+  is a double-double exponential of `−h²/2`.
+- For a > 1, `T(h, a) = (Q(h) + Q(ah))/2 − Q(h) Q(ah) − T(ah, 1/a)` with `ah` formed exactly;
+  `Q(x) = erfc(x/√2)/2` applies the low part of `x/√2` to first order, since the relative
+  sensitivity of Q grows like x². T is even in h and odd in a; `T(0, a) = atan(a)/(2π)`,
+  `T(h, ∞) = Q(|h|)/2`.
+- References integrate rigorously with flint for |a| ≤ 1 and use the identity above for |a| > 1.

@@ -123,6 +123,9 @@ double elliptic_pi_incomplete(double n, double phi, double m);
 /** Jacobi's elliptic functions sn, cn, dn of u with parameter m. */
 void jacobi_elliptic(double u, double m, double& sn, double& cn, double& dn);
 
+/** Owen's T function T(h, a). */
+double owens_t(double h, double a);
+
 /** Lambert W on branch 0 or -1 (`branch` is 0 or -1). */
 double lambert_w(double x, double branch);
 
