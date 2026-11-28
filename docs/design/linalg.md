@@ -190,3 +190,25 @@ lands.
 - `eig_tridiagonal(d, e, *, vectors, index_range, value_range)`: real symmetric tridiagonal
   matrices; the whole spectrum by `stevd` (Accelerate's `stevr` takes 15 times as long and keeps
   orthogonality less well), subsets by `stevr`; ranges and the sign rule as in `eig`.
+
+## 7. Matrix functions
+
+- `expm(a, *, hermitian)`: scaling and squaring with Padé approximants of degree 3, 5, 7, 9 or
+  13 (Al-Mohy and Higham, 2009, algorithm 6.1): the degree and the scaling 2^−s follow from
+  `‖aᵏ‖^(1/k)`, exact for k = 4, 6 and estimated (Hager on the operator) for 8 and 10, and the
+  correction ℓ(a, m), which adds steps when `‖|a|^(2m+1)‖` (exact through `1ᵀ |a|^p`, with
+  gemv) signals non-normality. `(V − U)⁻¹ (V + U)` by LU, then s squarings. float32 uses degrees
+  up to 7 with the single-precision θ.
+- `sqrtm(a, *, hermitian)`: Schur methods. Real input uses the real Schur form (Higham): 1 × 1
+  blocks take the square root, a 2 × 2 block with eigenvalues θ ± iμ becomes
+  `αI + (B − θI)/(2α)`, `α = √((θ + |λ|)/2)`, and off-diagonal blocks solve small Sylvester
+  equations; complex input uses the complex Schur form with the scalar recurrence. Above 64
+  columns the triangle is halved (at a 2 × 2 block boundary) and the halves coupled by one
+  `trsyl`. A negative real eigenvalue of a real matrix has no real root: the result is `nan`.
+- `logm(a, *, hermitian)`: inverse scaling and squaring on the complex Schur form: square roots
+  until `‖T − I‖₁ ≤ 0.288`, the θ₇ of Al-Mohy and Higham, then the [7/7] Padé approximant of
+  `log(1 + x)` as 7-point Gauss–Legendre partial fractions, each a triangular solve, times 2^s.
+  A real input keeps the real part and gives `nan` with an eigenvalue on the negative real axis.
+- `hermitian=True`: `v f(w) vᴴ` from `syevd`.
+- Contracts: expm against mpmath, normalized by `max(1, ‖a‖)`; sqrtm by the residual
+  `‖x² − a‖ / ‖x‖²`; logm by `‖exp(l) − a‖` with the exponential in mpmath.

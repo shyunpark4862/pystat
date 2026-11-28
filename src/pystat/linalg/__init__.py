@@ -24,6 +24,7 @@ cross = _impl.cross
 det = _impl.det
 eig = _impl.eig
 eig_tridiagonal = _impl.eig_tridiagonal
+expm = _impl.expm
 hankel = _impl.hankel
 hessenberg = _impl.hessenberg
 inv = _impl.inv
@@ -31,6 +32,7 @@ kron = _impl.kron
 ldl = _impl.ldl
 least_squares = _impl.least_squares
 logdet = _impl.logdet
+logm = _impl.logm
 lu = _impl.lu
 lu_solve = _impl.lu_solve
 matrix_norm = _impl.matrix_norm
@@ -48,6 +50,7 @@ schur = _impl.schur
 solve = _impl.solve
 solve_banded = _impl.solve_banded
 solve_toeplitz = _impl.solve_toeplitz
+sqrtm = _impl.sqrtm
 subspace_angles = _impl.subspace_angles
 svd = _impl.svd
 toeplitz = _impl.toeplitz
@@ -66,6 +69,7 @@ __all__ = [
     "det",
     "eig",
     "eig_tridiagonal",
+    "expm",
     "hankel",
     "hessenberg",
     "inv",
@@ -73,6 +77,7 @@ __all__ = [
     "ldl",
     "least_squares",
     "logdet",
+    "logm",
     "lu",
     "lu_solve",
     "matrix_norm",
@@ -91,6 +96,7 @@ __all__ = [
     "solve",
     "solve_banded",
     "solve_toeplitz",
+    "sqrtm",
     "subspace_angles",
     "svd",
     "toeplitz",

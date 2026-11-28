@@ -257,3 +257,18 @@ tolerance = 1.0
 function = "pystat.linalg.eig_tridiagonal"
 measure = "max(||t v - v w|| / (||t|| n eps), orthogonality), whole spectrum and an index range"
 tolerance = 2.0
+
+[expm]
+function = "pystat.linalg.expm"
+measure = "||e - exact|| / (||exact|| n eps max(1, ||a||)), exact by mpmath"
+tolerance = 1.0
+
+[sqrtm]
+function = "pystat.linalg.sqrtm"
+measure = "||x x - a|| / (||x||^2 n eps)"
+tolerance = 5.0
+
+[logm]
+function = "pystat.linalg.logm"
+measure = "||exp(l) - a|| / (||a|| max(1, ||l||) n eps), exp by mpmath"
+tolerance = 3.0

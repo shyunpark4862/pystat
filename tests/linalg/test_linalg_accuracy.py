@@ -538,6 +538,36 @@ def measure(name: str) -> float:
                             max(norm(t), 1e-300) * n * eps(dtype)
                         )
                         worst = max(worst, residual, orthogonality(v, n, dtype))
+        elif name in ("expm", "sqrtm", "logm"):
+            import mpmath
+
+            mpmath.mp.dps = 40
+            for dtype in DTYPES:
+                real = np.dtype(dtype).kind == "f"
+                for n in (2, 5, 9):
+                    for scale in (0.05, 1.0, 6.0):
+                        z = rng.standard_normal((n, n))
+                        if not real:
+                            z = z + 1j * rng.standard_normal((n, n))
+                        if name == "expm":
+                            a = (scale * z / math.sqrt(n)).astype(dtype)
+                        else:
+                            # Eigenvalues near the positive axis: spd plus a small perturbation.
+                            spd = z @ z.conj().T / n + np.eye(n)
+                            a = (scale * (spd + 0.1 * z / math.sqrt(n))).astype(dtype)
+                        got = getattr(L, name)(pyst.asarray(a)).to_numpy().astype(complex)
+                        am = mpmath.matrix(a.astype(complex).tolist())
+                        if name == "expm":
+                            ref = np.array(mpmath.expm(am).tolist(), dtype=complex)
+                            err = norm(got - ref) / (norm(ref) * n * eps(dtype) * max(1.0, norm(a)))
+                        elif name == "sqrtm":
+                            err = norm(got @ got - a) / (norm(got) ** 2 * n * eps(dtype))
+                        else:
+                            back = np.array(
+                                mpmath.expm(mpmath.matrix(got.tolist())).tolist(), dtype=complex
+                            )
+                            err = norm(back - a) / (norm(a) * max(1.0, norm(got)) * n * eps(dtype))
+                        worst = max(worst, err)
         else:
             raise KeyError(name)
     return worst

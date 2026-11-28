@@ -188,4 +188,11 @@ NDArray subspace_angles(const NDArray& a, const NDArray& b);
 void eig_tridiagonal(const NDArray& d, const NDArray& e, bool vectors, const EigRange& range,
                      NDArray& w, NDArray& v);
 
+/** The matrix exponential, principal square root and principal logarithm; real input gives
+ * real output, nan where no real result exists. `hermitian` uses the eigendecomposition of the
+ * lower triangle. */
+NDArray expm(const NDArray& a, bool hermitian);
+NDArray sqrtm(const NDArray& a, bool hermitian);
+NDArray logm(const NDArray& a, bool hermitian);
+
 } // namespace pyst::linalg

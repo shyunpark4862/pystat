@@ -1665,6 +1665,108 @@
    }
   ]
  },
+ "expm": {
+  "head": [
+   {
+    "float": "0x1.389591f50133bp+0"
+   },
+   {
+    "float": "0x1.43c612847081ap-1"
+   },
+   {
+    "float": "-0x1.bc01bb79d9033p-4"
+   },
+   {
+    "float": "0x1.215733cd14ca6p-2"
+   },
+   {
+    "float": "0x1.f83f75330f940p-4"
+   },
+   {
+    "float": "-0x1.5d159c61b9bd5p-4"
+   },
+   {
+    "float": "0x1.6026950593474p-3"
+   },
+   {
+    "float": "0x1.c58c98dea24bbp-7"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "f8edfa11b505cbc435a5e3b83eb96130397eb9097bf41be439dbf30abc401c40",
+  "shape": [
+   20,
+   20
+  ]
+ },
+ "expm hermitian": {
+  "head": [
+   {
+    "float": "0x1.3e9bd9d8cbbeep+0"
+   },
+   {
+    "float": "0x1.3e886f2d7646cp-10"
+   },
+   {
+    "float": "-0x1.3d4abdc7ada63p-7"
+   },
+   {
+    "float": "-0x1.ca134a6648c55p-9"
+   },
+   {
+    "float": "0x1.3a7826f33ba9bp-12"
+   },
+   {
+    "float": "0x1.6afd2bdf05aafp-14"
+   },
+   {
+    "float": "0x1.337622b91c494p-10"
+   },
+   {
+    "float": "-0x1.912b132371748p-7"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "da679a1bae69b4c31463eca2146e982ae0fa8d637b5744c9b83cdcd2c70e2a8e",
+  "shape": [
+   20,
+   20
+  ]
+ },
+ "expm scaled": {
+  "head": [
+   {
+    "float": "0x1.8447229b3133ap+10"
+   },
+   {
+    "float": "0x1.34761821f656bp+9"
+   },
+   {
+    "float": "-0x1.78dbfa12bf952p+9"
+   },
+   {
+    "float": "0x1.38e58e9b0bcd8p+10"
+   },
+   {
+    "float": "0x1.cf92af258c578p+10"
+   },
+   {
+    "float": "0x1.19258a527e363p+10"
+   },
+   {
+    "float": "0x1.9c8568cc7a76fp+9"
+   },
+   {
+    "float": "0x1.671f7ebc26353p+9"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "8702d91e900e7807186aa3bdf51b3d21f134bd3d10b0bec11381a016c77d61cf",
+  "shape": [
+   20,
+   20
+  ]
+ },
  "hankel": {
   "head": [
    {
@@ -2301,6 +2403,40 @@
    {
     "float": "0x1.6573d1b5cb3c2p+1"
    }
+  ]
+ },
+ "logm": {
+  "head": [
+   {
+    "float": "0x1.8a7d9a108730ap+1"
+   },
+   {
+    "float": "0x1.624324038d7e6p-8"
+   },
+   {
+    "float": "-0x1.1cc4649ca0b9cp-5"
+   },
+   {
+    "float": "-0x1.74b0092917390p-7"
+   },
+   {
+    "float": "0x1.b25a0602f38f0p-11"
+   },
+   {
+    "float": "0x1.7a91abbd74800p-11"
+   },
+   {
+    "float": "0x1.323c0ff231960p-8"
+   },
+   {
+    "float": "-0x1.6b80db73a5a4bp-5"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "6641620cf88a5973014cd6341f006b7bdfa0951e80938105a2f495fc186f2af5",
+  "shape": [
+   20,
+   20
   ]
  },
  "lu": {
@@ -5410,6 +5546,44 @@
   "shape": [
    200
   ]
+ },
+ "sqrtm": {
+  "head": [
+   {
+    "float": "0x1.2b0aba6d3b5d9p+2"
+   },
+   {
+    "float": "0x1.814409510adc6p-7"
+   },
+   {
+    "float": "-0x1.4fe65959a7b2bp-4"
+   },
+   {
+    "float": "-0x1.ca24c2519b56ep-6"
+   },
+   {
+    "float": "0x1.1e7ed04b31d45p-9"
+   },
+   {
+    "float": "0x1.5a58c7e0704ebp-10"
+   },
+   {
+    "float": "0x1.5b3b5fc4659abp-7"
+   },
+   {
+    "float": "-0x1.ab0c58f5d97a9p-4"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "ddc06b1adb8955ebe4a8f4159d93074798a7940ca97b10914d33e7bbf66abaff",
+  "shape": [
+   20,
+   20
+  ]
+ },
+ "sqrtm complex": {
+  "error": "AttributeError",
+  "message": "'pystat._core.ndarray' object has no attribute 'conj'"
  },
  "subspace_angles": {
   "ndarray": "float64",

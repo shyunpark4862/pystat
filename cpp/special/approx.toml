@@ -325,3 +325,15 @@ split = true
 [inv_sqrt_pi_dd]
 value = "1 / sqrt(pi)"
 split = true
+
+# --- matrix logarithm (pyst.linalg) ------------------------------------------------------------
+
+# 7-point Gauss-Legendre nodes and weights on [-1, 1]: on [0, 1] they give the [7/7] Padé
+# approximant of log(1 + x) in partial fractions.
+[gauss_legendre7_nodes]
+values = "gl_node(arb(7), k)"
+k = [0, 6]
+
+[gauss_legendre7_weights]
+values = "gl_weight(arb(7), k)"
+k = [0, 6]

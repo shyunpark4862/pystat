@@ -646,6 +646,32 @@ void bind_linalg(nb::module_& parent) {
         nb::arg("index_range") = nb::none(), nb::arg("value_range") = nb::none(),
         "Eigenvalues (ascending) and vectors of the symmetric tridiagonal matrix with diagonal d "
         "and off-diagonal e.");
+    m.def(
+        "expm",
+        [](nb::handle a, nb::handle hermitian) {
+            return nb::cast(
+                la::expm(array_arg(a, "expm", "a"), flag(hermitian, "expm", "hermitian")));
+        },
+        nb::arg("a"), nb::kw_only(), nb::arg("hermitian") = false,
+        "Matrix exponential (scaling and squaring with Pade approximants).");
+    m.def(
+        "sqrtm",
+        [](nb::handle a, nb::handle hermitian) {
+            return nb::cast(
+                la::sqrtm(array_arg(a, "sqrtm", "a"), flag(hermitian, "sqrtm", "hermitian")));
+        },
+        nb::arg("a"), nb::kw_only(), nb::arg("hermitian") = false,
+        "Principal matrix square root (blocked Schur method); nan for real input without a real "
+        "root.");
+    m.def(
+        "logm",
+        [](nb::handle a, nb::handle hermitian) {
+            return nb::cast(
+                la::logm(array_arg(a, "logm", "a"), flag(hermitian, "logm", "hermitian")));
+        },
+        nb::arg("a"), nb::kw_only(), nb::arg("hermitian") = false,
+        "Principal matrix logarithm (inverse scaling and squaring); nan for real input without a "
+        "real logarithm.");
 }
 
 } // namespace pyst::bind

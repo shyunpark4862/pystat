@@ -718,3 +718,25 @@ inline constexpr DoubleDouble kTwoOverSqrtPiDd{0x1.20dd750429b6dp+0, 0x1.1ae3a91
 
 // inv_sqrt_pi_dd: 1 / sqrt(pi)
 inline constexpr DoubleDouble kInvSqrtPiDd{0x1.20dd750429b6dp-1, 0x1.1ae3a914fed80p-57};
+
+// gauss_legendre7_nodes: gl_node(arb(7), k)
+inline constexpr std::array<double, 7> kGaussLegendre7Nodes{
+    0x1.e5f178e7c6229p-1,
+    0x1.7ba9f9be3a1d6p-1,
+    0x1.9f95df119fd62p-2,
+    0x0.0p+0,
+    -0x1.9f95df119fd62p-2,
+    -0x1.7ba9f9be3a1d6p-1,
+    -0x1.e5f178e7c6229p-1,
+};
+
+// gauss_legendre7_weights: gl_weight(arb(7), k)
+inline constexpr std::array<double, 7> kGaussLegendre7Weights{
+    0x1.092f69f826d57p-3,
+    0x1.1e6b1713d8644p-2,
+    0x1.86fe74ee32b3dp-2,
+    0x1.abfd7e03c2fa6p-2,
+    0x1.86fe74ee32b3dp-2,
+    0x1.1e6b1713d8644p-2,
+    0x1.092f69f826d57p-3,
+};
