@@ -176,7 +176,8 @@ def _sample_interval(
         if smallest > SMALLEST_MAGNITUDE:
             bottom = max(bottom, smallest)
             top = max(top, bottom)
-        value = math.exp(rng.uniform(math.log(bottom), math.log(top)))
+        # exp of log(top) may round above top (to inf for the largest float64).
+        value = min(top, math.exp(rng.uniform(math.log(bottom), math.log(top))))
         return sign * value
     raise ValueError(f"unknown sampling rule {rule!r}")
 
@@ -286,15 +287,24 @@ def _beta_i(x: object, a: object, b: object) -> object:
     as the value has leading zeros.
     """
     if _beta_small_side_lower(x, a, b):
-        return x.beta_lower(a, b, 1)
-    return 1 - (1 - x).beta_lower(b, a, 1)
+        return _probability(x.beta_lower(a, b, 1))
+    return 1 - _probability((1 - x).beta_lower(b, a, 1))
+
+
+def _probability(value: object) -> object:
+    """A regularized incomplete beta ball intersected with [0, 1]: at low precision flint may
+    return balls of enormous radius for tiny parameters, whose midpoint can lie far outside."""
+    import flint
+
+    unit = flint.arb(0.5, 0.5)
+    return value.intersection(unit) if value.overlaps(unit) else value
 
 
 def _beta_j(x: object, a: object, b: object) -> object:
     """1 - I_x(a, b), likewise."""
     if _beta_small_side_lower(x, a, b):
-        return 1 - x.beta_lower(a, b, 1)
-    return (1 - x).beta_lower(b, a, 1)
+        return 1 - _probability(x.beta_lower(a, b, 1))
+    return _probability((1 - x).beta_lower(b, a, 1))
 
 
 def _acb_real(name: str):
