@@ -386,7 +386,8 @@ Mat<T> expm_one(std::int64_t n, Mat<T> a) {
 
 /** Complex Schur form a = z t zᴴ (t upper triangular), column-major, in place. */
 template <class C>
-void complex_schur(std::int64_t n, Mat<C>& t, Mat<C>& z) {
+void complex_schur(std::int64_t n, Mat<C>& t, Mat<C>& z, const char* function, std::int64_t index,
+                   std::int64_t count) {
     using T = C;
     z.assign(static_cast<std::size_t>(std::max<std::int64_t>(n * n, 1)), C(0));
     if (n == 0) {
@@ -409,7 +410,8 @@ void complex_schur(std::int64_t n, Mat<C>& t, Mat<C>& z) {
     PYST_LAPACK(gees, &jobvs, &sort, nullptr, &nn, t.data(), &nn, &sdim, w.data(), z.data(), &nn,
                 work.data(), &lwork, rwork.data(), bwork.data(), &info);
     if (info > 0) {
-        throw LinAlgError("the Schur decomposition did not converge");
+        fail(function, index, count, "did not converge in the Schur decomposition",
+             "check the input for extreme values");
     }
 }
 
@@ -522,7 +524,8 @@ Mat<C> log_triangular(std::int64_t n, Mat<C> t) {
 
 /** Real Schur form a = z t zᵀ (t quasi-triangular with 1 x 1 and standardized 2 x 2 blocks). */
 template <class T>
-void real_schur(std::int64_t n, Mat<T>& t, Mat<T>& z) {
+void real_schur(std::int64_t n, Mat<T>& t, Mat<T>& z, const char* function, std::int64_t index,
+                std::int64_t count) {
     z.assign(static_cast<std::size_t>(std::max<std::int64_t>(n * n, 1)), T(0));
     if (n == 0) {
         return;
@@ -544,7 +547,8 @@ void real_schur(std::int64_t n, Mat<T>& t, Mat<T>& z) {
     PYST_LAPACK(gees, &jobvs, &sort, nullptr, &nn, t.data(), &nn, &sdim, wr.data(), wi.data(),
                 z.data(), &nn, work.data(), &lwork, bwork.data(), &info);
     if (info > 0) {
-        throw LinAlgError("the Schur decomposition did not converge");
+        fail(function, index, count, "did not converge in the Schur decomposition",
+             "check the input for extreme values");
     }
 }
 
@@ -653,11 +657,7 @@ template <class T>
 Mat<T> back_transform_real(std::int64_t n, const Mat<T>& z, const Mat<T>& f) {
     Mat<T> zf = mul(n, z, f);
     Mat<T> zt(static_cast<std::size_t>(n * n));
-    for (std::int64_t i = 0; i < n; ++i) {
-        for (std::int64_t j = 0; j < n; ++j) {
-            zt[static_cast<std::size_t>(i + j * n)] = z[static_cast<std::size_t>(j + i * n)];
-        }
-    }
+    transpose_copy(z.data(), n, n, n, zt.data(), n);
     return mul(n, zf, zt);
 }
 
@@ -666,12 +666,7 @@ template <class C>
 Mat<C> back_transform(std::int64_t n, const Mat<C>& z, const Mat<C>& f) {
     Mat<C> zf = mul(n, z, f);
     Mat<C> zh(static_cast<std::size_t>(n * n));
-    for (std::int64_t i = 0; i < n; ++i) {
-        for (std::int64_t j = 0; j < n; ++j) {
-            zh[static_cast<std::size_t>(i + j * n)] =
-                std::conj(z[static_cast<std::size_t>(j + i * n)]);
-        }
-    }
+    transpose_copy<C, true>(z.data(), n, n, n, zh.data(), n);
     return mul(n, zf, zh);
 }
 
@@ -714,107 +709,106 @@ NDArray matrix_function(const NDArray& a_in, Function fn, bool hermitian) {
     NDArray a = contiguous(a_in, a_in.shape(), d);
     NDArray out = NDArray::allocate(d, a_in.shape());
     std::int64_t count = shape_size(batch, name);
+    if (n == 0) {
+        return out;
+    }
     dispatch(d, [&]<class T>() {
         using C = std::complex<Real<T>>;
-        Mat<T> w;
-        for (std::int64_t t = 0; t < count; ++t) {
-            load(a, t, n, n, w);
-            Mat<T> result;
-            if (n == 0) {
-                continue;
-            }
-            if (hermitian) {
-                // f on the eigenvalues of the lower triangle: v diag(f(w)) vᴴ.
-                std::vector<Real<T>> values(static_cast<std::size_t>(n));
-                Int info = lapack::syevd<T>('V', n, w.data(), n, values.data());
-                if (info > 0) {
-                    fail(name, t, count, "did not converge in the eigenvalue solver",
-                         "check the input for extreme values");
-                }
-                Mat<T> fv(static_cast<std::size_t>(n * n));
-                for (std::int64_t j = 0; j < n; ++j) {
-                    T fj = apply_scalar<T>(fn, values[static_cast<std::size_t>(j)]);
-                    for (std::int64_t i = 0; i < n; ++i) {
-                        fv[static_cast<std::size_t>(i + j * n)] =
-                            w[static_cast<std::size_t>(i + j * n)] * fj;
+        for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
+            Mat<T> w;
+            for (std::int64_t t = lo; t < hi; ++t) {
+                need_finite<T>(a, t, n * n, name, count);
+                load(a, t, n, n, w);
+                Mat<T> result;
+                if (hermitian) {
+                    // f on the eigenvalues of the lower triangle: v diag(f(w)) vᴴ.
+                    std::vector<Real<T>> values(static_cast<std::size_t>(n));
+                    Int info = lapack::syevd<T>('V', n, w.data(), n, values.data());
+                    if (info > 0) {
+                        fail(name, t, count, "did not converge in the eigenvalue solver",
+                             "check the input for extreme values");
                     }
-                }
-                result.assign(static_cast<std::size_t>(n * n), T(0));
-                Mat<T> vh(static_cast<std::size_t>(n * n));
-                for (std::int64_t i = 0; i < n; ++i) {
+                    Mat<T> fv(static_cast<std::size_t>(n * n));
                     for (std::int64_t j = 0; j < n; ++j) {
-                        vh[static_cast<std::size_t>(i + j * n)] =
-                            conj_of(w[static_cast<std::size_t>(j + i * n)]);
-                    }
-                }
-                mul(n, fv.data(), vh.data(), result.data());
-            } else if (fn == Function::Exp) {
-                result = expm_one<T>(n, w);
-            } else if (fn == Function::Sqrt && !kComplex<T>) {
-                if constexpr (!kComplex<T>) {
-                    // Real Schur method: real arithmetic throughout. A negative 1 x 1 block is a
-                    // negative real eigenvalue, which has no real square root.
-                    Mat<T> z;
-                    real_schur(n, w, z);
-                    bool negative = false;
-                    for (std::int64_t k = 0; k < n; ++k) {
-                        bool in_pair =
-                            (k + 1 < n && w[static_cast<std::size_t>(k + 1 + k * n)] != T(0)) ||
-                            (k > 0 && w[static_cast<std::size_t>(k + (k - 1) * n)] != T(0));
-                        if (!in_pair && w[static_cast<std::size_t>(k + k * n)] < 0) {
-                            negative = true;
+                        T fj = apply_scalar<T>(fn, values[static_cast<std::size_t>(j)]);
+                        for (std::int64_t i = 0; i < n; ++i) {
+                            fv[static_cast<std::size_t>(i + j * n)] =
+                                w[static_cast<std::size_t>(i + j * n)] * fj;
                         }
                     }
-                    if (negative) {
-                        result.assign(static_cast<std::size_t>(n * n),
-                                      std::numeric_limits<T>::quiet_NaN());
-                    } else {
-                        Mat<T> r(static_cast<std::size_t>(n * n), T(0));
-                        sqrt_quasi_triangular(n, w, r, 0, n);
-                        result = back_transform_real(n, z, r);
-                    }
-                }
-            } else {
-                // Complex Schur form, f of the triangle, back-transform; a real input keeps the
-                // real part, and has no real result with an eigenvalue on the negative real axis.
-                Mat<C> tc(w.size());
-                for (std::size_t i = 0; i < w.size(); ++i) {
-                    tc[i] = C(w[i]);
-                }
-                Mat<C> z;
-                complex_schur(n, tc, z);
-                bool no_real_result = false;
-                if constexpr (!kComplex<T>) {
-                    for (std::int64_t i = 0; i < n; ++i) {
-                        C e = tc[static_cast<std::size_t>(i + i * n)];
-                        double tiny =
-                            64 * static_cast<double>(std::numeric_limits<Real<T>>::epsilon());
-                        if (e.real() < 0 && static_cast<double>(std::abs(e.imag())) <=
-                                                tiny * static_cast<double>(std::abs(e))) {
-                            no_real_result = true;
+                    result.assign(static_cast<std::size_t>(n * n), T(0));
+                    Mat<T> vh(static_cast<std::size_t>(n * n));
+                    transpose_copy<T, true>(w.data(), n, n, n, vh.data(), n);
+                    mul(n, fv.data(), vh.data(), result.data());
+                } else if (fn == Function::Exp) {
+                    result = expm_one<T>(n, w);
+                } else if (fn == Function::Sqrt && !kComplex<T>) {
+                    if constexpr (!kComplex<T>) {
+                        // Real Schur method: real arithmetic throughout. A negative 1 x 1 block is
+                        // a negative real eigenvalue, which has no real square root.
+                        Mat<T> z;
+                        real_schur(n, w, z, name, t, count);
+                        bool negative = false;
+                        for (std::int64_t k = 0; k < n; ++k) {
+                            bool in_pair =
+                                (k + 1 < n && w[static_cast<std::size_t>(k + 1 + k * n)] != T(0)) ||
+                                (k > 0 && w[static_cast<std::size_t>(k + (k - 1) * n)] != T(0));
+                            if (!in_pair && w[static_cast<std::size_t>(k + k * n)] < 0) {
+                                negative = true;
+                            }
+                        }
+                        if (negative) {
+                            result.assign(static_cast<std::size_t>(n * n),
+                                          std::numeric_limits<T>::quiet_NaN());
+                        } else {
+                            Mat<T> r(static_cast<std::size_t>(n * n), T(0));
+                            sqrt_quasi_triangular(n, w, r, 0, n);
+                            result = back_transform_real(n, z, r);
                         }
                     }
-                }
-                Mat<C> f;
-                if (fn == Function::Sqrt) {
-                    f.assign(static_cast<std::size_t>(n * n), C(0));
-                    sqrt_triangular(n, tc, f, 0, n);
                 } else {
-                    f = log_triangular(n, tc);
-                }
-                Mat<C> back = back_transform(n, z, f);
-                result.resize(back.size());
-                for (std::size_t i = 0; i < back.size(); ++i) {
-                    if constexpr (kComplex<T>) {
-                        result[i] = back[i];
+                    // Complex Schur form, f of the triangle, back-transform; a real input keeps the
+                    // real part, and has no real result with an eigenvalue on the negative real
+                    // axis.
+                    Mat<C> tc(w.size());
+                    for (std::size_t i = 0; i < w.size(); ++i) {
+                        tc[i] = C(w[i]);
+                    }
+                    Mat<C> z;
+                    complex_schur(n, tc, z, name, t, count);
+                    bool no_real_result = false;
+                    if constexpr (!kComplex<T>) {
+                        for (std::int64_t i = 0; i < n; ++i) {
+                            C e = tc[static_cast<std::size_t>(i + i * n)];
+                            double tiny =
+                                64 * static_cast<double>(std::numeric_limits<Real<T>>::epsilon());
+                            if (e.real() < 0 && static_cast<double>(std::abs(e.imag())) <=
+                                                    tiny * static_cast<double>(std::abs(e))) {
+                                no_real_result = true;
+                            }
+                        }
+                    }
+                    Mat<C> f;
+                    if (fn == Function::Sqrt) {
+                        f.assign(static_cast<std::size_t>(n * n), C(0));
+                        sqrt_triangular(n, tc, f, 0, n);
                     } else {
-                        result[i] =
-                            no_real_result ? std::numeric_limits<T>::quiet_NaN() : back[i].real();
+                        f = log_triangular(n, tc);
+                    }
+                    Mat<C> back = back_transform(n, z, f);
+                    result.resize(back.size());
+                    for (std::size_t i = 0; i < back.size(); ++i) {
+                        if constexpr (kComplex<T>) {
+                            result[i] = back[i];
+                        } else {
+                            result[i] = no_real_result ? std::numeric_limits<T>::quiet_NaN()
+                                                       : back[i].real();
+                        }
                     }
                 }
+                store(result, n, t, n, n, out);
             }
-            store(result, n, t, n, n, out);
-        }
+        });
     });
     return out;
 }

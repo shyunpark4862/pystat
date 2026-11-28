@@ -63,25 +63,25 @@ def test_svd(rng):
 def test_eig_hermitian(rng):
     m = rng.standard_normal((6, 6))
     a = m + m.T
-    w, v = L.eig(arr(a), hermitian=True)
+    w, v = L.eig(arr(a), structure="hermitian")
     assert np.all(np.diff(w.to_numpy()) >= 0) and w.dtype == pyst.float64
     assert np.allclose(a @ v.to_numpy(), v.to_numpy() * w.to_numpy())
     largest_is_positive(v.to_numpy())
-    sub = L.eig(arr(a), hermitian=True, index_range=(1, 3))
+    sub = L.eig(arr(a), structure="hermitian", index_range=(1, 3))
     assert np.allclose(sub.w.to_numpy(), w.to_numpy()[1:3])
     lo, hi = w.to_numpy()[1], w.to_numpy()[4]
-    values = L.eig(arr(a), hermitian=True, value_range=(lo, hi), vectors=False).to_numpy()
+    values = L.eig(arr(a), structure="hermitian", value_range=(lo, hi), vectors=False).to_numpy()
     assert np.allclose(values, w.to_numpy()[2:5])
     with pytest.raises(ValueError, match="single matrix"):
-        L.eig(arr(np.stack([a, a])), hermitian=True, value_range=(0.0, 1.0))
-    with pytest.raises(ValueError, match="hermitian=True"):
+        L.eig(arr(np.stack([a, a])), structure="hermitian", value_range=(0.0, 1.0))
+    with pytest.raises(ValueError, match="apply to structure"):
         L.eig(arr(a), index_range=(0, 2))
     # Generalized: a v = w b v with b positive definite.
     b = m @ m.T + 6 * np.eye(6)
-    w, v = L.eig(arr(a), arr(b), hermitian=True)
+    w, v = L.eig(arr(a), b=arr(b), structure="hermitian")
     assert np.allclose(a @ v.to_numpy(), b @ v.to_numpy() * w.to_numpy())
     with pytest.raises(pyst.LinAlgError, match="not positive definite"):
-        L.eig(arr(a), arr(-b), hermitian=True)
+        L.eig(arr(a), b=arr(-b), structure="hermitian")
 
 
 def test_eig_general(rng):
@@ -92,10 +92,10 @@ def test_eig_general(rng):
     largest_is_positive(v.to_numpy())
     assert L.eig(arr(a.astype(np.float32)), vectors=False).dtype == pyst.complex64
     b = rng.standard_normal((5, 5))
-    w, v = L.eig(arr(a), arr(b))
+    w, v = L.eig(arr(a), b=arr(b))
     assert np.allclose(a @ v.to_numpy(), b @ v.to_numpy() * w.to_numpy())
     # A singular b gives an infinite eigenvalue.
-    w = L.eig(arr(np.eye(2)), arr(np.diag([1.0, 0.0])), vectors=False).to_numpy()
+    w = L.eig(arr(np.eye(2)), b=arr(np.diag([1.0, 0.0])), vectors=False).to_numpy()
     assert np.isinf(w).sum() == 1
 
 
@@ -116,17 +116,19 @@ def test_least_squares(rng):
 
 def test_rank_pinv_cond(rng):
     r = rng.standard_normal((7, 2)) @ rng.standard_normal((2, 5))
-    assert L.rank(arr(r)) == 2 and L.rank(arr(r @ r.T), hermitian=True) == 2
+    assert L.rank(arr(r)) == 2 and L.rank(arr(r @ r.T), structure="symmetric") == 2
     assert L.rank(arr(np.zeros((3, 3)))) == 0
     assert L.rank(arr(r), rtol=0.0) >= 2
     assert np.allclose(L.pinv(arr(r)).to_numpy(), np.linalg.pinv(r))
-    assert np.allclose(L.pinv(arr(r @ r.T), hermitian=True).to_numpy(), np.linalg.pinv(r @ r.T))
+    assert np.allclose(
+        L.pinv(arr(r @ r.T), structure="hermitian").to_numpy(), np.linalg.pinv(r @ r.T)
+    )
     a = rng.standard_normal((4, 4))
     for o in (2, 1, math.inf, "fro"):
         assert L.cond(arr(a), ord=o) == pytest.approx(np.linalg.cond(a, o))
     assert L.cond(arr(np.zeros((2, 2))), ord=1) == math.inf
     assert L.cond(arr(a), ord=1, estimate=True) == pytest.approx(np.linalg.cond(a, 1), rel=0.5)
-    with pytest.raises(ValueError, match="ord=1"):
+    with pytest.raises(ValueError, match="estimate applies to ord=1"):
         L.cond(arr(a), estimate=True)
 
 

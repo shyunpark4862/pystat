@@ -138,7 +138,7 @@ def measure(name: str) -> float:
             for dtype, n, a in cases():
                 b = rng.standard_normal(n).astype(dtype)
                 f = L.lu(pyst.asarray(a), packed=True)
-                x = L.lu_solve(f.lu, f.perm, pyst.asarray(b)).to_numpy()
+                x = L.lu_solve(f.lu, f.permutation, pyst.asarray(b)).to_numpy()
                 worst = max(worst, solve_error(a, x, b, n, dtype))
         elif name == "cholesky":
             for dtype, n, a in cases("positive_definite"):
@@ -197,7 +197,7 @@ def measure(name: str) -> float:
         elif name == "eig_hermitian":
             for dtype, n, a in cases("hermitian"):
                 m = read_matrix(a, "hermitian")
-                w, v = L.eig(pyst.asarray(a), hermitian=True)
+                w, v = L.eig(pyst.asarray(a), structure="hermitian")
                 v = v.to_numpy().astype(complex)
                 residual = norm(m @ v - v * w.to_numpy())
                 worst = max(
@@ -207,7 +207,7 @@ def measure(name: str) -> float:
             for dtype, n, a in cases("hermitian"):
                 m = read_matrix(a, "hermitian")
                 first, last = n // 4, max(n // 4 + 1, (3 * n) // 4)
-                w, v = L.eig(pyst.asarray(a), hermitian=True, index_range=(first, last))
+                w, v = L.eig(pyst.asarray(a), structure="hermitian", index_range=(first, last))
                 v = v.to_numpy().astype(complex)
                 residual = norm(m @ v - v * w.to_numpy())
                 worst = max(
@@ -223,7 +223,7 @@ def measure(name: str) -> float:
             for dtype, n, a in cases("hermitian"):
                 b = matrix(rng, n, 10.0, dtype, "positive_definite")
                 m, bm = read_matrix(a, "hermitian"), read_matrix(b, "hermitian")
-                w, v = L.eig(pyst.asarray(a), pyst.asarray(b), hermitian=True)
+                w, v = L.eig(pyst.asarray(a), b=pyst.asarray(b), structure="hermitian")
                 v, w = v.to_numpy().astype(complex), w.to_numpy()
                 residual = norm(m @ v - (bm @ v) * w)
                 scale = (norm(m) + norm(bm) * float(np.max(np.abs(w)))) * norm(v)
@@ -286,7 +286,7 @@ def measure(name: str) -> float:
                 for hermitian in (True, False):
                     kind = "hermitian" if hermitian else "symmetric"
                     m = read_matrix(a, kind)
-                    l, d, perm = L.ldl(pyst.asarray(a), hermitian=hermitian)
+                    l, d, perm = L.ldl(pyst.asarray(a), structure=kind)
                     l, d, p = l.to_numpy().astype(complex), d.to_numpy(), perm.to_numpy()
                     adj = l.conj().T if hermitian else l.T
                     worst = max(worst, factor_error(m[p][:, p], l @ d @ adj, n, dtype))
@@ -323,7 +323,11 @@ def measure(name: str) -> float:
                     b = rng.standard_normal(n).astype(dtype)
                     structure = "positive_definite" if pd else "general"
                     x = L.solve_banded(
-                        pyst.asarray(ab), pyst.asarray(b), lower=lo, upper=up, structure=structure
+                        pyst.asarray(ab),
+                        pyst.asarray(b),
+                        lower_bandwidth=lo,
+                        upper_bandwidth=None if pd else up,
+                        structure=structure,
                     )
                     m = band if not pd else np.tril(band) + np.tril(band, -1).conj().T
                     worst = max(worst, solve_error(m, x.to_numpy(), b, n, dtype))
@@ -381,11 +385,11 @@ def measure(name: str) -> float:
                 if name == "kron":
                     got, ref = L.kron(pyst.asarray(a), pyst.asarray(b)), np.kron(a, b)
                 elif name == "block_diag":
-                    got = L.block_diag(pyst.asarray(a), pyst.asarray(b))
+                    got = L.block_diag([pyst.asarray(a), pyst.asarray(b)])
                     ref = np.zeros((5, 9), dtype=dtype)
                     ref[:3, :4], ref[3:, 4:] = a, b
                 elif name == "toeplitz":
-                    got = L.toeplitz(pyst.asarray(c), pyst.asarray(c[::-1].copy()))
+                    got = L.toeplitz(pyst.asarray(c), r=pyst.asarray(c[::-1].copy()))
                     ref = np.array(
                         [
                             [c[i - j] if i >= j else c[::-1][j - i] for j in range(6)]
@@ -396,7 +400,7 @@ def measure(name: str) -> float:
                     got = L.circulant(pyst.asarray(c))
                     ref = np.array([[c[(i - j) % 6] for j in range(6)] for i in range(6)])
                 else:
-                    got = L.hankel(pyst.asarray(c), pyst.asarray(c))
+                    got = L.hankel(pyst.asarray(c), r=pyst.asarray(c))
                     ref = np.array(
                         [
                             [c[i + j] if i + j < 6 else c[i + j - 5] for j in range(6)]
@@ -773,7 +777,9 @@ def partial_measure(name):
             a_norm = norm(dense)
             runs = [dict(which=w) for w in whiches] + [dict(sigma=0.3)]
             for opts in runs:
-                r = L.partial_eig(a, 4, hermitian=hermitian, rng=gen, **opts)
+                r = L.partial_eig(
+                    a, 4, structure="hermitian" if hermitian else "general", rng=gen, **opts
+                )
                 w, v = r.w.to_numpy(), r.v.to_numpy()
                 for i in range(4):
                     res = np.linalg.norm(dense @ v[:, i] - w[i] * v[:, i])

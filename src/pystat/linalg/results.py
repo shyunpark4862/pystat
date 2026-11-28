@@ -7,32 +7,33 @@ from pystat import _core
 
 
 class LU(NamedTuple):
-    """a[perm] = l @ u: l unit lower trapezoidal, u upper trapezoidal, perm an int64 array."""
+    """a[permutation] = l @ u: l unit lower trapezoidal, u upper trapezoidal, permutation an
+    int64 array."""
 
     l: _core.ndarray  # noqa: E741
     u: _core.ndarray
-    perm: _core.ndarray
+    permutation: _core.ndarray
 
 
 class LUPacked(NamedTuple):
     """Both LU factors in one array (l below the diagonal, unit diagonal implied), for lu_solve."""
 
     lu: _core.ndarray
-    perm: _core.ndarray
+    permutation: _core.ndarray
 
 
 class LogDet(NamedTuple):
-    """det(a) = sign * exp(logabsdet); sign is 0 and logabsdet -inf for a singular matrix."""
+    """det(a) = sign * exp(log_abs_det); sign is 0 and log_abs_det -inf for a singular matrix."""
 
     sign: object
-    logabsdet: object
+    log_abs_det: object
 
 
 class CholeskyPivoted(NamedTuple):
-    """a[perm][:, perm] = c @ c^H, with the columns of c from `rank` on zero."""
+    """a[permutation][:, permutation] = c @ c^H, with the columns of c from `rank` on zero."""
 
     c: _core.ndarray
-    perm: _core.ndarray
+    permutation: _core.ndarray
     rank: object
 
 
@@ -44,18 +45,18 @@ class QR(NamedTuple):
 
 
 class QRPivoted(NamedTuple):
-    """a[:, perm] = q @ r, with |r[i, i]| non-increasing (rank-revealing)."""
+    """a[:, permutation] = q @ r, with |r[i, i]| non-increasing (rank-revealing)."""
 
     q: _core.ndarray
     r: _core.ndarray
-    perm: _core.ndarray
+    permutation: _core.ndarray
 
 
 class RPivoted(NamedTuple):
     """The r factor and the column permutation of a pivoted QR (mode="r")."""
 
     r: _core.ndarray
-    perm: _core.ndarray
+    permutation: _core.ndarray
 
 
 class SVD(NamedTuple):
@@ -106,11 +107,12 @@ class Polar(NamedTuple):
 
 
 class LDL(NamedTuple):
-    """a[perm][:, perm] = l @ d @ l^H: l unit lower triangular, d with 1 x 1 and 2 x 2 blocks."""
+    """a[permutation][:, permutation] = l @ d @ l^H: l unit lower triangular, d with 1 x 1 and
+    2 x 2 blocks."""
 
     l: _core.ndarray  # noqa: E741
     d: _core.ndarray
-    perm: _core.ndarray
+    permutation: _core.ndarray
 
 
 class LeastSquares(NamedTuple):

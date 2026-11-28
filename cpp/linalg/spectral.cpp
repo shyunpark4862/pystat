@@ -218,12 +218,21 @@ void gemm_rows(bool ta, bool tb, std::int64_t m, std::int64_t n, std::int64_t k,
 /** Store a column-major n x n buffer into matrix t of a C-order stack. */
 template <class T>
 void put(const std::vector<T>& w, std::int64_t n, std::int64_t t, const NDArray& out) {
-    T* dst = reinterpret_cast<T*>(out.data()) + t * n * n;
-    for (std::int64_t i = 0; i < n; ++i) {
-        for (std::int64_t j = 0; j < n; ++j) {
-            dst[i * n + j] = w[static_cast<std::size_t>(i + j * n)];
+    store(w, n, t, n, n, out);
+}
+
+/** LinAlgError unless every matrix of the stack a is finite, before a decomposition that names
+ * another function. */
+void need_finite_stack(const NDArray& a_in, const char* function) {
+    DType d = compute_dtype(a_in.dtype(), function);
+    NDArray a = contiguous(a_in, a_in.shape(), d);
+    std::int64_t size = rows(a) * cols(a);
+    std::int64_t count = shape_size(batch_of(a, 2), function);
+    dispatch(d, [&]<class T>() {
+        for (std::int64_t t = 0; t < count; ++t) {
+            need_finite<T>(a, t, size, function, count);
         }
-    }
+    });
 }
 
 void need_single(const NDArray& a, const char* function) {
@@ -265,45 +274,49 @@ void hessenberg(const NDArray& a_in, NDArray& h, NDArray& q) {
     q = NDArray::allocate(d, a_in.shape());
     std::int64_t count = shape_size(batch, name);
     dispatch(d, [&]<class T>() {
-        std::vector<T> w;
-        std::vector<T> tau(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
-        for (std::int64_t t = 0; t < count; ++t) {
-            load(a, t, n, n, w);
-            Int nn = n;
-            Int ilo = 1;
-            Int ihi = n;
-            Int info = 0;
-            if (n > 1) {
-                Int lwork = -1;
-                T qy{};
-                PYST_LAPACK(gehrd, &nn, &ilo, &ihi, w.data(), &nn, tau.data(), &qy, &lwork, &info);
-                lwork = query(qy);
-                std::vector<T> work(static_cast<std::size_t>(lwork));
-                PYST_LAPACK(gehrd, &nn, &ilo, &ihi, w.data(), &nn, tau.data(), work.data(), &lwork,
-                            &info);
-            }
-            std::vector<T> qw = w;
-            // H is w with the reflectors below the subdiagonal cleared.
-            for (std::int64_t j = 0; j < n; ++j) {
-                for (std::int64_t i = j + 2; i < n; ++i) {
-                    w[static_cast<std::size_t>(i + j * n)] = T(0);
+        for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
+            std::vector<T> w;
+            std::vector<T> tau(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
+            for (std::int64_t t = lo; t < hi; ++t) {
+                need_finite<T>(a, t, n * n, name, count);
+                load(a, t, n, n, w);
+                Int nn = n;
+                Int ilo = 1;
+                Int ihi = n;
+                Int info = 0;
+                if (n > 1) {
+                    Int lwork = -1;
+                    T qy{};
+                    PYST_LAPACK(gehrd, &nn, &ilo, &ihi, w.data(), &nn, tau.data(), &qy, &lwork,
+                                &info);
+                    lwork = query(qy);
+                    std::vector<T> work(static_cast<std::size_t>(lwork));
+                    PYST_LAPACK(gehrd, &nn, &ilo, &ihi, w.data(), &nn, tau.data(), work.data(),
+                                &lwork, &info);
                 }
+                std::vector<T> qw = w;
+                // H is w with the reflectors below the subdiagonal cleared.
+                for (std::int64_t j = 0; j < n; ++j) {
+                    for (std::int64_t i = j + 2; i < n; ++i) {
+                        w[static_cast<std::size_t>(i + j * n)] = T(0);
+                    }
+                }
+                if (n > 1) {
+                    Int lwork = -1;
+                    T qy{};
+                    PYST_LAPACK_ORUN(orghr, unghr, &nn, &ilo, &ihi, qw.data(), &nn, tau.data(), &qy,
+                                     &lwork, &info);
+                    lwork = query(qy);
+                    std::vector<T> work(static_cast<std::size_t>(lwork));
+                    PYST_LAPACK_ORUN(orghr, unghr, &nn, &ilo, &ihi, qw.data(), &nn, tau.data(),
+                                     work.data(), &lwork, &info);
+                } else if (n == 1) {
+                    qw[0] = T(1);
+                }
+                put(w, n, t, h);
+                put(qw, n, t, q);
             }
-            if (n > 1) {
-                Int lwork = -1;
-                T qy{};
-                PYST_LAPACK_ORUN(orghr, unghr, &nn, &ilo, &ihi, qw.data(), &nn, tau.data(), &qy,
-                                 &lwork, &info);
-                lwork = query(qy);
-                std::vector<T> work(static_cast<std::size_t>(lwork));
-                PYST_LAPACK_ORUN(orghr, unghr, &nn, &ilo, &ihi, qw.data(), &nn, tau.data(),
-                                 work.data(), &lwork, &info);
-            } else if (n == 1) {
-                qw[0] = T(1);
-            }
-            put(w, n, t, h);
-            put(qw, n, t, q);
-        }
+        });
     });
 }
 
@@ -326,27 +339,32 @@ void schur(const NDArray& a_in, bool complex_output, SchurSort sort, NDArray& t_
     z_out = NDArray::allocate(d, a_in.shape());
     count_out = NDArray::allocate(DType::Int64, batch);
     std::int64_t count = shape_size(batch, name);
-    SortScope scope(sort);
     dispatch(d, [&]<class T>() {
-        std::vector<T> w;
-        std::vector<T> vs(static_cast<std::size_t>(std::max<std::int64_t>(n * n, 1)));
         auto* c = reinterpret_cast<std::int64_t*>(count_out.data());
-        for (std::int64_t t = 0; t < count; ++t) {
-            load(a, t, n, n, w);
-            Int sdim = 0;
-            Int info = n == 0 ? 0 : gees<T>(n, w.data(), vs.data(), sdim);
-            if (info > 0 && info <= n) {
-                fail(name, t, count, "did not converge in the QR algorithm",
-                     "check the input for extreme values");
+        for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
+            // The selection is thread-local: every block sets it on the thread that runs it.
+            SortScope scope(sort);
+            std::vector<T> w;
+            std::vector<T> vs(static_cast<std::size_t>(std::max<std::int64_t>(n * n, 1)));
+            for (std::int64_t t = lo; t < hi; ++t) {
+                need_finite<T>(a, t, n * n, name, count);
+                load(a, t, n, n, w);
+                Int sdim = 0;
+                Int info = n == 0 ? 0 : gees<T>(n, w.data(), vs.data(), sdim);
+                if (info > 0 && info <= n) {
+                    fail(name, t, count, "did not converge in the QR algorithm",
+                         "check the input for extreme values");
+                }
+                if (info == n + 1 || info == n + 2) {
+                    fail(name, t, count,
+                         "could not be reordered (eigenvalues too close to separate)",
+                         "the selected eigenvalues are ill-conditioned");
+                }
+                put(w, n, t, t_out);
+                put(vs, n, t, z_out);
+                c[t] = sdim;
             }
-            if (info == n + 1 || info == n + 2) {
-                fail(name, t, count, "could not be reordered (eigenvalues too close to separate)",
-                     "the selected eigenvalues are ill-conditioned");
-            }
-            put(w, n, t, t_out);
-            put(vs, n, t, z_out);
-            c[t] = sdim;
-        }
+        });
     });
 }
 
@@ -378,32 +396,38 @@ void qz(const NDArray& a_in, const NDArray& b_in, bool complex_output, SchurSort
     z = NDArray::allocate(d, full);
     count_out = NDArray::allocate(DType::Int64, batch);
     std::int64_t count = shape_size(batch, name);
-    SortScope scope(sort);
     dispatch(d, [&]<class T>() {
-        std::vector<T> wa;
-        std::vector<T> wb;
-        std::vector<T> vl(static_cast<std::size_t>(std::max<std::int64_t>(n * n, 1)));
-        std::vector<T> vr(static_cast<std::size_t>(std::max<std::int64_t>(n * n, 1)));
         auto* c = reinterpret_cast<std::int64_t*>(count_out.data());
-        for (std::int64_t t = 0; t < count; ++t) {
-            load(a, t, n, n, wa);
-            load(b, t, n, n, wb);
-            Int sdim = 0;
-            Int info = n == 0 ? 0 : gges<T>(n, wa.data(), wb.data(), vl.data(), vr.data(), sdim);
-            if (info > 0 && info <= n + 1) {
-                fail(name, t, count, "did not converge in the QZ algorithm",
-                     "check the input for extreme values");
+        for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
+            SortScope scope(sort);
+            std::vector<T> wa;
+            std::vector<T> wb;
+            std::vector<T> vl(static_cast<std::size_t>(std::max<std::int64_t>(n * n, 1)));
+            std::vector<T> vr(static_cast<std::size_t>(std::max<std::int64_t>(n * n, 1)));
+            for (std::int64_t t = lo; t < hi; ++t) {
+                need_finite<T>(a, t, n * n, name, count);
+                need_finite<T>(b, t, n * n, name, count);
+                load(a, t, n, n, wa);
+                load(b, t, n, n, wb);
+                Int sdim = 0;
+                Int info =
+                    n == 0 ? 0 : gges<T>(n, wa.data(), wb.data(), vl.data(), vr.data(), sdim);
+                if (info > 0 && info <= n + 1) {
+                    fail(name, t, count, "did not converge in the QZ algorithm",
+                         "check the input for extreme values");
+                }
+                if (info > n + 1) {
+                    fail(name, t, count,
+                         "could not be reordered (eigenvalues too close to separate)",
+                         "the selected eigenvalues are ill-conditioned");
+                }
+                put(wa, n, t, aa);
+                put(wb, n, t, bb);
+                put(vl, n, t, q);
+                put(vr, n, t, z);
+                c[t] = sdim;
             }
-            if (info > n + 1) {
-                fail(name, t, count, "could not be reordered (eigenvalues too close to separate)",
-                     "the selected eigenvalues are ill-conditioned");
-            }
-            put(wa, n, t, aa);
-            put(wb, n, t, bb);
-            put(vl, n, t, q);
-            put(vr, n, t, z);
-            c[t] = sdim;
-        }
+        });
     });
 }
 
@@ -413,6 +437,7 @@ void polar(const NDArray& a_in, bool left, NDArray& u_out, NDArray& p_out) {
     std::int64_t m = rows(a_in);
     std::int64_t n = cols(a_in);
     std::int64_t k = std::min(m, n);
+    need_finite_stack(a_in, name);
     NDArray u;
     NDArray s;
     NDArray vh;
@@ -424,28 +449,31 @@ void polar(const NDArray& a_in, bool left, NDArray& u_out, NDArray& p_out) {
     p_out = NDArray::allocate(d, with_core(batch, {side, side}));
     std::int64_t count = shape_size(batch, name);
     dispatch(d, [&]<class T>() {
-        for (std::int64_t t = 0; t < count; ++t) {
-            const T* uu = reinterpret_cast<const T*>(u.data()) + t * m * k;
-            const T* vv = reinterpret_cast<const T*>(vh.data()) + t * k * n;
-            const auto* ss = reinterpret_cast<const Real<T>*>(s.data()) + t * k;
-            T* uo = reinterpret_cast<T*>(u_out.data()) + t * m * n;
-            T* po = reinterpret_cast<T*>(p_out.data()) + t * side * side;
-            // u = U Vh; p = Vhᴴ S Vh (right) or U S Uᴴ (left), as gemm products.
-            gemm_rows<T>(false, false, m, n, k, uu, k, vv, n, uo, n);
-            std::vector<T> scaled(static_cast<std::size_t>(std::max<std::int64_t>(side * k, 1)));
-            for (std::int64_t l = 0; l < k; ++l) {
-                for (std::int64_t i = 0; i < side; ++i) {
-                    // Row l of S Vh (right) or of S Uᴴ (left), as a k x side block.
-                    T x = left ? conj_of(uu[i * k + l]) : vv[l * n + i];
-                    scaled[static_cast<std::size_t>(l * side + i)] = ss[l] * x;
+        for_each_matrix(count, std::max(m, n), [&](std::int64_t lo, std::int64_t hi) {
+            for (std::int64_t t = lo; t < hi; ++t) {
+                const T* uu = reinterpret_cast<const T*>(u.data()) + t * m * k;
+                const T* vv = reinterpret_cast<const T*>(vh.data()) + t * k * n;
+                const auto* ss = reinterpret_cast<const Real<T>*>(s.data()) + t * k;
+                T* uo = reinterpret_cast<T*>(u_out.data()) + t * m * n;
+                T* po = reinterpret_cast<T*>(p_out.data()) + t * side * side;
+                // u = U Vh; p = Vhᴴ S Vh (right) or U S Uᴴ (left), as gemm products.
+                gemm_rows<T>(false, false, m, n, k, uu, k, vv, n, uo, n);
+                std::vector<T> scaled(
+                    static_cast<std::size_t>(std::max<std::int64_t>(side * k, 1)));
+                for (std::int64_t l = 0; l < k; ++l) {
+                    for (std::int64_t i = 0; i < side; ++i) {
+                        // Row l of S Vh (right) or of S Uᴴ (left), as a k x side block.
+                        T x = left ? conj_of(uu[i * k + l]) : vv[l * n + i];
+                        scaled[static_cast<std::size_t>(l * side + i)] = ss[l] * x;
+                    }
+                }
+                if (left) {
+                    gemm_rows<T>(false, false, side, side, k, uu, k, scaled.data(), side, po, side);
+                } else {
+                    gemm_rows<T>(true, false, side, side, k, vv, n, scaled.data(), side, po, side);
                 }
             }
-            if (left) {
-                gemm_rows<T>(false, false, side, side, k, uu, k, scaled.data(), side, po, side);
-            } else {
-                gemm_rows<T>(true, false, side, side, k, vv, n, scaled.data(), side, po, side);
-            }
-        }
+        });
     });
 }
 
@@ -455,6 +483,7 @@ NDArray null_space(const NDArray& a_in, double rtol) {
     need_single(a_in, name);
     std::int64_t m = rows(a_in);
     std::int64_t n = cols(a_in);
+    need_finite_stack(a_in, name);
     NDArray u;
     NDArray s;
     NDArray vh;
@@ -488,6 +517,7 @@ NDArray column_space(const NDArray& a_in, double rtol) {
     need_single(a_in, name);
     std::int64_t m = rows(a_in);
     std::int64_t n = cols(a_in);
+    need_finite_stack(a_in, name);
     NDArray u;
     NDArray s;
     NDArray vh;
@@ -522,6 +552,8 @@ NDArray subspace_angles(const NDArray& a_in, const NDArray& b_in) {
         throw ValueError("subspace_angles: 'a' and 'b' must have the same number of rows");
     }
     DType d = joint_dtype(a_in, b_in, name);
+    need_finite_stack(a_in, name);
+    need_finite_stack(b_in, name);
     NDArray qa = column_space(contiguous(a_in, a_in.shape(), d), -1);
     NDArray qb = column_space(contiguous(b_in, b_in.shape(), d), -1);
     std::int64_t m = rows(qa);
@@ -610,6 +642,14 @@ void eig_tridiagonal(const NDArray& d_in, const NDArray& e_in, bool vectors, con
     }
     NDArray dd = contiguous(d_in, with_core(batch, {n}), d);
     NDArray ee = contiguous(e_in, with_core(batch, {std::max<std::int64_t>(n - 1, 0)}), d);
+    if (count == 0) {
+        std::int64_t width = range.by_index ? range.last - range.first : n;
+        w = NDArray::allocate(d, with_core(batch, {width}));
+        if (vectors) {
+            v = NDArray::allocate(d, with_core(batch, {n, width}));
+        }
+        return;
+    }
     dispatch(d, [&]<class T>() {
         if constexpr (!kComplex<T>) {
             std::int64_t width = range.by_index ? range.last - range.first : n;
@@ -621,6 +661,9 @@ void eig_tridiagonal(const NDArray& d_in, const NDArray& e_in, bool vectors, con
                 const T* dp = reinterpret_cast<const T*>(dd.data()) + t * n;
                 const T* ep =
                     reinterpret_cast<const T*>(ee.data()) + t * std::max<std::int64_t>(n - 1, 0);
+                if (!all_finite(dp, n) || !all_finite(ep, std::max<std::int64_t>(n - 1, 0))) {
+                    fail_not_finite(name, t, count);
+                }
                 diag.assign(dp, dp + n);
                 off.assign(ep, ep + std::max<std::int64_t>(n - 1, 0));
                 off.push_back(T(0));
@@ -684,7 +727,7 @@ void eig_tridiagonal(const NDArray& d_in, const NDArray& e_in, bool vectors, con
                 if (vectors) {
                     T* vo = reinterpret_cast<T*>(v.data()) + t * n * out_cols;
                     // The sign rule of section 3 (the largest entry positive), then the
-                    // column-major z into C order in cache-sized tiles.
+                    // column-major z into C order.
                     for (std::int64_t j = 0; j < out_cols; ++j) {
                         T* col = z.data() + j * n;
                         std::int64_t best = 0;
@@ -699,15 +742,8 @@ void eig_tridiagonal(const NDArray& d_in, const NDArray& e_in, bool vectors, con
                             }
                         }
                     }
-                    constexpr std::int64_t tile = 32;
-                    for (std::int64_t i0 = 0; i0 < n; i0 += tile) {
-                        for (std::int64_t j0 = 0; j0 < out_cols; j0 += tile) {
-                            for (std::int64_t j = j0; j < std::min(out_cols, j0 + tile); ++j) {
-                                for (std::int64_t i = i0; i < std::min(n, i0 + tile); ++i) {
-                                    vo[i * out_cols + j] = z[static_cast<std::size_t>(i + j * n)];
-                                }
-                            }
-                        }
+                    if (out_cols > 0) {
+                        transpose_copy(z.data(), out_cols, n, n, vo, out_cols);
                     }
                 }
             }

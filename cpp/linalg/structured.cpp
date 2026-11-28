@@ -188,7 +188,8 @@ Int tridiagonal_solve_fused(std::int64_t n, std::int64_t k, const T* band, const
         y0 += static_cast<double>(std::abs(p0[static_cast<std::size_t>(i)]));
         y1 += static_cast<double>(std::abs(p1[static_cast<std::size_t>(i)]));
     }
-    bound = std::max(y0 / probe_norm(n, false), y1 / probe_norm(n, true));
+    bound = std::isnan(y0 + y1) ? y0 + y1
+                                : std::max(y0 / probe_norm(n, false), y1 / probe_norm(n, true));
     return 0;
 }
 
@@ -259,7 +260,8 @@ Int tridiagonal_pd_solve_fused(std::int64_t n, std::int64_t k, const T* band, co
         y0 += static_cast<double>(std::abs(v0));
         y1 += static_cast<double>(std::abs(v1));
     }
-    bound = std::max(y0 / probe_norm(n, false), y1 / probe_norm(n, true));
+    bound = std::isnan(y0 + y1) ? y0 + y1
+                                : std::max(y0 / probe_norm(n, false), y1 / probe_norm(n, true));
     return 0;
 }
 
@@ -413,6 +415,9 @@ NDArray toeplitz(const NDArray& c_in, const NDArray* r_in) {
     }
     NDArray out = NDArray::allocate(d, with_core(batch, {m, n}));
     std::int64_t count = shape_size(batch, name);
+    if (m == 0 || n == 0) {
+        return out;
+    }
     dispatch(d, [&]<class T>() {
         // u[x] = t_(x - (m - 1)) for x = m - 1 - i + j, so that row i of T is the contiguous
         // slice u[m - 1 - i .. m - 1 - i + n): u holds c reversed, then r[1:] (or conj(c)[1:]).
@@ -481,6 +486,9 @@ NDArray hankel(const NDArray& c_in, const NDArray* r_in) {
     }
     NDArray out = NDArray::allocate(d, with_core(batch, {m, n}));
     std::int64_t count = shape_size(batch, name);
+    if (m == 0 || n == 0) {
+        return out;
+    }
     dispatch(d, [&]<class T>() {
         // h = c followed by r[1:] (or zeros): row i of H is the slice h[i .. i + n).
         std::vector<T> h(static_cast<std::size_t>(m + n - 1));
@@ -515,36 +523,42 @@ NDArray matrix_power(const NDArray& a_in, std::int64_t power, Conditioning& cond
     Shape batch = batch_of(a_in, 2);
     NDArray out = NDArray::allocate(d, a_in.shape());
     std::int64_t count = shape_size(batch, name);
+    if (n == 0) {
+        // No products: gemm does not take empty operands.
+        return out;
+    }
     dispatch(d, [&]<class T>() {
-        std::vector<T> result(static_cast<std::size_t>(n * n));
-        std::vector<T> square(static_cast<std::size_t>(n * n));
-        std::vector<T> tmp(static_cast<std::size_t>(n * n));
-        for (std::int64_t t = 0; t < count; ++t) {
-            // Repeated squaring: result = a^e from the binary digits of e, low to high.
-            std::fill(result.begin(), result.end(), T(0));
-            for (std::int64_t i = 0; i < n; ++i) {
-                result[static_cast<std::size_t>(i * n + i)] = T(1);
-            }
-            const T* src = at<T>(base) + t * n * n;
-            square.assign(src, src + n * n);
-            bool first = true;
-            for (std::uint64_t k = e; k > 0; k >>= 1) {
-                if ((k & 1) != 0) {
-                    if (first) {
-                        result = square;
-                        first = false;
-                    } else {
-                        gemm_plain<T>(n, result.data(), square.data(), tmp.data());
-                        result.swap(tmp);
+        for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
+            std::vector<T> result(static_cast<std::size_t>(n * n));
+            std::vector<T> square(static_cast<std::size_t>(n * n));
+            std::vector<T> tmp(static_cast<std::size_t>(n * n));
+            for (std::int64_t t = lo; t < hi; ++t) {
+                // Repeated squaring: result = a^e from the binary digits of e, low to high.
+                std::fill(result.begin(), result.end(), T(0));
+                for (std::int64_t i = 0; i < n; ++i) {
+                    result[static_cast<std::size_t>(i * n + i)] = T(1);
+                }
+                const T* src = at<T>(base) + t * n * n;
+                square.assign(src, src + n * n);
+                bool first = true;
+                for (std::uint64_t k = e; k > 0; k >>= 1) {
+                    if ((k & 1) != 0) {
+                        if (first) {
+                            result = square;
+                            first = false;
+                        } else {
+                            gemm_plain<T>(n, result.data(), square.data(), tmp.data());
+                            result.swap(tmp);
+                        }
+                    }
+                    if (k > 1) {
+                        gemm_plain<T>(n, square.data(), square.data(), tmp.data());
+                        square.swap(tmp);
                     }
                 }
-                if (k > 1) {
-                    gemm_plain<T>(n, square.data(), square.data(), tmp.data());
-                    square.swap(tmp);
-                }
+                std::copy(result.begin(), result.end(), at<T>(out) + t * n * n);
             }
-            std::copy(result.begin(), result.end(), at<T>(out) + t * n * n);
-        }
+        });
     });
     return out;
 }
@@ -565,63 +579,66 @@ void ldl(const NDArray& a_in, bool hermitian, NDArray& l, NDArray& dmat, NDArray
         auto adj = [&](T v) {
             return herm ? conj_of(v) : v;
         };
-        std::vector<T> w;
-        std::vector<Int> ipiv(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
-        std::vector<std::int64_t> q(static_cast<std::size_t>(n));
-        for (std::int64_t t = 0; t < count; ++t) {
-            load(a, t, n, n, w);
-            if (n > 0) {
-                lapack::sytrf<T>(herm, 'L', n, w.data(), n, ipiv.data());
-            }
-            // L = P(1) L(1) P(2) L(2) ...; with q the composed permutation, L[q] is unit lower
-            // triangular, and its column k holds the multipliers of step k permuted by the row
-            // interchanges of all later steps. Applying each interchange to the columns already
-            // done gives L[q] in O(n²), and a[q][:, q] = L[q] D L[q]ᴴ.
-            for (std::int64_t i = 0; i < n; ++i) {
-                q[static_cast<std::size_t>(i)] = i;
-            }
-            T* dout = at<T>(dmat) + t * n * n;
-            std::fill(dout, dout + n * n, T(0));
-            std::int64_t k = 0;
-            while (k < n) {
-                bool two = ipiv[static_cast<std::size_t>(k)] < 0;
-                std::int64_t size = two ? 2 : 1;
-                std::int64_t swap_row = two ? k + 1 : k;
-                std::int64_t p = (two ? -ipiv[static_cast<std::size_t>(k + 1)]
-                                      : ipiv[static_cast<std::size_t>(k)]) -
-                                 1;
-                if (p != swap_row) {
-                    for (std::int64_t j = 0; j < k; ++j) {
-                        std::swap(w[static_cast<std::size_t>(swap_row + j * n)],
-                                  w[static_cast<std::size_t>(p + j * n)]);
+        for_each_matrix(count, n, [&](std::int64_t lo_t, std::int64_t hi_t) {
+            std::vector<T> w;
+            std::vector<Int> ipiv(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
+            std::vector<std::int64_t> q(static_cast<std::size_t>(n));
+            for (std::int64_t t = lo_t; t < hi_t; ++t) {
+                need_finite<T>(a, t, n * n, name, count);
+                load(a, t, n, n, w);
+                if (n > 0) {
+                    lapack::sytrf<T>(herm, 'L', n, w.data(), n, ipiv.data());
+                }
+                // L = P(1) L(1) P(2) L(2) ...; with q the composed permutation, L[q] is unit lower
+                // triangular, and its column k holds the multipliers of step k permuted by the row
+                // interchanges of all later steps. Applying each interchange to the columns already
+                // done gives L[q] in O(n²), and a[q][:, q] = L[q] D L[q]ᴴ.
+                for (std::int64_t i = 0; i < n; ++i) {
+                    q[static_cast<std::size_t>(i)] = i;
+                }
+                T* dout = at<T>(dmat) + t * n * n;
+                std::fill(dout, dout + n * n, T(0));
+                std::int64_t k = 0;
+                while (k < n) {
+                    bool two = ipiv[static_cast<std::size_t>(k)] < 0;
+                    std::int64_t size = two ? 2 : 1;
+                    std::int64_t swap_row = two ? k + 1 : k;
+                    std::int64_t p = (two ? -ipiv[static_cast<std::size_t>(k + 1)]
+                                          : ipiv[static_cast<std::size_t>(k)]) -
+                                     1;
+                    if (p != swap_row) {
+                        for (std::int64_t j = 0; j < k; ++j) {
+                            std::swap(w[static_cast<std::size_t>(swap_row + j * n)],
+                                      w[static_cast<std::size_t>(p + j * n)]);
+                        }
+                        std::swap(q[static_cast<std::size_t>(swap_row)],
+                                  q[static_cast<std::size_t>(p)]);
                     }
-                    std::swap(q[static_cast<std::size_t>(swap_row)],
-                              q[static_cast<std::size_t>(p)]);
+                    dout[k * n + k] = herm ? T(std::real(w[static_cast<std::size_t>(k + k * n)]))
+                                           : w[static_cast<std::size_t>(k + k * n)];
+                    if (two) {
+                        T off = w[static_cast<std::size_t>(k + 1 + k * n)];
+                        dout[(k + 1) * n + k] = off;
+                        dout[k * n + k + 1] = adj(off);
+                        dout[(k + 1) * n + k + 1] =
+                            herm ? T(std::real(w[static_cast<std::size_t>(k + 1 + (k + 1) * n)]))
+                                 : w[static_cast<std::size_t>(k + 1 + (k + 1) * n)];
+                        // That entry belongs to D, not to L.
+                        w[static_cast<std::size_t>(k + 1 + k * n)] = T(0);
+                    }
+                    k += size;
                 }
-                dout[k * n + k] = herm ? T(std::real(w[static_cast<std::size_t>(k + k * n)]))
-                                       : w[static_cast<std::size_t>(k + k * n)];
-                if (two) {
-                    T off = w[static_cast<std::size_t>(k + 1 + k * n)];
-                    dout[(k + 1) * n + k] = off;
-                    dout[k * n + k + 1] = adj(off);
-                    dout[(k + 1) * n + k + 1] =
-                        herm ? T(std::real(w[static_cast<std::size_t>(k + 1 + (k + 1) * n)]))
-                             : w[static_cast<std::size_t>(k + 1 + (k + 1) * n)];
-                    // That entry belongs to D, not to L.
-                    w[static_cast<std::size_t>(k + 1 + k * n)] = T(0);
+                T* lo = at<T>(l) + t * n * n;
+                for (std::int64_t i = 0; i < n; ++i) {
+                    for (std::int64_t j = 0; j < n; ++j) {
+                        lo[i * n + j] =
+                            j > i ? T(0) : (j == i ? T(1) : w[static_cast<std::size_t>(i + j * n)]);
+                    }
                 }
-                k += size;
+                auto* po = reinterpret_cast<std::int64_t*>(perm.data()) + t * n;
+                std::copy(q.begin(), q.end(), po);
             }
-            T* lo = at<T>(l) + t * n * n;
-            for (std::int64_t i = 0; i < n; ++i) {
-                for (std::int64_t j = 0; j < n; ++j) {
-                    lo[i * n + j] =
-                        j > i ? T(0) : (j == i ? T(1) : w[static_cast<std::size_t>(i + j * n)]);
-                }
-            }
-            auto* po = reinterpret_cast<std::int64_t*>(perm.data()) + t * n;
-            std::copy(q.begin(), q.end(), po);
-        }
+        });
     });
 }
 
@@ -640,55 +657,59 @@ NDArray cholesky_update(const NDArray& c_in, const NDArray& v_in, bool downdate,
     NDArray out = NDArray::allocate(d, with_core(batch, {n, n}));
     std::int64_t count = shape_size(batch, name);
     dispatch(d, [&]<class T>() {
-        std::vector<T> lw(static_cast<std::size_t>(n * n));
-        std::vector<T> x(static_cast<std::size_t>(n));
-        for (std::int64_t t = 0; t < count; ++t) {
-            const T* src = at<T>(c) + t * n * n;
-            // Work on the lower factor L (C order); an upper factor U = Lᴴ.
-            for (std::int64_t i = 0; i < n; ++i) {
-                for (std::int64_t j = 0; j < n; ++j) {
-                    lw[static_cast<std::size_t>(i * n + j)] =
-                        upper ? (i >= j ? conj_of(src[j * n + i]) : T(0))
-                              : (i >= j ? src[i * n + j] : T(0));
+        for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
+            std::vector<T> lw(static_cast<std::size_t>(n * n));
+            std::vector<T> x(static_cast<std::size_t>(n));
+            for (std::int64_t t = lo; t < hi; ++t) {
+                const T* src = at<T>(c) + t * n * n;
+                if (!all_finite(src, n * n) || !all_finite(at<T>(v) + t * n, n)) {
+                    fail_not_finite(name, t, count);
+                }
+                // Work on the lower factor L (C order); an upper factor U = Lᴴ.
+                for (std::int64_t i = 0; i < n; ++i) {
+                    for (std::int64_t j = 0; j < n; ++j) {
+                        lw[static_cast<std::size_t>(i * n + j)] =
+                            upper ? (i >= j ? conj_of(src[j * n + i]) : T(0))
+                                  : (i >= j ? src[i * n + j] : T(0));
+                    }
+                }
+                std::copy(at<T>(v) + t * n, at<T>(v) + (t + 1) * n, x.begin());
+                for (std::int64_t k = 0; k < n; ++k) {
+                    Real<T> lkk = std::real(lw[static_cast<std::size_t>(k * n + k)]);
+                    Real<T> xk = std::abs(x[static_cast<std::size_t>(k)]);
+                    if (!(lkk > 0)) {
+                        fail(name, t, count, "has a non-positive diagonal entry in its factor",
+                             "pass the Cholesky factor of a positive definite matrix");
+                    }
+                    // A rotation (update) or a hyperbolic rotation (downdate) that zeros x[k]:
+                    // a' = c a + s̄ x, x' = c x - s a for the update, a' = c a - s̄ x, x' = c x - s a
+                    // for the downdate, with c = L[k, k] / r and s = x[k] / r.
+                    Real<T> rr = downdate ? (lkk - xk) * (lkk + xk) : lkk * lkk + xk * xk;
+                    if (!(rr > 0)) {
+                        fail(name, t, count, "is not positive definite after the downdate",
+                             "the downdated matrix must stay positive definite");
+                    }
+                    Real<T> r = std::sqrt(rr);
+                    Real<T> cs = lkk / r;
+                    T sn = x[static_cast<std::size_t>(k)] / r;
+                    lw[static_cast<std::size_t>(k * n + k)] = T(r);
+                    for (std::int64_t i = k + 1; i < n; ++i) {
+                        T a = lw[static_cast<std::size_t>(i * n + k)];
+                        T xi = x[static_cast<std::size_t>(i)];
+                        T na = downdate ? cs * a - conj_of(sn) * xi : cs * a + conj_of(sn) * xi;
+                        x[static_cast<std::size_t>(i)] = cs * xi - sn * a;
+                        lw[static_cast<std::size_t>(i * n + k)] = na;
+                    }
+                    x[static_cast<std::size_t>(k)] = T(0);
+                }
+                T* o = at<T>(out) + t * n * n;
+                if (upper) {
+                    transpose_copy<T, true>(lw.data(), n, n, n, o, n);
+                } else {
+                    std::copy(lw.begin(), lw.end(), o);
                 }
             }
-            std::copy(at<T>(v) + t * n, at<T>(v) + (t + 1) * n, x.begin());
-            for (std::int64_t k = 0; k < n; ++k) {
-                Real<T> lkk = std::real(lw[static_cast<std::size_t>(k * n + k)]);
-                Real<T> xk = std::abs(x[static_cast<std::size_t>(k)]);
-                if (!(lkk > 0)) {
-                    fail(name, t, count, "has a non-positive diagonal entry in its factor",
-                         "pass the Cholesky factor of a positive definite matrix");
-                }
-                // A rotation (update) or a hyperbolic rotation (downdate) that zeros x[k]:
-                // a' = c a + s̄ x, x' = c x - s a for the update, a' = c a - s̄ x, x' = c x - s a
-                // for the downdate, with c = L[k, k] / r and s = x[k] / r.
-                Real<T> rr = downdate ? (lkk - xk) * (lkk + xk) : lkk * lkk + xk * xk;
-                if (!(rr > 0)) {
-                    fail(name, t, count, "is not positive definite after the downdate",
-                         "the downdated matrix must stay positive definite");
-                }
-                Real<T> r = std::sqrt(rr);
-                Real<T> cs = lkk / r;
-                T sn = x[static_cast<std::size_t>(k)] / r;
-                lw[static_cast<std::size_t>(k * n + k)] = T(r);
-                for (std::int64_t i = k + 1; i < n; ++i) {
-                    T a = lw[static_cast<std::size_t>(i * n + k)];
-                    T xi = x[static_cast<std::size_t>(i)];
-                    T na = downdate ? cs * a - conj_of(sn) * xi : cs * a + conj_of(sn) * xi;
-                    x[static_cast<std::size_t>(i)] = cs * xi - sn * a;
-                    lw[static_cast<std::size_t>(i * n + k)] = na;
-                }
-                x[static_cast<std::size_t>(k)] = T(0);
-            }
-            T* o = at<T>(out) + t * n * n;
-            for (std::int64_t i = 0; i < n; ++i) {
-                for (std::int64_t j = 0; j < n; ++j) {
-                    o[i * n + j] = upper ? conj_of(lw[static_cast<std::size_t>(j * n + i)])
-                                         : lw[static_cast<std::size_t>(i * n + j)];
-                }
-            }
-        }
+        });
     });
     return out;
 }
@@ -698,16 +719,15 @@ NDArray solve_banded(const NDArray& ab_in, const NDArray& b_in, std::int64_t low
     const char* name = "solve_banded";
     need_matrix(ab_in, name, "ab");
     if (lower < 0 || upper < 0) {
-        throw ValueError("solve_banded: 'lower' and 'upper' must be non-negative");
-    }
-    if (positive_definite && upper != 0) {
-        throw ValueError("solve_banded: structure=\"positive_definite\" reads the lower band "
-                         "only; pass upper=0");
+        throw ValueError("solve_banded: 'lower_bandwidth' and 'upper_bandwidth' must be "
+                         "non-negative");
     }
     std::int64_t bands = rows(ab_in);
     std::int64_t n = cols(ab_in);
     if (bands != lower + upper + 1) {
-        throw ValueError("solve_banded: 'ab' must have lower + upper + 1 = " +
+        throw ValueError(std::string("solve_banded: 'ab' must have ") +
+                         (positive_definite ? "lower_bandwidth + 1 = "
+                                            : "lower_bandwidth + upper_bandwidth + 1 = ") +
                          std::to_string(lower + upper + 1) + " rows, got " + std::to_string(bands));
     }
     bool vector = false;
@@ -723,144 +743,166 @@ NDArray solve_banded(const NDArray& ab_in, const NDArray& b_in, std::int64_t low
         return finish_rhs(out, batch, n, vector);
     }
     dispatch(d, [&]<class T>() {
-        std::vector<T> wb;
-        std::vector<T> band;
-        std::vector<Int> ipiv(static_cast<std::size_t>(n));
-        std::vector<T> dl;
-        std::vector<T> dd;
-        std::vector<T> du;
-        std::vector<T> du2;
-        std::vector<Real<T>> dr;
         Int cols_all = k + 2;
-        for (std::int64_t t = 0; t < count; ++t) {
-            const T* src = at<T>(ab) + t * bands * n;
-            bool tridiagonal = lower == 1 && (upper == 1 || positive_definite);
-            if (!tridiagonal) {
-                load(b, t, n, k, wb);
-                append_probes(wb, n, k, cols_all);
-            }
-            // The 1-norm of the band matrix: column j holds ab[upper + i - j, j].
-            double anorm = 0;
-            for (std::int64_t j = 0; j < n && tridiagonal; ++j) {
-                // Column j: du[j - 1] (row 0), d[j] (row 1), dl[j] (row 2), the last two
-                // mirrored for the positive definite storage (rows 0 and 1).
-                double sum = 0;
-                if (positive_definite) {
-                    sum = static_cast<double>(std::abs(src[j]));
-                    sum += j + 1 < n ? static_cast<double>(std::abs(src[n + j])) : 0.0;
-                    sum += j > 0 ? static_cast<double>(std::abs(src[n + j - 1])) : 0.0;
-                } else {
-                    sum = static_cast<double>(std::abs(src[n + j]));
-                    sum += j > 0 ? static_cast<double>(std::abs(src[j])) : 0.0;
-                    sum += j + 1 < n ? static_cast<double>(std::abs(src[2 * n + j])) : 0.0;
-                }
-                anorm = std::max(anorm, sum);
-            }
-            for (std::int64_t j = 0; j < n && !tridiagonal; ++j) {
-                double sum = 0;
-                for (std::int64_t r = 0; r < bands; ++r) {
-                    std::int64_t i = j + r - upper;
-                    if (i >= 0 && i < n) {
-                        sum += static_cast<double>(std::abs(src[r * n + j]));
-                    }
-                }
-                if (positive_definite) {
-                    // The upper triangle mirrors the lower band: row j of the lower band.
-                    for (std::int64_t r = 1; r < bands; ++r) {
-                        std::int64_t jj = j - r;
-                        if (jj >= 0) {
-                            sum += static_cast<double>(std::abs(src[r * n + jj]));
+        for_each_matrix(
+            count, n, conditioning, [&](std::int64_t lo, std::int64_t hi, Conditioning& cond) {
+                std::vector<T> wb;
+                std::vector<T> band;
+                std::vector<Int> ipiv(static_cast<std::size_t>(n));
+                std::vector<T> dl;
+                std::vector<T> dd;
+                std::vector<T> du;
+                std::vector<T> du2;
+                std::vector<Real<T>> dr;
+                for (std::int64_t t = lo; t < hi; ++t) {
+                    const T* src = at<T>(ab) + t * bands * n;
+                    // nan or inf in the band shows in the probes (or stops a factorization): only
+                    // then is the band scanned.
+                    auto check = [&](double bound) {
+                        if (!std::isfinite(bound) && !all_finite(src, bands * n)) {
+                            fail_not_finite(name, t, count);
                         }
+                    };
+                    bool tridiagonal = lower == 1 && (upper == 1 || positive_definite);
+                    if (!tridiagonal) {
+                        load(b, t, n, k, wb);
+                        append_probes(wb, n, k, cols_all);
                     }
-                }
-                anorm = std::max(anorm, sum);
-            }
-            Int info = 0;
-            if (!positive_definite && lower == 1 && upper == 1) {
-                double bound = 0;
-                T* xo = at<T>(out) + t * n * k;
-                info = tridiagonal_solve_fused(n, k, src, at<T>(b) + t * n * k, xo, bound);
-                if (info > 0) {
-                    fail(name, t, count,
-                         "is singular (U[" + std::to_string(info - 1) + ", " +
-                             std::to_string(info - 1) + "] is zero)",
-                         "check for linearly dependent rows or columns");
-                }
-                judge<T>(conditioning, anorm, bound, [&] {
-                    // Near the threshold: LAPACK's factors and estimator decide.
-                    dl.assign(src + 2 * n, src + 2 * n + n - 1);
-                    dd.assign(src + n, src + 2 * n);
-                    du.assign(src + 1, src + n);
-                    du2.assign(static_cast<std::size_t>(std::max<std::int64_t>(n - 2, 1)), T(0));
-                    lapack::gttrf<T>(n, dl.data(), dd.data(), du.data(), du2.data(), ipiv.data());
-                    return lapack::gtcon<T>(n, dl.data(), dd.data(), du.data(), du2.data(),
-                                            ipiv.data(), static_cast<Real<T>>(anorm));
-                });
-                continue;
-            } else if (!positive_definite) {
-                Int ldab = 2 * lower + upper + 1;
-                band.assign(static_cast<std::size_t>(ldab * n), T(0));
-                for (std::int64_t r = 0; r < bands; ++r) {
-                    for (std::int64_t j = 0; j < n; ++j) {
-                        band[static_cast<std::size_t>(lower + r + j * ldab)] = src[r * n + j];
+                    // The 1-norm of the band matrix: column j holds ab[upper + i - j, j].
+                    double anorm = 0;
+                    for (std::int64_t j = 0; j < n && tridiagonal; ++j) {
+                        // Column j: du[j - 1] (row 0), d[j] (row 1), dl[j] (row 2), the last two
+                        // mirrored for the positive definite storage (rows 0 and 1).
+                        double sum = 0;
+                        if (positive_definite) {
+                            sum = static_cast<double>(std::abs(src[j]));
+                            sum += j + 1 < n ? static_cast<double>(std::abs(src[n + j])) : 0.0;
+                            sum += j > 0 ? static_cast<double>(std::abs(src[n + j - 1])) : 0.0;
+                        } else {
+                            sum = static_cast<double>(std::abs(src[n + j]));
+                            sum += j > 0 ? static_cast<double>(std::abs(src[j])) : 0.0;
+                            sum += j + 1 < n ? static_cast<double>(std::abs(src[2 * n + j])) : 0.0;
+                        }
+                        anorm = std::max(anorm, sum);
                     }
-                }
-                info = lapack::gbtrf<T>(n, lower, upper, band.data(), ldab, ipiv.data());
-                if (info > 0) {
-                    fail(name, t, count,
-                         "is singular (U[" + std::to_string(info - 1) + ", " +
-                             std::to_string(info - 1) + "] is zero)",
-                         "check for linearly dependent rows or columns");
-                }
-                lapack::gbtrs<T>('N', n, lower, upper, cols_all, band.data(), ldab, ipiv.data(),
-                                 wb.data(), n);
-                judge<T>(conditioning, anorm, probe_bound(wb, n, k), [&] {
-                    return lapack::gbcon<T>(n, lower, upper, band.data(), ldab, ipiv.data(),
-                                            static_cast<Real<T>>(anorm));
-                });
-            } else if (lower == 1) {
-                double bound = 0;
-                info = tridiagonal_pd_solve_fused(n, k, src, at<T>(b) + t * n * k,
-                                                  at<T>(out) + t * n * k, bound);
-                if (info > 0) {
-                    fail(name, t, count,
-                         "is not positive definite (the leading minor of order " +
-                             std::to_string(info) + " is not positive)",
-                         "use the general structure for indefinite matrices");
-                }
-                judge<T>(conditioning, anorm, bound, [&] {
-                    dr.resize(static_cast<std::size_t>(n));
-                    for (std::int64_t j = 0; j < n; ++j) {
-                        dr[static_cast<std::size_t>(j)] = std::real(src[j]);
+                    for (std::int64_t j = 0; j < n && !tridiagonal; ++j) {
+                        double sum = 0;
+                        for (std::int64_t r = 0; r < bands; ++r) {
+                            std::int64_t i = j + r - upper;
+                            if (i >= 0 && i < n) {
+                                sum += static_cast<double>(std::abs(src[r * n + j]));
+                            }
+                        }
+                        if (positive_definite) {
+                            // The upper triangle mirrors the lower band: row j of the lower band.
+                            for (std::int64_t r = 1; r < bands; ++r) {
+                                std::int64_t jj = j - r;
+                                if (jj >= 0) {
+                                    sum += static_cast<double>(std::abs(src[r * n + jj]));
+                                }
+                            }
+                        }
+                        anorm = std::max(anorm, sum);
                     }
-                    dl.assign(src + n, src + n + n - 1);
-                    lapack::pttrf<T>(n, dr.data(), dl.data());
-                    return lapack::ptcon<T>(n, dr.data(), dl.data(), static_cast<Real<T>>(anorm));
-                });
-                continue;
-            } else {
-                Int ldab = lower + 1;
-                band.assign(static_cast<std::size_t>(ldab * n), T(0));
-                for (std::int64_t r = 0; r < bands; ++r) {
-                    for (std::int64_t j = 0; j < n; ++j) {
-                        band[static_cast<std::size_t>(r + j * ldab)] = src[r * n + j];
+                    Int info = 0;
+                    if (!positive_definite && lower == 1 && upper == 1) {
+                        double bound = 0;
+                        T* xo = at<T>(out) + t * n * k;
+                        info = tridiagonal_solve_fused(n, k, src, at<T>(b) + t * n * k, xo, bound);
+                        if (info > 0) {
+                            check(std::numeric_limits<double>::quiet_NaN());
+                            fail(name, t, count,
+                                 "is singular (U[" + std::to_string(info - 1) + ", " +
+                                     std::to_string(info - 1) + "] is zero)",
+                                 "check for linearly dependent rows or columns");
+                        }
+                        check(bound);
+                        judge<T>(cond, anorm, bound, [&] {
+                            // Near the threshold: LAPACK's factors and estimator decide.
+                            dl.assign(src + 2 * n, src + 2 * n + n - 1);
+                            dd.assign(src + n, src + 2 * n);
+                            du.assign(src + 1, src + n);
+                            du2.assign(static_cast<std::size_t>(std::max<std::int64_t>(n - 2, 1)),
+                                       T(0));
+                            lapack::gttrf<T>(n, dl.data(), dd.data(), du.data(), du2.data(),
+                                             ipiv.data());
+                            return lapack::gtcon<T>(n, dl.data(), dd.data(), du.data(), du2.data(),
+                                                    ipiv.data(), static_cast<Real<T>>(anorm));
+                        });
+                        continue;
+                    } else if (!positive_definite) {
+                        Int ldab = 2 * lower + upper + 1;
+                        band.assign(static_cast<std::size_t>(ldab * n), T(0));
+                        for (std::int64_t r = 0; r < bands; ++r) {
+                            for (std::int64_t j = 0; j < n; ++j) {
+                                band[static_cast<std::size_t>(lower + r + j * ldab)] =
+                                    src[r * n + j];
+                            }
+                        }
+                        info = lapack::gbtrf<T>(n, lower, upper, band.data(), ldab, ipiv.data());
+                        if (info > 0) {
+                            check(std::numeric_limits<double>::quiet_NaN());
+                            fail(name, t, count,
+                                 "is singular (U[" + std::to_string(info - 1) + ", " +
+                                     std::to_string(info - 1) + "] is zero)",
+                                 "check for linearly dependent rows or columns");
+                        }
+                        lapack::gbtrs<T>('N', n, lower, upper, cols_all, band.data(), ldab,
+                                         ipiv.data(), wb.data(), n);
+                        check(probe_bound(wb, n, k));
+                        judge<T>(cond, anorm, probe_bound(wb, n, k), [&] {
+                            return lapack::gbcon<T>(n, lower, upper, band.data(), ldab, ipiv.data(),
+                                                    static_cast<Real<T>>(anorm));
+                        });
+                    } else if (lower == 1) {
+                        double bound = 0;
+                        info = tridiagonal_pd_solve_fused(n, k, src, at<T>(b) + t * n * k,
+                                                          at<T>(out) + t * n * k, bound);
+                        if (info > 0) {
+                            check(std::numeric_limits<double>::quiet_NaN());
+                            fail(name, t, count,
+                                 "is not positive definite (the leading minor of order " +
+                                     std::to_string(info) + " is not positive)",
+                                 "use the general structure for indefinite matrices");
+                        }
+                        check(bound);
+                        judge<T>(cond, anorm, bound, [&] {
+                            dr.resize(static_cast<std::size_t>(n));
+                            for (std::int64_t j = 0; j < n; ++j) {
+                                dr[static_cast<std::size_t>(j)] = std::real(src[j]);
+                            }
+                            dl.assign(src + n, src + n + n - 1);
+                            lapack::pttrf<T>(n, dr.data(), dl.data());
+                            return lapack::ptcon<T>(n, dr.data(), dl.data(),
+                                                    static_cast<Real<T>>(anorm));
+                        });
+                        continue;
+                    } else {
+                        Int ldab = lower + 1;
+                        band.assign(static_cast<std::size_t>(ldab * n), T(0));
+                        for (std::int64_t r = 0; r < bands; ++r) {
+                            for (std::int64_t j = 0; j < n; ++j) {
+                                band[static_cast<std::size_t>(r + j * ldab)] = src[r * n + j];
+                            }
+                        }
+                        info = lapack::pbtrf<T>(n, lower, band.data(), ldab);
+                        if (info > 0) {
+                            check(std::numeric_limits<double>::quiet_NaN());
+                            fail(name, t, count,
+                                 "is not positive definite (the leading minor of order " +
+                                     std::to_string(info) + " is not positive)",
+                                 "use the general structure for indefinite matrices");
+                        }
+                        lapack::pbtrs<T>(n, lower, cols_all, band.data(), ldab, wb.data(), n);
+                        check(probe_bound(wb, n, k));
+                        judge<T>(cond, anorm, probe_bound(wb, n, k), [&] {
+                            return lapack::pbcon<T>(n, lower, band.data(), ldab,
+                                                    static_cast<Real<T>>(anorm));
+                        });
                     }
+                    store(wb, n, t, n, k, out);
                 }
-                info = lapack::pbtrf<T>(n, lower, band.data(), ldab);
-                if (info > 0) {
-                    fail(name, t, count,
-                         "is not positive definite (the leading minor of order " +
-                             std::to_string(info) + " is not positive)",
-                         "use the general structure for indefinite matrices");
-                }
-                lapack::pbtrs<T>(n, lower, cols_all, band.data(), ldab, wb.data(), n);
-                judge<T>(conditioning, anorm, probe_bound(wb, n, k), [&] {
-                    return lapack::pbcon<T>(n, lower, band.data(), ldab,
-                                            static_cast<Real<T>>(anorm));
-                });
-            }
-            store(wb, n, t, n, k, out);
-        }
+            });
     });
     return finish_rhs(out, batch, n, vector);
 }
@@ -886,78 +928,87 @@ NDArray solve_toeplitz(const NDArray& c_in, const NDArray& r_in, const NDArray& 
     NDArray out = NDArray::allocate(d, with_core(batch, {n, k}));
     std::int64_t count = shape_size(batch, name);
     dispatch(d, [&]<class T>() {
-        std::vector<T> f(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
-        std::vector<T> g(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
-        std::vector<T> nf(f.size());
-        std::vector<T> ng(g.size());
         double eps = static_cast<double>(std::numeric_limits<Real<T>>::epsilon());
-        for (std::int64_t t = 0; t < count; ++t) {
-            const T* cc = at<T>(c) + t * n;
-            const T* rr = at<T>(r) + t * n;
-            const T* bb = at<T>(b) + t * n * k;
-            T* x = at<T>(out) + t * n * k;
-            if (n == 0) {
-                continue;
-            }
-            // t_m = c[m] below the diagonal, t_-m = r[m] above it.
-            auto tl = [&](std::int64_t m) {
-                return m >= 0 ? cc[m] : rr[-m];
-            };
-            if (tl(0) == T(0)) {
-                fail(name, t, count, "has a singular leading minor of order 1 (c[0] is zero)",
-                     "Levinson's recursion needs nonsingular leading minors; use solve on "
-                     "toeplitz(c, r)");
-            }
-            // Levinson–Trench: forward f (T_m f = e_1), backward g (T_m g = e_m), solution x.
-            f[0] = g[0] = T(1) / tl(0);
-            for (std::int64_t j = 0; j < k; ++j) {
-                x[j] = bb[j] / tl(0);
-            }
-            double smallest = 1.0;
-            for (std::int64_t m = 1; m < n; ++m) {
-                T ef(0);
-                T eg(0);
-                for (std::int64_t j = 0; j < m; ++j) {
-                    ef += tl(m - j) * f[static_cast<std::size_t>(j)];
-                    eg += tl(-(j + 1)) * g[static_cast<std::size_t>(j)];
-                }
-                T denom = T(1) - ef * eg;
-                double size = static_cast<double>(std::abs(denom));
-                smallest = std::min(smallest, size);
-                if (denom == T(0)) {
-                    fail(name, t, count,
-                         "has a singular leading minor of order " + std::to_string(m + 1),
-                         "Levinson's recursion needs nonsingular leading minors; use solve on "
-                         "toeplitz(c, r)");
-                }
-                for (std::int64_t j = 0; j <= m; ++j) {
-                    T fj = j < m ? f[static_cast<std::size_t>(j)] : T(0);
-                    T gj = j > 0 ? g[static_cast<std::size_t>(j - 1)] : T(0);
-                    nf[static_cast<std::size_t>(j)] = (fj - ef * gj) / denom;
-                    ng[static_cast<std::size_t>(j)] = (gj - eg * fj) / denom;
-                }
-                std::copy(nf.begin(), nf.begin() + m + 1, f.begin());
-                std::copy(ng.begin(), ng.begin() + m + 1, g.begin());
-                for (std::int64_t col = 0; col < k; ++col) {
-                    T ex(0);
-                    for (std::int64_t j = 0; j < m; ++j) {
-                        ex += tl(m - j) * x[j * k + col];
+        for_each_matrix(
+            count, n, conditioning, [&](std::int64_t lo, std::int64_t hi, Conditioning& cond) {
+                std::vector<T> f(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
+                std::vector<T> g(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
+                std::vector<T> nf(f.size());
+                std::vector<T> ng(g.size());
+                for (std::int64_t t = lo; t < hi; ++t) {
+                    const T* cc = at<T>(c) + t * n;
+                    const T* rr = at<T>(r) + t * n;
+                    if (!all_finite(cc, n) || !all_finite(rr, n)) {
+                        fail_not_finite(name, t, count);
                     }
-                    T delta = bb[m * k + col] - ex;
-                    x[m * k + col] = T(0);
-                    for (std::int64_t j = 0; j <= m; ++j) {
-                        x[j * k + col] += delta * g[static_cast<std::size_t>(j)];
+                    const T* bb = at<T>(b) + t * n * k;
+                    T* x = at<T>(out) + t * n * k;
+                    if (n == 0) {
+                        continue;
                     }
+                    // t_m = c[m] below the diagonal, t_-m = r[m] above it.
+                    auto tl = [&](std::int64_t m) {
+                        return m >= 0 ? cc[m] : rr[-m];
+                    };
+                    if (tl(0) == T(0)) {
+                        fail(name, t, count,
+                             "has a singular leading minor of order 1 (c[0] is zero)",
+                             "Levinson's recursion needs nonsingular leading minors; use solve on "
+                             "toeplitz(c, r)");
+                    }
+                    // Levinson–Trench: forward f (T_m f = e_1), backward g (T_m g = e_m), solution
+                    // x.
+                    f[0] = g[0] = T(1) / tl(0);
+                    for (std::int64_t j = 0; j < k; ++j) {
+                        x[j] = bb[j] / tl(0);
+                    }
+                    double smallest = 1.0;
+                    for (std::int64_t m = 1; m < n; ++m) {
+                        T ef(0);
+                        T eg(0);
+                        for (std::int64_t j = 0; j < m; ++j) {
+                            ef += tl(m - j) * f[static_cast<std::size_t>(j)];
+                            eg += tl(-(j + 1)) * g[static_cast<std::size_t>(j)];
+                        }
+                        T denom = T(1) - ef * eg;
+                        double size = static_cast<double>(std::abs(denom));
+                        smallest = std::min(smallest, size);
+                        if (denom == T(0)) {
+                            fail(name, t, count,
+                                 "has a singular leading minor of order " + std::to_string(m + 1),
+                                 "Levinson's recursion needs nonsingular leading minors; use solve "
+                                 "on "
+                                 "toeplitz(c, r)");
+                        }
+                        for (std::int64_t j = 0; j <= m; ++j) {
+                            T fj = j < m ? f[static_cast<std::size_t>(j)] : T(0);
+                            T gj = j > 0 ? g[static_cast<std::size_t>(j - 1)] : T(0);
+                            nf[static_cast<std::size_t>(j)] = (fj - ef * gj) / denom;
+                            ng[static_cast<std::size_t>(j)] = (gj - eg * fj) / denom;
+                        }
+                        std::copy(nf.begin(), nf.begin() + m + 1, f.begin());
+                        std::copy(ng.begin(), ng.begin() + m + 1, g.begin());
+                        for (std::int64_t col = 0; col < k; ++col) {
+                            T ex(0);
+                            for (std::int64_t j = 0; j < m; ++j) {
+                                ex += tl(m - j) * x[j * k + col];
+                            }
+                            T delta = bb[m * k + col] - ex;
+                            x[m * k + col] = T(0);
+                            for (std::int64_t j = 0; j <= m; ++j) {
+                                x[j * k + col] += delta * g[static_cast<std::size_t>(j)];
+                            }
+                        }
+                    }
+                    // |1 - ef eg| is the ratio of consecutive leading minors' pivots: near zero the
+                    // recursion divides by a nearly singular minor.
+                    ++cond.total;
+                    if (smallest < eps) {
+                        ++cond.nearly_singular;
+                    }
+                    cond.smallest = std::min(cond.smallest, smallest);
                 }
-            }
-            // |1 - ef eg| is the ratio of consecutive leading minors' pivots: near zero the
-            // recursion divides by a nearly singular minor.
-            ++conditioning.total;
-            if (smallest < eps) {
-                ++conditioning.nearly_singular;
-            }
-            conditioning.smallest = std::min(conditioning.smallest, smallest);
-        }
+            });
     });
     return finish_rhs(out, batch, n, vector);
 }

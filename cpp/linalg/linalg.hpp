@@ -38,7 +38,7 @@ NDArray inv(const NDArray& a, Structure structure, Conditioning& conditioning);
 NDArray det(const NDArray& a);
 
 /** Sign (unit modulus for complex input, 0 when singular) and log |det|. */
-void logdet(const NDArray& a, NDArray& sign, NDArray& logabsdet);
+void logdet(const NDArray& a, NDArray& sign, NDArray& log_abs_det);
 
 /** LU with partial pivoting, a[perm] = l @ u; with `packed`, `l` holds both factors and `u` is
  * left empty. */
@@ -54,8 +54,8 @@ void cholesky_pivoted(const NDArray& a, bool upper, NDArray& c, NDArray& perm, N
 
 NDArray cholesky_solve(const NDArray& c, const NDArray& b, bool upper);
 
-/** Sum of the diagonal with the given offset over the last two axes. */
-NDArray trace(const NDArray& a, std::int64_t offset);
+/** Sum of diagonal k (0 the main diagonal, k > 0 above it) over the last two axes. */
+NDArray trace(const NDArray& a, std::int64_t k);
 
 /** What qr returns: thin factors, the full square Q, or R alone. */
 enum class QrMode { Reduced, Complete, R };
@@ -203,8 +203,10 @@ NDArray solve_sylvester(const NDArray& a, const NDArray& b, const NDArray& c,
 NDArray solve_lyapunov(const NDArray& a, const NDArray& q, bool discrete,
                        Conditioning& conditioning);
 
-/** The stabilizing solution of the continuous or discrete algebraic Riccati equation. */
+/** The stabilizing solution of the continuous or discrete algebraic Riccati equation;
+ * `conditioning` collects the reciprocal condition numbers of the basis block u00. */
 NDArray solve_riccati(const NDArray& a, const NDArray& b, const NDArray& q, const NDArray& r,
-                      bool discrete, const NDArray* s, const NDArray* e);
+                      bool discrete, const NDArray* s, const NDArray* e,
+                      Conditioning& conditioning);
 
 } // namespace pyst::linalg

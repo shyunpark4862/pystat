@@ -33,7 +33,7 @@ def test_expm(rng):
     p = L.expm(arr(q)).to_numpy()
     assert np.allclose(p.sum(axis=1), 1) and np.all(p >= 0)
     s = a[0] @ a[0].T
-    assert np.allclose(L.expm(arr(s), hermitian=True).to_numpy(), scipy.linalg.expm(s))
+    assert np.allclose(L.expm(arr(s), structure="symmetric").to_numpy(), scipy.linalg.expm(s))
     assert L.expm(arr(a.astype(np.float32))).dtype == pyst.float32
 
 
@@ -51,5 +51,5 @@ def test_sqrtm_and_logm(rng):
     assert np.all(np.isnan(L.logm(arr(np.diag([4.0, -1.0]))).to_numpy()))
     assert np.allclose(L.sqrtm(arr(np.diag([4.0, -1.0]) + 0j)).to_numpy(), np.diag([2, 1j]))
     spd = x @ x.T + np.eye(5)
-    assert np.allclose(L.sqrtm(arr(spd), hermitian=True).to_numpy(), scipy.linalg.sqrtm(spd))
-    assert np.allclose(L.logm(arr(spd), hermitian=True).to_numpy(), scipy.linalg.logm(spd))
+    assert np.allclose(L.sqrtm(arr(spd), structure="symmetric").to_numpy(), scipy.linalg.sqrtm(spd))
+    assert np.allclose(L.logm(arr(spd), structure="symmetric").to_numpy(), scipy.linalg.logm(spd))

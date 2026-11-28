@@ -25,7 +25,7 @@ def to_pyst(m, format="csr"):
 
 
 def eigh(a, k, **options):
-    return L.partial_eig(a, k, hermitian=True, **options)
+    return L.partial_eig(a, k, structure="hermitian", **options)
 
 
 @pytest.fixture

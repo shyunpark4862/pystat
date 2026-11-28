@@ -28,17 +28,19 @@ def test_builders(rng):
     x, y = rng.standard_normal((2, 2, 3)), rng.standard_normal((4, 2))
     k = L.kron(arr(x), arr(y)).to_numpy()
     assert k.shape == (2, 8, 6) and np.allclose(k[1], np.kron(x[1], y))
-    d = L.block_diag(arr(x), arr(y)).to_numpy()
+    d = L.block_diag([arr(x), arr(y)]).to_numpy()
     assert d.shape == (2, 6, 5) and np.all(d[:, :2, 3:] == 0) and np.array_equal(d[0, 2:, 3:], y)
     c = np.array([1.0, 2.0, 3.0])
     assert np.array_equal(L.toeplitz(arr(c)).to_numpy(), [[1, 2, 3], [2, 1, 2], [3, 2, 1]])
-    assert np.array_equal(L.toeplitz(arr(c), arr([9.0, 5.0])).to_numpy(), [[1, 5], [2, 1], [3, 2]])
+    assert np.array_equal(
+        L.toeplitz(arr(c), r=arr([9.0, 5.0])).to_numpy(), [[1, 5], [2, 1], [3, 2]]
+    )
     z = np.array([1.0, 2.0j])
     assert np.array_equal(L.toeplitz(arr(z)).to_numpy(), [[1, -2j], [2j, 1]])
     assert np.array_equal(L.circulant(arr(c)).to_numpy(), [[1, 3, 2], [2, 1, 3], [3, 2, 1]])
     assert np.array_equal(L.hankel(arr(c)).to_numpy(), [[1, 2, 3], [2, 3, 0], [3, 0, 0]])
     assert np.array_equal(
-        L.hankel(arr(c), arr([9.0, 7.0, 8.0])).to_numpy(), [[1, 2, 3], [2, 3, 7], [3, 7, 8]]
+        L.hankel(arr(c), r=arr([9.0, 7.0, 8.0])).to_numpy(), [[1, 2, 3], [2, 3, 7], [3, 7, 8]]
     )
 
 
@@ -85,15 +87,19 @@ def test_solve_banded(rng):
             if -2 <= i - j <= 1:
                 ab[2 + i - j, j] = a[i, j]
     b = rng.standard_normal((n, 2))
-    x = L.solve_banded(arr(ab), arr(b), lower=1, upper=2).to_numpy()
+    x = L.solve_banded(arr(ab), arr(b), lower_bandwidth=1, upper_bandwidth=2).to_numpy()
     assert np.allclose(a @ x, b)
-    with pytest.raises(ValueError, match="lower \\+ upper \\+ 1"):
-        L.solve_banded(arr(ab), arr(b), lower=1, upper=1)
-    with pytest.raises(ValueError, match="upper=0"):
-        L.solve_banded(arr(ab), arr(b), lower=1, upper=2, structure="positive_definite")
+    with pytest.raises(ValueError, match="lower_bandwidth \\+ upper_bandwidth \\+ 1"):
+        L.solve_banded(arr(ab), arr(b), lower_bandwidth=1, upper_bandwidth=1)
+    with pytest.raises(ValueError, match="upper_bandwidth applies"):
+        L.solve_banded(
+            arr(ab), arr(b), lower_bandwidth=1, upper_bandwidth=2, structure="positive_definite"
+        )
+    with pytest.raises(ValueError, match="needs upper_bandwidth"):
+        L.solve_banded(arr(ab), arr(b), lower_bandwidth=1)
     sym = np.diag(np.full(n, 4.0)) + np.diag(np.ones(n - 1), -1) + np.diag(np.ones(n - 1), 1)
     lower = np.vstack([np.full(n, 4.0), np.append(np.ones(n - 1), 0)])
-    x = L.solve_banded(arr(lower), arr(b[:, 0]), lower=1, upper=0, structure="positive_definite")
+    x = L.solve_banded(arr(lower), arr(b[:, 0]), lower_bandwidth=1, structure="positive_definite")
     assert np.allclose(sym @ x.to_numpy(), b[:, 0])
 
 

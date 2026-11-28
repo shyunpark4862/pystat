@@ -605,16 +605,16 @@
   ],
   "values": [
    {
-    "float": "0x1.c360740ca13e8p-9"
+    "float": "0x1.c360740ca13e3p-9"
    },
    {
-    "float": "0x1.76daf9e29c985p-6"
+    "float": "0x1.76daf9e29c992p-6"
    },
    {
-    "float": "0x1.1f5b5579ccbbdp-7"
+    "float": "0x1.1f5b5579ccbc8p-7"
    },
    {
-    "float": "-0x1.928e98aef0baap-9"
+    "float": "-0x1.928e98aef0bc4p-9"
    }
   ]
  },
@@ -1911,7 +1911,7 @@
  "inv positive definite": {
   "head": [
    {
-    "float": "0x1.78d3e77dfbb0ep-5"
+    "float": "0x1.78d3e77dfbb0dp-5"
    },
    {
     "float": "-0x1.2632cd77d3dc1p-12"
@@ -1923,20 +1923,20 @@
     "float": "0x1.eb8d94301e5bcp-12"
    },
    {
-    "float": "-0x1.e5c8dba7f9d67p-16"
+    "float": "-0x1.e5c8dba7f9d68p-16"
    },
    {
-    "float": "-0x1.8315e7581f00dp-15"
+    "float": "-0x1.8315e7581f00fp-15"
    },
    {
     "float": "-0x1.d8dbfd33f5cdap-13"
    },
    {
-    "float": "0x1.08045fccc23dep-9"
+    "float": "0x1.08045fccc23dfp-9"
    }
   ],
   "ndarray": "float64",
-  "sha256": "cdbf0a72a8975602edcc8ab255155bf699222e50b402d7b38b434002202ec7c8",
+  "sha256": "945e531aca1896ec939c470b045b6784bea5d338e3c95923140ebdf91f4121db",
   "shape": [
    20,
    20
@@ -2393,15 +2393,15 @@
    {
     "complex": [
      {
-      "float": "0x1.633062f1a43bdp-1"
+      "float": "0x1.633062f1a43ccp-1"
      },
      {
-      "float": "-0x1.70c2d9173e072p-1"
+      "float": "-0x1.70c2d9173e062p-1"
      }
     ]
    },
    {
-    "float": "0x1.6573d1b5cb3c2p+1"
+    "float": "0x1.6573d1b5cb3bdp+1"
    }
   ]
  },
@@ -6119,181 +6119,181 @@
     "float": "0x1.e9a3876dbc471p-5"
    },
    {
-    "float": "-0x1.71c1363533ec6p-3"
+    "float": "-0x1.71c1363533ea8p-3"
    },
    {
-    "float": "-0x1.80bdd16b7cdf3p-1"
+    "float": "-0x1.80bdd16b7cde3p-1"
    },
    {
     "float": "-0x1.5c5f5538606bep-3"
    },
    {
-    "float": "0x1.854343e61dbc2p-3"
+    "float": "0x1.854343e61dbb4p-3"
    },
    {
-    "float": "0x1.1a0a79727a559p-1"
+    "float": "0x1.1a0a79727a54ep-1"
    },
    {
     "float": "0x1.3b24df0193020p-3"
    },
    {
-    "float": "0x1.cedb1e1d88946p-2"
+    "float": "0x1.cedb1e1d8893ap-2"
    },
    {
-    "float": "0x1.6d901f3ea79bfp-1"
+    "float": "0x1.6d901f3ea79b2p-1"
    },
    {
-    "float": "-0x1.69d4825b13370p-3"
+    "float": "-0x1.69d4825b1336ep-3"
    },
    {
-    "float": "0x1.a08d708758c49p-2"
+    "float": "0x1.a08d708758c3dp-2"
    },
    {
-    "float": "0x1.5aad6628b6ae4p-1"
+    "float": "0x1.5aad6628b6ad4p-1"
    },
    {
-    "float": "0x1.46bcff3bd42b2p-5"
+    "float": "0x1.46bcff3bd42aap-5"
    },
    {
-    "float": "-0x1.99c7c0f74c374p-4"
+    "float": "-0x1.99c7c0f74c365p-4"
    },
    {
-    "float": "-0x1.8351b97db609fp-3"
+    "float": "-0x1.8351b97db6082p-3"
    },
    {
-    "float": "-0x1.9a00395411d88p-3"
+    "float": "-0x1.9a00395411d86p-3"
    },
    {
-    "float": "-0x1.2d88783736200p-4"
+    "float": "-0x1.2d88783736213p-4"
    },
    {
-    "float": "0x1.bc37312b41ba4p-3"
+    "float": "0x1.bc37312b41b8cp-3"
    },
    {
-    "float": "-0x1.fbd0b50aa6602p-6"
+    "float": "-0x1.fbd0b50aa6608p-6"
    },
    {
-    "float": "0x1.46289849e864ep-1"
+    "float": "0x1.46289849e864ap-1"
    },
    {
-    "float": "0x1.8ab74881ca548p-1"
+    "float": "0x1.8ab74881ca53bp-1"
    },
    {
-    "float": "-0x1.cbaeb1f8e2f93p-3"
+    "float": "-0x1.cbaeb1f8e2f91p-3"
    },
    {
-    "float": "0x1.bb6e124b6ab90p-2"
+    "float": "0x1.bb6e124b6ab81p-2"
    },
    {
-    "float": "0x1.000cadcb0a30bp+0"
+    "float": "0x1.000cadcb0a301p+0"
    },
    {
     "float": "-0x1.5c2c7b282d19ap-3"
    },
    {
-    "float": "-0x1.90cb06344bbaep-2"
+    "float": "-0x1.90cb06344bba6p-2"
    },
    {
-    "float": "-0x1.c6863f61579e8p-2"
+    "float": "-0x1.c6863f61579d8p-2"
    },
    {
-    "float": "-0x1.541f97f84e5e6p-4"
+    "float": "-0x1.541f97f84e5e3p-4"
    },
    {
-    "float": "-0x1.9ae8d0e705e6fp-4"
+    "float": "-0x1.9ae8d0e705e76p-4"
    },
    {
-    "float": "0x1.72888fc3c24c0p-3"
+    "float": "0x1.72888fc3c24b6p-3"
    },
    {
-    "float": "-0x1.96278002601fcp-5"
+    "float": "-0x1.9627800260200p-5"
    },
    {
-    "float": "-0x1.760c0ff382a92p-2"
+    "float": "-0x1.760c0ff382a8dp-2"
    },
    {
-    "float": "-0x1.ca4e56b47692bp-2"
+    "float": "-0x1.ca4e56b47691ap-2"
    },
    {
-    "float": "0x1.99b0f75044525p-4"
+    "float": "0x1.99b0f75044520p-4"
    },
    {
-    "float": "-0x1.1f0734fc52630p-2"
+    "float": "-0x1.1f0734fc52627p-2"
    },
    {
-    "float": "-0x1.7da333ef7d866p-1"
+    "float": "-0x1.7da333ef7d857p-1"
    },
    {
-    "float": "0x1.6ae1c88b59772p-3"
+    "float": "0x1.6ae1c88b59770p-3"
    },
    {
-    "float": "0x1.541da1cbebfb2p-2"
+    "float": "0x1.541da1cbebfacp-2"
    },
    {
-    "float": "0x1.5df7f1e26791ap-2"
+    "float": "0x1.5df7f1e26790fp-2"
    },
    {
-    "float": "0x1.20c945f79a40fp-3"
+    "float": "0x1.20c945f79a40dp-3"
    },
    {
-    "float": "0x1.c2286b6d05b7ep-2"
+    "float": "0x1.c2286b6d05b7cp-2"
    },
    {
-    "float": "0x1.60338af2e045cp-4"
+    "float": "0x1.60338af2e0444p-4"
    },
    {
-    "float": "-0x1.6e662841248bfp-4"
+    "float": "-0x1.6e662841248bep-4"
    },
    {
-    "float": "0x1.02274cb90ae38p-3"
+    "float": "0x1.02274cb90ae2cp-3"
    },
    {
-    "float": "0x1.d999851f8bcb6p-2"
+    "float": "0x1.d999851f8bca9p-2"
    },
    {
-    "float": "0x1.ec19cebb96dd8p-6"
+    "float": "0x1.ec19cebb96dd4p-6"
    },
    {
-    "float": "-0x1.1153ce2afa172p-4"
+    "float": "-0x1.1153ce2afa15ep-4"
    },
    {
-    "float": "-0x1.5b9de2012597cp-2"
+    "float": "-0x1.5b9de2012596cp-2"
    },
    {
-    "float": "-0x1.8d03cf256e820p-6"
+    "float": "-0x1.8d03cf256e840p-6"
    },
    {
-    "float": "-0x1.9e019d5d33510p-7"
+    "float": "-0x1.9e019d5d334a8p-7"
    },
    {
-    "float": "-0x1.816a48f5de335p-2"
+    "float": "-0x1.816a48f5de328p-2"
    },
    {
-    "float": "0x1.bd11030c2155cp-3"
+    "float": "0x1.bd11030c2155ap-3"
    },
    {
-    "float": "-0x1.f646aab7af312p-2"
+    "float": "-0x1.f646aab7af308p-2"
    },
    {
-    "float": "-0x1.5c04c285892bfp-1"
+    "float": "-0x1.5c04c285892afp-1"
    },
    {
-    "float": "0x1.5f24105ca5d08p-3"
+    "float": "0x1.5f24105ca5d07p-3"
    },
    {
-    "float": "-0x1.4fe2dbb1e6b16p-3"
+    "float": "-0x1.4fe2dbb1e6b08p-3"
    },
    {
-    "float": "-0x1.d99b962d85f04p-2"
+    "float": "-0x1.d99b962d85eeep-2"
    },
    {
-    "float": "0x1.8f0d99ff01d8bp-3"
+    "float": "0x1.8f0d99ff01d8ap-3"
    },
    {
-    "float": "-0x1.0d3efc9f68a97p-1"
+    "float": "-0x1.0d3efc9f68a91p-1"
    },
    {
-    "float": "-0x1.8b568d92be4a1p-1"
+    "float": "-0x1.8b568d92be490p-1"
    }
   ]
  },
@@ -6634,8 +6634,94 @@
   ]
  },
  "sqrtm complex": {
-  "error": "AttributeError",
-  "message": "'pystat._core.ndarray' object has no attribute 'conj'"
+  "head": [
+   {
+    "complex": [
+     {
+      "float": "0x1.32bcd26e0a147p+2"
+     },
+     {
+      "float": "0x1.19c9c00000000p-62"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.5774bca342f80p-7"
+     },
+     {
+      "float": "-0x1.23e79aa451378p-6"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.2340354ff1ee0p-6"
+     },
+     {
+      "float": "-0x1.746b27b890c90p-6"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.baf1820003e74p-4"
+     },
+     {
+      "float": "-0x1.52788c1fa6edap-5"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.1909041f0e000p-7"
+     },
+     {
+      "float": "-0x1.78521016e494ep-5"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0f45559cb8430p-4"
+     },
+     {
+      "float": "-0x1.67acde99b3490p-6"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.0cba7fe636203p-5"
+     },
+     {
+      "float": "0x1.d8f635490aa28p-6"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0535e3844cb7ap-5"
+     },
+     {
+      "float": "0x1.56f656d1f0790p-5"
+     }
+    ]
+   }
+  ],
+  "ndarray": "complex128",
+  "sha256": "7a2d083dab8e74d1dae754545d7a258eda8bbcd065d11fb617a415e748cf9253",
+  "shape": [
+   20,
+   20
+  ]
  },
  "subspace_angles": {
   "ndarray": "float64",

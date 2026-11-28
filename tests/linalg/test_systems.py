@@ -85,7 +85,7 @@ def test_transpose_is_the_conjugate_transpose_for_complex(rng):
     x = L.solve(arr(a), arr(b), transpose=True).to_numpy()
     assert np.allclose(a.conj().T @ x, b)
     f = L.lu(arr(a), packed=True)
-    x = L.lu_solve(f.lu, f.perm, arr(b), transpose=True).to_numpy()
+    x = L.lu_solve(f.lu, f.permutation, arr(b), transpose=True).to_numpy()
     assert np.allclose(a.conj().T @ x, b)
 
 
@@ -129,7 +129,9 @@ def test_lu(rng):
     square = rng.standard_normal((4, 4))
     f = L.lu(arr(square), packed=True)
     b = rng.standard_normal((4, 2))
-    assert np.allclose(L.lu_solve(f.lu, f.perm, arr(b)).to_numpy(), np.linalg.solve(square, b))
+    assert np.allclose(
+        L.lu_solve(f.lu, f.permutation, arr(b)).to_numpy(), np.linalg.solve(square, b)
+    )
     with pytest.raises(ValueError, match="permutation"):
         L.lu_solve(f.lu, arr([0, 0, 1, 2], dtype=np.int64), arr(b))
 
@@ -139,11 +141,11 @@ def test_cholesky(rng):
     a = m @ m.conj().transpose(0, 2, 1) + 4 * np.eye(4)
     c = L.cholesky(arr(a)).to_numpy()
     assert np.allclose(c @ c.conj().transpose(0, 2, 1), a) and np.all(np.triu(c, 1) == 0)
-    u = L.cholesky(arr(a), upper=True).to_numpy()
+    u = L.cholesky(arr(a), output="upper").to_numpy()
     assert np.allclose(u, c.conj().transpose(0, 2, 1))
     b = rng.standard_normal((4,)) + 0j
     assert np.allclose(
-        L.cholesky_solve(arr(u), arr(b), upper=True).to_numpy(), np.linalg.solve(a, b)
+        L.cholesky_solve(arr(u), arr(b), structure="upper").to_numpy(), np.linalg.solve(a, b)
     )
     # Pivoted: a positive semidefinite matrix of rank 2.
     r = rng.standard_normal((5, 2))
@@ -156,5 +158,5 @@ def test_cholesky(rng):
 def test_trace(rng):
     a = rng.standard_normal((2, 3, 4))
     assert np.allclose(L.trace(arr(a)).to_numpy(), np.trace(a, axis1=1, axis2=2))
-    assert L.trace(arr(a[0]), offset=-1) == pytest.approx(np.trace(a[0], -1))
-    assert L.trace(arr(a[0]), offset=9) == 0.0
+    assert L.trace(arr(a[0]), k=-1) == pytest.approx(np.trace(a[0], -1))
+    assert L.trace(arr(a[0]), k=9) == 0.0

@@ -43,11 +43,11 @@ def cases():
     yield "svd", lambda: L.svd(t)
     yield "svd wide full", lambda: L.svd(t.T, full=True)
     yield "svd complex", lambda: L.svd(c)
-    yield "eig hermitian", lambda: L.eig(spd - 25.0 * pyst.eye(20), hermitian=True)
-    yield "eig hermitian subset", lambda: L.eig(spd, hermitian=True, index_range=(3, 9))
-    yield "eig generalized", lambda: L.eig(spd - 25.0 * pyst.eye(20), spd, hermitian=True)
+    yield "eig hermitian", lambda: L.eig(spd - 25.0 * pyst.eye(20), structure="hermitian")
+    yield "eig hermitian subset", lambda: L.eig(spd, structure="hermitian", index_range=(3, 9))
+    yield "eig generalized", lambda: L.eig(spd - 25.0 * pyst.eye(20), b=spd, structure="hermitian")
     yield "eig general", lambda: L.eig(m)
-    yield "eig general pencil", lambda: L.eig(m, spd)
+    yield "eig general pencil", lambda: L.eig(m, b=spd)
     yield "least_squares", lambda: L.least_squares(t, _matrices((30, 2), 8))
     yield "least_squares svd", lambda: L.least_squares(t, _matrices((30, 2), 8), method="svd")
     yield "rank", lambda: L.rank(a)
@@ -59,23 +59,26 @@ def cases():
     v = _matrices((20,), 10)
     yield "cross", lambda: L.cross(_matrices((50, 3), 11), _matrices((50, 3), 12))
     yield "kron", lambda: L.kron(_matrices((3, 4), 13), _matrices((5, 2), 14))
-    yield "block_diag", lambda: L.block_diag(_matrices((2, 3), 15), _matrices((4, 1), 16))
-    yield "toeplitz", lambda: L.toeplitz(v, _matrices((15,), 17))
+    yield "block_diag", lambda: L.block_diag([_matrices((2, 3), 15), _matrices((4, 1), 16)])
+    yield "toeplitz", lambda: L.toeplitz(v, r=_matrices((15,), 17))
     yield "circulant", lambda: L.circulant(v)
-    yield "hankel", lambda: L.hankel(v, _matrices((15,), 17))
+    yield "hankel", lambda: L.hankel(v, r=_matrices((15,), 17))
     yield "matrix_power", lambda: [L.matrix_power(m * 0.2, k) for k in (0, 3, 10, -2)]
     yield "ldl", lambda: L.ldl(spd - 25.0 * pyst.eye(20))
     yield "cholesky_update", lambda: L.cholesky_update(L.cholesky(spd), v)
     yield "cholesky_downdate", lambda: L.cholesky_update(L.cholesky(spd), v, downdate=True)
     band = _matrices((4, 1000), 18) + pyst.array([[0.0], [0.0], [3.0], [0.0]])
     rhs = _matrices((1000,), 19)
-    yield "solve_banded", lambda: L.solve_banded(band, rhs, lower=1, upper=2)
+    yield "solve_banded", lambda: L.solve_banded(band, rhs, lower_bandwidth=1, upper_bandwidth=2)
     tri = _matrices((3, 1000), 20) + pyst.array([[0.0], [3.0], [0.0]])
-    yield "solve_banded tridiagonal", lambda: L.solve_banded(tri, rhs, lower=1, upper=1)
+    yield (
+        "solve_banded tridiagonal",
+        lambda: L.solve_banded(tri, rhs, lower_bandwidth=1, upper_bandwidth=1),
+    )
     pdb = _matrices((2, 1000), 21) * 0.5 + pyst.array([[3.0], [0.0]])
     yield (
         "solve_banded positive definite",
-        lambda: L.solve_banded(pdb, rhs, lower=1, upper=0, structure="positive_definite"),
+        lambda: L.solve_banded(pdb, rhs, lower_bandwidth=1, structure="positive_definite"),
     )
     lag = pyst.array([0.7**i for i in range(200)])
     yield "solve_toeplitz", lambda: L.solve_toeplitz(lag, lag, rhs[:200])
@@ -102,9 +105,9 @@ def cases():
     yield "eig_tridiagonal subset", lambda: L.eig_tridiagonal(v, v[:19], index_range=(4, 9))
     yield "expm", lambda: L.expm(m)
     yield "expm scaled", lambda: L.expm(m * 8.0)
-    yield "expm hermitian", lambda: L.expm(spd * 0.01, hermitian=True)
+    yield "expm hermitian", lambda: L.expm(spd * 0.01, structure="hermitian")
     yield "sqrtm", lambda: L.sqrtm(spd)
-    yield "sqrtm complex", lambda: L.sqrtm(c @ c.conj().T + 20.0 * pyst.eye(20))
+    yield "sqrtm complex", lambda: L.sqrtm(c @ pyst.conj(c).T + 20.0 * pyst.eye(20))
     yield "logm", lambda: L.logm(spd)
     stable = m - 3.0 * pyst.eye(20)
     yield "solve_sylvester", lambda: L.solve_sylvester(stable, m + 3.0 * pyst.eye(20), t[:20])
@@ -125,18 +128,18 @@ def cases():
     def g(seed):
         return pyst.random.Generator(seed)
 
-    yield "partial_eig hermitian", lambda: L.partial_eig(sym, 6, hermitian=True, rng=g(23))
+    yield "partial_eig hermitian", lambda: L.partial_eig(sym, 6, structure="hermitian", rng=g(23))
     yield (
         "partial_eig hermitian smallest",
-        lambda: L.partial_eig(sym, 4, hermitian=True, which="smallest", rng=g(24)),
+        lambda: L.partial_eig(sym, 4, structure="hermitian", which="smallest", rng=g(24)),
     )
     yield (
         "partial_eig hermitian sigma",
-        lambda: L.partial_eig(sym, 4, hermitian=True, sigma=1.0, rng=g(25)),
+        lambda: L.partial_eig(sym, 4, structure="hermitian", sigma=1.0, rng=g(25)),
     )
     yield (
         "partial_eig hermitian dense batch",
-        lambda: L.partial_eig(spd[None] * 1.0, 3, hermitian=True, rng=g(26)),
+        lambda: L.partial_eig(spd[None] * 1.0, 3, structure="hermitian", rng=g(26)),
     )
     yield "partial_eig", lambda: L.partial_eig(gen, 5, rng=g(27))
     yield "partial_eig sigma", lambda: L.partial_eig(gen, 3, sigma=0.1, rng=g(28))

@@ -35,10 +35,14 @@ def test_schur(rng):
     assert count == (w.real < 0).sum() and t.dtype == pyst.complex128
     lead = np.diag(t.to_numpy())[:count]
     assert np.all(lead.real < 0) and np.all(np.tril(t.to_numpy(), -1) == 0)
+    with pytest.raises(ValueError, match="output"):
+        L.schur(arr(a), output="quasi")
     with pytest.raises(ValueError, match="sort"):
         L.schur(arr(a), sort="stable")
-    with pytest.raises(ValueError, match="complex input"):
-        L.schur(arr(a + 1j))
+    with pytest.raises(TypeError, match="complex input"):
+        L.schur(arr(a + 1j), output="real")
+    t, z, _ = L.schur(arr(a + 1j))
+    assert t.dtype == pyst.complex128
 
 
 def test_qz(rng):

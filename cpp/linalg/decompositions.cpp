@@ -71,19 +71,6 @@ T fix_phase(T* x, std::int64_t n, std::int64_t stride) {
     return f;
 }
 
-/** LinAlgError unless every entry of matrix t of a stack is finite. */
-template <class T>
-void need_finite(const NDArray& stack, std::int64_t t, std::int64_t size, const char* function,
-                 std::int64_t count) {
-    const T* p = reinterpret_cast<const T*>(stack.data()) + t * size;
-    for (std::int64_t i = 0; i < size; ++i) {
-        if (!std::isfinite(std::real(p[i])) || !std::isfinite(std::imag(p[i]))) {
-            fail(function, t, count, "has nan or inf entries",
-                 "the decomposition needs finite input");
-        }
-    }
-}
-
 /**
  * SVD of one C-order m x n matrix. The C-order matrix read column-major is F = aᵀ; with
  * F = U_F S Vh_F, a = Vh_Fᵀ S U_Fᵀ, and Vh_F (column-major) read in C order is u while U_F read in
@@ -101,22 +88,19 @@ void svd_one(const T* a, std::int64_t m, std::int64_t n, char job, Real<T>* s, T
     // factored: F = aᵀ (the C-order data read column-major) when m < n, a itself (copied
     // column-major) otherwise. One pass copies (gesdd overwrites) and checks finiteness.
     bool wide = m < n;
+    if (!all_finite(a, m * n)) {
+        fail_not_finite(function, t, count);
+    }
     thread_local std::vector<T> f;
     f.resize(static_cast<std::size_t>(m * n));
     auto fill = [&] {
-        bool finite = true;
-        for (std::int64_t i = 0; i < m; ++i) {
-            for (std::int64_t j = 0; j < n; ++j) {
-                T x = a[i * n + j];
-                f[static_cast<std::size_t>(wide ? i * n + j : i + j * m)] = x;
-                finite = finite && std::isfinite(std::real(x)) && std::isfinite(std::imag(x));
-            }
+        if (wide) {
+            std::copy(a, a + m * n, f.begin());
+        } else {
+            transpose_copy(a, m, n, n, f.data(), m);
         }
-        return finite;
     };
-    if (!fill()) {
-        fail(function, t, count, "has nan or inf entries", "the decomposition needs finite input");
-    }
+    fill();
     // The factored matrix is fm x fn with fm >= fn.
     Int fm = wide ? n : m;
     Int fn = wide ? m : n;
@@ -155,16 +139,8 @@ void svd_one(const T* a, std::int64_t m, std::int64_t n, char job, Real<T>* s, T
     }
     if (job != 'N' && !wide) {
         // u (m x ku) and vh (kv x n) in C order from the column-major factors.
-        for (std::int64_t i = 0; i < m; ++i) {
-            for (std::int64_t j = 0; j < ku; ++j) {
-                u[i * ku + j] = uf[static_cast<std::size_t>(i + j * fm)];
-            }
-        }
-        for (std::int64_t i = 0; i < kv; ++i) {
-            for (std::int64_t j = 0; j < n; ++j) {
-                vh[i * n + j] = vtf[static_cast<std::size_t>(i + j * fkv)];
-            }
-        }
+        transpose_copy(uf.data(), ku, m, fm, u, ku);
+        transpose_copy(vtf.data(), n, kv, fkv, vh, n);
     }
     if (job == 'N') {
         return;
@@ -191,10 +167,12 @@ void singular_values(const NDArray& a, std::int64_t count, std::int64_t m, std::
                      std::vector<Real<T>>& s, const char* function) {
     std::int64_t k = std::min(m, n);
     s.assign(static_cast<std::size_t>(count * k), 0);
-    for (std::int64_t t = 0; t < count; ++t) {
-        svd_one<T>(reinterpret_cast<const T*>(a.data()) + t * m * n, m, n, 'N', s.data() + t * k,
-                   nullptr, nullptr, function, t, count);
-    }
+    for_each_matrix(count, std::max(m, n), [&](std::int64_t lo, std::int64_t hi) {
+        for (std::int64_t t = lo; t < hi; ++t) {
+            svd_one<T>(reinterpret_cast<const T*>(a.data()) + t * m * n, m, n, 'N',
+                       s.data() + t * k, nullptr, nullptr, function, t, count);
+        }
+    });
 }
 
 /** Eigenvalues (ascending) of the Hermitian matrix in the lower triangle of every matrix. */
@@ -202,18 +180,20 @@ template <class T>
 void hermitian_values(const NDArray& a, std::int64_t count, std::int64_t n, std::vector<Real<T>>& w,
                       const char* function) {
     w.assign(static_cast<std::size_t>(count * n), 0);
-    std::vector<T> buf;
-    for (std::int64_t t = 0; t < count; ++t) {
-        need_finite<T>(a, t, n * n, function, count);
-        load(a, t, n, n, buf);
-        if (n > 0) {
-            Int info = lapack::syevd<T>('N', n, buf.data(), n, w.data() + t * n);
-            if (info > 0) {
-                fail(function, t, count, "did not converge in the eigenvalue solver",
-                     "check the input for extreme values");
+    for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
+        std::vector<T> buf;
+        for (std::int64_t t = lo; t < hi; ++t) {
+            need_finite<T>(a, t, n * n, function, count);
+            load(a, t, n, n, buf);
+            if (n > 0) {
+                Int info = lapack::syevd<T>('N', n, buf.data(), n, w.data() + t * n);
+                if (info > 0) {
+                    fail(function, t, count, "did not converge in the eigenvalue solver",
+                         "check the input for extreme values");
+                }
             }
         }
-    }
+    });
 }
 
 /** The part kinds a norm kernel reduces: sum of squares, sum of magnitudes, or the largest
@@ -383,47 +363,51 @@ void qr(const NDArray& a_in, QrMode mode, bool pivoting, NDArray& q, NDArray& r,
     }
     std::int64_t count = shape_size(batch, name);
     dispatch(d, [&]<class T>() {
-        std::vector<T> w;
-        std::vector<T> tau(static_cast<std::size_t>(std::max<std::int64_t>(k, 1)));
-        std::vector<Int> jpvt(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
-        std::vector<T> qbuf;
-        for (std::int64_t t = 0; t < count; ++t) {
-            load(a, t, m, n, w);
-            if (k > 0) {
+        for_each_matrix(count, std::max(m, n), [&](std::int64_t lo, std::int64_t hi) {
+            std::vector<T> w;
+            std::vector<T> tau(static_cast<std::size_t>(std::max<std::int64_t>(k, 1)));
+            std::vector<Int> jpvt(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
+            std::vector<T> qbuf;
+            for (std::int64_t t = lo; t < hi; ++t) {
+                need_finite<T>(a, t, m * n, name, count);
+                load(a, t, m, n, w);
+                if (k > 0) {
+                    if (pivoting) {
+                        std::fill(jpvt.begin(), jpvt.end(), 0);
+                        lapack::geqp3<T>(m, n, w.data(), m, jpvt.data(), tau.data());
+                    } else {
+                        lapack::geqrf<T>(m, n, w.data(), m, tau.data());
+                    }
+                } else if (pivoting) {
+                    std::iota(jpvt.begin(), jpvt.end(), 1);
+                }
+                T* ro = reinterpret_cast<T*>(r.data()) + t * rq * n;
+                for (std::int64_t i = 0; i < rq; ++i) {
+                    for (std::int64_t j = 0; j < n; ++j) {
+                        ro[i * n + j] =
+                            i <= j && i < k ? w[static_cast<std::size_t>(i + j * m)] : T(0);
+                    }
+                }
                 if (pivoting) {
-                    std::fill(jpvt.begin(), jpvt.end(), 0);
-                    lapack::geqp3<T>(m, n, w.data(), m, jpvt.data(), tau.data());
-                } else {
-                    lapack::geqrf<T>(m, n, w.data(), m, tau.data());
+                    auto* p = reinterpret_cast<std::int64_t*>(perm.data()) + t * n;
+                    for (std::int64_t j = 0; j < n; ++j) {
+                        p[j] = jpvt[static_cast<std::size_t>(j)] - 1;
+                    }
                 }
-            } else if (pivoting) {
-                std::iota(jpvt.begin(), jpvt.end(), 1);
-            }
-            T* ro = reinterpret_cast<T*>(r.data()) + t * rq * n;
-            for (std::int64_t i = 0; i < rq; ++i) {
-                for (std::int64_t j = 0; j < n; ++j) {
-                    ro[i * n + j] = i <= j && i < k ? w[static_cast<std::size_t>(i + j * m)] : T(0);
+                if (mode == QrMode::R) {
+                    continue;
                 }
-            }
-            if (pivoting) {
-                auto* p = reinterpret_cast<std::int64_t*>(perm.data()) + t * n;
-                for (std::int64_t j = 0; j < n; ++j) {
-                    p[j] = jpvt[static_cast<std::size_t>(j)] - 1;
+                // Q from the reflectors in the first k columns: m x rq, column-major.
+                qbuf.assign(static_cast<std::size_t>(m * rq), T(0));
+                for (std::int64_t j = 0; j < k; ++j) {
+                    std::copy(w.begin() + j * m, w.begin() + (j + 1) * m, qbuf.begin() + j * m);
                 }
+                if (m > 0 && rq > 0) {
+                    lapack::orgqr<T>(m, rq, k, qbuf.data(), m, tau.data());
+                }
+                store(qbuf, m, t, m, rq, q);
             }
-            if (mode == QrMode::R) {
-                continue;
-            }
-            // Q from the reflectors in the first k columns: m x rq, column-major.
-            qbuf.assign(static_cast<std::size_t>(m * rq), T(0));
-            for (std::int64_t j = 0; j < k; ++j) {
-                std::copy(w.begin() + j * m, w.begin() + (j + 1) * m, qbuf.begin() + j * m);
-            }
-            if (m > 0 && rq > 0) {
-                lapack::orgqr<T>(m, rq, k, qbuf.data(), m, tau.data());
-            }
-            store(qbuf, m, t, m, rq, q);
-        }
+        });
     });
 }
 
@@ -446,23 +430,25 @@ void svd(const NDArray& a_in, bool full, bool vectors, NDArray& u, NDArray& s, N
     }
     std::int64_t count = shape_size(batch, name);
     dispatch(d, [&]<class T>() {
-        for (std::int64_t t = 0; t < count; ++t) {
-            T* uo = vectors ? reinterpret_cast<T*>(u.data()) + t * m * ku : nullptr;
-            T* vo = vectors ? reinterpret_cast<T*>(vh.data()) + t * kv * n : nullptr;
-            if (vectors && k == 0) {
-                // Empty singular values: u and vh are identities of their sizes in full mode.
-                std::fill(uo, uo + m * ku, T(0));
-                std::fill(vo, vo + kv * n, T(0));
-                for (std::int64_t i = 0; i < std::min(m, ku); ++i) {
-                    uo[i * ku + i] = T(1);
+        for_each_matrix(count, std::max(m, n), [&](std::int64_t lo, std::int64_t hi) {
+            for (std::int64_t t = lo; t < hi; ++t) {
+                T* uo = vectors ? reinterpret_cast<T*>(u.data()) + t * m * ku : nullptr;
+                T* vo = vectors ? reinterpret_cast<T*>(vh.data()) + t * kv * n : nullptr;
+                if (vectors && k == 0) {
+                    // Empty singular values: u and vh are identities of their sizes in full mode.
+                    std::fill(uo, uo + m * ku, T(0));
+                    std::fill(vo, vo + kv * n, T(0));
+                    for (std::int64_t i = 0; i < std::min(m, ku); ++i) {
+                        uo[i * ku + i] = T(1);
+                    }
+                    for (std::int64_t i = 0; i < std::min(n, kv); ++i) {
+                        vo[i * n + i] = T(1);
+                    }
                 }
-                for (std::int64_t i = 0; i < std::min(n, kv); ++i) {
-                    vo[i * n + i] = T(1);
-                }
+                svd_one<T>(reinterpret_cast<const T*>(a.data()) + t * m * n, m, n, job,
+                           reinterpret_cast<Real<T>*>(s.data()) + t * k, uo, vo, name, t, count);
             }
-            svd_one<T>(reinterpret_cast<const T*>(a.data()) + t * m * n, m, n, job,
-                       reinterpret_cast<Real<T>*>(s.data()) + t * k, uo, vo, name, t, count);
-        }
+        });
     });
 }
 
@@ -472,7 +458,8 @@ void eig(const NDArray& a_in, const NDArray* b_in, bool hermitian, bool vectors,
     need_square(a_in, name, "a");
     std::int64_t n = rows(a_in);
     if ((range.by_index || range.by_value) && !hermitian) {
-        throw ValueError("eig: index_range and value_range need hermitian=True");
+        throw ValueError("eig: index_range and value_range apply to structure=\"symmetric\" or "
+                         "\"hermitian\" only");
     }
     if (range.by_index && (range.first < 0 || range.last < range.first || range.last > n)) {
         throw ValueError("eig: index_range must satisfy 0 <= first <= last <= " +
@@ -500,17 +487,17 @@ void eig(const NDArray& a_in, const NDArray* b_in, bool hermitian, bool vectors,
     }
     if (hermitian) {
         dispatch(d, [&]<class T>() {
-            std::vector<T> wa;
-            std::vector<T> wb;
-            std::vector<Real<T>> values(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
-            std::vector<T> z;
             std::int64_t width = range.by_index ? range.last - range.first : n;
-            for (std::int64_t t = 0; t < count; ++t) {
+            // The eigenvalues of matrix t (all of them ascending in `values`, or the subset of
+            // syevr) and its vectors (columns of z); the result is [first, first + found).
+            auto compute = [&](std::int64_t t, std::vector<T>& wa, std::vector<T>& wb,
+                               std::vector<Real<T>>& values, std::vector<T>& z, std::int64_t& first,
+                               std::int64_t& found) {
                 need_finite<T>(a, t, n * n, name, count);
                 load(a, t, n, n, wa);
                 z.assign(static_cast<std::size_t>(std::max<std::int64_t>(n * n, 1)), T(0));
-                std::int64_t first = 0;
-                std::int64_t found = n;
+                first = 0;
+                found = n;
                 if (b_in == nullptr) {
                     Int got = 0;
                     if (n > 0 && !range.by_index && !range.by_value) {
@@ -539,62 +526,92 @@ void eig(const NDArray& a_in, const NDArray* b_in, bool hermitian, bool vectors,
                         }
                     }
                     found = got;
-                } else {
-                    need_finite<T>(b, t, n * n, name, count);
-                    load(b, t, n, n, wb);
-                    if (n > 0) {
-                        Int info = lapack::sygvd<T>(vectors ? 'V' : 'N', n, wa.data(), n, wb.data(),
-                                                    n, values.data());
-                        if (info > n) {
-                            fail(name, t, count,
-                                 "has a 'b' that is not positive definite (the leading minor of "
-                                 "order " +
-                                     std::to_string(info - n) + " is not positive)",
-                                 "the generalized Hermitian problem needs a positive definite b");
-                        }
-                        if (info > 0) {
-                            fail(name, t, count, "did not converge in the eigenvalue solver",
-                                 "check the input for extreme values");
-                        }
-                        if (vectors) {
-                            z = wa;
-                        }
-                    }
-                    // Select the range from the full ascending set.
-                    if (range.by_index) {
-                        first = range.first;
-                        found = width;
-                    } else if (range.by_value) {
-                        auto lo = std::upper_bound(values.begin(), values.begin() + n,
-                                                   static_cast<Real<T>>(range.low));
-                        auto hi = std::upper_bound(values.begin(), values.begin() + n,
-                                                   static_cast<Real<T>>(range.high));
-                        first = lo - values.begin();
-                        found = std::max<std::int64_t>(0, hi - lo);
-                    }
+                    return;
                 }
-                if (t == 0) {
-                    std::int64_t cols_out = range.by_value ? found : width;
-                    w = NDArray::allocate(real_dtype_of(d), with_core(batch, {cols_out}));
+                need_finite<T>(b, t, n * n, name, count);
+                load(b, t, n, n, wb);
+                if (n > 0) {
+                    Int info = lapack::sygvd<T>(vectors ? 'V' : 'N', n, wa.data(), n, wb.data(), n,
+                                                values.data());
+                    if (info > n) {
+                        fail(name, t, count,
+                             "has a 'b' that is not positive definite (the leading minor of "
+                             "order " +
+                                 std::to_string(info - n) + " is not positive)",
+                             "the generalized Hermitian problem needs a positive definite b");
+                    }
+                    if (info > 0) {
+                        fail(name, t, count, "did not converge in the eigenvalue solver",
+                             "check the input for extreme values");
+                    }
                     if (vectors) {
-                        v = NDArray::allocate(d, with_core(batch, {n, cols_out}));
+                        z = wa;
                     }
                 }
+                // Select the range from the full ascending set.
+                if (range.by_index) {
+                    first = range.first;
+                    found = width;
+                } else if (range.by_value) {
+                    auto lo = std::upper_bound(values.begin(), values.begin() + n,
+                                               static_cast<Real<T>>(range.low));
+                    auto hi = std::upper_bound(values.begin(), values.begin() + n,
+                                               static_cast<Real<T>>(range.high));
+                    first = lo - values.begin();
+                    found = std::max<std::int64_t>(0, hi - lo);
+                }
+            };
+            auto write = [&](std::int64_t t, const std::vector<Real<T>>& values, std::vector<T>& z,
+                             std::int64_t first, std::int64_t found) {
                 auto* wo = reinterpret_cast<Real<T>*>(w.data()) + t * found;
                 for (std::int64_t j = 0; j < found; ++j) {
                     wo[j] = values[static_cast<std::size_t>(first + j)];
                 }
-                if (vectors) {
+                if (vectors && found > 0) {
                     T* vo = reinterpret_cast<T*>(v.data()) + t * n * found;
+                    T* cols_first = z.data() + first * n;
                     for (std::int64_t j = 0; j < found; ++j) {
-                        T* col = z.data() + (first + j) * n;
-                        fix_phase(col, n, 1);
-                        for (std::int64_t i = 0; i < n; ++i) {
-                            vo[i * found + j] = col[i];
-                        }
+                        fix_phase(cols_first + j * n, n, 1);
                     }
+                    // Columns first .. first + found of the column-major z, in C order.
+                    transpose_copy(cols_first, found, n, n, vo, found);
                 }
+            };
+            auto buffers = [&] {
+                return std::vector<Real<T>>(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
+            };
+            if (range.by_value) {
+                // A single matrix (checked above): the count is known after the solve.
+                std::vector<T> wa;
+                std::vector<T> wb;
+                std::vector<T> z;
+                std::vector<Real<T>> values = buffers();
+                std::int64_t first = 0;
+                std::int64_t found = 0;
+                compute(0, wa, wb, values, z, first, found);
+                w = NDArray::allocate(real_dtype_of(d), with_core(batch, {found}));
+                if (vectors) {
+                    v = NDArray::allocate(d, with_core(batch, {n, found}));
+                }
+                write(0, values, z, first, found);
+                return;
             }
+            w = NDArray::allocate(real_dtype_of(d), with_core(batch, {width}));
+            if (vectors) {
+                v = NDArray::allocate(d, with_core(batch, {n, width}));
+            }
+            for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
+                std::vector<T> wa;
+                std::vector<T> wb;
+                std::vector<T> z;
+                std::vector<Real<T>> values = buffers();
+                for (std::int64_t t = lo; t < hi; ++t) {
+                    std::int64_t first = 0;
+                    std::int64_t found = 0;
+                    compute(t, wa, wb, values, z, first, found);
+                    write(t, values, z, first, found);
+                }
+            });
         });
         return;
     }
@@ -605,91 +622,96 @@ void eig(const NDArray& a_in, const NDArray* b_in, bool hermitian, bool vectors,
     }
     dispatch(d, [&]<class T>() {
         using C = Complex<T>;
-        std::vector<T> wa;
-        std::vector<T> wb;
-        std::vector<T> alpha(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
-        std::vector<Real<T>> alphai(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
-        std::vector<T> beta(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
-        std::vector<T> vr(static_cast<std::size_t>(std::max<std::int64_t>(n * n, 1)));
-        std::vector<C> col(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
-        for (std::int64_t t = 0; t < count; ++t) {
-            need_finite<T>(a, t, n * n, name, count);
-            load(a, t, n, n, wa);
-            Int info = 0;
-            if (n > 0) {
-                if (b_in == nullptr) {
-                    info = lapack::geev<T>(vectors ? 'V' : 'N', n, wa.data(), n, alpha.data(),
-                                           alphai.data(), vr.data(), n);
-                } else {
-                    need_finite<T>(b, t, n * n, name, count);
-                    load(b, t, n, n, wb);
-                    info = lapack::ggev<T>(vectors ? 'V' : 'N', n, wa.data(), n, wb.data(), n,
-                                           alpha.data(), alphai.data(), beta.data(), vr.data(), n);
-                }
-            }
-            if (info > 0) {
-                fail(name, t, count, "did not converge in the eigenvalue solver",
-                     "check the input for extreme values");
-            }
-            C* wo = reinterpret_cast<C*>(w.data()) + t * n;
-            C* vo = vectors ? reinterpret_cast<C*>(v.data()) + t * n * n : nullptr;
-            const Real<T> inf = std::numeric_limits<Real<T>>::infinity();
-            for (std::int64_t j = 0; j < n; ++j) {
-                C value;
-                bool pair = false;
-                if constexpr (kComplex<T>) {
-                    value = alpha[static_cast<std::size_t>(j)];
-                } else {
-                    value =
-                        C(alpha[static_cast<std::size_t>(j)], alphai[static_cast<std::size_t>(j)]);
-                    pair = alphai[static_cast<std::size_t>(j)] != 0;
-                }
-                if (b_in != nullptr) {
-                    C bj = C(beta[static_cast<std::size_t>(j)]);
-                    value = bj != C(0)
-                                ? value / bj
-                                : (value == C(0) ? C(std::numeric_limits<Real<T>>::quiet_NaN(),
-                                                     std::numeric_limits<Real<T>>::quiet_NaN())
-                                                 : C(inf, 0));
-                }
-                wo[j] = value;
-                if (!vectors) {
-                    continue;
-                }
-                // Column j as complex; a real pair (j, j + 1) holds re and im of v_j, with
-                // v_(j+1) = conj(v_j).
-                for (std::int64_t i = 0; i < n; ++i) {
-                    if constexpr (kComplex<T>) {
-                        col[static_cast<std::size_t>(i)] = vr[static_cast<std::size_t>(i + j * n)];
-                    } else if (pair) {
-                        bool first_of_pair = alphai[static_cast<std::size_t>(j)] > 0;
-                        std::int64_t base = first_of_pair ? j : j - 1;
-                        Real<T> re = vr[static_cast<std::size_t>(i + base * n)];
-                        Real<T> im = vr[static_cast<std::size_t>(i + (base + 1) * n)];
-                        col[static_cast<std::size_t>(i)] = first_of_pair ? C(re, im) : C(re, -im);
+        for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
+            std::vector<T> wa;
+            std::vector<T> wb;
+            std::vector<T> alpha(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
+            std::vector<Real<T>> alphai(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
+            std::vector<T> beta(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
+            std::vector<T> vr(static_cast<std::size_t>(std::max<std::int64_t>(n * n, 1)));
+            std::vector<C> col(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
+            for (std::int64_t t = lo; t < hi; ++t) {
+                need_finite<T>(a, t, n * n, name, count);
+                load(a, t, n, n, wa);
+                Int info = 0;
+                if (n > 0) {
+                    if (b_in == nullptr) {
+                        info = lapack::geev<T>(vectors ? 'V' : 'N', n, wa.data(), n, alpha.data(),
+                                               alphai.data(), vr.data(), n);
                     } else {
-                        col[static_cast<std::size_t>(i)] =
-                            C(vr[static_cast<std::size_t>(i + j * n)]);
+                        need_finite<T>(b, t, n * n, name, count);
+                        load(b, t, n, n, wb);
+                        info =
+                            lapack::ggev<T>(vectors ? 'V' : 'N', n, wa.data(), n, wb.data(), n,
+                                            alpha.data(), alphai.data(), beta.data(), vr.data(), n);
                     }
                 }
-                if (b_in != nullptr) {
-                    // ggev scales the largest |re| + |im| to 1; scale to unit 2-norm instead.
-                    Real<T> norm = 0;
-                    for (const C& x : col) {
-                        norm = std::hypot(norm, std::abs(x));
+                if (info > 0) {
+                    fail(name, t, count, "did not converge in the eigenvalue solver",
+                         "check the input for extreme values");
+                }
+                C* wo = reinterpret_cast<C*>(w.data()) + t * n;
+                C* vo = vectors ? reinterpret_cast<C*>(v.data()) + t * n * n : nullptr;
+                const Real<T> inf = std::numeric_limits<Real<T>>::infinity();
+                for (std::int64_t j = 0; j < n; ++j) {
+                    C value;
+                    bool pair = false;
+                    if constexpr (kComplex<T>) {
+                        value = alpha[static_cast<std::size_t>(j)];
+                    } else {
+                        value = C(alpha[static_cast<std::size_t>(j)],
+                                  alphai[static_cast<std::size_t>(j)]);
+                        pair = alphai[static_cast<std::size_t>(j)] != 0;
                     }
-                    if (norm > 0) {
-                        for (C& x : col) {
-                            x /= norm;
+                    if (b_in != nullptr) {
+                        C bj = C(beta[static_cast<std::size_t>(j)]);
+                        value = bj != C(0)
+                                    ? value / bj
+                                    : (value == C(0) ? C(std::numeric_limits<Real<T>>::quiet_NaN(),
+                                                         std::numeric_limits<Real<T>>::quiet_NaN())
+                                                     : C(inf, 0));
+                    }
+                    wo[j] = value;
+                    if (!vectors) {
+                        continue;
+                    }
+                    // Column j as complex; a real pair (j, j + 1) holds re and im of v_j, with
+                    // v_(j+1) = conj(v_j).
+                    for (std::int64_t i = 0; i < n; ++i) {
+                        if constexpr (kComplex<T>) {
+                            col[static_cast<std::size_t>(i)] =
+                                vr[static_cast<std::size_t>(i + j * n)];
+                        } else if (pair) {
+                            bool first_of_pair = alphai[static_cast<std::size_t>(j)] > 0;
+                            std::int64_t base = first_of_pair ? j : j - 1;
+                            Real<T> re = vr[static_cast<std::size_t>(i + base * n)];
+                            Real<T> im = vr[static_cast<std::size_t>(i + (base + 1) * n)];
+                            col[static_cast<std::size_t>(i)] =
+                                first_of_pair ? C(re, im) : C(re, -im);
+                        } else {
+                            col[static_cast<std::size_t>(i)] =
+                                C(vr[static_cast<std::size_t>(i + j * n)]);
                         }
                     }
-                }
-                fix_phase(col.data(), n, 1);
-                for (std::int64_t i = 0; i < n; ++i) {
-                    vo[i * n + j] = col[static_cast<std::size_t>(i)];
+                    if (b_in != nullptr) {
+                        // ggev scales the largest |re| + |im| to 1; scale to unit 2-norm instead.
+                        Real<T> norm = 0;
+                        for (const C& x : col) {
+                            norm = std::hypot(norm, std::abs(x));
+                        }
+                        if (norm > 0) {
+                            for (C& x : col) {
+                                x /= norm;
+                            }
+                        }
+                    }
+                    fix_phase(col.data(), n, 1);
+                    for (std::int64_t i = 0; i < n; ++i) {
+                        vo[i * n + j] = col[static_cast<std::size_t>(i)];
+                    }
                 }
             }
-        }
+        });
     });
 }
 
@@ -718,49 +740,51 @@ void least_squares(const NDArray& a_in, const NDArray& b_in, double rtol, bool u
     double tol =
         rtol < 0 ? static_cast<double>(std::max<std::int64_t>({m, n, 1})) * eps_of(d) : rtol;
     dispatch(d, [&]<class T>() {
-        std::vector<T> wa;
-        std::vector<T> wb;
         std::int64_t ld = std::max<std::int64_t>({m, n, 1});
-        std::vector<Int> jpvt(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
-        std::vector<Real<T>> sv(
-            static_cast<std::size_t>(std::max<std::int64_t>(std::min(m, n), 1)));
         auto* ro = reinterpret_cast<std::int64_t*>(rank.data());
-        for (std::int64_t t = 0; t < count; ++t) {
-            need_finite<T>(a, t, m * n, name, count);
-            load(a, t, m, n, wa);
-            const T* src = reinterpret_cast<const T*>(b.data()) + t * m * k;
-            wb.assign(static_cast<std::size_t>(ld * std::max<std::int64_t>(k, 1)), T(0));
-            for (std::int64_t i = 0; i < m; ++i) {
-                for (std::int64_t j = 0; j < k; ++j) {
-                    wb[static_cast<std::size_t>(i + j * ld)] = src[i * k + j];
+        for_each_matrix(count, ld, [&](std::int64_t lo, std::int64_t hi) {
+            std::vector<T> wa;
+            std::vector<T> wb;
+            std::vector<Int> jpvt(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
+            std::vector<Real<T>> sv(
+                static_cast<std::size_t>(std::max<std::int64_t>(std::min(m, n), 1)));
+            for (std::int64_t t = lo; t < hi; ++t) {
+                need_finite<T>(a, t, m * n, name, count);
+                load(a, t, m, n, wa);
+                const T* src = reinterpret_cast<const T*>(b.data()) + t * m * k;
+                wb.assign(static_cast<std::size_t>(ld * std::max<std::int64_t>(k, 1)), T(0));
+                for (std::int64_t i = 0; i < m; ++i) {
+                    for (std::int64_t j = 0; j < k; ++j) {
+                        wb[static_cast<std::size_t>(i + j * ld)] = src[i * k + j];
+                    }
+                }
+                Int got = 0;
+                if (m > 0 && n > 0 && k > 0) {
+                    Int info = 0;
+                    if (use_svd) {
+                        info = lapack::gelsd<T>(m, n, k, wa.data(), std::max<std::int64_t>(m, 1),
+                                                wb.data(), ld, sv.data(), static_cast<Real<T>>(tol),
+                                                got);
+                    } else {
+                        std::fill(jpvt.begin(), jpvt.end(), 0);
+                        info = lapack::gelsy<T>(m, n, k, wa.data(), std::max<std::int64_t>(m, 1),
+                                                wb.data(), ld, jpvt.data(),
+                                                static_cast<Real<T>>(tol), got);
+                    }
+                    if (info > 0) {
+                        fail(name, t, count, "did not converge in the SVD",
+                             "check the input for extreme values");
+                    }
+                }
+                ro[t] = got;
+                T* xo = reinterpret_cast<T*>(out.data()) + t * n * k;
+                for (std::int64_t i = 0; i < n; ++i) {
+                    for (std::int64_t j = 0; j < k; ++j) {
+                        xo[i * k + j] = wb[static_cast<std::size_t>(i + j * ld)];
+                    }
                 }
             }
-            Int got = 0;
-            if (m > 0 && n > 0 && k > 0) {
-                Int info = 0;
-                if (use_svd) {
-                    info =
-                        lapack::gelsd<T>(m, n, k, wa.data(), std::max<std::int64_t>(m, 1),
-                                         wb.data(), ld, sv.data(), static_cast<Real<T>>(tol), got);
-                } else {
-                    std::fill(jpvt.begin(), jpvt.end(), 0);
-                    info = lapack::gelsy<T>(m, n, k, wa.data(), std::max<std::int64_t>(m, 1),
-                                            wb.data(), ld, jpvt.data(), static_cast<Real<T>>(tol),
-                                            got);
-                }
-                if (info > 0) {
-                    fail(name, t, count, "did not converge in the SVD",
-                         "check the input for extreme values");
-                }
-            }
-            ro[t] = got;
-            T* xo = reinterpret_cast<T*>(out.data()) + t * n * k;
-            for (std::int64_t i = 0; i < n; ++i) {
-                for (std::int64_t j = 0; j < k; ++j) {
-                    xo[i * k + j] = wb[static_cast<std::size_t>(i + j * ld)];
-                }
-            }
-        }
+        });
     });
     x = vector ? out.reshaped(with_core(batch, {n})) : out;
 }
@@ -847,83 +871,85 @@ NDArray pinv(const NDArray& a_in, double rtol, bool hermitian) {
     std::int64_t count = shape_size(batch, name);
     double tol = rtol < 0 ? default_rtol(a_in) : rtol;
     dispatch(d, [&]<class T>() {
-        std::vector<Real<T>> s(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
-        std::vector<T> u;
-        std::vector<T> vh;
-        std::vector<T> z;
-        for (std::int64_t t = 0; t < count; ++t) {
-            need_finite<T>(a, t, m * n, name, count);
-            T* xo = reinterpret_cast<T*>(out.data()) + t * n * m;
-            std::fill(xo, xo + n * m, T(0));
-            if (k == 0) {
-                continue;
-            }
-            if (hermitian) {
-                // a = V diag(w) Vᴴ, a⁺ = V_r diag(1/w_r) V_rᴴ over |w| > rtol max |w|.
-                load(a, t, n, n, z);
-                Int info = lapack::syevd<T>('V', n, z.data(), n, s.data());
-                const std::vector<T>& zv = z;
-                if (info > 0) {
-                    fail(name, t, count, "did not converge in the eigenvalue solver",
-                         "check the input for extreme values");
+        for_each_matrix(count, std::max(m, n), [&](std::int64_t lo, std::int64_t hi) {
+            std::vector<Real<T>> s(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
+            std::vector<T> u;
+            std::vector<T> vh;
+            std::vector<T> z;
+            for (std::int64_t t = lo; t < hi; ++t) {
+                need_finite<T>(a, t, m * n, name, count);
+                T* xo = reinterpret_cast<T*>(out.data()) + t * n * m;
+                std::fill(xo, xo + n * m, T(0));
+                if (k == 0) {
+                    continue;
                 }
-                Real<T> top = 0;
-                for (std::int64_t i = 0; i < n; ++i) {
-                    top = std::max(top, std::abs(s[static_cast<std::size_t>(i)]));
-                }
-                // vs (n x r) = V_r in C order, ws (r x n) = diag(1/w) V_rᴴ.
-                std::vector<T> vs;
-                std::vector<T> ws;
-                std::int64_t r = 0;
-                for (std::int64_t j = 0; j < n; ++j) {
-                    if (static_cast<double>(std::abs(s[static_cast<std::size_t>(j)])) >
-                        tol * static_cast<double>(top)) {
-                        ++r;
+                if (hermitian) {
+                    // a = V diag(w) Vᴴ, a⁺ = V_r diag(1/w_r) V_rᴴ over |w| > rtol max |w|.
+                    load(a, t, n, n, z);
+                    Int info = lapack::syevd<T>('V', n, z.data(), n, s.data());
+                    const std::vector<T>& zv = z;
+                    if (info > 0) {
+                        fail(name, t, count, "did not converge in the eigenvalue solver",
+                             "check the input for extreme values");
                     }
-                }
-                vs.resize(static_cast<std::size_t>(n * std::max<std::int64_t>(r, 1)));
-                ws.resize(static_cast<std::size_t>(std::max<std::int64_t>(r, 1) * n));
-                std::int64_t c = 0;
-                for (std::int64_t j = 0; j < n; ++j) {
-                    Real<T> wj = s[static_cast<std::size_t>(j)];
-                    if (!(static_cast<double>(std::abs(wj)) > tol * static_cast<double>(top))) {
-                        continue;
-                    }
+                    Real<T> top = 0;
                     for (std::int64_t i = 0; i < n; ++i) {
-                        T x = zv[static_cast<std::size_t>(i + j * n)];
-                        vs[static_cast<std::size_t>(i * r + c)] = x;
-                        ws[static_cast<std::size_t>(c * n + i)] = conj_of(x) / wj;
+                        top = std::max(top, std::abs(s[static_cast<std::size_t>(i)]));
                     }
-                    ++c;
+                    // vs (n x r) = V_r in C order, ws (r x n) = diag(1/w) V_rᴴ.
+                    std::vector<T> vs;
+                    std::vector<T> ws;
+                    std::int64_t r = 0;
+                    for (std::int64_t j = 0; j < n; ++j) {
+                        if (static_cast<double>(std::abs(s[static_cast<std::size_t>(j)])) >
+                            tol * static_cast<double>(top)) {
+                            ++r;
+                        }
+                    }
+                    vs.resize(static_cast<std::size_t>(n * std::max<std::int64_t>(r, 1)));
+                    ws.resize(static_cast<std::size_t>(std::max<std::int64_t>(r, 1) * n));
+                    std::int64_t c = 0;
+                    for (std::int64_t j = 0; j < n; ++j) {
+                        Real<T> wj = s[static_cast<std::size_t>(j)];
+                        if (!(static_cast<double>(std::abs(wj)) > tol * static_cast<double>(top))) {
+                            continue;
+                        }
+                        for (std::int64_t i = 0; i < n; ++i) {
+                            T x = zv[static_cast<std::size_t>(i + j * n)];
+                            vs[static_cast<std::size_t>(i * r + c)] = x;
+                            ws[static_cast<std::size_t>(c * n + i)] = conj_of(x) / wj;
+                        }
+                        ++c;
+                    }
+                    if (r > 0) {
+                        gemm<T>(false, false, n, n, r, vs.data(), r, ws.data(), n, xo, m);
+                    }
+                    continue;
+                }
+                // a = U S Vh, a⁺ = Vh_rᴴ diag(1/s_r) U_rᴴ.
+                u.resize(static_cast<std::size_t>(m * k));
+                vh.resize(static_cast<std::size_t>(k * n));
+                svd_one<T>(reinterpret_cast<const T*>(a.data()) + t * m * n, m, n, 'S', s.data(),
+                           u.data(), vh.data(), name, t, count);
+                std::int64_t r = 0;
+                for (std::int64_t i = 0; i < k; ++i) {
+                    r += static_cast<double>(s[static_cast<std::size_t>(i)]) >
+                                 tol * static_cast<double>(s[0])
+                             ? 1
+                             : 0;
+                }
+                for (std::int64_t i = 0; i < r; ++i) {
+                    Real<T> inv_s = Real<T>(1) / s[static_cast<std::size_t>(i)];
+                    for (std::int64_t j = 0; j < n; ++j) {
+                        vh[static_cast<std::size_t>(i * n + j)] *= inv_s;
+                    }
                 }
                 if (r > 0) {
-                    gemm<T>(false, false, n, n, r, vs.data(), r, ws.data(), n, xo, m);
-                }
-                continue;
-            }
-            // a = U S Vh, a⁺ = Vh_rᴴ diag(1/s_r) U_rᴴ.
-            u.resize(static_cast<std::size_t>(m * k));
-            vh.resize(static_cast<std::size_t>(k * n));
-            svd_one<T>(reinterpret_cast<const T*>(a.data()) + t * m * n, m, n, 'S', s.data(),
-                       u.data(), vh.data(), name, t, count);
-            std::int64_t r = 0;
-            for (std::int64_t i = 0; i < k; ++i) {
-                r += static_cast<double>(s[static_cast<std::size_t>(i)]) >
-                             tol * static_cast<double>(s[0])
-                         ? 1
-                         : 0;
-            }
-            for (std::int64_t i = 0; i < r; ++i) {
-                Real<T> inv_s = Real<T>(1) / s[static_cast<std::size_t>(i)];
-                for (std::int64_t j = 0; j < n; ++j) {
-                    vh[static_cast<std::size_t>(i * n + j)] *= inv_s;
+                    // (n x r) = (r x n)ᴴ times (r x m) = (m x r)ᴴ, with u keeping its row stride k.
+                    gemm<T>(true, true, n, m, r, vh.data(), n, u.data(), k, xo, m);
                 }
             }
-            if (r > 0) {
-                // (n x r) = (r x n)ᴴ times (r x m) = (m x r)ᴴ, with u keeping its row stride k.
-                gemm<T>(true, true, n, m, r, vh.data(), n, u.data(), k, xo, m);
-            }
-        }
+        });
     });
     return out;
 }
@@ -954,26 +980,28 @@ NDArray matrix_norm(const NDArray& a_in, MatrixOrd ord, bool keepdims) {
             }
             return;
         }
-        for (std::int64_t t = 0; t < count; ++t) {
-            const T* p = reinterpret_cast<const T*>(a.data()) + t * m * n;
-            double v = 0;
-            if (ord == MatrixOrd::Fro) {
-                v = norm_of(p, m * n, 2.0, count == 1);
-            } else {
-                std::vector<double> sums(static_cast<std::size_t>(ord == MatrixOrd::One ? n : m),
-                                         0);
-                for (std::int64_t i = 0; i < m; ++i) {
-                    for (std::int64_t j = 0; j < n; ++j) {
-                        sums[static_cast<std::size_t>(ord == MatrixOrd::One ? j : i)] +=
-                            static_cast<double>(std::abs(p[i * n + j]));
+        for_each_matrix(count, std::max(m, n), [&](std::int64_t lo, std::int64_t hi) {
+            for (std::int64_t t = lo; t < hi; ++t) {
+                const T* p = reinterpret_cast<const T*>(a.data()) + t * m * n;
+                double v = 0;
+                if (ord == MatrixOrd::Fro) {
+                    v = norm_of(p, m * n, 2.0, count == 1);
+                } else {
+                    std::vector<double> sums(
+                        static_cast<std::size_t>(ord == MatrixOrd::One ? n : m), 0);
+                    for (std::int64_t i = 0; i < m; ++i) {
+                        for (std::int64_t j = 0; j < n; ++j) {
+                            sums[static_cast<std::size_t>(ord == MatrixOrd::One ? j : i)] +=
+                                static_cast<double>(std::abs(p[i * n + j]));
+                        }
+                    }
+                    for (double x : sums) {
+                        v = std::max(v, x);
                     }
                 }
-                for (double x : sums) {
-                    v = std::max(v, x);
-                }
+                o[t] = static_cast<Real<T>>(v);
             }
-            o[t] = static_cast<Real<T>>(v);
-        }
+        });
     });
     if (keepdims) {
         return out.reshaped(with_core(batch, {1, 1}));
@@ -1010,50 +1038,58 @@ NDArray cond(const NDArray& a_in, MatrixOrd ord, bool estimate) {
             for (std::int64_t t = 0; t < count; ++t) {
                 Real<T> lo = k > 0 ? s[static_cast<std::size_t>(t * k + k - 1)] : 0;
                 Real<T> hi = k > 0 ? s[static_cast<std::size_t>(t * k)] : 0;
-                o[t] = lo > 0 ? hi / lo : inf;
+                // An empty matrix has norm 0, and so has its inverse: the product is 0.
+                o[t] = k == 0 ? Real<T>(0) : (lo > 0 ? hi / lo : inf);
             }
             return;
         }
-        std::vector<T> w;
-        std::vector<Int> ipiv(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
-        std::vector<T> x;
-        for (std::int64_t t = 0; t < count; ++t) {
-            load(a, t, n, n, w);
-            Real<T> anorm = ord == MatrixOrd::Inf ? norm_inf(w, n) : norm1(w, n, false);
-            Real<T> fro = 0;
-            if (ord == MatrixOrd::Fro) {
-                for (const T& v : w) {
-                    fro = std::hypot(fro, std::abs(v));
+        for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
+            std::vector<T> w;
+            std::vector<Int> ipiv(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
+            std::vector<T> x;
+            for (std::int64_t t = lo; t < hi; ++t) {
+                need_finite<T>(a, t, n * n, name, count);
+                if (n == 0) {
+                    o[t] = 0;
+                    continue;
+                }
+                load(a, t, n, n, w);
+                Real<T> anorm = ord == MatrixOrd::Inf ? norm_inf(w, n) : norm1(w, n, false);
+                Real<T> fro = 0;
+                if (ord == MatrixOrd::Fro) {
+                    for (const T& v : w) {
+                        fro = std::hypot(fro, std::abs(v));
+                    }
+                }
+                Int info = n == 0 ? 0 : lapack::getrf<T>(n, n, w.data(), n, ipiv.data());
+                if (info > 0) {
+                    o[t] = inf;
+                    continue;
+                }
+                if (estimate) {
+                    Real<T> rc = n == 0 ? 1 : lapack::gecon<T>('1', n, w.data(), n, anorm);
+                    o[t] = rc > 0 ? 1 / rc : inf;
+                    continue;
+                }
+                x.assign(static_cast<std::size_t>(n * n), T(0));
+                for (std::int64_t i = 0; i < n; ++i) {
+                    x[static_cast<std::size_t>(i + i * n)] = T(1);
+                }
+                if (n > 0) {
+                    lapack::getrs<T>('N', n, n, w.data(), n, ipiv.data(), x.data(), n);
+                }
+                Real<T> xnorm = 0;
+                if (ord == MatrixOrd::Fro) {
+                    for (const T& v : x) {
+                        xnorm = std::hypot(xnorm, std::abs(v));
+                    }
+                    o[t] = fro * xnorm;
+                } else {
+                    xnorm = ord == MatrixOrd::Inf ? norm_inf(x, n) : norm1(x, n, false);
+                    o[t] = anorm * xnorm;
                 }
             }
-            Int info = n == 0 ? 0 : lapack::getrf<T>(n, n, w.data(), n, ipiv.data());
-            if (info > 0) {
-                o[t] = inf;
-                continue;
-            }
-            if (estimate) {
-                Real<T> rc = n == 0 ? 1 : lapack::gecon<T>('1', n, w.data(), n, anorm);
-                o[t] = rc > 0 ? 1 / rc : inf;
-                continue;
-            }
-            x.assign(static_cast<std::size_t>(n * n), T(0));
-            for (std::int64_t i = 0; i < n; ++i) {
-                x[static_cast<std::size_t>(i + i * n)] = T(1);
-            }
-            if (n > 0) {
-                lapack::getrs<T>('N', n, n, w.data(), n, ipiv.data(), x.data(), n);
-            }
-            Real<T> xnorm = 0;
-            if (ord == MatrixOrd::Fro) {
-                for (const T& v : x) {
-                    xnorm = std::hypot(xnorm, std::abs(v));
-                }
-                o[t] = fro * xnorm;
-            } else {
-                xnorm = ord == MatrixOrd::Inf ? norm_inf(x, n) : norm1(x, n, false);
-                o[t] = anorm * xnorm;
-            }
-        }
+        });
     });
     return out;
 }

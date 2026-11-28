@@ -408,21 +408,6 @@ void delete_row(Factor<T>& f, std::int64_t at) {
     f.r.resize(static_cast<std::size_t>(last * f.n));
 }
 
-/** dst (cols x rows, C order) = srcᵀ for a C-order rows x cols src, in cache-sized tiles. */
-template <class T>
-void transpose_into(const T* src, std::int64_t rows_, std::int64_t cols_, T* dst) {
-    constexpr std::int64_t tile = 32;
-    for (std::int64_t i0 = 0; i0 < rows_; i0 += tile) {
-        for (std::int64_t j0 = 0; j0 < cols_; j0 += tile) {
-            for (std::int64_t i = i0; i < std::min(rows_, i0 + tile); ++i) {
-                for (std::int64_t j = j0; j < std::min(cols_, j0 + tile); ++j) {
-                    dst[j * rows_ + i] = src[i * cols_ + j];
-                }
-            }
-        }
-    }
-}
-
 /** Validate q (..., m, kq) and r (..., kq, n) and the dtype and batch they share. */
 void check_factors(const NDArray& q, const NDArray& r, const char* function) {
     need_matrix(q, function, "q");
@@ -439,10 +424,12 @@ void check_factors(const NDArray& q, const NDArray& r, const char* function) {
     }
 }
 
-/** Run `op` on each factorization of the batch and return the updated (q, r). */
+/** Run `op` on each factorization of the batch and return the updated (q, r); `rows_out`,
+ * `kq_out` and `n_out` are the extents of the changed factors (the shapes of an empty batch). */
 template <class Op>
 void run(const char* function, const NDArray& q_in, const NDArray& r_in, DType d,
-         const Shape& batch, NDArray& q_out, NDArray& r_out, Op op) {
+         const Shape& batch, std::int64_t rows_out, std::int64_t kq_out, std::int64_t n_out,
+         NDArray& q_out, NDArray& r_out, Op op) {
     std::int64_t m = rows(q_in);
     std::int64_t kq = cols(q_in);
     std::int64_t n = cols(r_in);
@@ -451,25 +438,32 @@ void run(const char* function, const NDArray& q_in, const NDArray& r_in, DType d
     std::int64_t count = shape_size(batch, function);
     dispatch(d, [&]<class T>() {
         std::vector<Factor<T>> done(static_cast<std::size_t>(count));
-        for (std::int64_t t = 0; t < count; ++t) {
-            Factor<T>& f = done[static_cast<std::size_t>(t)];
-            f.m = m;
-            f.kq = kq;
-            f.n = n;
-            const T* qs = reinterpret_cast<const T*>(q.data()) + t * m * kq;
-            const T* rs = reinterpret_cast<const T*>(r.data()) + t * kq * n;
-            f.q.resize(static_cast<std::size_t>(m * kq));
-            transpose_into(qs, m, kq, f.q.data());
-            f.r.assign(rs, rs + kq * n);
-            op(f, t);
+        for_each_matrix(count, std::max(m, n), [&](std::int64_t lo, std::int64_t hi) {
+            for (std::int64_t t = lo; t < hi; ++t) {
+                Factor<T>& f = done[static_cast<std::size_t>(t)];
+                f.m = m;
+                f.kq = kq;
+                f.n = n;
+                const T* qs = reinterpret_cast<const T*>(q.data()) + t * m * kq;
+                const T* rs = reinterpret_cast<const T*>(r.data()) + t * kq * n;
+                f.q.resize(static_cast<std::size_t>(m * kq));
+                transpose_copy(qs, m, kq, kq, f.q.data(), m);
+                f.r.assign(rs, rs + kq * n);
+                op(f, t);
+            }
+        });
+        if (count == 0) {
+            q_out = NDArray::allocate(d, with_core(batch, {rows_out, kq_out}));
+            r_out = NDArray::allocate(d, with_core(batch, {kq_out, n_out}));
+            return;
         }
         const Factor<T>& f0 = done[0];
         q_out = NDArray::allocate(d, with_core(batch, {f0.m, f0.kq}));
         r_out = NDArray::allocate(d, with_core(batch, {f0.kq, f0.n}));
         for (std::int64_t t = 0; t < count; ++t) {
             const Factor<T>& f = done[static_cast<std::size_t>(t)];
-            transpose_into(f.q.data(), f.kq, f.m,
-                           reinterpret_cast<T*>(q_out.data()) + t * f.m * f.kq);
+            transpose_copy(f.q.data(), f.kq, f.m, f.m,
+                           reinterpret_cast<T*>(q_out.data()) + t * f.m * f.kq, f.kq);
             std::copy(f.r.begin(), f.r.end(), reinterpret_cast<T*>(r_out.data()) + t * f.kq * f.n);
         }
     });
@@ -500,9 +494,10 @@ void qr_update(const NDArray& q_in, const NDArray& r_in, const NDArray& u_in, co
     batch = broadcast_shapes(batch, batch_of(v_in, 1), name);
     NDArray u = contiguous(u_in, with_core(batch, {m}), d);
     NDArray v = contiguous(v_in, with_core(batch, {n}), d);
-    run(name, q_in, r_in, d, batch, q_out, r_out, [&]<class T>(Factor<T>& f, std::int64_t t) {
-        update_one(f, slice<T>(u, t * m, m), slice<T>(v, t * n, n));
-    });
+    run(name, q_in, r_in, d, batch, m, cols(q_in), n, q_out, r_out,
+        [&]<class T>(Factor<T>& f, std::int64_t t) {
+            update_one(f, slice<T>(u, t * m, m), slice<T>(v, t * n, n));
+        });
 }
 
 void qr_insert(const NDArray& q_in, const NDArray& r_in, const NDArray& x_in, std::int64_t k,
@@ -536,20 +531,24 @@ void qr_insert(const NDArray& q_in, const NDArray& r_in, const NDArray& x_in, st
     batch = broadcast_shapes(batch, batch_of(x, 2), name);
     Shape xs = axis == 0 ? with_core(batch, {p, n}) : with_core(batch, {m, p});
     NDArray xc = contiguous(x, xs, d);
-    run(name, q_in, r_in, d, batch, q_out, r_out, [&]<class T>(Factor<T>& f, std::int64_t t) {
-        const T* base = reinterpret_cast<const T*>(xc.data()) + t * p * length;
-        for (std::int64_t j = 0; j < p; ++j) {
-            std::vector<T> v(static_cast<std::size_t>(length));
-            for (std::int64_t i = 0; i < length; ++i) {
-                v[static_cast<std::size_t>(i)] = axis == 0 ? base[j * n + i] : base[i * p + j];
+    bool complete = cols(q_in) == m;
+    std::int64_t rows_out = axis == 0 ? m + p : m;
+    std::int64_t n_out = axis == 0 ? n : n + p;
+    run(name, q_in, r_in, d, batch, rows_out, complete ? rows_out : n_out, n_out, q_out, r_out,
+        [&]<class T>(Factor<T>& f, std::int64_t t) {
+            const T* base = reinterpret_cast<const T*>(xc.data()) + t * p * length;
+            for (std::int64_t j = 0; j < p; ++j) {
+                std::vector<T> v(static_cast<std::size_t>(length));
+                for (std::int64_t i = 0; i < length; ++i) {
+                    v[static_cast<std::size_t>(i)] = axis == 0 ? base[j * n + i] : base[i * p + j];
+                }
+                if (axis == 0) {
+                    insert_row(f, v, k + j);
+                } else {
+                    insert_column(f, v, k + j);
+                }
             }
-            if (axis == 0) {
-                insert_row(f, v, k + j);
-            } else {
-                insert_column(f, v, k + j);
-            }
-        }
-    });
+        });
 }
 
 void qr_delete(const NDArray& q_in, const NDArray& r_in, std::int64_t k, std::int64_t count,
@@ -568,15 +567,19 @@ void qr_delete(const NDArray& q_in, const NDArray& r_in, std::int64_t k, std::in
     }
     DType d = joint_dtype(q_in, r_in, name);
     Shape batch = broadcast_shapes(batch_of(q_in, 2), batch_of(r_in, 2), name);
-    run(name, q_in, r_in, d, batch, q_out, r_out, [&]<class T>(Factor<T>& f, std::int64_t) {
-        for (std::int64_t j = 0; j < count; ++j) {
-            if (axis == 0) {
-                delete_row(f, k);
-            } else {
-                delete_column(f, k);
+    bool complete = cols(q_in) == m;
+    std::int64_t rows_out = axis == 0 ? m - count : m;
+    std::int64_t n_out = axis == 0 ? n : n - count;
+    run(name, q_in, r_in, d, batch, rows_out, complete ? rows_out : n_out, n_out, q_out, r_out,
+        [&]<class T>(Factor<T>& f, std::int64_t) {
+            for (std::int64_t j = 0; j < count; ++j) {
+                if (axis == 0) {
+                    delete_row(f, k);
+                } else {
+                    delete_column(f, k);
+                }
             }
-        }
-    });
+        });
 }
 
 } // namespace pyst::linalg

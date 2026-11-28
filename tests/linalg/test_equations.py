@@ -26,9 +26,15 @@ def test_sylvester(rng):
     assert np.allclose(a @ x + x @ b, c)
     batch = L.solve_sylvester(arr(np.stack([a, 2 * a])), arr(b), arr(c)).to_numpy()
     assert batch.shape == (2, 4, 3) and np.allclose(2 * a @ batch[1] + batch[1] @ b, c)
-    # a and -b share the eigenvalue 1: singular.
-    with pytest.warns(ConditioningWarning, match="share an eigenvalue"):
+    # a and -b share the eigenvalue 1: singular. Eigenvalues one ulp apart: nearly singular.
+    with pytest.raises(pyst.LinAlgError, match="equation is singular"):
         L.solve_sylvester(arr(np.diag([1.0, 2.0])), arr(np.diag([-1.0])), arr(np.ones((2, 1))))
+    with pytest.raises(pyst.LinAlgError, match="singular"):
+        L.solve_sylvester(arr(np.eye(2)), arr(-np.eye(2)), arr(np.ones((2, 2))))
+    with pytest.warns(ConditioningWarning, match="nearly share an eigenvalue"):
+        L.solve_sylvester(
+            arr(np.diag([1.0, 2.0])), arr(np.diag([-1.0 + 2.0**-52])), arr(np.ones((2, 1)))
+        )
 
 
 def test_lyapunov(rng):
@@ -43,6 +49,13 @@ def test_lyapunov(rng):
     p = L.solve_lyapunov(arr(phi), arr(sigma), discrete=True).to_numpy()
     assert np.allclose(phi @ p @ phi.T - p + sigma, 0)
     assert np.allclose(p, scipy.linalg.solve_discrete_lyapunov(phi, sigma))
+    # Singular equations raise: eigenvalues 1 and -1 (continuous), 1 (discrete).
+    with pytest.raises(pyst.LinAlgError, match="equation is singular"):
+        L.solve_lyapunov(arr(np.diag([1.0, -1.0])), arr(np.eye(2)))
+    with pytest.raises(pyst.LinAlgError, match="equation is singular"):
+        L.solve_lyapunov(arr(np.diag([1.0, 0.5])), arr(np.eye(2)), discrete=True)
+    with pytest.warns(ConditioningWarning, match="nearly"):
+        L.solve_lyapunov(arr(np.diag([1.0, -1.0 + 2.0**-52])), arr(np.eye(2)))
 
 
 def test_riccati(rng):
