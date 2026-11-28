@@ -90,10 +90,16 @@
 - `pyst.fft` against numpy and scipy (best of 50, one transform): complex, real and trigonometric
   transforms 1.3 to 3 times faster for lengths from 64 to 2^20 (2^20 complex points: 4.3 ms
   against scipy's 7.1), Bluestein lengths 1.7 to 2.4 times faster, complex64 1.4 to 2.6 times.
-  Level or slower: DCT-IV and DST-IV of odd length (complex FFT of length 2n; 1.4 times scipy at
-  n = 1001, level at 1009) and batches against scipy with `workers=10` (1000 x 1024: complex 290
-  against 375 microseconds, rfft level, dct float32 1.3 times slower: the O(n) pre- and
-  post-twiddle loops run one row at a time while scipy vectorizes across rows). A single long
+  Axes other than the last (strided lines, no transposes; best of 15 on a loaded machine, ratio
+  scipy/pystat at 1 and 10 threads): complex 1000^2 axis 0 1.25 and 1.07, real-input fft and
+  rfft along axis 0 1.3 to 1.7, fftn 128^3 1.2, irfft2 2048^2 1.1 to 1.3, fft2 1000^2 1.1;
+  complex 1024^2 axis 0 0.8 to 1.1 and fft2 2048^2 0.84 and 1.0 (power-of-two strides: the
+  lines of a block share cache sets), rfft2 2048^2 0.9, DCT-II along axis 0 0.65 at 1 thread
+  and level at 10 (the reorder, pair packing and post-twiddle passes of the block buffer; a
+  fused strided pre- and post-pass is the step-6 remedy). Before: 0.36 to 0.6 for all of these.
+  Level or slower along the last axis: DST-II 0.75 (input negation and output reversal copies),
+  dct float32 0.8 at 1 thread, DCT-IV and DST-IV of odd length (complex FFT of length 2n), DST-I
+  of lengths with 2(n + 1) having a large prime factor (1024: radix 41). A single long
   transform runs on one thread; the four-step split of the scope is a step-6 option.
 - `pyst.sparse` construction against scipy.sparse (2 million entries, 10 threads):
   from_coordinates 3.6 times faster, to_dense 2 to 3 times, from_dense 25 times, coordinates 3.5
