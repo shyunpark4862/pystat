@@ -38,6 +38,15 @@ list records what was decided.
   operator kernel below linalg and sparse, width-aware scatter blocks, parallel `asformat`, typed
   factor parts, a deterministic tree order for Cholesky, `expm_multiply` in C++); LDLᵀ solves
   refine iteratively when the backward error exceeds n eps.
+- Review 1 of L0: the foundation is reworked before optimization (typed contiguous, scalar and
+  strided loop variants for SIMD; light arrays with inline shapes and one allocation; scalar and
+  vectorcall paths; reductions over outer axes without copies; a spin-then-sleep pool and the
+  GIL released in every binding; a lock-free string heap with a deterministic layout; gather and
+  scatter kernels; batched and strided FFT execution; batched special-function kernels; parallel
+  batches of small matrices; block products of operators; one tuned transpose). New rules in
+  conventions section 7: allowed abbreviations, `structure=`, `axis`, one kind per data
+  argument, `out=`, defaults valid for every dtype, sequences of arrays, singular problems,
+  saturating bounds and int64 integer products.
 - Top-level element-wise functions, reductions and cumulative operations accept frames and keep
   column names.
 - The result dtype depends only on the input dtypes; real input gives real output, `nan` where no
