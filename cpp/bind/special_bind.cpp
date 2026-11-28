@@ -344,6 +344,32 @@ void bind_special(nb::module_& parent) {
         "Return the Riemann zeta function (q = 1, s != 1) or the Hurwitz zeta function "
         "(s > 1, q > 0).");
     m.def(
+        "gamma_inc",
+        [](nb::handle a, nb::handle x, nb::handle upper, nb::handle o) {
+            if (flag_arg(upper, "gamma_inc", "upper")) {
+                return real_call<2>("gamma_inc", {a, x}, o, sp::kDomainGammaIncUpper,
+                                    [](double s, double t) { return sp::gamma_inc(s, t, true); });
+            }
+            return real_call<2>("gamma_inc", {a, x}, o, sp::kDomainGammaInc,
+                                [](double s, double t) { return sp::gamma_inc(s, t, false); });
+        },
+        nb::arg("a"), nb::arg("x"), nb::kw_only(), nb::arg("upper") = false, out,
+        "Return the regularized lower incomplete gamma function P(a, x); `upper=True` gives "
+        "Q(a, x) = 1 - P(a, x) without cancellation.");
+    m.def(
+        "gamma_inc_inv",
+        [](nb::handle a, nb::handle p, nb::handle upper, nb::handle o) {
+            if (flag_arg(upper, "gamma_inc_inv", "upper")) {
+                return real_call<2>(
+                    "gamma_inc_inv", {a, p}, o, sp::kDomainGammaIncInvUpper,
+                    [](double s, double t) { return sp::gamma_inc_inv(s, t, true); });
+            }
+            return real_call<2>("gamma_inc_inv", {a, p}, o, sp::kDomainGammaIncInv,
+                                [](double s, double t) { return sp::gamma_inc_inv(s, t, false); });
+        },
+        nb::arg("a"), nb::arg("p"), nb::kw_only(), nb::arg("upper") = false, out,
+        "Return the x with gamma_inc(a, x) = p (with `upper=True`, the x with Q(a, x) = p).");
+    m.def(
         "erfc",
         [](nb::handle x, nb::handle scaled, nb::handle o) {
             if (flag_arg(scaled, "erfc", "scaled")) {

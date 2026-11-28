@@ -109,3 +109,27 @@ function. Functions are added in dependency order; each section is written when 
   while the value fits 64 bits, `(−1)ᵏ C(k − n − 1, k)` for negative integers n, otherwise
   `Γ(n + 1) / (Γ(k + 1) Γ(n − k + 1))` in double-double logarithms (0 where a denominator Γ has a
   pole).
+
+## 6. Incomplete gamma
+
+- The prefix `xᵃ e⁻ˣ / Γ(a + 1)` is `exp_dd(a log x − x − log Γ(a + 1))` in double-double, so its
+  relative accuracy does not depend on the size of the exponent.
+- `gamma_inc(a, x)` returns P and, with `upper=True`, Q, each with its own relative accuracy. The
+  power series keeps its terms and sum in double-double (a float64 product recurrence would
+  accumulate one rounding per term) and stops on the bound `t r / (1 − r)` of its remainder,
+  `r = x / (a + n + 1)`; the continued fraction runs in double-double as well.
+  - a < 1 and x < 1/2: P by the power series; Q by Gautschi's form `u − xᵃ/Γ(1 + a) · Σₙ≥₁
+    (−1)ⁿ a xⁿ / (n! (a + n))` with `u = 1 − xᵃ/Γ(1 + a)` built from `expm1(a log x)` and
+    `1/Γ(1 + a) − 1 = a (1 − a) P(a)` (a fitted polynomial with both zeros factored out);
+  - x < a: P by the power series, Q = 1 − P (P is below about 0.63 there);
+  - otherwise: Q by Legendre's continued fraction (modified Lentz), P = 1 − Q.
+  The series and the fraction need about 9√a steps when x is near a; Temme's uniform expansion
+  would remove that cost for large a (benchmark step).
+- `gamma_inc_inv(a, p)` solves for the smaller of P and Q (`1 − p` is exact for p ≥ 1/2), from
+  Wilson–Hilferty or the leading term of a tail, by Newton's method on `log F` against `log x`
+  inside a bracket. Near the root the residual is `log1p((F − t) / t)` with F in double-double
+  (the series is summed to double-double accuracy and 1 − P serves as Q), so x is limited neither
+  by the condition number (about 1/a) nor by a difference of two logarithms of size 700.
+- References: P comes from a certified series in the reference generator (flint's lower
+  incomplete gamma is unreliable for large a); inverses are `arb-root` references, the float64
+  nearest to the root found by bisection over float64 bit patterns.

@@ -14,7 +14,7 @@
 | `pyst` array core | implemented: creation, casting, printing, basic and array indexing, operators, element-wise functions, reductions, cumulative operations, shape functions, sorting, sets, counting, histograms, quantiles, `@`, einsum, the string dtype. Open: DLPack import, `unique(axis=)`, frame arguments |
 | `pyst.strings` | implemented |
 | `pyst.random` | implemented: Generator, seed, spawn, uniform, integers, permutation, choice, sobol, halton, latin_hypercube, discrepancy; internal normal, exponential and gamma kernels |
-| `pyst.special` | in progress: call path, AccuracyWarning from the contract, coefficient generator; logistic, logit, softplus, log_add_exp, log_sub_exp, xlogy, xlog1py, gcd, lcm, erf, erfc, dawson, erfinv, erfcinv, gamma, log_gamma, reciprocal_gamma, polygamma, zeta, pochhammer, beta, log_beta, binomial (real arguments). Next: incomplete gamma and beta and their inverses; complex gamma, log_gamma, erf, erfc come with the complex group |
+| `pyst.special` | in progress: call path, AccuracyWarning from the contract, coefficient generator; logistic, logit, softplus, log_add_exp, log_sub_exp, xlogy, xlog1py, gcd, lcm, erf, erfc, dawson, erfinv, erfcinv, gamma, log_gamma, reciprocal_gamma, polygamma, zeta, pochhammer, beta, log_beta, binomial (real arguments), gamma_inc, gamma_inc_inv. Next: incomplete beta and its inverse; complex gamma, log_gamma, erf, erfc come with the complex group |
 | `pyst.linalg` | not started |
 | `pyst.fft` | not started |
 | `pyst.sparse` | not started |
@@ -39,3 +39,5 @@
 - `log_gamma` guarantees positive arguments only: next to every pole on the negative axis log |Γ|
   crosses zero, where relative error has no meaning. An error measure divided by the condition
   number (process section 5.2) would cover it; the accuracy tool measures relative ULP only so far.
+- `gamma_inc` needs about 9 sqrt(a) series or continued-fraction steps in double-double when x is
+  near a (about 30 microseconds at a = 10^6); Temme's uniform expansion is the step-6 remedy.

@@ -81,7 +81,7 @@ def main() -> int:
     entries = [
         e
         for e in refs.load_contracts(args.modules)
-        if _cli.matches(e.ident, args.match) and e.table.get("reference") == "arb"
+        if _cli.matches(e.ident, args.match) and e.table.get("reference") in refs.REFERENCE_KINDS
     ]
     if not entries:
         print("no contract entries selected", file=sys.stderr)

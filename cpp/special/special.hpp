@@ -71,4 +71,10 @@ double log_beta(double a, double b);
 
 double binomial(double n, double k);
 
+/** The regularized incomplete gamma function P(a, x), or Q(a, x) = 1 - P when `upper`. */
+double gamma_inc(double a, double x, bool upper);
+
+/** The x with P(a, x) = p, or Q(a, x) = p when `upper`. */
+double gamma_inc_inv(double a, double p, bool upper);
+
 } // namespace pyst::special

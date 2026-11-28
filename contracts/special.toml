@@ -688,3 +688,111 @@ k = [0.0, 50.0]
 sampling = "uniform"
 points = 1000
 sweep_points = 50000
+
+# --- incomplete gamma ----------------------------------------------------------------------------
+
+# gamma_p is the reference generator's certified series (flint's lower incomplete gamma is
+# unreliable for large a).
+[gamma_inc]
+function = "pystat.special.gamma_inc"
+reference = "arb"
+expression = "gamma_p(a, x)"
+inputs = ["a", "x"]
+tolerance_ulp = 1
+
+[[gamma_inc.domain]]
+a = [1e-3, 1e6]
+x = [1e-3, 1e6]
+sampling = "log"
+points = 1000
+sweep_points = 50000
+
+[[gamma_inc.domain]]
+a = [0.01, 30.0]
+x = [0.0, 60.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 50000
+
+[[gamma_inc.domain]]
+a = [1e5, 1e6]
+x = [1e5, 1e6]
+sampling = "uniform"
+points = 300
+sweep_points = 10000
+
+[gamma_inc_upper]
+function = "pystat.special.gamma_inc"
+options = { upper = true }
+reference = "arb"
+expression = "gamma_upper(x, a, 1)"
+inputs = ["a", "x"]
+tolerance_ulp = 4
+
+[[gamma_inc_upper.domain]]
+a = [1e-3, 1e6]
+x = [1e-3, 1e6]
+sampling = "log"
+points = 1000
+sweep_points = 50000
+
+[[gamma_inc_upper.domain]]
+a = [0.01, 30.0]
+x = [0.0, 60.0]
+sampling = "uniform"
+points = 1000
+sweep_points = 50000
+
+[[gamma_inc_upper.domain]]
+a = [1e5, 1e6]
+x = [1e5, 1e6]
+sampling = "uniform"
+points = 300
+sweep_points = 10000
+
+[gamma_inc_inv]
+function = "pystat.special.gamma_inc_inv"
+reference = "arb-root"
+expression = "gamma_p(a, x)"
+unknown = "x"
+target = "p"
+inputs = ["a", "p"]
+tolerance_ulp = 1
+
+[[gamma_inc_inv.domain]]
+a = [1.0, 1e6]
+p = [0.0, 1.0]
+sampling = "log"
+points = 200
+sweep_points = 3000
+
+[[gamma_inc_inv.domain]]
+a = [0.1, 1.0]
+p = [1e-3, 1.0]
+sampling = "log"
+points = 200
+sweep_points = 3000
+
+[gamma_inc_inv_upper]
+function = "pystat.special.gamma_inc_inv"
+options = { upper = true }
+reference = "arb-root"
+expression = "gamma_upper(x, a, 1)"
+unknown = "x"
+target = "p"
+inputs = ["a", "p"]
+tolerance_ulp = 1
+
+[[gamma_inc_inv_upper.domain]]
+a = [1.0, 1e6]
+p = [0.0, 1.0]
+sampling = "log"
+points = 200
+sweep_points = 3000
+
+[[gamma_inc_inv_upper.domain]]
+a = [0.1, 1.0]
+p = [1e-3, 1.0]
+sampling = "log"
+points = 200
+sweep_points = 3000

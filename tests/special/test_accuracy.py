@@ -6,7 +6,9 @@ import pytest
 
 import refs
 
-ENTRIES = [e for e in refs.load_contracts(["special"]) if e.table.get("reference") == "arb"]
+ENTRIES = [
+    e for e in refs.load_contracts(["special"]) if e.table.get("reference") in refs.REFERENCE_KINDS
+]
 
 
 @pytest.mark.parametrize("entry", ENTRIES, ids=[e.name for e in ENTRIES])

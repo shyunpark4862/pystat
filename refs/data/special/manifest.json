@@ -6,7 +6,7 @@
       "reference"
     ],
     "count": 2000,
-    "key": "2ac437e465042461"
+    "key": "396381863f2c1c34"
   },
   "binomial": {
     "columns": [
@@ -15,7 +15,7 @@
       "reference"
     ],
     "count": 2000,
-    "key": "5b6869762ebf5e49"
+    "key": "b7c6524881d5aff8"
   },
   "dawson": {
     "columns": [
@@ -23,7 +23,7 @@
       "reference"
     ],
     "count": 3000,
-    "key": "85ecbe1b68cded96"
+    "key": "391edbae358a73d5"
   },
   "dawson_large": {
     "columns": [
@@ -31,7 +31,7 @@
       "reference"
     ],
     "count": 1000,
-    "key": "c57b66ab51fc3b90"
+    "key": "245c028219fdebe5"
   },
   "erf": {
     "columns": [
@@ -39,7 +39,7 @@
       "reference"
     ],
     "count": 3000,
-    "key": "a61ff5e118fbd759"
+    "key": "acb19897cca61175"
   },
   "erfc": {
     "columns": [
@@ -47,7 +47,7 @@
       "reference"
     ],
     "count": 3000,
-    "key": "c2e39ae40b53172e"
+    "key": "7cc62f0386a21071"
   },
   "erfc_scaled": {
     "columns": [
@@ -55,7 +55,7 @@
       "reference"
     ],
     "count": 3000,
-    "key": "97f67cd1b9791a5f"
+    "key": "14817f189dfb0576"
   },
   "erfc_scaled_large": {
     "columns": [
@@ -63,7 +63,7 @@
       "reference"
     ],
     "count": 500,
-    "key": "a859c79de64f68b9"
+    "key": "a311219eadba3db7"
   },
   "erfcinv": {
     "columns": [
@@ -71,7 +71,7 @@
       "reference"
     ],
     "count": 3000,
-    "key": "ef95e966b1a39c54"
+    "key": "47b652044ce97723"
   },
   "erfinv": {
     "columns": [
@@ -79,7 +79,7 @@
       "reference"
     ],
     "count": 3000,
-    "key": "41c30cf5188c3b26"
+    "key": "7939423c9576d067"
   },
   "gamma": {
     "columns": [
@@ -87,7 +87,43 @@
       "reference"
     ],
     "count": 3500,
-    "key": "fcd0e6ca90023501"
+    "key": "2f667ced49fac085"
+  },
+  "gamma_inc": {
+    "columns": [
+      "a",
+      "x",
+      "reference"
+    ],
+    "count": 2300,
+    "key": "ed9349cc1372a22b"
+  },
+  "gamma_inc_inv": {
+    "columns": [
+      "a",
+      "p",
+      "reference"
+    ],
+    "count": 400,
+    "key": "8ca8fe90530ba0ee"
+  },
+  "gamma_inc_inv_upper": {
+    "columns": [
+      "a",
+      "p",
+      "reference"
+    ],
+    "count": 400,
+    "key": "f45683590a6338b3"
+  },
+  "gamma_inc_upper": {
+    "columns": [
+      "a",
+      "x",
+      "reference"
+    ],
+    "count": 2300,
+    "key": "2579cece78f1b200"
   },
   "log_add_exp": {
     "columns": [
@@ -96,7 +132,7 @@
       "reference"
     ],
     "count": 5000,
-    "key": "5d1bc718e8812559"
+    "key": "b198be132fe265af"
   },
   "log_beta": {
     "columns": [
@@ -105,7 +141,7 @@
       "reference"
     ],
     "count": 2000,
-    "key": "f08061a782bed829"
+    "key": "8b38368a7f3551b1"
   },
   "log_gamma": {
     "columns": [
@@ -113,7 +149,7 @@
       "reference"
     ],
     "count": 3000,
-    "key": "7cf5b94053f240f7"
+    "key": "9ea4a299a1688eb3"
   },
   "log_sub_exp": {
     "columns": [
@@ -122,7 +158,7 @@
       "reference"
     ],
     "count": 2000,
-    "key": "b986a7cf85855df9"
+    "key": "d79aa932f10ce154"
   },
   "logistic": {
     "columns": [
@@ -130,7 +166,7 @@
       "reference"
     ],
     "count": 1000,
-    "key": "0e8f50b6a19fa9b8"
+    "key": "db1f38622a4ca371"
   },
   "logistic_large": {
     "columns": [
@@ -138,7 +174,7 @@
       "reference"
     ],
     "count": 200,
-    "key": "80d81070eb59ed3a"
+    "key": "7d07d3a2895f004f"
   },
   "logit": {
     "columns": [
@@ -146,7 +182,7 @@
       "reference"
     ],
     "count": 2000,
-    "key": "2979770c246d9cb8"
+    "key": "40af140998ede48d"
   },
   "pochhammer": {
     "columns": [
@@ -155,7 +191,7 @@
       "reference"
     ],
     "count": 4000,
-    "key": "e31073f6e518375d"
+    "key": "c9ffe85a573ed9b6"
   },
   "polygamma": {
     "columns": [
@@ -164,7 +200,7 @@
       "reference"
     ],
     "count": 3000,
-    "key": "13e6da64999c0328"
+    "key": "2514610c453b4d68"
   },
   "polygamma_n": {
     "columns": [
@@ -173,7 +209,7 @@
       "reference"
     ],
     "count": 2500,
-    "key": "e3d3354fe789c593"
+    "key": "acdb64be14583884"
   },
   "reciprocal_gamma": {
     "columns": [
@@ -181,7 +217,7 @@
       "reference"
     ],
     "count": 3500,
-    "key": "907a381359861700"
+    "key": "0186bdbb443ad463"
   },
   "reciprocal_gamma_zero": {
     "columns": [
@@ -189,7 +225,7 @@
       "reference"
     ],
     "count": 3,
-    "key": "0c2edea430a1f9c5"
+    "key": "0a64771227aea9a5"
   },
   "softplus": {
     "columns": [
@@ -197,7 +233,7 @@
       "reference"
     ],
     "count": 1000,
-    "key": "aa7fcfad7dded0f9"
+    "key": "3f084f653c13d63f"
   },
   "softplus_large": {
     "columns": [
@@ -205,7 +241,7 @@
       "reference"
     ],
     "count": 200,
-    "key": "ea15ef2f8d62bdfd"
+    "key": "7a7b09ce77c1f3cf"
   },
   "xlog1py": {
     "columns": [
@@ -214,7 +250,7 @@
       "reference"
     ],
     "count": 1000,
-    "key": "7186480d3de0b07b"
+    "key": "56fe963bf3f48931"
   },
   "xlog1py_zero": {
     "columns": [
@@ -223,7 +259,7 @@
       "reference"
     ],
     "count": 50,
-    "key": "031943d34226b2cd"
+    "key": "64b7b067868100d5"
   },
   "xlogy": {
     "columns": [
@@ -232,7 +268,7 @@
       "reference"
     ],
     "count": 1000,
-    "key": "8e860ed23b34fbef"
+    "key": "2ce7f9a678719f18"
   },
   "xlogy_zero": {
     "columns": [
@@ -241,7 +277,7 @@
       "reference"
     ],
     "count": 50,
-    "key": "29a43a02340feb18"
+    "key": "affb47be89175f31"
   },
   "zeta": {
     "columns": [
@@ -250,7 +286,7 @@
       "reference"
     ],
     "count": 5000,
-    "key": "465abf65fe623592"
+    "key": "47a675eccee08581"
   },
   "zeta_large": {
     "columns": [
@@ -259,6 +295,6 @@
       "reference"
     ],
     "count": 500,
-    "key": "7edd7ffb8eeba00b"
+    "key": "b61789cf27b500d2"
   }
 }

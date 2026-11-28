@@ -19,6 +19,8 @@ erfc = _impl.erfc
 erfcinv = _impl.erfcinv
 erfinv = _impl.erfinv
 gamma = _impl.gamma
+gamma_inc = _impl.gamma_inc
+gamma_inc_inv = _impl.gamma_inc_inv
 gcd = _impl.gcd
 lcm = _impl.lcm
 log_add_exp = _impl.log_add_exp
@@ -44,6 +46,8 @@ __all__ = [
     "erfcinv",
     "erfinv",
     "gamma",
+    "gamma_inc",
+    "gamma_inc_inv",
     "gcd",
     "lcm",
     "log_add_exp",

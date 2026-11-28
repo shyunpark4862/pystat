@@ -287,3 +287,12 @@ inline constexpr Piecewise<5, 11> kZetaNearPole{
         {1.25, 4.0, {0x1.26164fe95d54ap+0, 0x1.39b33c031d939p-3, 0x1.1ae7676bf8247p-8, -0x1.5022f44df8ba2p-14, -0x1.dd31f48116dbap-21, 0x1.6b55d72aa8ce2p-24, -0x1.d714a1d8024c3p-30, -0x1.307c1b14b045bp-37, 0x1.6eaa7dce7e3f7p-40, -0x1.1dc986349d988p-45, 0x1.ea8aeb0cd0d75p-53}},
     }},
 };
+
+// rgamma1pm1: (rgamma(1 + x) - 1) / (x * (1 - x)) with x = t; degree 12, relative error 1.26e-19 (7.77e-17 with float64 coefficients).
+inline constexpr Piecewise<2, 13> kRgamma1pm1{
+    {0.0, 0.5, 1.0},
+    {{
+        {0.25, 4.0, {0x1.19f9d3436d381p-1, -0x1.0acc467db9db8p-5, -0x1.5f2b0cad7ad06p-8, 0x1.7acc763444be4p-11, -0x1.4bd31e6bfd0dbp-17, -0x1.04d13d2b54b9bp-18, 0x1.54adc0431890fp-22, -0x1.042f2a86b05e0p-28, -0x1.07447c0cb1241p-30, 0x1.38d4d6fb28abbp-34, -0x1.96cad29450a44p-40, -0x1.c355cebe033fbp-44, 0x1.3c435e018e1d7p-47}},
+        {0.75, 4.0, {0x1.e0f4257c17032p-2, -0x1.7804b081e9d30p-5, -0x1.8912cd4f12d22p-10, 0x1.189b39e43d5e7p-11, -0x1.08f5c09dcb22cp-15, -0x1.75fd6fb9e5509p-21, 0x1.ab388cd752f07p-23, -0x1.6bc0b1d0d85f6p-27, -0x1.655100dfe0e50p-37, 0x1.206384063db50p-35, -0x1.0d89e51d9c656p-39, 0x1.0fe382318fab4p-45, 0x1.5f7e6bf49fa20p-49}},
+    }},
+};

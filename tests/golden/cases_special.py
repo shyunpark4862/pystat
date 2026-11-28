@@ -40,4 +40,8 @@ def cases():
     yield "beta", lambda: S.beta(a, 3.25)
     yield "log_beta", lambda: S.log_beta(a, 1000.5)
     yield "binomial", lambda: S.binomial(a * 10.0, 7.5)
+    yield "gamma_inc", lambda: S.gamma_inc(3.5, a)
+    yield "gamma_inc upper", lambda: S.gamma_inc(a, 10.0, upper=True)
+    yield "gamma_inc_inv", lambda: S.gamma_inc_inv(a, 0.25)
+    yield "gamma_inc_inv upper", lambda: S.gamma_inc_inv(2.5, p * 0.5 + 1e-300, upper=True)
     yield "gcd", lambda: S.gcd(pyst.arange(100_000), 360)

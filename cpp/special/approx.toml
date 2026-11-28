@@ -128,3 +128,12 @@ tolerance = 1e-18
 f = "(x - 1) * zeta(x)"
 breaks = [-1.0, -0.5, 0.0, 0.5, 1.0, 1.5]
 tolerance = 1e-18
+
+# --- incomplete gamma ---------------------------------------------------------------------------
+
+# 1 / Gamma(1 + a) - 1 = a (1 - a) P(a) for 0 <= a <= 1 (the small-a formula of Q); both zeros
+# are factored out.
+[rgamma1pm1]
+f = "(rgamma(1 + x) - 1) / (x * (1 - x))"
+breaks = [0.0, 0.5, 1.0]
+tolerance = 1e-18

@@ -5,12 +5,15 @@ Usage: .venv/bin/python tools/refs.py [MODULE ...] [--match PATTERN] [--jobs N] 
 
 Each contract entry with ``reference = "arb"`` is evaluated with ball arithmetic at increasing
 precision until the result is known to better than 2^-60 relative (or below an absolute floor),
-then rounded to float64. The small set (``points``) is stored in ``refs/data`` and committed; the
-sweep set (``sweep_points``, ``--sweep``) goes to ``refs/cache`` and is not committed. Entries whose
-value-determining contract fields and GENERATOR_VERSION have not changed are skipped.
+then rounded to float64. An entry with ``reference = "arb-root"`` describes an inverse function:
+``expression`` is the forward function, monotone in the input named by ``unknown`` (a positive
+number), and ``target`` names the input that holds the forward value. The reference is the
+float64 nearest to the root, found by bisection over the float64 bit patterns with the sign of
+``expression - target`` decided in ball arithmetic.
 
-Storage: one raw little-endian float64 file per entry holding the input columns followed by the
-reference column, plus ``manifest.json`` per module.
+The small set (``points``) is stored in ``refs/data`` and committed; the sweep set
+(``sweep_points``, ``--sweep``) goes to ``refs/cache`` and is not committed. Entries whose
+value-determining contract fields and GENERATOR_VERSION have not changed are skipped.
 """
 
 import array
@@ -67,7 +70,7 @@ def load_contracts(modules: list[str]) -> list[Entry]:
 # refactoring this file must not invalidate the stored sets, so the file contents are not hashed.
 GENERATOR_VERSION = 2
 # Only these contract fields influence the stored values; tolerances and paths do not.
-VALUE_FIELDS = ("reference", "expression", "inputs", "domain")
+VALUE_FIELDS = ("reference", "expression", "inputs", "domain", "unknown", "target")
 
 
 def entry_key(entry: Entry, sweep: bool) -> str:
@@ -121,6 +124,33 @@ def sample_points(entry: Entry, sweep: bool) -> list[tuple[float, ...]]:
     return points
 
 
+def _gamma_p(a: object, x: object) -> object:
+    """Regularized lower incomplete gamma P(a, x) with a certified error bound.
+
+    For x < a the power series x^a e^-x / Gamma(a + 1) * sum x^n / ((a + 1) ... (a + n)) is summed
+    in ball arithmetic and the tail after the last term t, which decreases with ratio at most
+    r = x / (a + n + 1), is bounded by t r / (1 - r). For x >= a, 1 - Q(a, x) loses nothing.
+    (flint's own lower incomplete gamma is unreliable for large a.)
+    """
+    import flint
+
+    arb = flint.arb
+    if not float(x.mid()) < float(a.mid()):
+        return 1 - x.gamma_upper(a, 1)
+    target = arb(2) ** (-(flint.ctx.prec + 8))
+    total, term, n = arb(1), arb(1), 0
+    while True:
+        n += 1
+        term = term * x / (a + n)
+        total += term
+        ratio = x / (a + n + 1)
+        if ratio < 1 and term < total * target:
+            break
+    bound = term * ratio / (1 - ratio)
+    total += arb(0, float(bound.upper()) * 2)
+    return (a * x.log() - x - (a + 1).lgamma()).exp() * total
+
+
 def _arb_namespace(flint_module: object) -> dict:
     arb = flint_module.arb  # type: ignore[attr-defined]
 
@@ -130,7 +160,9 @@ def _arb_namespace(flint_module: object) -> dict:
                 return lambda value, *rest: getattr(value, key)(*rest)
             raise NameError(key)
 
-    return Methods()
+    namespace = Methods()
+    namespace["gamma_p"] = _gamma_p
+    return namespace
 
 
 def evaluate(expression: str, inputs: list[str], point: tuple[float, ...]) -> float:
@@ -159,9 +191,78 @@ def evaluate(expression: str, inputs: list[str], point: tuple[float, ...]) -> fl
     raise ArithmeticError(f"{expression} at {point} did not reach the target precision")
 
 
-def _evaluate_chunk(job: tuple[str, list[str], list[tuple[float, ...]]]) -> list[float]:
-    expression, inputs, points = job
-    return [evaluate(expression, inputs, point) for point in points]
+REFERENCE_KINDS = ("arb", "arb-root")
+
+
+def _sign(expression: str, values: dict[str, object], target: float) -> int | None:
+    """The sign of expression - target, decided with increasing precision (None if undecidable)."""
+    import flint
+
+    namespace = _arb_namespace(flint)
+    bits = START_BITS
+    while bits <= MAX_BITS:
+        flint.ctx.prec = bits
+        namespace["pi"] = flint.arb.pi()
+        for name, value in values.items():
+            namespace[name] = flint.arb(value)
+        difference = eval(expression, {"__builtins__": {}}, namespace) - flint.arb(target)
+        if difference.is_finite():
+            if difference > 0:
+                return 1
+            if difference < 0:
+                return -1
+            if difference.is_zero():
+                return 0
+        bits *= 2
+    return None
+
+
+def evaluate_root(table: dict, point: tuple[float, ...]) -> float:
+    """The float64 nearest to the root in `unknown` of expression(...) = target."""
+    import struct
+
+    inputs, unknown, target = table["inputs"], table["unknown"], table["target"]
+    values = dict(zip(inputs, point, strict=True))
+    goal = values.pop(target)
+    if not math.isfinite(goal):
+        return math.nan
+
+    def sign_at(x: float) -> int:
+        return _sign(table["expression"], {**values, unknown: x}, goal)
+
+    def from_bits(b: int) -> float:
+        return struct.unpack("<d", struct.pack("<Q", b))[0]
+
+    low, high = 1, 0x7FEFFFFFFFFFFFFF
+    s_low, s_high = sign_at(from_bits(low)), sign_at(from_bits(high))
+    if s_low is None or s_high is None or s_low == 0 or s_high == 0 or s_low == s_high:
+        return math.nan
+    while high - low > 1:
+        middle = (low + high) // 2
+        s = sign_at(from_bits(middle))
+        if s is None:
+            return math.nan
+        if s == 0:
+            return from_bits(middle)
+        if s == s_low:
+            low = middle
+        else:
+            high = middle
+    # The root lies between two adjacent doubles; the sign at their exact midpoint (an arb value)
+    # picks the nearer one.
+    import flint
+
+    x_low, x_high = from_bits(low), from_bits(high)
+    middle = (flint.arb(x_low) + flint.arb(x_high)) / 2
+    s = _sign(table["expression"], {**values, unknown: middle}, goal)
+    return x_high if s == s_low else x_low
+
+
+def _evaluate_chunk(job: tuple[dict, list[tuple[float, ...]]]) -> list[float]:
+    table, points = job
+    if table["reference"] == "arb-root":
+        return [evaluate_root(table, point) for point in points]
+    return [evaluate(table["expression"], table["inputs"], point) for point in points]
 
 
 def _chunks(items: list, size: int) -> Iterator[list]:
@@ -171,12 +272,10 @@ def _chunks(items: list, size: int) -> Iterator[list]:
 
 def generate(entry: Entry, sweep: bool, jobs: int) -> pathlib.Path:
     points = sample_points(entry, sweep)
-    expression, inputs = entry.table["expression"], entry.table["inputs"]
+    inputs = entry.table["inputs"]
     chunk = max(1, len(points) // (jobs * 8))
     with multiprocessing.Pool(jobs) as pool:
-        results = pool.map(
-            _evaluate_chunk, [(expression, inputs, c) for c in _chunks(points, chunk)]
-        )
+        results = pool.map(_evaluate_chunk, [(entry.table, c) for c in _chunks(points, chunk)])
     values = [v for part in results for v in part]
     columns = [array.array("d", (p[i] for p in points)) for i in range(len(inputs))]
     columns.append(array.array("d", values))
@@ -227,7 +326,7 @@ def main() -> int:
     args = parser.parse_args()
     jobs = _cli.check_jobs(args.jobs)
     entries = [e for e in load_contracts(args.modules) if _cli.matches(e.ident, args.match)]
-    entries = [e for e in entries if e.table.get("reference") == "arb"]
+    entries = [e for e in entries if e.table.get("reference") in REFERENCE_KINDS]
     if not entries:
         print("no contract entries selected", file=sys.stderr)
         return 1

@@ -83,6 +83,15 @@ inline DD operator/(DD a, double b) {
     return quick_two_sum(q, r);
 }
 
+inline DD operator/(DD a, DD b) {
+    double q1 = a.hi / b.hi;
+    DD r = a - b * q1;
+    double q2 = r.hi / b.hi;
+    r = r - b * q2;
+    double q3 = r.hi / b.hi;
+    return quick_two_sum(q1, q2) + q3;
+}
+
 /** The float64 nearest to a. */
 inline double to_double(DD a) {
     return a.hi + a.lo;
