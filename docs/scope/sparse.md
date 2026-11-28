@@ -76,7 +76,7 @@ belongs to `pyst.io` (L1); dense banded and structured matrices belong to `pyst.
 | Item assignment `a[...] = v` | exclude | Inserting entries into compressed storage is O(nnz) per call; values are changed through `a.data` and new structure is built with `from_coordinates` | M | — | no |
 | `pyst.concat(matrices, axis=0)` for sparse matrices | include | Stacking feature blocks, assembling block systems such as KKT matrices from row and column blocks | S | `SparseMatrix` | no |
 | `pyst.linalg.kron(a, b)` for sparse matrices | include | Kronecker products build separable operators (two-dimensional stencils) and design matrices of crossed random effects | S | `SparseMatrix` | no |
-| `pyst.linalg.block_diag(*matrices)` for sparse matrices | include | Block-diagonal covariance and design matrices of mixed models and stacked independent systems | S | `SparseMatrix` | no |
+| `pyst.linalg.block_diag(matrices)` for sparse matrices | include | Block-diagonal covariance and design matrices of mixed models and stacked independent systems | S | `SparseMatrix` | no |
 | `pyst.tril(a, k)`, `pyst.triu(a, k)` | include | Triangular parts for symmetric storage, Gauss–Seidel splittings and triangular solves | S | `SparseMatrix` | no |
 | `pyst.diagonal(a, k)`, `pyst.linalg.trace(a)` | include | Diagonals for Jacobi preconditioning, Laplacian degrees and checks; the diagonal is returned dense | S | `SparseMatrix` | no |
 | `drop_zeros(a, *, tol=0.0)` | include | Removes stored entries with magnitude at most `tol`: cancellation after arithmetic and pruning of weak similarities; explicit zeros are otherwise kept so a fixed pattern (Jacobian, factorization reuse) is preserved | S | `SparseMatrix` | no |

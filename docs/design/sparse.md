@@ -135,10 +135,10 @@ Sections are written when their group lands.
   selected positions: a strictly increasing selection keeps the order of each line, any other is
   sorted per line. Selecting on the minor axis of a CSC matrix works on its CSR transpose.
 - `pyst.concat(matrices, axis=)` stacks sparse matrices only (all of them sparse), `pyst.linalg.kron(a,
-  b)` and `pyst.linalg.block_diag(*matrices)` take sparse operands only; the result has the format
+  b)` and `pyst.linalg.block_diag(matrices)` take sparse operands only; the result has the format
   of the first matrix and the promoted dtype. `pyst.tril` and `pyst.triu` keep the format.
 - `pyst.diagonal(a, k=, axis=)` returns the diagonal as a dense array (axis (1, 0) gives the
-  transpose's), `pyst.linalg.trace(a, offset=)` its sum, `drop_zeros(a, *, tol=0.0)` the matrix
+  transpose's), `pyst.linalg.trace(a, k=)` its sum, `drop_zeros(a, *, tol=0.0)` the matrix
   without stored entries of magnitude at most `tol` (nan stays).
 - `pyst.linalg.vector_norm(a, ord=, axis=)` treats the matrix as a vector (axis None) or its rows
   or columns; unstored zeros take part (an ord below 0 of a line with an unstored entry is 0).
@@ -168,7 +168,7 @@ Sections are written when their group lands.
 - **API.** `factorize(a, *, kind, ordering="default")` returns a `pyst.sparse.results.Factor` with the
   read-only attributes `kind` ("cholesky", "ldlt", "lu", "qr"), `shape`, `dtype`, `ordering` and
   `nnz` (stored entries of the factors) and no methods; `factor_solve(factor, b, *,
-  transpose=False)`, `factor_logdet(factor)` (a `LogDet(sign, logabsdet)`) and
+  transpose=False)`, `factor_logdet(factor)` (a `LogDet(sign, log_abs_det)`) and
   `refactorize(factor, a)` (new values on the same pattern, the symbolic analysis reused) take it
   first. `ordering` is "default" (AMD for cholesky and ldlt, COLAMD for lu and qr), "amd",
   "colamd" or "natural"; all are pystat's own. Factors follow the state protocol.

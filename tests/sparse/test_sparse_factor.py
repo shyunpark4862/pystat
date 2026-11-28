@@ -48,7 +48,7 @@ def test_solve_and_logdet(spd):
             )
             ld = S.factor_logdet(f)
             assert ld.sign == 1.0
-            assert np.isclose(ld.logabsdet, exact, rtol=1e-12)
+            assert np.isclose(ld.log_abs_det, exact, rtol=1e-12)
             assert f.ordering == ("amd" if ordering == "default" else ordering)
 
 
@@ -146,7 +146,7 @@ def test_ldlt_indefinite():
             with np.errstate(all="ignore"):
                 sign, exact = np.linalg.slogdet(m.toarray())
         ld = S.factor_logdet(f)
-        assert ld.sign == sign and np.isclose(ld.logabsdet, exact, rtol=1e-12)
+        assert ld.sign == sign and np.isclose(ld.log_abs_det, exact, rtol=1e-12)
         g = pickle.loads(pickle.dumps(f))
         assert np.array_equal(
             S.factor_solve(g, pyst.asarray(b)).to_numpy(),
@@ -200,7 +200,7 @@ def test_lu_general():
                 m.T @ S.factor_solve(f, pyst.asarray(b), transpose=True).to_numpy(), b, atol=1e-10
             )
             ld = S.factor_logdet(f)
-            assert ld.sign == sign and np.isclose(ld.logabsdet, exact, rtol=1e-12)
+            assert ld.sign == sign and np.isclose(ld.log_abs_det, exact, rtol=1e-12)
 
 
 def test_lu_pivoting_and_complex():
@@ -222,7 +222,7 @@ def test_lu_pivoting_and_complex():
     ld = S.factor_logdet(f)
     with np.errstate(all="ignore"):
         sign, exact = np.linalg.slogdet(m.toarray())
-    assert abs(ld.sign - sign) < 1e-12 and np.isclose(ld.logabsdet, exact)
+    assert abs(ld.sign - sign) < 1e-12 and np.isclose(ld.log_abs_det, exact)
     g = S.refactorize(f, to_pyst(m * 2.0))
     assert np.allclose(2 * (m @ S.factor_solve(g, pyst.asarray(z)).to_numpy()), z)
     h = pickle.loads(pickle.dumps(f))
@@ -254,7 +254,7 @@ def test_qr_least_squares_and_minimum_norm():
     with np.errstate(all="ignore"):
         sign, exact = np.linalg.slogdet(m.toarray())
     ld = S.factor_logdet(S.factorize(to_pyst(m), kind="qr"))
-    assert ld.sign == sign and np.isclose(ld.logabsdet, exact, rtol=1e-12)
+    assert ld.sign == sign and np.isclose(ld.log_abs_det, exact, rtol=1e-12)
 
 
 def test_qr_complex_and_errors():

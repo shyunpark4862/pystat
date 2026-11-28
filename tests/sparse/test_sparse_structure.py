@@ -72,9 +72,10 @@ def test_concat_kron_block_diag(mats):
     k = S.random((3, 4), 0.5, rng=pyst.random.Generator(3))
     same(L.kron(a, k), np.kron(x, dense(k)))
     same(L.kron(a.asformat("csc"), k), np.kron(x, dense(k)))
-    same(L.block_diag(a, k, b.asformat("csc")), sl.block_diag(x, dense(k), y))
+    same(L.block_diag((a, k, b.asformat("csc"))), sl.block_diag(x, dense(k), y))
     assert (
-        L.block_diag(a.astype(pyst.float32), (k * 10 // 1).astype(pyst.int32)).dtype == pyst.float64
+        L.block_diag((a.astype(pyst.float32), (k * 10 // 1).astype(pyst.int32))).dtype
+        == pyst.float64
     )
     with pytest.raises(TypeError, match="do not mix"):
         pyst.concat([a, pyst.asarray(x)])
@@ -91,7 +92,7 @@ def test_triangles_and_diagonals(mats):
         same(pyst.triu(a.asformat("csc"), k=k), np.triu(x, k))
         assert np.array_equal(pyst.diagonal(a, k=k).to_numpy(), np.diagonal(x, k))
         assert np.array_equal(pyst.diagonal(a, k=k, axis=(1, 0)).to_numpy(), np.diagonal(x.T, k))
-        assert np.isclose(L.trace(a, offset=k), np.trace(x, k), rtol=1e-15)
+        assert np.isclose(L.trace(a, k=k), np.trace(x, k), rtol=1e-15)
     assert isinstance(L.trace((a * 10 // 1).astype(pyst.int32)), float)
 
 

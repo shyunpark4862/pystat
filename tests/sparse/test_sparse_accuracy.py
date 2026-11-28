@@ -88,7 +88,7 @@ def cholesky_logdet_errors():
             if n > 1000:
                 continue
             f = S.factorize(to_pyst(m, dtype), kind="cholesky")
-            got = S.factor_logdet(f).logabsdet
+            got = S.factor_logdet(f).log_abs_det
             # numpy's slogdet raises spurious floating-point flags on this machine's LAPACK.
             with np.errstate(all="ignore"):
                 exact = np.linalg.slogdet(m.astype(dtype).astype(np.complex128).toarray())[1]
@@ -152,7 +152,7 @@ def ldlt_logdet_errors():
                 sign, exact = np.linalg.slogdet(m.astype(dtype).astype(np.complex128).toarray())
             if abs(complex(ld.sign) - sign) > 1e-6:
                 yield float("inf")
-            yield abs(ld.logabsdet - exact) / (max(1.0, abs(exact)) * n * eps(dtype))
+            yield abs(ld.log_abs_det - exact) / (max(1.0, abs(exact)) * n * eps(dtype))
 
 
 def general_matrices(dtype):
@@ -205,7 +205,7 @@ def lu_logdet_errors():
                 sign, exact = np.linalg.slogdet(m.astype(dtype).astype(np.complex128).toarray())
             if abs(complex(ld.sign) - sign) > 1e-5:
                 yield float("inf")
-            yield abs(ld.logabsdet - exact) / (max(1.0, abs(exact)) * n * eps(dtype))
+            yield abs(ld.log_abs_det - exact) / (max(1.0, abs(exact)) * n * eps(dtype))
 
 
 def rectangular_matrices(dtype, tall):

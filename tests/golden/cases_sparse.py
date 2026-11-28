@@ -102,7 +102,7 @@ def structure_cases():
     yield "concat columns", lambda: pyst.concat([a[:2000], b], axis=1)
     k = S.random((20, 30), 0.3, rng=pyst.random.Generator(35))
     yield "kron", lambda: pyst.linalg.kron(a[:200, :100], k)
-    yield "block_diag", lambda: pyst.linalg.block_diag(a, k, b)
+    yield "block_diag", lambda: pyst.linalg.block_diag((a, k, b))
     yield "tril", lambda: pyst.tril(a, k=-5)
     yield "triu csc", lambda: pyst.triu(b, k=10)
     yield "diagonal", lambda: pyst.diagonal(a, k=7)

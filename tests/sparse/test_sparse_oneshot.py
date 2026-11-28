@@ -87,9 +87,9 @@ def test_least_squares_and_logdet(g):
     ld = L.logdet(to_pyst(g))
     with np.errstate(all="ignore"):
         sign, exact = np.linalg.slogdet(g.toarray())
-    assert ld.sign == sign and np.isclose(ld.logabsdet, exact)
+    assert ld.sign == sign and np.isclose(ld.log_abs_det, exact)
     singular = L.logdet(to_pyst(ss.csc_matrix(np.array([[1.0, 2.0], [2.0, 4.0]]))))
-    assert singular.sign == 0.0 and singular.logabsdet == -np.inf
+    assert singular.sign == 0.0 and singular.log_abs_det == -np.inf
 
 
 def test_errors(g):
