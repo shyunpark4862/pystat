@@ -2,7 +2,10 @@
 """pystat.linalg against the backward-error bounds of contracts/linalg.toml.
 
 Each measure is a normwise error in units of n·ε of the computation dtype, taken over random
-matrices of several sizes, condition numbers and dtypes (docs/design/linalg.md section 1).
+matrices of several sizes, condition numbers and dtypes (docs/design/linalg.md section 1), and
+over matrices built to be hard: condition numbers 1/ε and 10/ε, graded, Hilbert, nearly singular,
+Kahan's matrix, Jordan blocks, clustered eigenvalues. Forward errors are measured against values
+in ball arithmetic (python-flint) or mpmath, divided by the condition number.
 """
 
 import math
@@ -20,11 +23,78 @@ CONTRACT = tomllib.loads(
 )
 SIZES = [1, 2, 5, 17, 64, 150]
 CONDITIONS = [1.0, 1e4, 1e10]
+# Sizes of the hard matrices of `ill_conditioned`.
+ILL_SIZES = [2, 7, 33, 100]
 DTYPES = [np.float32, np.float64, np.complex64, np.complex128]
 
 
 def eps(dtype) -> float:
     return float(np.finfo(dtype).eps)
+
+
+def ill_conditioned(rng, n, dtype, kind="general"):
+    """Hard matrices of order n with a name: singular values down to ε and ε/10 of the largest,
+    graded rows and columns, the Hilbert matrix, a nearly singular matrix, Kahan's matrix, a
+    Jordan block in a rotated basis, and for Hermitian kinds clustered eigenvalues."""
+    real = np.dtype(dtype).kind == "f"
+    e = eps(dtype)
+    single = dtype in (np.float32, np.complex64)
+
+    def draw(*shape):
+        z = rng.standard_normal(shape)
+        return z if real else z + 1j * rng.standard_normal(shape)
+
+    def unitary():
+        return np.linalg.qr(draw(n, n))[0]
+
+    i = np.arange(n)
+    hilbert = 1.0 / (i[:, None] + i[None, :] + 1)
+    grade = np.geomspace(1.0, 1e-6 if single else 1e-12, n)
+    out = {}
+    if kind == "general":
+        for c in (1 / e, 10 / e):
+            out[f"cond {c:.0e}"] = (
+                unitary() @ np.diag(np.geomspace(1, 1 / c, n)) @ unitary().conj().T
+            )
+        out["graded"] = grade[:, None] * draw(n, n) * grade[None, :]
+        out["row graded"] = grade[:, None] * draw(n, n)
+        out["hilbert"] = hilbert
+        if n > 1:
+            out["nearly singular"] = draw(n, n - 1) @ draw(n - 1, n) + 1e3 * e * draw(n, n)
+        out["kahan"] = kahan(n)
+        q = unitary()
+        out["jordan"] = q @ (0.5 * np.eye(n) + np.eye(n, k=1)) @ q.conj().T
+    elif kind in ("symmetric", "hermitian"):
+        signs = np.where(i % 2 == 0, 1.0, -1.0)
+        q = unitary()
+        out["cond 1/eps"] = q @ np.diag(signs * np.geomspace(1, e, n)) @ q.conj().T
+        cluster = 1 + 1e-13 * i * (i < n - 1) + 2.0 * (i == n - 1)
+        out["clustered"] = q @ np.diag(cluster) @ q.conj().T
+        out["hilbert"] = hilbert
+        h = draw(n, n)
+        out["graded"] = grade[:, None] * (h + h.conj().T) * grade[None, :]
+        if kind == "symmetric" and not real:
+            z = draw(n, n)
+            out = {"complex symmetric": z + z.T}
+    elif kind == "positive_definite":
+        q = unitary()
+        out["cond 1e-2/eps"] = q @ np.diag(np.geomspace(1, 100 * e, n)) @ q.conj().T
+        h = draw(n, n)
+        out["graded"] = grade[:, None] * (h @ h.conj().T / n + np.eye(n)) * grade[None, :]
+        if np.linalg.cond(hilbert) < 0.01 / e:
+            out["hilbert"] = hilbert
+    else:
+        out["kahan"] = kahan(n)
+        out["graded"] = np.triu(grade[:, None] * draw(n, n) + np.diag(grade))
+        if kind == "lower":
+            out = {k: v.conj().T for k, v in out.items()}
+    return {k: v.astype(dtype) for k, v in out.items()}
+
+
+def kahan(n, theta=1.2):
+    """Kahan's upper triangular matrix: rows scaled by sⁱ, -c above the unit diagonal."""
+    s, c = math.sin(theta), math.cos(theta)
+    return np.diag(s ** np.arange(n)) @ (np.eye(n) + np.triu(-c * np.ones((n, n)), 1))
 
 
 def matrix(rng, n, cond, dtype, kind="general"):
@@ -92,15 +162,18 @@ def read_matrix(a, kind):
     return low + low.conj().T + diag.real
 
 
-def cases(kind="general"):
+def cases(kind="general", hard=True):
+    """Random matrices of every size, condition number and dtype, then (with `hard`) the
+    matrices of `ill_conditioned`."""
     rng = np.random.default_rng(7)
     for dtype in DTYPES:
         for n in SIZES:
             for cond in CONDITIONS:
-                if kind == "symmetric" and np.dtype(dtype).kind == "c":
-                    yield dtype, n, matrix(rng, n, cond, dtype, "symmetric")
-                else:
-                    yield dtype, n, matrix(rng, n, cond, dtype, kind)
+                yield dtype, n, matrix(rng, n, cond, dtype, kind)
+        if hard:
+            for n in ILL_SIZES:
+                for a in ill_conditioned(rng, n, dtype, kind).values():
+                    yield dtype, n, a
 
 
 def measure(name: str) -> float:
@@ -111,9 +184,15 @@ def measure(name: str) -> float:
         if name.startswith("inv"):
             kind = structure or "general"
             for dtype, n, a in cases(kind):
-                x = L.inv(pyst.asarray(a), structure=kind).to_numpy()
                 m = read_matrix(a, kind).astype(complex)
-                residual = norm(m @ x - np.eye(n))
+                if kind in ("symmetric", "hermitian") and np.linalg.cond(m, 1) * eps(dtype) > 1:
+                    # Bunch-Kaufman inverses hold their bound up to condition numbers of 1/ε.
+                    continue
+                x = L.inv(pyst.asarray(a), structure=kind).to_numpy()
+                # The general inverse solves aᵀ xᵀ = I, which bounds the left residual x a - I;
+                # a structured inverse is bounded on one side, x a - I or a x - I.
+                left = norm(x @ m - np.eye(n))
+                residual = left if kind == "general" else min(left, norm(m @ x - np.eye(n)))
                 worst = max(worst, residual / (norm(m) * norm(x) * n * eps(dtype)))
         elif name.startswith("solve_unit_diagonal"):
             for kind in ("lower", "upper"):
@@ -137,6 +216,8 @@ def measure(name: str) -> float:
                     if transpose:
                         m = m.conj().T if np.dtype(dtype).kind == "c" else m.T
                     worst = max(worst, solve_error(m, x.to_numpy(), b, n, dtype))
+        elif name in FORWARD:
+            worst = FORWARD[name]()
         elif name == "logdet":
             for dtype, n, a in cases():
                 ac = a.astype(np.complex128)
@@ -195,7 +276,9 @@ def measure(name: str) -> float:
             for dtype, n, a in cases():
                 with np.errstate(all="ignore"):
                     ref = np.linalg.det(a.astype(np.complex128))
-                if not (np.isfinite(ref) and abs(ref) > 1e-290):
+                # A determinant outside the range of the dtype over- or underflows, as it should.
+                info = np.finfo(dtype)
+                if not (np.isfinite(ref) and 1e3 * info.tiny < abs(ref) < 1e-3 * info.max):
                     continue
                 cond = np.linalg.cond(a.astype(np.complex128), 1)
                 err = abs(complex(L.det(pyst.asarray(a))) - ref) / abs(ref)
@@ -270,10 +353,14 @@ def measure(name: str) -> float:
                 scale = (norm(m) + norm(bm) * float(np.max(np.abs(w)))) * norm(v)
                 worst = max(worst, residual / (scale * n * eps(dtype)))
         elif name == "least_squares":
-            for dtype, a in rectangular_cases(tall=True):
+            # Pivoted QR does not reveal the numerical rank of Kahan's matrix: the discarded
+            # block of r is far above the rank tolerance, so only the SVD meets the bound there.
+            hard = [(dtype, kahan(100).astype(dtype), ("svd",)) for dtype in DTYPES]
+            easy = [(dtype, a, ("qr", "svd")) for dtype, a in rectangular_cases(tall=True)]
+            for dtype, a, methods in [*easy, *hard]:
                 n = max(a.shape)
                 b = rng.standard_normal(a.shape[0]).astype(dtype)
-                for method in ("qr", "svd"):
+                for method in methods:
                     x, _ = L.least_squares(pyst.asarray(a), pyst.asarray(b), method=method)
                     x = x.to_numpy().astype(complex)
                     ac = a.astype(complex)
@@ -298,6 +385,13 @@ def measure(name: str) -> float:
                     1: max(math.fsum(np.abs(c)) for c in ac.T),
                     np.inf: max(math.fsum(np.abs(c)) for c in ac),
                 }
+                if name == "matrix_norm" and max(a.shape) <= 17:
+                    import mpmath
+
+                    mpmath.mp.dps = 40
+                    sv = mpmath.svd_c(mpmath.matrix(ac.tolist()), compute_uv=False)
+                    exact[2] = float(max(sv))
+                    exact["nuc"] = float(mpmath.fsum(sv))
                 for o, ref in exact.items():
                     if name == "matrix_norm":
                         got = L.matrix_norm(pyst.asarray(a), ord=o)
@@ -310,12 +404,26 @@ def measure(name: str) -> float:
                         if o == 1:
                             ref = math.fsum(np.abs(ac.ravel()))
                     worst = max(worst, abs(got - ref) / (ref * n * eps(dtype)))
+            if name == "vector_norm":
+                worst = max(worst, vector_norm_error())
         elif name == "cond":
             for dtype, n, a in cases():
                 ac = a.astype(np.complex128)
                 ref = np.linalg.cond(ac)
                 got = L.cond(pyst.asarray(a))
+                if not np.isfinite(ref):
+                    # Singular to working precision: the condition number must say so.
+                    worst = max(worst, 0.0 if got > 1 / eps(dtype) else math.inf)
+                    continue
                 worst = max(worst, abs(got - ref) / (ref * ref * n * eps(dtype)))
+            # The other norms from the inverse, against the inverse in ball arithmetic.
+            for dtype, n, a in forward_cases("general"):
+                inverse = from_ball(ball_matrix(a).inv())
+                ac = a.astype(np.complex128)
+                for o in (1, np.inf, "fro"):
+                    ref = np.linalg.norm(ac, o) * np.linalg.norm(inverse, o)
+                    got = L.cond(pyst.asarray(a), ord=o)
+                    worst = max(worst, abs(got - ref) / (ref * ref * n * eps(dtype)))
         elif name == "rank":
             for dtype in DTYPES:
                 for k in (0, 1, 3, 7):
@@ -340,38 +448,37 @@ def measure(name: str) -> float:
                 up = L.cholesky_update(c, pyst.asarray(v)).to_numpy().astype(complex)
                 worst = max(worst, factor_error(m + vv, up @ up.conj().T, n, dtype))
                 factor = up if np.dtype(dtype).kind == "c" else up.real
-                down = L.cholesky_update(
-                    pyst.asarray(factor.astype(dtype)), pyst.asarray(v), downdate=True
-                )
+                try:
+                    down = L.cholesky_update(
+                        pyst.asarray(factor.astype(dtype)), pyst.asarray(v), downdate=True
+                    )
+                except pyst.LinAlgError:
+                    # Downdating to a matrix whose condition number is near 1/ε can leave it
+                    # numerically indefinite, which the downdate reports.
+                    if np.linalg.cond(m) * eps(dtype) > 1e-3:
+                        continue
+                    raise
                 down = down.to_numpy().astype(complex)
                 worst = max(worst, factor_error(m, down @ down.conj().T, n, dtype))
         elif name in ("solve_banded", "solve_banded_positive_definite"):
             pd = name.endswith("definite")
-            for dtype, n, a in cases("positive_definite" if pd else "general"):
-                for lo, up in ((1, 0), (1, 1), (2, 3)) if not pd else ((1, 0), (3, 0)):
-                    band = np.array(
-                        [[a[i, j] if -up <= i - j <= lo else 0 for j in range(n)] for i in range(n)]
-                    )
-                    band = band + 2 * np.abs(band).sum(axis=1).max() * np.eye(n) * (
-                        1 if pd else 0.5
-                    )
-                    band = band.astype(dtype)
-                    ab = np.zeros((lo + up + 1, n), dtype=dtype)
-                    for i in range(n):
-                        for j in range(n):
-                            if -up <= i - j <= lo:
-                                ab[up + i - j, j] = band[i, j]
-                    b = rng.standard_normal(n).astype(dtype)
-                    structure = "positive_definite" if pd else "general"
-                    x = L.solve_banded(
-                        pyst.asarray(ab),
-                        pyst.asarray(b),
-                        lower_bandwidth=lo,
-                        upper_bandwidth=None if pd else up,
-                        structure=structure,
-                    )
-                    m = band if not pd else np.tril(band) + np.tril(band, -1).conj().T
-                    worst = max(worst, solve_error(m, x.to_numpy(), b, n, dtype))
+            for dtype, n, band, lo, up in banded_cases(pd):
+                ab = np.zeros((lo + up + 1, n), dtype=dtype)
+                for i in range(n):
+                    for j in range(n):
+                        if -up <= i - j <= lo:
+                            ab[up + i - j, j] = band[i, j]
+                b = rng.standard_normal(n).astype(dtype)
+                structure = "positive_definite" if pd else "general"
+                x = L.solve_banded(
+                    pyst.asarray(ab),
+                    pyst.asarray(b),
+                    lower_bandwidth=lo,
+                    upper_bandwidth=None if pd else up,
+                    structure=structure,
+                )
+                m = band if not pd else np.tril(band) + np.tril(band, -1).conj().T
+                worst = max(worst, solve_error(m, x.to_numpy(), b, n, dtype))
         elif name == "solve_toeplitz":
             for dtype in DTYPES:
                 for n in SIZES:
@@ -464,6 +571,8 @@ def measure(name: str) -> float:
                         u, v = draw(m), draw(n)
                         q2, r2 = L.qr_update(q, r, pyst.asarray(u), pyst.asarray(v))
                         target = a.astype(complex) + np.outer(u, v.conj())
+                        # The natural scale of a + u vᴴ, which may cancel.
+                        scale = norm(a) + norm(u) * norm(v)
                     elif name == "qr_insert":
                         x = draw(n)
                         q2, r2 = L.qr_insert(q, r, pyst.asarray(x), m // 2, axis=0)
@@ -479,11 +588,10 @@ def measure(name: str) -> float:
                         target = np.delete(a.astype(complex), m // 2, axis=0)
                     q2 = q2.to_numpy().astype(complex)
                     size = max(m, n)
-                    worst = max(
-                        worst,
-                        factor_error(target, q2 @ r2.to_numpy(), size, dtype),
-                        orthogonality(q2, size, dtype),
-                    )
+                    if name != "qr_update":
+                        scale = norm(target)
+                    difference = norm(target - q2 @ r2.to_numpy()) / (scale * size * eps(dtype))
+                    worst = max(worst, difference, orthogonality(q2, size, dtype))
         elif name == "hessenberg":
             for dtype, n, a in cases():
                 h, q = L.hessenberg(pyst.asarray(a))
@@ -600,19 +708,17 @@ def measure(name: str) -> float:
                             # Eigenvalues near the positive axis: spd plus a small perturbation.
                             spd = z @ z.conj().T / n + np.eye(n)
                             a = (scale * (spd + 0.1 * z / math.sqrt(n))).astype(dtype)
-                        got = getattr(L, name)(pyst.asarray(a)).to_numpy().astype(complex)
-                        am = mpmath.matrix(a.astype(complex).tolist())
-                        if name == "expm":
-                            ref = np.array(mpmath.expm(am).tolist(), dtype=complex)
-                            err = norm(got - ref) / (norm(ref) * n * eps(dtype) * max(1.0, norm(a)))
-                        elif name == "sqrtm":
-                            err = norm(got @ got - a) / (norm(got) ** 2 * n * eps(dtype))
-                        else:
-                            back = np.array(
-                                mpmath.expm(mpmath.matrix(got.tolist())).tolist(), dtype=complex
-                            )
-                            err = norm(back - a) / (norm(a) * max(1.0, norm(got)) * n * eps(dtype))
-                        worst = max(worst, err)
+                        worst = max(worst, matrix_function_error(name, a))
+                for n in (1, 2, 3, 6, 12) if name != "expm" else ():
+                    # The logarithm of a matrix graded down to 1e-8 has a norm of 1e30.
+                    smallest = 1e-8 if name == "sqrtm" else 1e-3
+                    for a in function_cases(rng, n, dtype, True, smallest).values():
+                        worst = max(worst, matrix_function_error(name, a))
+        elif name == "expm_nonnormal":
+            for dtype in DTYPES:
+                for n in (1, 2, 3, 6, 12):
+                    for a in function_cases(rng, n, dtype, False).values():
+                        worst = max(worst, expm_condition_error(a))
         elif name in (
             "solve_sylvester",
             "solve_lyapunov",
@@ -706,6 +812,229 @@ def measure(name: str) -> float:
     return worst
 
 
+def banded_cases(pd):
+    """(dtype, n, band, lower, upper): diagonally dominant bands of the random matrices, then
+    hard bands: Kahan's bidiagonal matrix, a tridiagonal Laplacian shifted to within 100 ε of
+    singular, and graded bands (D T D for the positive definite structure)."""
+    rng = np.random.default_rng(17)
+    widths = ((1, 0), (3, 0)) if pd else ((1, 0), (1, 1), (2, 3))
+    for dtype, n, a in cases("positive_definite" if pd else "general", hard=False):
+        for lo, up in widths:
+            band = np.array(
+                [[a[i, j] if -up <= i - j <= lo else 0 for j in range(n)] for i in range(n)]
+            )
+            band = band + 2 * np.abs(band).sum(axis=1).max() * np.eye(n)
+            yield dtype, n, band.astype(dtype), lo, up
+    for dtype in DTYPES:
+        e = eps(dtype)
+        for n in ILL_SIZES:
+            lap = 2 * np.eye(n) - np.eye(n, k=1) - np.eye(n, k=-1)
+            shift = 2 - 2 * math.cos(math.pi / (n + 1)) - 400 * e
+            grade = np.geomspace(1.0, 1e-6 if e > 1e-10 else 1e-12, n)
+            hard = [(lap - shift * np.eye(n), 1, 0 if pd else 1)]
+            if pd:
+                hard.append((grade[:, None] * lap * grade[None, :], 1, 0))
+            else:
+                hard.append((np.triu(np.tril(kahan(n), 1)), 0, 1))
+                z = rng.standard_normal((n, n))
+                hard.append((np.tril(np.triu(grade[:, None] * z, -2), 3) + np.diag(grade), 2, 3))
+            for band, lo, up in hard:
+                yield dtype, n, band.astype(dtype), lo, up
+
+
+def function_cases(rng, n, dtype, positive, smallest=1e-8):
+    """Hard arguments of matrix functions: Jordan blocks (plain and in a rotated basis), a
+    non-normal triangular matrix in a rotated basis, clustered eigenvalues with a non-normal
+    part, a graded triangular matrix (diagonal from 1 to `smallest`) and, with `positive`
+    (eigenvalues away from the closed negative real axis, for sqrtm and logm), a nearly singular
+    symmetric matrix."""
+    real = np.dtype(dtype).kind == "f"
+    z = rng.standard_normal((n, n)) + (0 if real else 1j * rng.standard_normal((n, n)))
+    q = np.linalg.qr(z)[0]
+    lam = 0.7 if positive else -0.4
+    jordan = lam * np.eye(n) + np.eye(n, k=1)
+    # Off-diagonal entries of 30 make the eigenvalues of a rotated 12 x 12 matrix move by
+    # O(1) under rounding; the size of the non-normal part shrinks with n to keep them put.
+    t = np.triu(rng.standard_normal((n, n)), 1) * (30 if n <= 6 else 3)
+    t = t + np.diag(np.linspace(1, 2, n)) - (0 if positive else 1.5 * np.eye(n))
+    cluster = (1 + 1e-9 * np.arange(n)) * (1 if positive else -1)
+    out = {
+        "jordan": q @ jordan @ q.conj().T,
+        "jordan plain": jordan,
+        "non-normal": q @ t @ q.conj().T,
+        "clustered": q @ np.diag(cluster) @ q.conj().T + 1e-3 * np.triu(np.ones((n, n)), 1),
+        "graded": np.diag(np.geomspace(1, smallest, n)) + 0.1 * np.triu(np.ones((n, n)), 1),
+    }
+    if positive:
+        out["nearly singular"] = q @ np.diag(np.geomspace(1, 1e-10, n)) @ q.conj().T
+        if real and dtype == np.float32:
+            # Rounding to float32 moves eigenvalues of 1e-10 across zero.
+            del out["nearly singular"]
+    return {k: v.astype(dtype) for k, v in out.items()}
+
+
+def ball_matrix(a, prec=256):
+    """a as an exact acb matrix of python-flint."""
+    import flint
+
+    flint.ctx.prec = prec
+    a = np.asarray(a, dtype=np.complex128)
+    rows, cols = a.shape
+    return flint.acb_mat(rows, cols, [flint.acb(v.real, v.imag) for v in a.ravel()])
+
+
+def from_ball(m):
+    rows, cols = m.nrows(), m.ncols()
+    return np.array([[complex(m[i, j].mid()) for j in range(cols)] for i in range(rows)])
+
+
+def matrix_function_error(name, a):
+    """The measure of expm (forward error), sqrtm (residual) or logm (residual through the
+    exponential, in ball arithmetic, relative to what the rounding of the logarithm allows:
+    perturbing l by ε ||l|| moves exp(l) by up to kappa_exp(l) ε ||exp(l)||)."""
+    n = a.shape[0]
+    dtype = a.dtype.type
+    got = getattr(L, name)(pyst.asarray(a)).to_numpy().astype(complex)
+    if name == "expm":
+        ref = from_ball(ball_matrix(a).exp())
+        return norm(got - ref) / (norm(ref) * n * eps(dtype) * max(1.0, norm(a)))
+    if name == "sqrtm":
+        return norm(got @ got - a) / (norm(got) ** 2 * n * eps(dtype))
+    import scipy.linalg
+
+    back = from_ball(ball_matrix(got).exp())
+    kappa = scipy.linalg.expm_cond(got)
+    return norm(back - a) / (norm(a) * max(1.0, norm(got), kappa) * n * eps(dtype))
+
+
+def expm_condition_error(a):
+    """The relative Frobenius error of expm divided by the relative condition number of the
+    exponential at a (at least 1, for the rounding of the result)."""
+    import scipy.linalg
+
+    n = a.shape[0]
+    got = L.expm(pyst.asarray(a)).to_numpy().astype(complex)
+    ref = from_ball(ball_matrix(a).exp())
+    kappa = scipy.linalg.expm_cond(a.astype(np.complex128))
+    err = np.linalg.norm(got - ref) / np.linalg.norm(ref)
+    return err / (max(1.0, kappa) * n * eps(a.dtype.type))
+
+
+def forward_cases(kind):
+    """Matrices up to order 33 for the forward errors: random ones of each condition number and
+    the hard ones."""
+    rng = np.random.default_rng(19)
+    for dtype in DTYPES:
+        for n in (1, 2, 7, 33):
+            for cond in CONDITIONS:
+                yield dtype, n, matrix(rng, n, cond, dtype, kind)
+            if n > 1:
+                for a in ill_conditioned(rng, n, dtype, kind).values():
+                    yield dtype, n, a
+
+
+def solve_forward_error() -> float:
+    """||x - x_ref|| / (||x_ref|| cond(a) n eps) with x_ref and the inverse in ball arithmetic."""
+    worst = 0.0
+    rng = np.random.default_rng(23)
+    with pyst.warnings.ignore(pyst.warnings.ConditioningWarning):
+        for dtype, n, a in forward_cases("general"):
+            b = rng.standard_normal((n, 2)).astype(dtype)
+            x = L.solve(pyst.asarray(a), pyst.asarray(b)).to_numpy()
+            exact = ball_matrix(a)
+            ref = from_ball(exact.solve(ball_matrix(b)))
+            cond = norm(a) * norm(from_ball(exact.inv()))
+            err = norm(x - ref) / norm(ref)
+            worst = max(worst, err / (cond * n * eps(dtype)))
+    return worst
+
+
+def eig_hermitian_values_error() -> float:
+    """max |w - w_ref| / (||a||_2 n eps) with w_ref from mpmath at 40 digits."""
+    import mpmath
+
+    mpmath.mp.dps = 40
+    worst = 0.0
+    for dtype, n, a in forward_cases("hermitian"):
+        m = read_matrix(a, "hermitian").astype(np.complex128)
+        w = L.eig(pyst.asarray(a), structure="hermitian", vectors=False).to_numpy()
+        if np.dtype(dtype).kind == "f":
+            ref = mpmath.eigsy(mpmath.matrix(m.real.tolist()), eigvals_only=True)
+        else:
+            ref = mpmath.eighe(mpmath.matrix(m.tolist()), eigvals_only=True)
+        ref = np.sort(np.array([float(v) for v in ref]))
+        scale = float(np.max(np.abs(ref)))
+        worst = max(worst, float(np.max(np.abs(w - ref))) / (scale * n * eps(dtype)))
+    return worst
+
+
+def svd_values_error() -> float:
+    """max |s - s_ref| / (s_ref[0] max(m, n) eps) with s_ref from mpmath at 40 digits."""
+    import mpmath
+
+    mpmath.mp.dps = 40
+    worst = 0.0
+    rect = ((dtype, a) for dtype, a in rectangular_cases() if max(a.shape) <= 17)
+    # mpmath's complex SVD takes seconds at order 33.
+    square = (
+        (dtype, a)
+        for dtype, n, a in forward_cases("general")
+        if n <= 7 or np.dtype(dtype).kind == "f"
+    )
+    for dtype, a in (*rect, *square):
+        s = L.svd(pyst.asarray(a), vectors=False).to_numpy()
+        ac = a.astype(np.complex128)
+        if np.dtype(dtype).kind == "f":
+            ref = mpmath.svd_r(mpmath.matrix(ac.real.tolist()), compute_uv=False)
+        else:
+            ref = mpmath.svd_c(mpmath.matrix(ac.tolist()), compute_uv=False)
+        ref = np.sort(np.array([float(v) for v in ref]))[::-1]
+        if ref[0] == 0:
+            continue
+        worst = max(worst, float(np.max(np.abs(s - ref))) / (ref[0] * max(a.shape) * eps(dtype)))
+    return worst
+
+
+def vector_norm_error() -> float:
+    """|norm - exact| / (exact n eps) for ord 0.5, 1, 2, 3 and inf over vectors of moderate,
+    huge and tiny magnitudes (the scaled path), exact in mpmath."""
+    import mpmath
+
+    mpmath.mp.dps = 40
+    rng = np.random.default_rng(29)
+    worst = 0.0
+    for dtype in DTYPES:
+        info = np.finfo(dtype)
+        for n in (1, 7, 1000, 20_000):
+            for scale in (1.0, float(info.max) / 1e4 / n, float(info.tiny) * 1e4):
+                z = rng.standard_normal(n)
+                if np.dtype(dtype).kind == "c":
+                    z = z + 1j * rng.standard_normal(n)
+                x = (z * scale).astype(dtype)
+                values = x.astype(np.complex128)
+                mags = [
+                    mpmath.sqrt(mpmath.mpf(v.real) ** 2 + mpmath.mpf(v.imag) ** 2) for v in values
+                ]
+                for o in (0.5, 1, 2, 3, np.inf):
+                    if o == np.inf:
+                        ref = max(mags)
+                    else:
+                        ref = mpmath.fsum(m**o for m in mags) ** (mpmath.mpf(1) / o)
+                    if ref > info.max:
+                        continue
+                    got = L.vector_norm(pyst.asarray(x), ord=o)
+                    err = abs(mpmath.mpf(got) - ref) / ref
+                    worst = max(worst, float(err) / (n * eps(dtype)))
+    return worst
+
+
+FORWARD = {
+    "solve_forward": solve_forward_error,
+    "eig_hermitian_values": eig_hermitian_values_error,
+    "svd_values": svd_values_error,
+}
+
+
 def orthogonality(q, n, dtype) -> float:
     """||qᴴ q - I|| / (n eps) for a matrix with orthonormal columns."""
     g = q.conj().T @ q
@@ -714,15 +1043,16 @@ def orthogonality(q, n, dtype) -> float:
 
 def rectangular_cases(tall=False):
     rng = np.random.default_rng(13)
-    shapes = [(1, 1), (3, 5), (5, 3), (17, 9), (9, 17), (64, 40), (40, 64)]
+    shapes = [(1, 1), (1, 9), (9, 1), (3, 5), (5, 3), (17, 9), (9, 17), (64, 40), (40, 64)]
+    shapes += [(300, 7), (7, 300)]
     for dtype in DTYPES:
         for m, n in shapes:
             if tall and m < n:
                 continue
-            for cond in CONDITIONS:
+            for cond in [*CONDITIONS, 1 / eps(dtype)]:
                 k = min(m, n)
                 real = np.dtype(dtype).kind == "f"
-                if dtype in (np.float32, np.complex64) and cond > 1e5:
+                if dtype in (np.float32, np.complex64) and 1e5 < cond < 1 / eps(dtype):
                     cond = 1e5
 
                 def basis(rows, k=k, real=real):

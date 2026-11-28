@@ -1,11 +1,19 @@
 # Accuracy contracts of pystat.linalg: normwise backward error in units of n·ε of the computation
-# dtype (process section 5.2), over the random matrices of tests/linalg/test_linalg_accuracy.py
-# (sizes 1 to 150, condition numbers 1 to 1e10, float32 to complex128). A tolerance is the
-# measured largest value rounded up.
+# dtype (process section 5.2), over the matrices of tests/linalg/test_linalg_accuracy.py, float32
+# to complex128: random matrices of orders 1 to 150 with condition numbers 1 to 1e10, rectangular
+# ones from 1 x 9 to 300 x 7 with condition numbers up to 1/ε, and hard matrices of orders 2 to 100
+# (singular values down to ε and ε/10, graded, Hilbert, nearly singular, Kahan's matrix, Jordan
+# blocks, clustered eigenvalues). Forward errors are divided by the condition number. A tolerance
+# is the measured largest value rounded up.
 
 [solve]
 function = "pystat.linalg.solve"
 measure = "||a x - b|| / ((||a|| ||x|| + ||b||) n eps)"
+tolerance = 1.0
+
+[solve_forward]
+function = "pystat.linalg.solve"
+measure = "||x - x_ref|| / (||x_ref|| cond_inf(a) n eps), x_ref and the inverse in ball arithmetic, orders 1 to 33"
 tolerance = 1.0
 
 [solve_symmetric]
@@ -45,25 +53,25 @@ tolerance = 1.0
 
 [inv]
 function = "pystat.linalg.inv"
-measure = "||a x - I|| / (||a|| ||x|| n eps)"
+measure = "||x a - I|| / (||a|| ||x|| n eps), the residual that solving a^T x^T = I bounds"
 tolerance = 1.0
 
 [inv_symmetric]
 function = "pystat.linalg.inv"
 structure = "symmetric"
-measure = "||a x - I|| / (||a|| ||x|| n eps), a the mirrored lower triangle"
+measure = "min(||x a - I||, ||a x - I||) / (||a|| ||x|| n eps), a the mirrored lower triangle, cond_1(a) up to 1/eps"
 tolerance = 1.0
 
 [inv_hermitian]
 function = "pystat.linalg.inv"
 structure = "hermitian"
-measure = "the same"
+measure = "the same, cond_1(a) up to 1/eps"
 tolerance = 1.0
 
 [inv_positive_definite]
 function = "pystat.linalg.inv"
 structure = "positive_definite"
-measure = "the same"
+measure = "min(||x a - I||, ||a x - I||) / (||a|| ||x|| n eps)"
 tolerance = 1.0
 
 [inv_lower]
@@ -126,27 +134,37 @@ tolerance = 3.0
 [svd]
 function = "pystat.linalg.svd"
 measure = "max(||a - u s vh|| / (||a|| n eps), orthogonality of u and v)"
-tolerance = 2.0
+tolerance = 3.0
+
+[svd_values]
+function = "pystat.linalg.svd"
+measure = "max |s - s_ref| / (s_ref[0] max(m, n) eps), s_ref from mpmath"
+tolerance = 1.0
 
 [eig_hermitian]
 function = "pystat.linalg.eig"
 measure = "max(||a v - v w|| / (||a|| n eps), ||v^H v - I|| / (n eps))"
 tolerance = 2.0
 
+[eig_hermitian_values]
+function = "pystat.linalg.eig"
+measure = "max |w - w_ref| / (||a||_2 n eps), w_ref from mpmath, orders 1 to 33"
+tolerance = 1.0
+
 [eig_hermitian_subset]
 function = "pystat.linalg.eig"
 measure = "the same for index_range (n/4, 3n/4), by relatively robust representations"
-tolerance = 2.0
+tolerance = 4.0
 
 [eig]
 function = "pystat.linalg.eig"
 measure = "||a v - v w|| / (||a|| ||v|| n eps)"
-tolerance = 1.0
+tolerance = 2.0
 
 [eig_generalized]
 function = "pystat.linalg.eig"
 measure = "||a v - b v w|| / ((||a|| + ||b|| max|w|) ||v|| n eps) over the finite w, a general pencil"
-tolerance = 1.0
+tolerance = 2.0
 
 [eig_generalized_hermitian]
 function = "pystat.linalg.eig"
@@ -155,7 +173,7 @@ tolerance = 1.0
 
 [least_squares]
 function = "pystat.linalg.least_squares"
-measure = "||a^H (a x - b)|| / (||a|| (||a|| ||x|| + ||b||) n eps)"
+measure = "||a^H (a x - b)|| / (||a|| (||a|| ||x|| + ||b||) n eps), methods qr and svd; on Kahan's matrix (order 100) svd only, where pivoted QR does not reveal the rank and qr gives 2e5"
 tolerance = 1.0
 
 [pinv]
@@ -165,23 +183,23 @@ tolerance = 3.0
 
 [matrix_norm]
 function = "pystat.linalg.matrix_norm"
-measure = "|norm - exact| / (exact n eps), ord fro, 1 and inf"
+measure = "|norm - exact| / (exact n eps), ord fro, 1 and inf, and 2 and nuc against mpmath"
 tolerance = 1.0
 
 [vector_norm]
 function = "pystat.linalg.vector_norm"
-measure = "|norm - exact| / (exact n eps), ord 1 and 2"
-tolerance = 1.0
+measure = "|norm - exact| / (exact n eps), ord 1 and 2 of matrices, and ord 0.5, 1, 2, 3 and inf of vectors up to 20000 entries near the overflow and underflow thresholds"
+tolerance = 2.0
 
 [cond]
 function = "pystat.linalg.cond"
-measure = "|cond - reference| / (cond^2 n eps), ord 2"
+measure = "|cond - reference| / (cond^2 n eps), ord 2, and ord 1, inf and fro against the inverse in ball arithmetic"
 tolerance = 1.0
 
 [cond_estimate]
 function = "pystat.linalg.cond"
 measure = "cond_1(a) / estimate (ord=1, estimate=True): the largest underestimation factor"
-tolerance = 2.0
+tolerance = 19.0
 
 [rank]
 function = "pystat.linalg.rank"
@@ -200,12 +218,12 @@ tolerance = 4.0
 
 [solve_banded]
 function = "pystat.linalg.solve_banded"
-measure = "||a x - b|| / ((||a|| ||x|| + ||b||) n eps), bands (1, 0), (1, 1), (2, 3)"
+measure = "||a x - b|| / ((||a|| ||x|| + ||b||) n eps), bands (1, 0), (1, 1), (2, 3), Kahan's bidiagonal matrix, a Laplacian within 100 eps of singular, graded bands"
 tolerance = 1.0
 
 [solve_banded_positive_definite]
 function = "pystat.linalg.solve_banded"
-measure = "the same, positive definite bands 1 and 3"
+measure = "the same, positive definite bands 1 and 3, a Laplacian within 100 eps of singular, graded bands"
 tolerance = 1.0
 
 [solve_toeplitz]
@@ -250,8 +268,8 @@ tolerance = 0.0
 
 [qr_update]
 function = "pystat.linalg.qr_update"
-measure = "max(||a + u v^H - q r|| / (||a + u v^H|| n eps), ||q^H q - I|| / (n eps)), complete and thin factors"
-tolerance = 3.0
+measure = "max(||a + u v^H - q r|| / ((||a|| + ||u|| ||v||) n eps), ||q^H q - I|| / (n eps)), complete and thin factors"
+tolerance = 4.0
 
 [qr_insert]
 function = "pystat.linalg.qr_insert"
@@ -271,12 +289,12 @@ tolerance = 2.0
 [schur]
 function = "pystat.linalg.schur"
 measure = "max(||a - z t z^H|| / (||a|| n eps), orthogonality of z), real and complex output"
-tolerance = 4.0
+tolerance = 5.0
 
 [schur_sorted]
 function = "pystat.linalg.schur"
 measure = "the same with sort=left_half_plane"
-tolerance = 4.0
+tolerance = 5.0
 
 [qz]
 function = "pystat.linalg.qz"
@@ -310,18 +328,23 @@ tolerance = 2.0
 
 [expm]
 function = "pystat.linalg.expm"
-measure = "||e - exact|| / (||exact|| n eps max(1, ||a||)), exact by mpmath"
+measure = "||e - exact|| / (||exact|| n eps max(1, ||a||)), exact in ball arithmetic"
+tolerance = 1.0
+
+[expm_nonnormal]
+function = "pystat.linalg.expm"
+measure = "||e - exact||_F / (||exact||_F max(1, kappa_exp(a)) n eps), Jordan blocks, non-normal, clustered and graded matrices; kappa_exp the relative condition number of the exponential, exact in ball arithmetic"
 tolerance = 1.0
 
 [sqrtm]
 function = "pystat.linalg.sqrtm"
-measure = "||x x - a|| / (||x||^2 n eps)"
-tolerance = 5.0
+measure = "||x x - a|| / (||x||^2 n eps); also Jordan blocks, non-normal, clustered, graded and nearly singular matrices"
+tolerance = 10.0
 
 [logm]
 function = "pystat.linalg.logm"
-measure = "||exp(l) - a|| / (||a|| max(1, ||l||) n eps), exp by mpmath"
-tolerance = 3.0
+measure = "||exp(l) - a|| / (||a|| max(1, ||l||, kappa_exp(l)) n eps), exp in ball arithmetic; also Jordan blocks, non-normal, clustered, graded and nearly singular matrices"
+tolerance = 4.0
 
 [solve_sylvester]
 function = "pystat.linalg.solve_sylvester"

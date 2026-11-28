@@ -66,7 +66,12 @@ lands.
 - **Accuracy.** Linear algebra is held to normwise backward error (process section 5.2):
   `‖A x − b‖ / ((‖A‖ ‖x‖ + ‖b‖) n ε)` for solves and `‖A − F‖ / (‖A‖ n ε)` for a factorization
   F. `contracts/linalg.toml` states the bound of each function, and tests/linalg/test_linalg_accuracy.py
-  checks it on random matrices of several sizes, conditionings and dtypes.
+  checks it on random matrices of several sizes, conditionings and dtypes and on hard ones
+  (condition numbers up to 10/ε, graded, Hilbert, nearly singular, Kahan, Jordan blocks, clustered
+  eigenvalues). Forward errors of solutions, eigenvalues and singular values against ball
+  arithmetic or mpmath are divided by the condition number. The general inverse bounds the left
+  residual `‖x a − I‖`, which solving `aᵀ xᵀ = I` controls; pivoted QR (`least_squares` with
+  `method="qr"`) does not reveal the rank of Kahan's matrix, where only `"svd"` meets the bound.
 
 ## 2. Square systems, inverses, determinants and the LU and Cholesky factors
 
@@ -246,8 +251,10 @@ lands.
   `log(1 + x)` as 7-point Gauss–Legendre partial fractions, each a triangular solve, times 2^s.
   A real input keeps the real part and gives `nan` with an eigenvalue on the negative real axis.
 - `structure="symmetric"` or `"hermitian"`: `v f(w) vᴴ` from `syevd` of the lower triangle.
-- Contracts: expm against mpmath, normalized by `max(1, ‖a‖)`; sqrtm by the residual
-  `‖x² − a‖ / ‖x‖²`; logm by `‖exp(l) − a‖` with the exponential in mpmath.
+- Contracts: expm against ball arithmetic, normalized by `max(1, ‖a‖)`, and for non-normal
+  and defective matrices by the condition number of the exponential; sqrtm by the residual
+  `‖x² − a‖ / ‖x‖²`; logm by `‖exp(l) − a‖` with the exponential in ball arithmetic, normalized
+  by `max(1, ‖l‖, κ_exp(l))`, the change of `exp(l)` that rounding l can cause.
 
 ## 8. Matrix equations
 
