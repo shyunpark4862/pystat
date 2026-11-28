@@ -654,6 +654,8 @@ def measure(name: str) -> float:
                             res = ac.conj().T @ x + x @ ac - x @ bc @ bc.conj().T @ x + np.eye(n)
                             scale = 2 * norm(a) * norm(x) + norm(x) ** 2 * norm(b) ** 2 + 1
                     worst = max(worst, norm(res) / (scale * n * eps(dtype)))
+        elif name.startswith("partial_"):
+            worst = partial_measure(name)
         else:
             raise KeyError(name)
     return worst
@@ -686,6 +688,101 @@ def rectangular_cases(tall=False):
 
                 s = np.geomspace(1.0, 1.0 / cond, k)
                 yield dtype, ((basis(m) * s) @ basis(n).conj().T).astype(dtype)
+
+
+def _partial_cases(hermitian):
+    import scipy.sparse as ss
+
+    rng = np.random.default_rng(21)
+    g = 20
+    t = ss.diags([-1.0, 2.0, -1.0], [-1, 0, 1], shape=(g, g))
+    eye = ss.eye(g)
+    lap = (ss.kron(eye, t) + ss.kron(t, eye)).tocsr()
+    n = g * g
+    if hermitian:
+        yield "sparse", lap
+        r = ss.random(300, 300, density=0.02, random_state=rng)
+        yield "sparse", (r + r.T).tocsr()
+        d = rng.standard_normal((80, 80))
+        yield "dense", d + d.T
+        c = lap + 1j * (ss.diags([0.4], [1], shape=(n, n)) - ss.diags([0.4], [-1], shape=(n, n)))
+        yield "sparse", c.tocsr()
+    else:
+        yield (
+            "sparse",
+            (
+                ss.diags(np.linspace(1.0, 10.0, 300))
+                + ss.random(300, 300, density=0.01, random_state=rng) * 0.3
+            ).tocsr(),
+        )
+        d = rng.standard_normal((80, 80))
+        yield "dense", d
+        c = ss.random(200, 200, density=0.03, random_state=rng) + 1j * ss.random(
+            200, 200, density=0.03, random_state=rng
+        )
+        yield "sparse", c.tocsr()
+
+
+def _as_pyst(kind, m):
+    if kind == "dense":
+        return pyst.asarray(m)
+    m = m.tocsr()
+    m.sum_duplicates()
+    m.sort_indices()
+    return pyst.sparse.from_components(
+        pyst.asarray(m.data),
+        pyst.asarray(m.indices),
+        pyst.asarray(m.indptr.astype(np.int64)),
+        m.shape,
+        format="csr",
+    )
+
+
+def partial_measure(name):
+    worst = 0.0
+    gen = pyst.random.Generator(5)
+    if name == "partial_svd":
+        import scipy.sparse as ss
+
+        for m in (
+            ss.random(300, 120, density=0.05, random_state=1),
+            ss.random(120, 300, density=0.05, random_state=2)
+            + 1j * ss.random(120, 300, density=0.05, random_state=3),
+        ):
+            dense = m.toarray()
+            r = L.partial_svd(_as_pyst("sparse", m), 5, rng=gen)
+            u, s, vh = r.u.to_numpy(), r.s.to_numpy(), r.vh.to_numpy()
+            a_norm = norm(dense)
+            n = max(m.shape)
+            for i in range(5):
+                v = vh[i].conj()
+                e1 = np.linalg.norm(dense @ v - s[i] * u[:, i])
+                e2 = np.linalg.norm(dense.conj().T @ u[:, i] - s[i] * v)
+                worst = max(worst, max(e1, e2) / (a_norm * n * eps(np.float64)))
+        return worst
+    hermitian = name == "partial_eigh"
+    whiches = (
+        ["largest", "smallest", "largest_magnitude"]
+        if hermitian
+        else ["largest_magnitude", "largest_real", "smallest_real"]
+    )
+    for kind, m in _partial_cases(hermitian):
+        dense = m.toarray() if kind == "sparse" else m
+        a = _as_pyst(kind, m)
+        n = dense.shape[0]
+        a_norm = norm(dense)
+        runs = [dict(which=w) for w in whiches] + [dict(sigma=0.3)]
+        for opts in runs:
+            f = L.partial_eigh if hermitian else L.partial_eig
+            r = f(a, 4, rng=gen, **opts)
+            w, v = r.w.to_numpy(), r.v.to_numpy()
+            for i in range(4):
+                res = np.linalg.norm(dense @ v[:, i] - w[i] * v[:, i])
+                worst = max(worst, res / (a_norm * n * eps(np.float64)))
+            if hermitian:
+                gram = v.conj().T @ v - np.eye(4)
+                worst = max(worst, np.abs(gram).max() / (n * eps(np.float64)))
+    return worst
 
 
 @pytest.mark.parametrize("name", sorted(CONTRACT))

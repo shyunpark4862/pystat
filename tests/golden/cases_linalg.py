@@ -116,3 +116,20 @@ def cases():
         "solve_riccati discrete",
         lambda: L.solve_riccati(m, gain, pyst.eye(20), pyst.eye(3), discrete=True),
     )
+    # Partial decompositions: a fresh generator per run, so the start vectors are fixed.
+    sym = pyst.sparse.random((3000, 3000), 0.002, rng=pyst.random.Generator(20))
+    sym = sym + sym.T + pyst.sparse.from_diagonals(pyst.full(3000, 4.0), 0, (3000, 3000))
+    gen = pyst.sparse.random((2000, 2000), 0.003, rng=pyst.random.Generator(21))
+    rect = pyst.sparse.random((3000, 1500), 0.003, rng=pyst.random.Generator(22))
+
+    def g(seed):
+        return pyst.random.Generator(seed)
+
+    yield "partial_eigh", lambda: L.partial_eigh(sym, 6, rng=g(23))
+    yield "partial_eigh smallest", lambda: L.partial_eigh(sym, 4, which="smallest", rng=g(24))
+    yield "partial_eigh sigma", lambda: L.partial_eigh(sym, 4, sigma=1.0, rng=g(25))
+    yield "partial_eigh dense batch", lambda: L.partial_eigh(spd[None] * 1.0, 3, rng=g(26))
+    yield "partial_eig", lambda: L.partial_eig(gen, 5, rng=g(27))
+    yield "partial_eig sigma", lambda: L.partial_eig(gen, 3, sigma=0.1, rng=g(28))
+    yield "partial_svd", lambda: L.partial_svd(rect, 5, rng=g(29))
+    yield "partial_svd randomized", lambda: L.partial_svd(rect, 5, method="randomized", rng=g(30))

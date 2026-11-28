@@ -16,6 +16,7 @@
 #include "base/dtype.hpp"
 #include "base/warnings.hpp"
 #include "random/generator.hpp"
+#include "sparse/iterative.hpp"
 
 namespace pyst::bind {
 
@@ -56,6 +57,13 @@ void bind_fft(nb::module_& m);
 
 /** Register the pystat.sparse submodule. */
 void bind_sparse(nb::module_& m);
+
+/**
+ * An operator argument (SparseMatrix, two-dimensional array, LinearOperator, or with
+ * `allow_factor` a Factor) as callbacks; valid while the call runs.
+ */
+sparse::Operator operator_arg(nb::handle h, const char* function, const char* name,
+                              bool allow_factor);
 
 /** True for a pystat.sparse.SparseMatrix. */
 bool is_sparse(nb::handle value);

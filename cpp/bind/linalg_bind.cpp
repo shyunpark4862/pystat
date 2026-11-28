@@ -6,10 +6,14 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <nanobind/nanobind.h>
+#include <nanobind/stl/complex.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/vector.h>
 
@@ -20,6 +24,9 @@
 #include "bind/bindings.hpp"
 #include "bind/convert.hpp"
 #include "linalg/linalg.hpp"
+#include "linalg/partial.hpp"
+#include "sparse/factor.hpp"
+#include "sparse/matrix.hpp"
 #include "sparse/oneshot.hpp"
 #include "sparse/structure.hpp"
 
@@ -131,6 +138,173 @@ bool pair_arg(nb::handle value, const char* function, const char* parameter, dou
 }
 
 } // namespace
+
+/** The shift-invert operator (a - sigma I)^-1 of a sparse or dense square matrix. */
+sparse::Operator shift_invert(nb::handle a, std::complex<double> sigma, bool hermitian,
+                              const char* function) {
+    sparse::Operator op;
+    bool complex_shift = sigma.imag() != 0;
+    if (is_sparse(a)) {
+        sparse::SparseMatrix m = nb::cast<sparse::SparseMatrix>(a);
+        if (m.rows != m.cols) {
+            throw ValueError(std::string(function) + ": a must be square");
+        }
+        DType d = m.dtype() == DType::Complex64 || m.dtype() == DType::Complex128 || complex_shift
+                      ? DType::Complex128
+                      : DType::Float64;
+        NDArray diag = NDArray::allocate(d, {m.rows});
+        if (d == DType::Complex128) {
+            std::fill_n(reinterpret_cast<std::complex<double>*>(diag.data()), m.rows, sigma);
+        } else {
+            std::fill_n(reinterpret_cast<double*>(diag.data()), m.rows, sigma.real());
+        }
+        NDArray off = NDArray::allocate(DType::Int64, {1}, true);
+        sparse::SparseMatrix shift = sparse::from_diagonals(diag, off, m.rows, m.cols, m.csr);
+        nb::object shifted = sparse_binary(Binary::Subtract, a, nb::cast(shift), function);
+        sparse::Factor f = sparse::factorize(nb::cast<sparse::SparseMatrix>(shifted),
+                                             hermitian ? "ldlt" : "lu", "default");
+        op.rows = op.cols = m.rows;
+        op.dtype = f.dtype;
+        op.apply = [f](const NDArray& x) {
+            return sparse::factor_solve(f, x, false);
+        };
+        return op;
+    }
+    if (nb::isinstance<NDArray>(a)) {
+        NDArray m = nb::cast<NDArray>(a);
+        if (m.ndim() != 2 || m.shape()[0] != m.shape()[1]) {
+            throw ValueError(std::string(function) + ": a must be a square matrix");
+        }
+        std::int64_t n = m.shape()[0];
+        bool cx = m.dtype() == DType::Complex64 || m.dtype() == DType::Complex128 || complex_shift;
+        WarningFlags ignored;
+        NDArray shifted = cast(m, cx ? DType::Complex128 : DType::Float64, ignored);
+        if (shifted.data() == m.data()) {
+            shifted = shifted.copy();
+        }
+        for (std::int64_t i = 0; i < n; ++i) {
+            char* p = shifted.data() + i * shifted.strides()[0] + i * shifted.strides()[1];
+            if (cx) {
+                *reinterpret_cast<std::complex<double>*>(p) -= sigma;
+            } else {
+                *reinterpret_cast<double*>(p) -= sigma.real();
+            }
+        }
+        NDArray lu, unused, perm;
+        la::lu(shifted, true, lu, unused, perm);
+        op.rows = op.cols = n;
+        op.dtype = shifted.dtype();
+        op.apply = [lu, perm](const NDArray& x) {
+            return la::lu_solve(lu, perm, x, false);
+        };
+        return op;
+    }
+    throw TypeError(std::string(function) +
+                    ": shift-invert (sigma) needs a sparse matrix or a dense array; a "
+                    "LinearOperator can be inverted by the caller and passed without sigma");
+}
+
+DType precision_of(nb::handle a) {
+    if (is_sparse(a)) {
+        return nb::cast<const sparse::SparseMatrix&>(a).dtype();
+    }
+    if (nb::isinstance<NDArray>(a)) {
+        return nb::cast<NDArray>(a).dtype();
+    }
+    return dtype_arg(a.attr("dtype"), "partial", "dtype");
+}
+
+void warn_not_converged(const char* function, std::int64_t failed, std::int64_t total) {
+    if (failed == 0) {
+        return;
+    }
+    nb::object warning = nb::module_::import_("pystat.warnings").attr("ConvergenceWarning");
+    std::string message = std::string(function) + ": " + std::to_string(failed) + " of " +
+                          std::to_string(total) +
+                          " matrices did not converge in max_iter restarts; the result holds "
+                          "the last Ritz approximations";
+    if (PyErr_WarnEx(warning.ptr(), message.c_str(), 1) != 0) {
+        throw nb::python_error();
+    }
+}
+
+std::size_t u(std::int64_t i) {
+    return static_cast<std::size_t>(i);
+}
+
+/** Run f on each matrix of a dense stack (or once for other operands) and stack the parts. */
+template <class F>
+nb::object each_matrix(nb::handle a, const char* function, F f) {
+    if (nb::isinstance<NDArray>(a) && nb::cast<NDArray>(a).ndim() > 2) {
+        NDArray x = nb::cast<NDArray>(a);
+        Shape lead(x.shape().begin(), x.shape().begin() + (x.ndim() - 2));
+        std::int64_t count = 1;
+        for (std::int64_t e : lead) {
+            count *= e;
+        }
+        std::int64_t rows = x.shape()[u(x.ndim() - 2)], cols = x.shape().back();
+        NDArray flat = x.reshaped({count, rows, cols});
+        std::vector<std::vector<NDArray>> parts;
+        std::vector<bool> ok;
+        for (std::int64_t b = 0; b < count; ++b) {
+            NDArray m = flat.with_geometry(flat.offset() + b * flat.strides()[0],
+                                           {flat.shape()[1], flat.shape()[2]},
+                                           {flat.strides()[1], flat.strides()[2]});
+            auto [arrays, converged] = f(nb::cast(m));
+            parts.push_back(arrays);
+            ok.push_back(converged);
+        }
+        std::vector<NDArray> stacked;
+        for (std::size_t q = 0; q < parts[0].size(); ++q) {
+            Shape s = lead;
+            const Shape& one = parts[0][q].shape();
+            s.insert(s.end(), one.begin(), one.end());
+            NDArray out = NDArray::allocate(parts[0][q].dtype(), s);
+            std::int64_t bytes = parts[0][q].size() * parts[0][q].itemsize();
+            for (std::int64_t b = 0; b < count; ++b) {
+                std::memcpy(out.data() + b * bytes, parts[u(b)][q].data(),
+                            static_cast<std::size_t>(bytes));
+            }
+            stacked.push_back(out);
+        }
+        NDArray conv = NDArray::allocate(DType::Bool, lead);
+        std::int64_t failed = 0;
+        for (std::int64_t b = 0; b < count; ++b) {
+            reinterpret_cast<bool*>(conv.data())[b] = ok[u(b)];
+            failed += ok[u(b)] ? 0 : 1;
+        }
+        warn_not_converged(function, failed, count);
+        return nb::make_tuple(stacked, nb::cast(conv));
+    }
+    auto [arrays, converged] = f(nb::borrow(a));
+    warn_not_converged(function, converged ? 0 : 1, 1);
+    return nb::make_tuple(arrays, nb::cast(converged));
+}
+
+la::PartialOptions partial_options(std::int64_t k, const std::string& which, nb::handle v0,
+                                   nb::handle tol, nb::handle max_iter, nb::handle rng,
+                                   const char* function) {
+    la::PartialOptions o;
+    o.k = k;
+    o.which = which;
+    if (!tol.is_none()) {
+        o.tol = nb::cast<double>(tol);
+        if (!(*o.tol > 0)) {
+            throw ValueError(std::string(function) + ": tol must be positive");
+        }
+    }
+    if (!max_iter.is_none()) {
+        o.max_iter = index_arg(max_iter, function, "max_iter");
+        if (*o.max_iter < 1) {
+            throw ValueError(std::string(function) + ": max_iter must be positive");
+        }
+    }
+    if (!v0.is_none()) {
+        o.v0 = array_arg(v0, function, "v0");
+    }
+    o.draws = generator_arg(rng, function).reserve();
+    return o;
+}
 
 void bind_linalg(nb::module_& parent) {
     nb::module_ m = parent.def_submodule("linalg", "Dense linear algebra.");
@@ -503,6 +677,97 @@ void bind_linalg(nb::module_& parent) {
             return nb::cast(la::block_diag(blocks));
         },
         "Block-diagonal matrix of the given matrices, leading axes broadcast.");
+    for (bool hermitian : {true, false}) {
+        const char* name = hermitian ? "partial_eigh" : "partial_eig";
+        m.def(
+            name,
+            [hermitian, name](nb::handle a, nb::handle k, const std::string& which,
+                              nb::handle sigma, nb::handle v0, nb::handle tol, nb::handle max_iter,
+                              nb::handle rng) {
+                std::int64_t kk = index_arg(k, name, "k");
+                nb::object out = each_matrix(a, name, [&](nb::handle m) {
+                    la::PartialOptions o = partial_options(kk, which, v0, tol, max_iter, rng, name);
+                    o.precision = precision_of(m);
+                    sparse::Operator op;
+                    if (!sigma.is_none()) {
+                        std::complex<double> s = nb::cast<std::complex<double>>(sigma);
+                        if (hermitian && s.imag() != 0) {
+                            throw ValueError("partial_eigh: sigma must be real");
+                        }
+                        o.shift_invert = true;
+                        o.sigma = s;
+                        op = shift_invert(m, s, hermitian, name);
+                    } else {
+                        op = operator_arg(m, name, "a", false);
+                    }
+                    la::PartialResult r =
+                        hermitian ? la::partial_eigh(op, o) : la::partial_eig(op, o);
+                    WarningFlags ignored;
+                    DType real = o.precision == DType::Float32 || o.precision == DType::Complex64
+                                     ? DType::Float32
+                                     : DType::Float64;
+                    DType vec =
+                        r.v.dtype() == DType::Complex128
+                            ? (real == DType::Float32 ? DType::Complex64 : DType::Complex128)
+                            : real;
+                    DType wd = r.w.dtype() == DType::Complex128 ? vec : real;
+                    return std::pair{
+                        std::vector<NDArray>{cast(r.w, wd, ignored), cast(r.v, vec, ignored)},
+                        r.converged};
+                });
+                nb::tuple t = nb::borrow<nb::tuple>(out);
+                nb::list arrays = nb::borrow<nb::list>(t[0]);
+                return named("PartialEig", arrays[0], arrays[1], t[1]);
+            },
+            nb::arg("a"), nb::arg("k"), nb::kw_only(),
+            nb::arg("which") = hermitian ? "largest" : "largest_magnitude",
+            nb::arg("sigma") = nb::none(), nb::arg("v0") = nb::none(), nb::arg("tol") = nb::none(),
+            nb::arg("max_iter") = nb::none(), nb::arg("rng") = nb::none(),
+            hermitian
+                ? "k eigenpairs of a Hermitian matrix or operator by thick-restart Lanczos (w "
+                  "ascending); with sigma, the eigenvalues nearest sigma by shift-invert."
+                : "k eigenpairs of a general matrix or operator by Krylov-Schur, the most wanted "
+                  "first; with sigma, the eigenvalues nearest sigma by shift-invert.");
+    }
+    m.def(
+        "partial_svd",
+        [](nb::handle a, nb::handle k, const std::string& method, nb::handle v0, nb::handle tol,
+           nb::handle max_iter, nb::handle oversamples, nb::handle power_iterations,
+           nb::handle rng) {
+            const char* name = "partial_svd";
+            std::int64_t kk = index_arg(k, name, "k");
+            std::int64_t over = index_arg(oversamples, name, "oversamples");
+            std::int64_t power = index_arg(power_iterations, name, "power_iterations");
+            if (method != "randomized" && (over != 10 || power != 2)) {
+                throw ValueError("partial_svd: oversamples and power_iterations apply to "
+                                 "method=\"randomized\" only");
+            }
+            nb::object out = each_matrix(a, name, [&](nb::handle m) {
+                la::PartialOptions o = partial_options(kk, "largest", v0, tol, max_iter, rng, name);
+                o.precision = precision_of(m);
+                sparse::Operator op = operator_arg(m, name, "a", false);
+                la::PartialResult r = la::partial_svd(op, o, method, over, power);
+                WarningFlags ignored;
+                DType real = o.precision == DType::Float32 || o.precision == DType::Complex64
+                                 ? DType::Float32
+                                 : DType::Float64;
+                DType vec = r.u.dtype() == DType::Complex128
+                                ? (real == DType::Float32 ? DType::Complex64 : DType::Complex128)
+                                : real;
+                return std::pair{std::vector<NDArray>{cast(r.u, vec, ignored),
+                                                      cast(r.w, real, ignored),
+                                                      cast(r.v, vec, ignored)},
+                                 r.converged};
+            });
+            nb::tuple t = nb::borrow<nb::tuple>(out);
+            nb::list arrays = nb::borrow<nb::list>(t[0]);
+            return named("PartialSVD", arrays[0], arrays[1], arrays[2], t[1]);
+        },
+        nb::arg("a"), nb::arg("k"), nb::kw_only(), nb::arg("method") = "lanczos",
+        nb::arg("v0") = nb::none(), nb::arg("tol") = nb::none(), nb::arg("max_iter") = nb::none(),
+        nb::arg("oversamples") = 10, nb::arg("power_iterations") = 2, nb::arg("rng") = nb::none(),
+        "The k largest singular triplets by Lanczos on [[0, a], [a^H, 0]] or by randomized range "
+        "finding (method=\"randomized\", with oversamples and power_iterations).");
     m.def(
         "toeplitz",
         [](nb::handle c, nb::handle r) {

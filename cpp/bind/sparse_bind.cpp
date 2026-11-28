@@ -333,6 +333,53 @@ bool complex_dtype(DType d) {
     return d == DType::Complex64 || d == DType::Complex128;
 }
 
+nb::object iterative_result(const sp::IterativeResult& r, const char* function) {
+    if (!r.converged) {
+        nb::object warning = nb::module_::import_("pystat.warnings").attr("ConvergenceWarning");
+        std::string message = std::string(function) + ": no convergence in " +
+                              std::to_string(r.iterations) + " iterations (residual norm " +
+                              std::to_string(r.residual_norm) +
+                              "); raise max_iter, loosen rtol or add a preconditioner";
+        if (PyErr_WarnEx(warning.ptr(), message.c_str(), 1) != 0) {
+            throw nb::python_error();
+        }
+    }
+    nb::object cls = nb::module_::import_("pystat.sparse.results").attr("IterativeResult");
+    return cls(nb::cast(r.x), nb::cast(r.converged), nb::cast(r.iterations),
+               nb::cast(r.residual_norm));
+}
+
+std::optional<double> optional_float(nb::handle h) {
+    if (h.is_none()) {
+        return std::nullopt;
+    }
+    return nb::cast<double>(h);
+}
+
+std::optional<std::int64_t> optional_index(nb::handle h, const char* function, const char* name) {
+    if (h.is_none()) {
+        return std::nullopt;
+    }
+    return index_arg(h, function, name);
+}
+
+/** A zero-dimensional zero of dtype d. */
+NDArray zero_of(DType d) {
+    NDArray z = NDArray::allocate(d, {1}, true);
+    return z.with_geometry(z.offset(), {}, {});
+}
+
+[[noreturn]] void dense_result(const char* name, const std::string& why) {
+    throw TypeError(std::string(name) + ": " + why +
+                    ", so the result would be dense; convert with pyst.sparse.to_dense(a) first");
+}
+
+bool division(Binary op) {
+    return op == Binary::TrueDivide || op == Binary::FloorDivide || op == Binary::Remainder;
+}
+
+} // namespace
+
 /**
  * An operator argument: a SparseMatrix, a two-dimensional dense array, a LinearOperator, or
  * (for preconditioners) a Factor. The returned Operator keeps references to Python objects, so
@@ -410,53 +457,6 @@ sp::Operator operator_arg(nb::handle h, const char* function, const char* name, 
                     (allow_factor ? " or a Factor" : "") + ", got " +
                     nb::type_name(h.type()).c_str());
 }
-
-nb::object iterative_result(const sp::IterativeResult& r, const char* function) {
-    if (!r.converged) {
-        nb::object warning = nb::module_::import_("pystat.warnings").attr("ConvergenceWarning");
-        std::string message = std::string(function) + ": no convergence in " +
-                              std::to_string(r.iterations) + " iterations (residual norm " +
-                              std::to_string(r.residual_norm) +
-                              "); raise max_iter, loosen rtol or add a preconditioner";
-        if (PyErr_WarnEx(warning.ptr(), message.c_str(), 1) != 0) {
-            throw nb::python_error();
-        }
-    }
-    nb::object cls = nb::module_::import_("pystat.sparse.results").attr("IterativeResult");
-    return cls(nb::cast(r.x), nb::cast(r.converged), nb::cast(r.iterations),
-               nb::cast(r.residual_norm));
-}
-
-std::optional<double> optional_float(nb::handle h) {
-    if (h.is_none()) {
-        return std::nullopt;
-    }
-    return nb::cast<double>(h);
-}
-
-std::optional<std::int64_t> optional_index(nb::handle h, const char* function, const char* name) {
-    if (h.is_none()) {
-        return std::nullopt;
-    }
-    return index_arg(h, function, name);
-}
-
-/** A zero-dimensional zero of dtype d. */
-NDArray zero_of(DType d) {
-    NDArray z = NDArray::allocate(d, {1}, true);
-    return z.with_geometry(z.offset(), {}, {});
-}
-
-[[noreturn]] void dense_result(const char* name, const std::string& why) {
-    throw TypeError(std::string(name) + ": " + why +
-                    ", so the result would be dense; convert with pyst.sparse.to_dense(a) first");
-}
-
-bool division(Binary op) {
-    return op == Binary::TrueDivide || op == Binary::FloorDivide || op == Binary::Remainder;
-}
-
-} // namespace
 
 bool is_sparse(nb::handle value) {
     return nb::isinstance<SparseMatrix>(value);

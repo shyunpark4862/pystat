@@ -120,6 +120,23 @@ class LeastSquares(NamedTuple):
     rank: object
 
 
+class PartialEig(NamedTuple):
+    """k eigenvalues w and eigenvectors (columns of v), and whether all of them converged."""
+
+    w: _core.ndarray
+    v: _core.ndarray
+    converged: object
+
+
+class PartialSVD(NamedTuple):
+    """The k largest singular triplets, a ~ u @ diag(s) @ vh, and whether they converged."""
+
+    u: _core.ndarray
+    s: _core.ndarray
+    vh: _core.ndarray
+    converged: object
+
+
 __all__ = [
     "QZ",
     "LU",
@@ -131,6 +148,8 @@ __all__ = [
     "LDL",
     "LUPacked",
     "LeastSquares",
+    "PartialEig",
+    "PartialSVD",
     "LogDet",
     "Polar",
     "QRPivoted",

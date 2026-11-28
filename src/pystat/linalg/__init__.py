@@ -38,6 +38,9 @@ lu_solve = _impl.lu_solve
 matrix_norm = _impl.matrix_norm
 matrix_power = _impl.matrix_power
 null_space = _impl.null_space
+partial_eig = _impl.partial_eig
+partial_eigh = _impl.partial_eigh
+partial_svd = _impl.partial_svd
 pinv = _impl.pinv
 polar = _impl.polar
 qr = _impl.qr
@@ -86,6 +89,9 @@ __all__ = [
     "matrix_norm",
     "matrix_power",
     "null_space",
+    "partial_eig",
+    "partial_eigh",
+    "partial_svd",
     "pinv",
     "polar",
     "qr",

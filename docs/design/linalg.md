@@ -237,17 +237,45 @@ lands.
   pencil is not done.
 - Contracts: residuals in their natural scale, in units of n ε.
 
-## 9. Partial decompositions (after `pyst.sparse`)
+## 9. Partial decompositions
 
-`partial_svd`, `partial_eigh` and `partial_eig` accept dense arrays, `SparseMatrix` and
-`LinearOperator`, and shift-invert needs `pyst.sparse.factorize`, so they are built after
-`pyst.sparse`, on one operator abstraction. Decided so far:
+`partial_eigh`, `partial_eig` and `partial_svd` accept dense arrays (batches give one result per
+matrix), `SparseMatrix` and `LinearOperator`; every input becomes one `sparse::Operator`, whose
+sparse products run inline. Results are `PartialEig(w, v, converged)` and
+`PartialSVD(u, s, vh, converged)` in `pyst.linalg.results`.
 
 - `which` for `partial_eigh`: `"largest"` (default), `"smallest"`, `"largest_magnitude"`,
   `"smallest_magnitude"`; for `partial_eig`: `"largest_magnitude"` (default),
   `"smallest_magnitude"`, `"largest_real"`, `"smallest_real"`, `"largest_imag"`,
   `"smallest_imag"`. With `sigma` the eigenvalues nearest the shift are found and `which` is not
-  used.
-- Defaults: `tol` gives residuals of ε ‖A‖ (machine precision), `max_iter = max(1000, 10 n)`.
-  `converged` is one bool per matrix; a `False` comes with a `ConvergenceWarning`.
-- Without `v0` or `rng` the start vector draws fresh entropy (conventions section 7).
+  used; `partial_eigh` takes a real `sigma` only.
+- Output order: `partial_eigh` returns eigenvalues in ascending order, `partial_eig` the most
+  wanted first, `partial_svd` singular values in descending order. Every vector has unit norm
+  and its entry of largest magnitude real and positive (`partial_svd`: the left singular
+  vector, with v following).
+- Defaults: `tol` gives residual estimates of eps ||a|| (machine precision of the input),
+  `max_iter = max(1000, 10 n)` restarts. `converged` is one bool per matrix; a `False` comes with
+  a `ConvergenceWarning`.
+- Without `v0` or `rng` the start vector draws fresh entropy (conventions section 7); with
+  either, results are bit-identical for every thread count.
+
+Algorithms:
+
+- `partial_eigh`: thick-restart Lanczos (Wu and Simon 2000) with full reorthogonalization by
+  classical Gram-Schmidt applied twice as BLAS gemv. The subspace has max(3k + 1, 30) vectors and
+  a restart keeps the k wanted Ritz vectors and half of the rest. The projected matrix holds only
+  the Lanczos coefficients and the restart's arrow: the reorthogonalization coefficients are
+  rounding noise, and storing them couples converged pairs back in, so residual estimates
+  stall above eps ||a|| (measured: five times the products on a 2-D Laplacian).
+- `partial_eig`: Krylov-Schur (Stewart 2001) on the complex Schur form of the projected
+  Hessenberg matrix (zgees), reordered by ztrsen in two passes (the wanted k first, since ztrsen
+  keeps relative order), eigenvectors by ztrevc. Real input gives complex eigenpairs.
+- Shift-invert: the operator becomes (a - sigma I)^-1 through `pyst.sparse.factorize` for sparse
+  input or a dense LU, and eigenvalues map back as sigma + 1/theta. A `LinearOperator` cannot be
+  shifted and raises `TypeError`.
+- `partial_svd`, `method="lanczos"` (default): `partial_eigh` on the Hermitian dilation
+  [[0, a], [a^H, 0]], whose largest eigenvalues are the singular values; needs the adjoint
+  (a `LinearOperator` with its rmatvec). `method="randomized"` (Halko, Martinsson and Tropp
+  2011): a Gaussian block of k + `oversamples` (default 10) columns, `power_iterations`
+  (default 2) passes through a and a^H with QR after each, then the SVD of the small projection;
+  `converged` is always `True`, and accuracy depends on the decay of the singular values.
