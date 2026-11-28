@@ -270,6 +270,11 @@ Algorithms:
 - `partial_eig`: Krylov-Schur (Stewart 2001) on the complex Schur form of the projected
   Hessenberg matrix (zgees), reordered by ztrsen in two passes (the wanted k first, since ztrsen
   keeps relative order), eigenvectors by ztrevc. Real input gives complex eigenpairs.
+- `converged` means that the k returned pairs have residual estimates below `tol`. For the
+  interior targets `"smallest_magnitude"` (and, for `partial_eig`, the real and imaginary
+  extremes of a spectrum with many eigenvalues of similar size), Krylov methods without a shift
+  converge slowly and can return k accurate pairs that skip a wanted eigenvalue; `sigma=0` is
+  the reliable way to find the eigenvalues nearest a point.
 - Shift-invert: the operator becomes (a - sigma I)^-1 through `pyst.sparse.factorize` for sparse
   input or a dense LU, and eigenvalues map back as sigma + 1/theta. A `LinearOperator` cannot be
   shifted and raises `TypeError`.

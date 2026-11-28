@@ -287,8 +287,11 @@ SparseMatrix from_components(const NDArray& values, const NDArray& indices_in,
     out.csr = csr;
     out.data = values.c_contiguous() ? values : values.copy();
     WarningFlags ignored;
-    out.indices = cast(indices, DType::Int32, ignored);
-    out.indptr = indptr;
+    // indices and indptr are copied: the checked canonical form must not change when the
+    // caller's arrays do.
+    out.indices =
+        indices.dtype() == DType::Int32 ? indices.copy() : cast(indices, DType::Int32, ignored);
+    out.indptr = indptr.copy();
     return out;
 }
 

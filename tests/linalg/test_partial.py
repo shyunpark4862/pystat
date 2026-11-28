@@ -197,3 +197,13 @@ def test_invariant_subspaces():
     assert np.allclose(L.partial_svd(eye, 3, rng=g()).s.to_numpy(), 1.0, atol=1e-12)
     low = to_pyst(ss.diags(np.r_[3.0, 2.0, np.zeros(48)]).tocsr())
     assert np.allclose(L.partial_svd(low, 4, rng=g()).s.to_numpy(), [3, 2, 0, 0], atol=1e-12)
+
+
+def test_zero_singular_values():
+    for m in (np.zeros((6, 4)), np.diag([3.0, 2.0, 0.0, 0.0, 0.0])):
+        r = L.partial_svd(pyst.asarray(m), 3, rng=pyst.random.Generator(1))
+        u, s, vh = r.u.to_numpy(), r.s.to_numpy(), r.vh.to_numpy()
+        assert np.allclose(u.T @ u, np.eye(3), atol=1e-14)
+        assert np.allclose(vh @ vh.T, np.eye(3), atol=1e-14)
+        assert np.allclose(m @ vh.T, u * s, atol=1e-14)
+        assert np.allclose(m.T @ u, vh.T * s, atol=1e-14)

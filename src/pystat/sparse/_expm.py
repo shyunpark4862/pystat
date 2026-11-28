@@ -223,7 +223,7 @@ def _expm_step(a, b, t, mu, norm1):
 
 def _product_block(a, b):
     if isinstance(a, LinearOperator):
-        return a._matvec(b) if b.ndim == 1 else a._matvec(b)
+        return a._apply(b) if b.ndim == 1 else a._apply_block(b)
     if b.ndim == 1:
         return _product(a, b)
     return _block(a, b)

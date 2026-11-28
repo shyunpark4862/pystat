@@ -935,12 +935,72 @@ PartialResult partial_svd(const sparse::Operator& a, const PartialOptions& o,
                 nu = std::sqrt(nu);
                 nv = std::sqrt(nv);
                 for (std::int64_t i = 0; i < rows; ++i) {
-                    uu[u(i + q * rows)] = ev[i * k + c] / T(nu);
+                    uu[u(i + q * rows)] = nu > 0 ? ev[i * k + c] / T(nu) : T{};
                 }
                 for (std::int64_t i = 0; i < cols; ++i) {
-                    vv[u(i + q * cols)] = ev[(rows + i) * k + c] / T(nv);
+                    vv[u(i + q * cols)] = nv > 0 ? ev[(rows + i) * k + c] / T(nv) : T{};
                 }
             }
+            // For a zero singular value the dilation's eigenvectors mix [u; 0] and [0; v], so the
+            // halves need not be orthonormal: orthonormalize each set (Gram-Schmidt, twice), and
+            // complete a half that vanishes with the coordinate direction least in the span.
+            auto orthonormal = [&](std::vector<T>& x, std::int64_t len) {
+                for (std::int64_t q = 0; q < k; ++q) {
+                    T* xq = x.data() + q * len;
+                    for (int pass = 0; pass < 2; ++pass) {
+                        for (std::int64_t p = 0; p < q; ++p) {
+                            const T* xp = x.data() + p * len;
+                            T d{};
+                            for (std::int64_t i = 0; i < len; ++i) {
+                                d += cj(xp[i]) * xq[i];
+                            }
+                            for (std::int64_t i = 0; i < len; ++i) {
+                                xq[i] -= d * xp[i];
+                            }
+                        }
+                    }
+                    double r = norm(xq, len);
+                    if (r < 0.5) {
+                        // Collapsed: the coordinate vector with the smallest projection onto
+                        // the previous vectors, orthogonalized against them.
+                        std::int64_t best = 0;
+                        double least = 2;
+                        for (std::int64_t i = 0; i < len; ++i) {
+                            double w = 0;
+                            for (std::int64_t p = 0; p < q; ++p) {
+                                w += std::norm(x[u(i + p * len)]);
+                            }
+                            if (w < least) {
+                                least = w;
+                                best = i;
+                            }
+                        }
+                        std::fill(xq, xq + len, T{});
+                        xq[best] = T(1);
+                        for (int pass = 0; pass < 2; ++pass) {
+                            for (std::int64_t p = 0; p < q; ++p) {
+                                const T* xp = x.data() + p * len;
+                                T d = cj(xp[best]);
+                                if (pass == 1) {
+                                    d = T{};
+                                    for (std::int64_t i = 0; i < len; ++i) {
+                                        d += cj(xp[i]) * xq[i];
+                                    }
+                                }
+                                for (std::int64_t i = 0; i < len; ++i) {
+                                    xq[i] -= d * xp[i];
+                                }
+                            }
+                        }
+                        r = norm(xq, len);
+                    }
+                    for (std::int64_t i = 0; i < len; ++i) {
+                        xq[i] /= T(r);
+                    }
+                }
+            };
+            orthonormal(uu, rows);
+            orthonormal(vv, cols);
             finish.template operator()<T>(uu, s, vv);
         };
         if (complex) {

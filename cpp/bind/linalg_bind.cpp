@@ -726,7 +726,10 @@ void bind_linalg(nb::module_& parent) {
                 ? "k eigenpairs of a Hermitian matrix or operator by thick-restart Lanczos (w "
                   "ascending); with sigma, the eigenvalues nearest sigma by shift-invert."
                 : "k eigenpairs of a general matrix or operator by Krylov-Schur, the most wanted "
-                  "first; with sigma, the eigenvalues nearest sigma by shift-invert.");
+                  "first; with sigma, the eigenvalues nearest sigma by shift-invert. converged "
+                  "means "
+                  "the returned pairs are accurate; for which=\"smallest_magnitude\" use sigma=0 "
+                  "to be sure no nearer eigenvalue is skipped.");
     }
     m.def(
         "partial_svd",

@@ -236,10 +236,10 @@ void factor_qr(const SparseMatrix& c, const T* cv, const std::vector<std::int32_
         T diag =
             house(Vx.data() + vstart, static_cast<std::int64_t>(Vi.size()) - vstart, beta[u(k)]);
         if (diag == T{}) {
-            throw LinAlgError(std::string(function) +
-                              ": the matrix is rank deficient (R has a zero on its diagonal at "
-                              "column " +
-                              std::to_string(k) + "); use iterative_least_squares with damp > 0");
+            throw LinAlgError(std::string(function) + ": the matrix is rank deficient (" +
+                              (transposed ? "row " : "column ") + std::to_string(col) +
+                              " depends on the ones before it in the column ordering); use "
+                              "iterative_least_squares with damp > 0");
         }
         Ri.push_back(static_cast<std::int32_t>(k));
         Rx.push_back(diag);

@@ -53,8 +53,9 @@ Sections are written when their group lands.
   stable counting sort on the major index, then by minor index within each line, and duplicates
   are summed in their input order, so the sum does not depend on threads.
 - `from_components(values, indices, indptr, shape, *, format)`: checks lengths, monotone
-  `indptr`, indices in range and strictly increasing per line; it copies only when a dtype must
-  change (indices to `int32`, `indptr` to `int64`).
+  `indptr`, indices in range and strictly increasing per line. `values` is shared when its dtype
+  fits; `indices` and `indptr` are always copied, so that the checked structure cannot change
+  through the caller's arrays.
 - `from_dense(x, *, format="csr")`: stores the nonzero entries (`nan` is nonzero) of a
   two-dimensional array. `to_dense(a)` returns a C-contiguous array.
 - `coordinates(a)`: `(rows, cols, values)` of the stored entries in storage order (row-major for

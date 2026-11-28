@@ -248,3 +248,23 @@ def test_review_errors():
         np.ones(5) * op
     with pytest.raises(TypeError, match="x @ v"):
         pyst.sum(op)
+
+
+def test_review_correctness():
+    # LSMR with b = 0 returns x = 0 whatever x0 is.
+    a = to_pyst(ss.random(30, 10, density=0.5, random_state=3) + ss.eye(30, 10))
+    r = S.iterative_least_squares(a, pyst.zeros((30,)), x0=pyst.full(10, 1.0))
+    assert r.converged and np.all(r.x.to_numpy() == 0)
+    # from_components does not share the caller's index arrays.
+    ptr = pyst.asarray(np.array([0, 1, 2, 3], dtype=np.int64))
+    idx = pyst.asarray(np.array([0, 1, 2], dtype=np.int32))
+    m = S.from_components(pyst.asarray(np.ones(3)), idx, ptr, (3, 3), format="csr")
+    ptr[3] = 1_000_000
+    idx[0] = 2
+    assert m.indptr.to_numpy().tolist() == [0, 1, 2, 3]
+    assert m.indices.to_numpy().tolist() == [0, 1, 2]
+    # expm_multiply applies a LinearOperator to a block through matmat or column by column.
+    d = to_pyst(ss.diags([1.0, 2.0]).tocsr())
+    op = S.LinearOperator((2, 2), lambda x: d @ x, rmatvec=lambda y: d @ y, dtype="float64")
+    out = S.expm_multiply(op, pyst.asarray(np.eye(2))).to_numpy()
+    assert np.allclose(out, np.diag(np.exp([1.0, 2.0])), rtol=1e-14)

@@ -606,6 +606,12 @@ IterativeResult lsmr(const Operator& a, const NDArray& b, double damp,
         std::vector<T> x0v = x0.buffer() ? from_array<T>(x0, d) : std::vector<T>(u(n), T{});
         std::vector<T> u_ = x0.buffer() ? p.residual(bv, x0v) : bv;
         Rl normb = norm2(bv);
+        if (normb == 0) {
+            // b = 0: x = 0 minimizes the (damped) residual exactly, whatever x0 is.
+            out.x = to_array(std::vector<T>(u(n), T{}), d);
+            out.converged = true;
+            return;
+        }
         Rl beta = norm2(u_);
         std::vector<T> x(u(n), T{});
         std::int64_t itn = 0;
