@@ -1,0 +1,41 @@
+# Accuracy contracts of pystat.random (process section 5.2), measured by
+# tests/random/test_random_accuracy.py. Points are compared with their exact values as rationals,
+# rebuilt from the generator's words where they are random; errors are in ULP of the exact value
+# unless the measure says otherwise. A tolerance is the measured largest value rounded up.
+# Random integers, permutations and choices without probabilities are exact by construction
+# (docs/design/random.md section 4) and have no entry.
+
+[uniform]
+function = "pystat.random.uniform"
+measure = "exact: every value a multiple of 2^-53 (float64) or 2^-24 (float32) in [0, 1)"
+tolerance = 0.0
+
+[halton]
+function = "pystat.random.halton"
+measure = "correctly rounded: ULP error from the radical inverse over J digit positions (b^J >= 2^53), unscrambled and with the digit permutations rebuilt from the generator, dimensions 1 to 40, start up to 2^40"
+tolerance = 0.5
+
+[sobol]
+function = "pystat.random.sobol"
+measure = "ULP error of dimension 1 (van der Corput in Gray-code order, truncated to 53 bits), start up to 2^33; scrambled points on the 2^-53 grid"
+tolerance = 0.0
+
+[latin_hypercube]
+function = "pystat.random.latin_hypercube"
+measure = "ULP error from (pi_d(i) + u) / n with the permutation and the offsets u rebuilt from the generator, u = 1/2 when centered, n up to 4096"
+tolerance = 2.0
+
+[discrepancy]
+function = "pystat.random.discrepancy"
+measure = "|D - D_exact| / (D_exact kappa eps), D_exact in rational arithmetic, kappa = (|c| + |s| + |t|) / (2 D^2) the condition number of D = sqrt(c + s + t) in its constant, single-sum and double-sum terms; all four methods, up to 128 points in 6 dimensions"
+tolerance = 1.0
+
+[standard_normal]
+function = "pystat._core.random._standard_normal"
+measure = "max over the 256 layers of the ziggurat of |area / v - 1| / eps, v the common area in 60-digit arithmetic: the relative error of the sampled density"
+tolerance = 1.0
+
+[standard_exponential]
+function = "pystat._core.random._standard_exponential"
+measure = "the same for the exponential ziggurat"
+tolerance = 2.0

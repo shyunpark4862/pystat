@@ -65,7 +65,11 @@ another element. Element `i`'s value therefore depends on the key, the position,
 ## 5. Internal samplers
 
 Standard normal and standard exponential by the 256-layer ziggurat, gamma by Marsaglia and Tsang
-(with the `u^(1/a)` boost for shape below one). Each takes the words of its element in order
+(with the `u^(1/a)` boost for shape below one). The ziggurat tables (edges, densities and layer
+heights) are constants computed by tools/ziggurat_table.py in 60-digit arithmetic, with the base
+edge r solved from the closure condition, and rounded once: every layer has its common area to
+within 2 ε, so the sampled density is exact to that level (a table built in double precision
+drifts by 1e-13, and heights formed as differences of rounded densities lose 90 ε near the top). Each takes the words of its element in order
 (section 2), so all three are thread-count independent. They are C++ functions for `pyst.dist` and
 L2 modules, exposed to Python only as underscore names in `pystat._core.random` for testing.
 
@@ -92,3 +96,14 @@ L2 modules, exposed to Python only as underscore names in `pystat._core.random` 
   holds the permutation keys, stream 1 the offsets.
 - `discrepancy` returns the discrepancy itself (the square root of the closed-form squared
   discrepancy), with compensated row sums combined in row order.
+
+## 7. Accuracy
+
+contracts/random.toml, measured by tests/random/test_random_accuracy.py against exact rationals:
+uniform values lie on their grid; Halton points (unscrambled, and scrambled with the digit
+permutations rebuilt from the generator's words) are correctly rounded; unscrambled Sobol points are
+exact truncations to 53 bits; Latin hypercube points are within 2 ULP of `(π_d(i) + u) / n` (two
+roundings); `discrepancy` is within ε times the condition number of the closed form,
+`(|c| + |s| + |t|) / (2 D²)` for its constant, single-sum and double-sum terms. Integers,
+permutations and unweighted choices are exact by construction; the probabilities realized by the
+alias table of a weighted choice are not measured.

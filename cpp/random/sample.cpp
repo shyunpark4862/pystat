@@ -123,40 +123,25 @@ std::vector<Keyed> keys_of(const Draws& d, std::uint64_t start, std::int64_t n) 
     return v;
 }
 
-/** The tables of a 256-layer ziggurat for the density f (unnormalized, decreasing on x >= 0). */
+// The 256-layer ziggurat tables of the normal and exponential densities (unnormalized,
+// decreasing on x >= 0): edges x, densities y = f(x) and layer heights y[i + 1] - y[i]. They are
+// computed in 60-digit arithmetic with the closure condition solved for the base edge r, and
+// rounded once, so every layer x[i] h[i] has the common area v to a few units of rounding, which
+// makes the sampled density exact to that level. Heights taken as differences of the rounded y
+// would be off by up to 90 ε near the top layer, and an edge recurrence in double precision drifts
+// by 1e-13; the closure condition itself is satisfied only if r and v are known to full precision.
+#include "random/ziggurat_table.inc"
+
+/** The tables of a 256-layer ziggurat. */
 struct Ziggurat {
-    std::array<double, 257> x{};
-    std::array<double, 257> y{};
+    const std::array<double, 257>& x;
+    const std::array<double, 257>& y;
+    const std::array<double, 256>& height;
 };
 
-template <class Density, class Inverse>
-Ziggurat build_ziggurat(double r, double v, Density f, Inverse inverse) {
-    Ziggurat z;
-    z.x[0] = v / f(r);
-    z.x[1] = r;
-    for (std::size_t i = 1; i < 255; ++i) {
-        z.x[i + 1] = inverse(v / z.x[i] + f(z.x[i]));
-    }
-    z.x[256] = 0.0;
-    for (std::size_t i = 0; i < 257; ++i) {
-        z.y[i] = f(z.x[i]);
-    }
-    return z;
-}
-
-const Ziggurat& normal_table() {
-    static const Ziggurat z = build_ziggurat(
-        3.6541528853610088, 0.00492867323399, [](double x) { return std::exp(-0.5 * x * x); },
-        [](double y) { return std::sqrt(-2.0 * std::log(y)); });
-    return z;
-}
-
-const Ziggurat& exponential_table() {
-    static const Ziggurat z = build_ziggurat(
-        7.69711747013104972, 0.0039496598225815571993, [](double x) { return std::exp(-x); },
-        [](double y) { return -std::log(y); });
-    return z;
-}
+constexpr Ziggurat kNormalZiggurat{kZigguratNormalX, kZigguratNormalY, kZigguratNormalHeight};
+constexpr Ziggurat kExponentialZiggurat{kZigguratExponentialX, kZigguratExponentialY,
+                                        kZigguratExponentialHeight};
 
 } // namespace
 
@@ -322,7 +307,7 @@ void fill_alias(const Draws& d, const AliasTable& table, std::int64_t count, std
 }
 
 double standard_normal(ElementWords& words) {
-    const Ziggurat& z = normal_table();
+    const Ziggurat& z = kNormalZiggurat;
     for (;;) {
         std::uint64_t w = words.next();
         std::size_t layer = w & 255U;
@@ -342,7 +327,7 @@ double standard_normal(ElementWords& words) {
             } while (b + b < a * a);
             return negative ? -(r + a) : r + a;
         }
-        double y = z.y[layer] + unit_double(words.next()) * (z.y[layer + 1] - z.y[layer]);
+        double y = z.y[layer] + unit_double(words.next()) * z.height[layer];
         if (y < std::exp(-0.5 * x * x)) {
             return negative ? -x : x;
         }
@@ -350,7 +335,7 @@ double standard_normal(ElementWords& words) {
 }
 
 double standard_exponential(ElementWords& words) {
-    const Ziggurat& z = exponential_table();
+    const Ziggurat& z = kExponentialZiggurat;
     for (;;) {
         std::uint64_t w = words.next();
         std::size_t layer = w & 255U;
@@ -361,7 +346,7 @@ double standard_exponential(ElementWords& words) {
         if (layer == 0) {
             return z.x[1] - std::log(unit_double_open_low(words.next()));
         }
-        double y = z.y[layer] + unit_double(words.next()) * (z.y[layer + 1] - z.y[layer]);
+        double y = z.y[layer] + unit_double(words.next()) * z.height[layer];
         if (y < std::exp(-x)) {
             return x;
         }
