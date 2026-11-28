@@ -74,4 +74,16 @@ void ldlt_logdet(const Factor& f, double& logabs, double& sign);
 /** Stored entries of the LDL^H factors. */
 std::int64_t ldlt_nnz(const Factor& f);
 
+/** LU with partial pivoting of `a` with the column ordering in out.symbolic->perm. */
+void lu_numeric(Factor& out, const SparseMatrix& a, const char* function);
+
+/** Solve L U y = work (or U^T L^T y = work) in place; work is in pivot order. */
+void lu_solve(const Factor& f, NDArray& work, std::int64_t k, bool transpose);
+
+/** log|det| and the phase (sign) of det. */
+void lu_logdet(const Factor& f, double& logabs, std::complex<double>& phase);
+
+/** Stored entries of L and U. */
+std::int64_t lu_nnz(const Factor& f);
+
 } // namespace pyst::sparse::detail

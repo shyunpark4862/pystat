@@ -18,6 +18,7 @@
 #include "base/error.hpp"
 #include "sparse/factor.hpp"
 #include "sparse/factor_detail.hpp"
+#include "sparse/matrix.hpp"
 #include "sparse/ordering.hpp"
 
 namespace pyst::sparse {
@@ -348,6 +349,28 @@ std::shared_ptr<Symbolic> analyse(const SparseMatrix& a, const std::string& orde
     return s;
 }
 
+/** The analysis of an LU factorization: the column ordering and the input pattern. */
+std::shared_ptr<Symbolic> analyse_lu(const SparseMatrix& a, const std::string& ordering) {
+    auto s = std::make_shared<Symbolic>();
+    std::int64_t n = a.rows;
+    s->n = n;
+    if (ordering == "natural") {
+        s->perm.resize(u(n));
+        std::iota(s->perm.begin(), s->perm.end(), 0);
+    } else if (ordering == "amd") {
+        s->perm = amd(symmetric_graph(a));
+    } else {
+        SparseMatrix c = a.csr ? asformat(a, false) : a;
+        std::vector<std::int64_t> colptr(c.ptr(), c.ptr() + n + 1);
+        std::vector<std::int32_t> rowind(c.idx(), c.idx() + c.nnz());
+        s->perm = colamd(a.rows, a.cols, colptr, rowind);
+    }
+    s->a_csr = a.csr;
+    s->a_indptr = a.indptr.copy();
+    s->a_indices = a.indices.copy();
+    return s;
+}
+
 // Dense kernels on column-major blocks.
 
 template <class T>
@@ -561,6 +584,9 @@ std::int64_t Factor::nnz() const {
     if (kind == "ldlt") {
         return ldlt_nnz(*this);
     }
+    if (kind == "lu") {
+        return lu_nnz(*this);
+    }
     const Symbolic& s = *symbolic;
     std::int64_t total = 0;
     for (std::int64_t k = 0; k < s.supernodes(); ++k) {
@@ -573,23 +599,28 @@ std::int64_t Factor::nnz() const {
 
 Factor factorize(const SparseMatrix& a, const std::string& kind, const std::string& ordering) {
     const char* function = "factorize";
-    if (kind != "cholesky" && kind != "ldlt") {
-        throw ValueError("factorize: kind must be \"cholesky\" or \"ldlt\", got \"" + kind + "\"");
+    if (kind != "cholesky" && kind != "ldlt" && kind != "lu") {
+        throw ValueError("factorize: kind must be \"cholesky\", \"ldlt\" or \"lu\", got \"" + kind +
+                         "\"");
     }
-    if (ordering != "default" && ordering != "amd" && ordering != "natural") {
-        throw ValueError("factorize: ordering must be \"default\", \"amd\" or \"natural\" for "
-                         "kind=\"" +
-                         kind + "\", got \"" + ordering + "\"");
+    bool lu = kind == "lu";
+    if (ordering != "default" && ordering != "amd" && ordering != "natural" &&
+        !(lu && ordering == "colamd")) {
+        throw ValueError(std::string("factorize: ordering must be \"default\", \"amd\"") +
+                         (lu ? ", \"colamd\"" : "") + " or \"natural\" for kind=\"" + kind +
+                         "\", got \"" + ordering + "\"");
     }
     check_square(a, function);
     Factor out;
     out.kind = kind;
-    out.ordering = ordering == "default" ? "amd" : ordering;
+    out.ordering = ordering != "default" ? ordering : kind == "lu" ? "colamd" : "amd";
     out.rows = a.rows;
     out.cols = a.cols;
     out.dtype = compute_of(a.dtype());
-    out.symbolic = analyse(a, out.ordering);
-    if (kind == "ldlt") {
+    out.symbolic = kind == "lu" ? analyse_lu(a, out.ordering) : analyse(a, out.ordering);
+    if (kind == "lu") {
+        lu_numeric(out, a, function);
+    } else if (kind == "ldlt") {
         ldlt_numeric(out, a, function);
     } else {
         run_numeric(out, a, function);
@@ -617,7 +648,9 @@ Factor refactorize(const Factor& f, const SparseMatrix& a) {
                         std::string(info(f.dtype).name) + ", got " +
                         std::string(info(a.dtype()).name));
     }
-    if (f.kind == "ldlt") {
+    if (f.kind == "lu") {
+        lu_numeric(out, a, function);
+    } else if (f.kind == "ldlt") {
         ldlt_numeric(out, a, function);
     } else {
         run_numeric(out, a, function);
@@ -714,6 +747,26 @@ NDArray factor_solve(const Factor& f, const NDArray& b, bool transpose) {
     // Permute into the factor's numbering, solve, permute back. A Hermitian a has
     // a^T = conj(a), so the transposed solve conjugates b and the solution.
     NDArray work = NDArray::allocate(d, {f.rows, k});
+    if (f.kind == "lu") {
+        // a[:, q] = P^T L U: rows go to their pivot positions, the solution comes back through
+        // the column ordering; the transposed solve runs the other way.
+        const auto* pinv = reinterpret_cast<const std::int32_t*>(f.parts[6].data());
+        const std::int32_t* q = s.perm.data();
+        for (std::int64_t i = 0; i < f.rows; ++i) {
+            std::int64_t to = transpose ? i : pinv[i];
+            std::int64_t from = transpose ? q[i] : i;
+            std::memcpy(work.data() + to * k * item, bc.data() + from * k * item,
+                        static_cast<std::size_t>(k * item));
+        }
+        lu_solve(f, work, k, transpose);
+        for (std::int64_t i = 0; i < f.rows; ++i) {
+            std::int64_t to = transpose ? i : q[i];
+            std::int64_t from = transpose ? pinv[i] : i;
+            std::memcpy(x.data() + to * k * item, work.data() + from * k * item,
+                        static_cast<std::size_t>(k * item));
+        }
+        return x;
+    }
     for (std::int64_t i = 0; i < f.rows; ++i) {
         std::memcpy(work.data() + i * k * item, bc.data() + s.perm[u(i)] * k * item,
                     static_cast<std::size_t>(k * item));
@@ -760,7 +813,11 @@ void factor_logdet(const Factor& f, NDArray& sign, NDArray& logabsdet) {
     const Symbolic& s = *f.symbolic;
     double total = 0;
     double sign_value = 1;
-    if (f.kind == "ldlt") {
+    std::complex<double> phase = 1.0;
+    if (f.kind == "lu") {
+        lu_logdet(f, total, phase);
+        sign_value = phase.real();
+    } else if (f.kind == "ldlt") {
         ldlt_logdet(f, total, sign_value);
     } else
         visit_float(f.dtype, [&]<class T>() {
@@ -781,6 +838,11 @@ void factor_logdet(const Factor& f, NDArray& sign, NDArray& logabsdet) {
     NDArray one = NDArray::allocate(DType::Float64, {});
     *reinterpret_cast<double*>(one.data()) = sign_value;
     sign = cast(one, complex ? f.dtype : real, ignored);
+    if (complex && f.kind == "lu") {
+        NDArray z = NDArray::allocate(DType::Complex128, {});
+        *reinterpret_cast<std::complex<double>*>(z.data()) = phase;
+        sign = cast(z, f.dtype, ignored);
+    }
     NDArray value = NDArray::allocate(DType::Float64, {});
     *reinterpret_cast<double*>(value.data()) = total;
     logabsdet = cast(value, real, ignored);

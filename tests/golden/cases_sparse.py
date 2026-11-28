@@ -158,6 +158,12 @@ def factor_cases():
         lambda: S.factor_solve(S.factorize(a, kind="cholesky", ordering="natural"), b),
     )
     yield "refactorize", lambda: S.factor_solve(S.refactorize(f, a * 2.0), b)
+    skew = a + S.from_diagonals(pyst.full((2, n), 0.3), pyst.array([1, -2]), (n, n), format="csc")
+    fu = S.factorize(skew, kind="lu")
+    yield "lu solve", lambda: S.factor_solve(fu, b)
+    yield "lu solve transpose", lambda: S.factor_solve(fu, b, transpose=True)
+    yield "lu logdet", lambda: tuple(S.factor_logdet(fu))
+    yield "lu amd", lambda: S.factor_solve(S.factorize(skew, kind="lu", ordering="amd"), b)
     shifted = a - S.from_diagonals(pyst.full(n, 4.5), 0, (n, n), format="csc")
     fl = S.factorize(shifted, kind="ldlt")
     yield "ldlt solve", lambda: S.factor_solve(fl, b)

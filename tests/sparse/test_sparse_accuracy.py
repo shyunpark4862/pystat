@@ -149,7 +149,62 @@ def ldlt_logdet_errors():
             yield abs(ld.logabsdet - exact) / (max(1.0, abs(exact)) * n * eps(dtype))
 
 
+def general_matrices(dtype):
+    rng = np.random.default_rng(10)
+    complex_ = np.dtype(dtype).kind == "c"
+
+    def rand(n, density):
+        r = ss.random(n, n, density=density, random_state=rng)
+        if complex_:
+            r = r + 1j * ss.random(n, n, density=density, random_state=rng)
+        return r
+
+    for n in (1, 3, 30, 300, 1000):
+        yield (rand(n, min(1.0, 4.0 / n)) + ss.eye(n) * 0.5).tocsc()
+    g = 40
+    t = ss.diags([-1.3, 2.0, -0.7], [-1, 0, 1], shape=(g, g))
+    eye = ss.eye(g)
+    yield (ss.kron(eye, t) + ss.kron(t, eye)).tocsc()
+    yield ss.csc_matrix(np.eye(8)[[3, 1, 5, 0, 7, 2, 4, 6]])
+
+
+def lu_solve_errors():
+    rng = np.random.default_rng(11)
+    for dtype in DTYPES:
+        for m in general_matrices(dtype):
+            n = m.shape[0]
+            for format in ("csc", "csr"):
+                f = S.factorize(to_pyst(m, dtype, format), kind="lu")
+                b = rng.standard_normal((n, 2))
+                if np.dtype(dtype).kind == "c":
+                    b = b + 1j * rng.standard_normal((n, 2))
+                b = b.astype(dtype)
+                a = m.astype(dtype).astype(np.complex128)
+                anorm = float(abs(a).sum(axis=1).max())
+                for transpose in (False, True):
+                    x = S.factor_solve(f, pyst.asarray(b), transpose=transpose).to_numpy()
+                    x = x.astype(np.complex128)
+                    op = a.T if transpose else a
+                    yield norm(op @ x - b) / ((anorm * norm(x) + norm(b)) * n * eps(dtype))
+
+
+def lu_logdet_errors():
+    for dtype in DTYPES:
+        for m in general_matrices(dtype):
+            n = m.shape[0]
+            if n > 2000:
+                continue
+            ld = S.factor_logdet(S.factorize(to_pyst(m, dtype), kind="lu"))
+            with np.errstate(all="ignore"):
+                sign, exact = np.linalg.slogdet(m.astype(dtype).astype(np.complex128).toarray())
+            if abs(complex(ld.sign) - sign) > 1e-5:
+                yield float("inf")
+            yield abs(ld.logabsdet - exact) / (max(1.0, abs(exact)) * n * eps(dtype))
+
+
 MEASURES = {
+    "factor_solve_lu": lu_solve_errors,
+    "factor_logdet_lu": lu_logdet_errors,
     "factor_solve_ldlt": ldlt_solve_errors,
     "factor_logdet_ldlt": ldlt_logdet_errors,
     "factor_solve_cholesky": cholesky_solve_errors,

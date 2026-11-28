@@ -117,6 +117,8 @@ def test_errors(spd):
     with pytest.raises(ValueError, match="kind"):
         S.factorize(a, kind="cholesky_like")
     with pytest.raises(ValueError, match="ordering"):
+        S.factorize(a, kind="cholesky", ordering="colamd")
+    with pytest.raises(ValueError, match="ordering"):
         S.factorize(a, kind="cholesky", ordering="metis")
     f = S.factorize(a, kind="cholesky")
     with pytest.raises(ValueError, match="rows"):
@@ -141,7 +143,8 @@ def test_ldlt_indefinite():
         b = rng.standard_normal((160, 2))
         assert np.allclose(m @ S.factor_solve(f, pyst.asarray(b)).to_numpy(), b, atol=1e-10)
         with np.errstate(all="ignore"):
-            sign, exact = np.linalg.slogdet(m.toarray())
+            with np.errstate(all="ignore"):
+                sign, exact = np.linalg.slogdet(m.toarray())
         ld = S.factor_logdet(f)
         assert ld.sign == sign and np.isclose(ld.logabsdet, exact, rtol=1e-12)
         g = pickle.loads(pickle.dumps(f))
@@ -178,3 +181,56 @@ def test_ldlt_complex_hermitian():
 def test_ldlt_singular():
     with pytest.raises(pyst.LinAlgError, match="singular"):
         S.factorize(to_pyst(ss.csc_matrix(np.ones((2, 2)))), kind="ldlt")
+
+
+def test_lu_general():
+    rng = np.random.default_rng(6)
+    m = (ss.random(200, 200, density=0.03, random_state=8) + ss.eye(200) * 0.2).tocsc()
+    with np.errstate(all="ignore"):
+        sign, exact = np.linalg.slogdet(m.toarray())
+    for format in ("csc", "csr"):
+        for ordering in ("default", "colamd", "amd", "natural"):
+            f = S.factorize(to_pyst(m, format), kind="lu", ordering=ordering)
+            assert f.kind == "lu" and f.ordering == (
+                "colamd" if ordering == "default" else ordering
+            )
+            b = rng.standard_normal((200, 2))
+            assert np.allclose(m @ S.factor_solve(f, pyst.asarray(b)).to_numpy(), b, atol=1e-10)
+            assert np.allclose(
+                m.T @ S.factor_solve(f, pyst.asarray(b), transpose=True).to_numpy(), b, atol=1e-10
+            )
+            ld = S.factor_logdet(f)
+            assert ld.sign == sign and np.isclose(ld.logabsdet, exact, rtol=1e-12)
+
+
+def test_lu_pivoting_and_complex():
+    p = ss.csc_matrix(np.eye(5)[[2, 0, 4, 1, 3]])
+    f = S.factorize(to_pyst(p), kind="lu")
+    b = np.arange(5.0)
+    assert np.allclose(p @ S.factor_solve(f, pyst.asarray(b)).to_numpy(), b)
+    assert S.factor_logdet(f).sign == np.linalg.det(p.toarray())
+    rng = np.random.default_rng(7)
+    m = (
+        ss.random(80, 80, density=0.05, random_state=9)
+        + 1j * ss.random(80, 80, density=0.05, random_state=10)
+        + ss.eye(80)
+    ).tocsc()
+    f = S.factorize(to_pyst(m), kind="lu")
+    z = rng.standard_normal(80) + 1j * rng.standard_normal(80)
+    assert np.allclose(m @ S.factor_solve(f, pyst.asarray(z)).to_numpy(), z)
+    assert np.allclose(m.T @ S.factor_solve(f, pyst.asarray(z), transpose=True).to_numpy(), z)
+    ld = S.factor_logdet(f)
+    with np.errstate(all="ignore"):
+        sign, exact = np.linalg.slogdet(m.toarray())
+    assert abs(ld.sign - sign) < 1e-12 and np.isclose(ld.logabsdet, exact)
+    g = S.refactorize(f, to_pyst(m * 2.0))
+    assert np.allclose(2 * (m @ S.factor_solve(g, pyst.asarray(z)).to_numpy()), z)
+    h = pickle.loads(pickle.dumps(f))
+    assert np.array_equal(
+        S.factor_solve(h, pyst.asarray(z)).to_numpy(), S.factor_solve(f, pyst.asarray(z)).to_numpy()
+    )
+
+
+def test_lu_singular():
+    with pytest.raises(pyst.LinAlgError, match="singular"):
+        S.factorize(to_pyst(ss.csc_matrix(np.array([[1.0, 2.0], [2.0, 4.0]]))), kind="lu")

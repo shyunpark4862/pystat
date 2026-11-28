@@ -26,3 +26,15 @@ function = "pystat.sparse.factor_logdet"
 kind = "ldlt"
 measure = "|logdet - exact| / (max(1, |exact|) n eps), exact from the dense matrix in float64; the sign must match"
 tolerance = 2.0
+
+[factor_solve_lu]
+function = "pystat.sparse.factor_solve"
+kind = "lu"
+measure = "||a x - b|| / ((||a|| ||x|| + ||b||) n eps), also with transpose=True; random, convection-diffusion and permutation matrices"
+tolerance = 1.0
+
+[factor_logdet_lu]
+function = "pystat.sparse.factor_logdet"
+kind = "lu"
+measure = "|logdet - exact| / (max(1, |exact|) n eps), exact from the dense matrix in float64; the sign must match"
+tolerance = 1.0

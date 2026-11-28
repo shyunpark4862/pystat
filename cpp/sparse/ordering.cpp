@@ -131,47 +131,21 @@ Span span(Lists& lists, std::int64_t i) {
 
 } // namespace
 
-std::vector<std::int32_t> amd(const Graph& g) {
-    const std::int64_t n = g.n;
-    std::vector<std::int32_t> order;
-    order.reserve(static_cast<std::size_t>(n));
-    if (n == 0) {
-        return order;
-    }
+/**
+ * The minimum degree elimination on a prepared quotient graph: variables 0 .. n - 1 (status
+ * kVariable, with their adjacent variables, elements and approximate degrees), elements with ids
+ * up to N. Appends the eliminated variables to `order`.
+ */
+void eliminate(std::int64_t n, std::int64_t N, std::vector<char>& status, Lists& avar, Lists& aelem,
+               Lists& evars, std::vector<std::int64_t>& elemw, std::vector<std::int64_t>& degree,
+               std::int64_t remaining, std::vector<std::int32_t>& order) {
     auto u = [](std::int64_t i) {
         return static_cast<std::size_t>(i);
     };
-    std::vector<char> status(u(n), kVariable);
-    // Rows far denser than average would make every step expensive: they are ordered last.
-    auto dense_limit =
-        static_cast<std::int64_t>(std::max(16.0, 10.0 * std::sqrt(static_cast<double>(n))));
-    for (std::int64_t i = 0; i < n; ++i) {
-        if (g.ptr[u(i + 1)] - g.ptr[u(i)] > dense_limit) {
-            status[u(i)] = kDense;
-        }
-    }
-    Lists avar(n), aelem(n), evars(n);
-    std::vector<std::int32_t> tmp;
-    std::vector<std::int64_t> weight(u(n), 1), degree(u(n), 0), elemw(u(n), 0);
+    std::vector<std::int64_t> weight(u(n), 1);
     std::vector<std::int32_t> chain_next(u(n), -1), chain_last(u(n));
-    std::int64_t remaining = 0;
     for (std::int64_t i = 0; i < n; ++i) {
         chain_last[u(i)] = static_cast<std::int32_t>(i);
-        if (status[u(i)] != kVariable) {
-            continue;
-        }
-        ++remaining;
-        tmp.clear();
-        for (std::int64_t t = g.ptr[u(i)]; t < g.ptr[u(i + 1)]; ++t) {
-            std::int32_t j = g.adj[u(t)];
-            if (j != i && status[u(j)] == kVariable) {
-                tmp.push_back(j);
-            }
-        }
-        std::sort(tmp.begin(), tmp.end());
-        tmp.erase(std::unique(tmp.begin(), tmp.end()), tmp.end());
-        avar.assign(i, tmp.data(), tmp.data() + tmp.size());
-        degree[u(i)] = static_cast<std::int64_t>(tmp.size());
     }
     Buckets buckets(n);
     for (std::int64_t i = n - 1; i >= 0; --i) {
@@ -179,12 +153,12 @@ std::vector<std::int32_t> amd(const Graph& g) {
             buckets.insert(static_cast<std::int32_t>(i), degree[u(i)]);
         }
     }
-    std::vector<std::int64_t> mark(u(n), 0), wtag(u(n), 0), we(u(n), 0);
+    std::vector<std::int64_t> mark(u(N), 0), wtag(u(N), 0), we(u(N), 0);
     std::int64_t stamp = 0;
     std::int64_t mindeg = 0;
     std::vector<std::int32_t> lp;
     std::vector<std::pair<std::int64_t, std::int32_t>> hashes;
-    std::vector<std::int64_t> cmark(u(n), 0);
+    std::vector<std::int64_t> cmark(u(N), 0);
     while (remaining > 0) {
         while (buckets.head[u(mindeg)] < 0) {
             ++mindeg;
@@ -334,9 +308,139 @@ std::vector<std::int32_t> amd(const Graph& g) {
             mindeg = std::min(mindeg, degree[u(i)]);
         }
     }
+}
+
+std::vector<std::int32_t> amd(const Graph& g) {
+    const std::int64_t n = g.n;
+    std::vector<std::int32_t> order;
+    order.reserve(static_cast<std::size_t>(n));
+    if (n == 0) {
+        return order;
+    }
+    auto u = [](std::int64_t i) {
+        return static_cast<std::size_t>(i);
+    };
+    std::vector<char> status(u(n), kVariable);
+    // Rows far denser than average would make every step expensive: they are ordered last.
+    auto dense_limit =
+        static_cast<std::int64_t>(std::max(16.0, 10.0 * std::sqrt(static_cast<double>(n))));
+    for (std::int64_t i = 0; i < n; ++i) {
+        if (g.ptr[u(i + 1)] - g.ptr[u(i)] > dense_limit) {
+            status[u(i)] = kDense;
+        }
+    }
+    Lists avar(n), aelem(n), evars(n);
+    std::vector<std::int32_t> tmp;
+    std::vector<std::int64_t> degree(u(n), 0), elemw(u(n), 0);
+    std::int64_t remaining = 0;
+    for (std::int64_t i = 0; i < n; ++i) {
+        if (status[u(i)] != kVariable) {
+            continue;
+        }
+        ++remaining;
+        tmp.clear();
+        for (std::int64_t t = g.ptr[u(i)]; t < g.ptr[u(i + 1)]; ++t) {
+            std::int32_t j = g.adj[u(t)];
+            if (j != i && status[u(j)] == kVariable) {
+                tmp.push_back(j);
+            }
+        }
+        std::sort(tmp.begin(), tmp.end());
+        tmp.erase(std::unique(tmp.begin(), tmp.end()), tmp.end());
+        avar.assign(i, tmp.data(), tmp.data() + tmp.size());
+        degree[u(i)] = static_cast<std::int64_t>(tmp.size());
+    }
+    eliminate(n, n, status, avar, aelem, evars, elemw, degree, remaining, order);
     for (std::int64_t i = 0; i < n; ++i) {
         if (status[u(i)] == kDense) {
             order.push_back(static_cast<std::int32_t>(i));
+        }
+    }
+    return order;
+}
+
+std::vector<std::int32_t> colamd(std::int64_t m, std::int64_t n,
+                                 const std::vector<std::int64_t>& colptr,
+                                 const std::vector<std::int32_t>& rowind) {
+    // Columns are the variables and rows the initial elements (ids n .. n + m - 1): eliminating a
+    // column joins the rows it touches, which is minimum degree on the pattern of a^T a without
+    // forming it. Rows denser than 10 sqrt(n) are ignored, columns denser than 10 sqrt(m) are
+    // ordered last.
+    auto u = [](std::int64_t i) {
+        return static_cast<std::size_t>(i);
+    };
+    std::vector<std::int32_t> order;
+    order.reserve(u(n));
+    std::int64_t N = n + m;
+    std::vector<char> status(u(N), kVariable);
+    auto dense_row =
+        static_cast<std::int64_t>(std::max(16.0, 10.0 * std::sqrt(static_cast<double>(n))));
+    auto dense_col =
+        static_cast<std::int64_t>(std::max(16.0, 10.0 * std::sqrt(static_cast<double>(m))));
+    std::vector<std::int64_t> row_count(u(m), 0);
+    for (std::int64_t t = 0; t < colptr[u(n)]; ++t) {
+        ++row_count[u(rowind[u(t)])];
+    }
+    for (std::int64_t j = 0; j < n; ++j) {
+        if (colptr[u(j + 1)] - colptr[u(j)] > dense_col) {
+            status[u(j)] = kDense;
+        }
+    }
+    for (std::int64_t r = 0; r < m; ++r) {
+        status[u(n + r)] = row_count[u(r)] > dense_row ? kAbsorbed : kElement;
+    }
+    Lists avar(n), aelem(n), evars(N);
+    std::vector<std::int64_t> degree(u(n), 0), elemw(u(N), 0);
+    // Rows' columns (only columns still variables).
+    std::vector<std::vector<std::int32_t>> rows(u(m));
+    for (std::int64_t j = 0; j < n; ++j) {
+        if (status[u(j)] != kVariable) {
+            continue;
+        }
+        for (std::int64_t t = colptr[u(j)]; t < colptr[u(j + 1)]; ++t) {
+            std::int64_t r = rowind[u(t)];
+            if (status[u(n + r)] == kElement) {
+                rows[u(r)].push_back(static_cast<std::int32_t>(j));
+            }
+        }
+    }
+    for (std::int64_t r = 0; r < m; ++r) {
+        evars.assign(n + r, rows[u(r)].data(), rows[u(r)].data() + rows[u(r)].size());
+        elemw[u(n + r)] = static_cast<std::int64_t>(rows[u(r)].size());
+        if (rows[u(r)].empty()) {
+            status[u(n + r)] = kAbsorbed;
+        }
+    }
+    std::int64_t remaining = 0;
+    std::vector<std::int32_t> tmp;
+    for (std::int64_t j = 0; j < n; ++j) {
+        if (status[u(j)] != kVariable) {
+            continue;
+        }
+        ++remaining;
+        tmp.clear();
+        std::int64_t d = 0;
+        for (std::int64_t t = colptr[u(j)]; t < colptr[u(j + 1)]; ++t) {
+            std::int64_t r = rowind[u(t)];
+            if (status[u(n + r)] == kElement) {
+                tmp.push_back(static_cast<std::int32_t>(n + r));
+                d += elemw[u(n + r)] - 1;
+            }
+        }
+        std::sort(tmp.begin(), tmp.end());
+        tmp.erase(std::unique(tmp.begin(), tmp.end()), tmp.end());
+        aelem.assign(j, tmp.data(), tmp.data() + tmp.size());
+        degree[u(j)] = d;
+    }
+    for (std::int64_t j = 0; j < n; ++j) {
+        if (status[u(j)] == kVariable) {
+            degree[u(j)] = std::min(degree[u(j)], remaining - 1);
+        }
+    }
+    eliminate(n, N, status, avar, aelem, evars, elemw, degree, remaining, order);
+    for (std::int64_t j = 0; j < n; ++j) {
+        if (status[u(j)] == kDense) {
+            order.push_back(static_cast<std::int32_t>(j));
         }
     }
     return order;
