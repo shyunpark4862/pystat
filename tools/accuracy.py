@@ -12,6 +12,7 @@ Exit status 1 means that some entry exceeds its tolerance inside its guaranteed 
 import importlib
 import json
 import math
+import subprocess
 import sys
 from dataclasses import asdict, dataclass
 
@@ -125,16 +126,38 @@ def measure(entry: refs.Entry, jobs: int) -> Result:
     )
 
 
+def run_measured(modules: list[str], match: str | None) -> bool:
+    """Run the pytest accuracy file of each module; True when every contract test passes."""
+    ok = True
+    for module in modules:
+        files = sorted((_cli.ROOT / "tests" / module).glob("test_*accuracy*.py"))
+        if not files:
+            continue
+        command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *map(str, files)]
+        if match:
+            command += ["-k", match]
+        done = subprocess.run(command, cwd=_cli.ROOT, capture_output=True, text=True)
+        summary = done.stdout.strip().splitlines()[-1] if done.stdout.strip() else done.stderr
+        print(f"{module:<32} measured by {', '.join(f.name for f in files)}: {summary}")
+        ok = ok and done.returncode == 0
+    return ok
+
+
 def main() -> int:
     parser = _cli.parser(__doc__.splitlines()[0])
     args = parser.parse_args()
     jobs = _cli.check_jobs(args.jobs)
-    entries = [
-        e
-        for e in refs.load_contracts(args.modules)
-        if _cli.matches(e.ident, args.match) and e.table.get("reference") in refs.REFERENCE_KINDS
-    ]
+    selected = [e for e in refs.load_contracts(args.modules) if _cli.matches(e.ident, args.match)]
+    entries = [e for e in selected if e.table.get("reference") in refs.REFERENCE_KINDS]
+    # Entries measured by a function (no reference data) are checked by their module's pytest
+    # accuracy file, whose test is parametrized over the contract entries.
+    measured = sorted(
+        {e.module for e in selected if "reference" not in e.table and e.module != "probe"}
+    )
+    measured_ok = run_measured(measured, args.match)
     if not entries:
+        if measured:
+            return 0 if measured_ok else 1
         print("no contract entries selected", file=sys.stderr)
         return 1
     results = [measure(entry, jobs) for entry in entries]
