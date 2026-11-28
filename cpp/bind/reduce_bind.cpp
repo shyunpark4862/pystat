@@ -123,7 +123,7 @@ nb::object run(Reduce op, nb::handle x, nb::handle axis, nb::handle keepdims,
     o.ddof = ddof.is_none() ? 0 : index_arg(ddof, name, "ddof");
     o.weights = optional_array(weights, name, "weights");
     o.out = optional_array(out, name, "out");
-    return result(reduce(op, a, o, name));
+    return result(maybe_without_gil(a.size(), [&] { return reduce(op, a, o, name); }));
 }
 
 } // namespace

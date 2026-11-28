@@ -757,7 +757,7 @@ void bind_sort(nb::module_& m) {
             if (a.dtype() == DType::String) {
                 return take_along(a, argsort({string_codes(a)}, ax, desc, true), ax);
             }
-            return sort(a, ax, desc);
+            return maybe_without_gil(a.size(), [&] { return sort(a, ax, desc); });
         },
         nb::arg("x"), nb::kw_only(), nb::arg("axis") = -1, nb::arg("descending") = false,
         "A sorted copy along an axis; nan sorts last, complex values by real then imaginary part.");
@@ -790,9 +790,11 @@ void bind_sort(nb::module_& m) {
                                          ": every key needs the same shape; broadcast them first");
                     }
                 }
-                return argsort(arrays, axis_of(axis, arrays.front().ndim(), name),
-                               bool_arg(descending, name, "descending"),
-                               bool_arg(stable, name, "stable"));
+                int ax = axis_of(axis, arrays.front().ndim(), name);
+                bool desc = bool_arg(descending, name, "descending");
+                bool keep = bool_arg(stable, name, "stable");
+                return maybe_without_gil(arrays.front().size(),
+                                         [&] { return argsort(arrays, ax, desc, keep); });
             },
             nb::arg(lexical ? "keys" : "x"), nb::kw_only(), nb::arg("axis") = -1,
             nb::arg("descending") = false, nb::arg("stable") = true,

@@ -154,7 +154,9 @@ nb::object unary_function(Unary op, nb::handle x, nb::handle out, const char* na
         return sparse_unary(op, x, name);
     }
     if (nb::isinstance<NDArray>(x)) {
-        return nb::cast(unary(op, nb::cast<NDArray>(x), out_arg(out, name), name));
+        NDArray xa = nb::cast<NDArray>(x);
+        const NDArray* o = out_arg(out, name);
+        return nb::cast(maybe_without_gil(xa.size(), [&] { return unary(op, xa, o, name); }));
     }
     PyScalar kind = scalar_kind(x);
     if (kind == PyScalar::None) {
@@ -211,7 +213,9 @@ nb::object binary_function(Binary op, nb::handle a, nb::handle b, nb::handle out
     }
     flags.total = 1;
     emit_cast_warning(name, flags);
-    return to_result(binary(op, x, y, out_arg(out, name), name, nan));
+    const NDArray* o = out_arg(out, name);
+    return to_result(maybe_without_gil(std::max(x.size(), y.size()),
+                                       [&] { return binary(op, x, y, o, name, nan); }));
 }
 
 NanPolicy nan_arg(const std::string& value, const char* name) {

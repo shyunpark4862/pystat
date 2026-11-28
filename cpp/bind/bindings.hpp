@@ -7,7 +7,10 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <cstdint>
+#include <utility>
 
 #include <nanobind/nanobind.h>
 
@@ -80,6 +83,21 @@ linalg::LinearMap dense_map(const NDArray& a, DType d);
  * Run `body` with the GIL released; a Python error raised by a callback inside it (signalled by
  * linalg::PythonErrorPending) is raised again once the GIL is held.
  */
+template <class F>
+decltype(auto) without_gil(F&& body);
+
+/** Inputs of at least this many elements run without the GIL (foundation section 5). */
+inline constexpr std::int64_t kGilReleaseElements = std::int64_t{1} << 14;
+
+/** `body()` without the GIL when the input has `elements` or more elements, else with it. */
+template <class F>
+decltype(auto) maybe_without_gil(std::int64_t elements, F&& body) {
+    if (elements >= kGilReleaseElements) {
+        return without_gil(std::forward<F>(body));
+    }
+    return body();
+}
+
 template <class F>
 decltype(auto) without_gil(F&& body) {
     try {
