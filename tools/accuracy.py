@@ -5,7 +5,8 @@ Usage: .venv/bin/python tools/accuracy.py [MODULE ...] [--match PATTERN] [--jobs
 
 For each contract entry the sweep set is generated if needed (tools/refs.py), the function is
 evaluated at every point, and the error is measured in units in the last place (ULP) of the
-reference. The table goes to the console and to ``build/accuracy/<module>.json`` (or ``--out``).
+reference (or of a local envelope, and divided by the condition number where the entry names
+one). The table goes to the console and to ``build/accuracy/<module>.json`` (or ``--out``).
 Exit status 1 means that some entry exceeds its tolerance inside its guaranteed domain.
 """
 
@@ -42,12 +43,22 @@ def ulp32(value: float) -> float:
 
 
 def ulp_error(
-    value: float, reference: float, envelope: float | None = None, dtype: str = "float64"
+    value: float,
+    reference: float,
+    envelope: float | None = None,
+    dtype: str = "float64",
+    condition: float | None = None,
 ) -> float:
     """Error of `value` in ULP of `reference`, or of the envelope of an oscillating function when
     it is larger; nan and inf count as exact only when both agree. With dtype "float32" or
     "complex64" the ULP is that of float32, and a reference beyond the float32 range counts as
-    the infinity it rounds to."""
+    the infinity it rounds to.
+
+    With `condition`, the condition number of the function at the point (the relative change of
+    the result per relative change of the inputs), the error is divided by it where it exceeds 1
+    (process section 5.2): an algorithm that is exact for inputs perturbed by a few ULP scores a
+    few units however ill-conditioned the point is. A condition number that is not finite (at a
+    zero of the function) does not reduce the error."""
     narrow = dtype in ("float32", "complex64")
     if narrow and math.isfinite(reference):
         reference = (
@@ -58,7 +69,29 @@ def ulp_error(
     if math.isinf(reference) or math.isinf(value):
         return 0.0 if value == reference else math.inf
     scale = reference if envelope is None else max(abs(envelope), abs(reference))
-    return abs(value - reference) / (ulp32(scale) if narrow else math.ulp(scale))
+    error = abs(value - reference) / (ulp32(scale) if narrow else math.ulp(scale))
+    if condition is not None and math.isfinite(condition) and abs(condition) > 1.0:
+        error /= abs(condition)
+    return error
+
+
+def entry_errors(entry: refs.Entry, values: list, reference: list, sweep: bool) -> list[float]:
+    """The error of every value of a contract entry against its stored reference, in the entry's
+    dtype, measured against the envelope and relative to the condition number where the entry
+    has them."""
+    envelope = refs.load_column(entry.module, entry.name, "envelope", sweep=sweep)
+    condition = refs.load_column(entry.module, entry.name, "condition", sweep=sweep)
+    dtype = entry.table.get("dtype", "float64")
+    return [
+        ulp_error(
+            values[i],
+            reference[i],
+            None if envelope is None else envelope[i],
+            dtype,
+            None if condition is None else condition[i],
+        )
+        for i in range(len(reference))
+    ]
 
 
 def resolve(path: str) -> object:
@@ -162,14 +195,9 @@ def measure(entry: refs.Entry, jobs: int) -> Result:
         refs.generate(entry, sweep=True, jobs=jobs)
     inputs, reference = refs.load(entry.module, entry.name, sweep=True)
     values = evaluate_entry(entry, inputs)
-    envelope = refs.load_envelope(entry.module, entry.name, sweep=True)
-    errors = []
+    errors = entry_errors(entry, values, reference, sweep=True)
     worst, worst_index = -1.0, 0
-    dtype = entry.table.get("dtype", "float64")
-    for i in range(len(reference)):
-        scale = None if envelope is None else envelope[i]
-        error = ulp_error(values[i], reference[i], scale, dtype)
-        errors.append(error)
+    for i, error in enumerate(errors):
         if error > worst:
             worst, worst_index = error, i
     ordered = sorted(errors)

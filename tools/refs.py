@@ -11,7 +11,9 @@ number), and ``target`` names the input that holds the forward value. The refere
 float64 nearest to the root, found by bisection over the float64 bit patterns with the sign of
 ``expression - target`` decided in ball arithmetic; ``bracket = [low, high]`` limits the search
 (for example to (0, 1)). An entry with ``envelope`` (an expression) also stores the envelope of
-an oscillating function, so that its error can be measured against the envelope.
+an oscillating function, so that its error can be measured against the envelope. An entry with
+``condition`` (an expression) also stores the condition number of the function, so that its
+error can be measured relative to it where the problem is ill-conditioned.
 
 An entry with ``tolerance_ulp_float32`` (real) or ``tolerance_ulp_complex64`` (complex) is also
 measured in that dtype, as the entry ``<name>_<dtype>``: its domain boxes are clipped to the
@@ -52,6 +54,8 @@ CHUNK_POINTS = 32
 NONFINITE_BITS = 1536
 RELATIVE_RADIUS = 2.0**-60
 ABSOLUTE_FLOOR = 2.0**-1074
+# Smallest magnitude of log-uniform sampling over an interval that contains zero; an interval
+# with a positive lower bound samples down to that bound, subnormal numbers included.
 SMALLEST_MAGNITUDE = 1e-300
 FLOAT32_MAX = 3.4028234663852886e38
 FLOAT32_SMALLEST = 2.0**-149
@@ -128,7 +132,10 @@ VALUE_FIELDS = (
     "bracket",
     "envelope",
     "dtype",
+    "condition",
 )
+# Expressions stored as extra columns next to the reference.
+EXTRA_COLUMNS = ("envelope", "condition")
 
 
 def entry_key(entry: Entry, sweep: bool) -> str:
@@ -344,6 +351,19 @@ def _owens_t(h: object, a: object) -> object:
     return sign * ((qh + qah) / 2 - qh * qah - _owens_t(a * h, 1 / a))
 
 
+def _log_abs_gamma(x: object) -> object:
+    """log |Gamma(x)|, and the exact limit inf at the poles x = 0, -1, -2, ..., where ball
+    arithmetic gives an unbounded ball. Negative x uses the reflection
+    log pi - log |sin(pi x)| - log Gamma(1 - x)."""
+    import flint
+
+    if x.is_exact() and x.is_integer() and float(x.mid()) <= 0:
+        return math.inf
+    if float(x.mid()) > 0:
+        return x.lgamma()
+    return flint.arb.pi().log() - abs(x.sin_pi()).log() - (1 - x).lgamma()
+
+
 def _tiny_order(nu: object) -> object:
     return 0 * nu if abs(float(nu.mid())) < 1e-100 else nu
 
@@ -362,6 +382,7 @@ def _arb_namespace(flint_module: object) -> dict:
     namespace["beta_i"] = _beta_i
     namespace["beta_j"] = _beta_j
     namespace["lambertw_m1"] = lambda x: x.lambertw(-1)
+    namespace["log_abs_gamma"] = _log_abs_gamma
     namespace["abs"] = abs
     namespace["atan2"] = lambda y, x: flint_module.arb.atan2(y, x)  # type: ignore[attr-defined]
     # The real cube root, odd in x.
@@ -411,6 +432,9 @@ def evaluate(expression: str, inputs: list[str], point: tuple[float, ...]) -> fl
         for name, value in zip(inputs, point, strict=True):
             namespace[name] = flint.arb(value)
         result = eval(expression, {"__builtins__": {}}, namespace)
+        if isinstance(result, float):
+            # An exact value from a helper of the namespace (an infinite limit at a pole).
+            return result
         if not result.is_finite():
             # A ball may be unbounded only because the precision is too low; nan and poles stay
             # unbounded at every precision.
@@ -524,13 +548,16 @@ def generate(entry: Entry, sweep: bool, jobs: int) -> pathlib.Path:
     columns = [array.array("d", (p[i] for p in points)) for i in range(len(inputs))]
     columns.append(array.array("d", values))
     names = [*inputs, "reference"]
-    if "envelope" in entry.table:
-        # The local envelope of an oscillating function, against which its error is measured.
-        table = {"reference": "arb", "expression": entry.table["envelope"], "inputs": inputs}
+    for extra in EXTRA_COLUMNS:
+        if extra not in entry.table:
+            continue
+        # The local envelope of an oscillating function, against which its error is measured, or
+        # the condition number of an ill-conditioned one, relative to which it is measured.
+        table = {"reference": "arb", "expression": entry.table[extra], "inputs": inputs}
         with multiprocessing.Pool(jobs) as pool:
             parts = list(pool.imap(_evaluate_chunk, [(table, c) for c in _chunks(points, chunk)]))
         columns.append(array.array("d", [v for part in parts for v in part]))
-        names.append("envelope")
+        names.append(extra)
     directory = (CACHE if sweep else DATA) / entry.module
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{entry.name}.f64"
@@ -569,22 +596,27 @@ def load(module: str, name: str, *, sweep: bool = False) -> tuple[list[array.arr
     count, names = record["count"], record["columns"]
     parts = (data[i * count : (i + 1) * count] for i in range(len(names)))
     columns = dict(zip(names, parts, strict=True))
-    inputs = [columns[n] for n in names if n not in ("reference", "envelope")]
+    inputs = [columns[n] for n in names if n not in ("reference", *EXTRA_COLUMNS)]
     return inputs, columns["reference"]
 
 
-def load_envelope(module: str, name: str, *, sweep: bool = False) -> array.array | None:
-    """The envelope column of an entry that has one, else None."""
+def load_column(module: str, name: str, column: str, *, sweep: bool = False) -> array.array | None:
+    """The extra column `column` ("envelope" or "condition") of an entry that has it, else None."""
     directory = (CACHE if sweep else DATA) / module
     record = json.loads((directory / "manifest.json").read_text())[name]
-    if "envelope" not in record["columns"]:
+    if column not in record["columns"]:
         return None
     data = array.array("d")
     data.frombytes((directory / f"{name}.f64").read_bytes())
     if sys.byteorder != "little":
         data.byteswap()
-    index = record["columns"].index("envelope")
+    index = record["columns"].index(column)
     return data[index * record["count"] : (index + 1) * record["count"]]
+
+
+def load_envelope(module: str, name: str, *, sweep: bool = False) -> array.array | None:
+    """The envelope column of an entry that has one, else None."""
+    return load_column(module, name, "envelope", sweep=sweep)
 
 
 def main() -> int:
