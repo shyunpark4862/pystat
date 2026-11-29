@@ -625,39 +625,52 @@ void bind_shape(nb::module_& m) {
 
     def(
         m, "transpose",
-        [](nb::handle x, nb::handle order_value) {
+        [](nb::handle x, nb::handle axis) {
             const NDArray& a = array_arg(x, "transpose", "x");
-            if (!PyTuple_Check(order_value.ptr()) && !PyList_Check(order_value.ptr())) {
-                throw TypeError(
-                    std::string("transpose: expected a tuple of axes for 'order', got ") +
-                    nb::type_name(order_value.type()).c_str() +
-                    "; give every axis once, e.g. (1, 0)");
-            }
-            std::vector<int> order;
-            for (nb::handle h : sequence_arg(order_value, "transpose", "order")) {
-                order.push_back(static_cast<int>(index_arg(h, "transpose", "order")));
+            std::vector<int> order = axes_arg(axis, a.ndim(), "transpose");
+            if (static_cast<int>(order.size()) != a.ndim()) {
+                throw ValueError("transpose: axis must name every axis of x once, got " +
+                                 std::to_string(order.size()) + " of " + std::to_string(a.ndim()) +
+                                 "; give the new order of all axes, e.g. axis=(1, 0)");
             }
             return a.transposed(order);
         },
-        nb::arg("x"), nb::arg("order"), "A view with the axes in the given order.");
+        nb::arg("x"), nb::kw_only(), nb::arg("axis"),
+        "A view with the axes in the order given by axis (every axis once).");
 
     def(
         m, "move_axis",
-        [](nb::handle x, nb::handle source, nb::handle destination) {
+        [](nb::handle x, nb::handle axis, nb::handle destination) {
             const NDArray& a = array_arg(x, "move_axis", "x");
-            int s = axis_arg(source, a.ndim(), "move_axis", "source");
-            int d = axis_arg(destination, a.ndim(), "move_axis", "destination");
+            std::vector<int> source = axes_arg(axis, a.ndim(), "move_axis");
+            std::vector<int> target = axes_arg(destination, a.ndim(), "move_axis", "destination");
+            if (source.size() != target.size()) {
+                throw ValueError("move_axis: axis and destination name " +
+                                 std::to_string(source.size()) + " and " +
+                                 std::to_string(target.size()) +
+                                 " axes; give one destination per moved axis");
+            }
+            // The axes that stay keep their order; each moved axis is placed at its destination,
+            // in increasing order of the destinations.
             std::vector<int> order;
             for (int k = 0; k < a.ndim(); ++k) {
-                if (k != s) {
+                if (std::find(source.begin(), source.end(), k) == source.end()) {
                     order.push_back(k);
                 }
             }
-            order.insert(order.begin() + d, s);
+            std::vector<std::pair<int, int>> moves;
+            for (std::size_t i = 0; i < source.size(); ++i) {
+                moves.emplace_back(target[i], source[i]);
+            }
+            std::sort(moves.begin(), moves.end());
+            for (auto [to, from] : moves) {
+                order.insert(order.begin() + to, from);
+            }
             return a.transposed(order);
         },
-        nb::arg("x"), nb::arg("source"), nb::arg("destination"),
-        "A view with one axis moved to a new position.");
+        nb::arg("x"), nb::kw_only(), nb::arg("axis"), nb::arg("destination"),
+        "A view with the given axes (an int or a tuple) moved to the destination positions; the "
+        "other axes keep their order.");
 
     def(
         m, "broadcast_to",

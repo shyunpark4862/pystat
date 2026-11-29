@@ -119,8 +119,22 @@ def test_nonzero_and_take_along_axis():
 
 def test_axes_and_broadcasting():
     x = pyst.zeros((2, 3, 4))
-    assert pyst.transpose(x, (2, 0, 1)).shape == (4, 2, 3)
-    assert pyst.move_axis(x, -1, 0).shape == (4, 2, 3)
+    assert pyst.transpose(x, axis=(2, 0, 1)).shape == (4, 2, 3)
+    assert pyst.move_axis(x, axis=-1, destination=0).shape == (4, 2, 3)
+    y = pyst.zeros((2, 3, 4, 5))
+    assert pyst.move_axis(y, axis=(0, 1), destination=(-1, -2)).shape == (4, 5, 3, 2)
+    assert pyst.move_axis(y, axis=(3, 0), destination=(0, 1)).shape == (5, 2, 3, 4)
+    # Layout arguments are options, so keyword-only (conventions section 1).
+    with pytest.raises(TypeError):
+        pyst.transpose(x, (2, 0, 1))
+    with pytest.raises(TypeError):
+        pyst.move_axis(x, -1, 0)
+    with pytest.raises(ValueError, match="every axis"):
+        pyst.transpose(x, axis=(1, 0))
+    with pytest.raises(ValueError, match="more than once"):
+        pyst.transpose(x, axis=(1, 1, 0))
+    with pytest.raises(ValueError, match="one destination per moved axis"):
+        pyst.move_axis(y, axis=(0, 1), destination=0)
     b = pyst.broadcast_to(pyst.arange(0, 3), (2, 3))
     with pytest.raises(ValueError, match="read-only"):
         b[0, 0] = 1
