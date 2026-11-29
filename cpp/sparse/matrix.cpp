@@ -146,12 +146,15 @@ SparseMatrix asformat(const SparseMatrix& a, bool csr) {
     std::int64_t item = a.data.itemsize();
     const char* src = a.data.data();
     char* dst = out.data.data();
-    // Blocks of old lines: enough work each, and count arrays (blocks x lines) no larger than
-    // the indices.
+    // Blocks of old lines: enough work each, count arrays (blocks x lines) no larger than the
+    // indices, and no more blocks than threads, since every split gives the same result and
+    // each block adds a pass over its count array.
     std::int64_t blocks = 1;
     if (nnz + old_lines >= kSerialElements) {
         blocks = std::clamp<std::int64_t>(
-            std::min(nnz / kBlockElements, nnz / std::max<std::int64_t>(lines, 1)), 1, 64);
+            std::min({nnz / kBlockElements, nnz / std::max<std::int64_t>(lines, 1),
+                      static_cast<std::int64_t>(num_threads())}),
+            1, 64);
     }
     std::vector<std::int64_t> bounds(static_cast<std::size_t>(blocks + 1));
     for (std::int64_t b = 0; b <= blocks; ++b) {
@@ -196,14 +199,38 @@ SparseMatrix asformat(const SparseMatrix& a, bool csr) {
         }
         ptr[j + 1] = base;
     }
-    run([&](std::int64_t b) {
-        std::int64_t* next = count.data() + b * lines;
-        range(b, [&](std::int64_t i, std::int64_t t) {
-            std::int64_t p = next[old_idx[t]]++;
-            idx[p] = static_cast<std::int32_t>(i);
-            std::memcpy(dst + p * item, src + t * item, static_cast<std::size_t>(item));
+    // The value copy with the item size known at compile time for the common sizes.
+    auto scatter = [&]<std::size_t N>() {
+        run([&](std::int64_t b) {
+            std::int64_t* next = count.data() + b * lines;
+            range(b, [&](std::int64_t i, std::int64_t t) {
+                std::int64_t p = next[old_idx[t]]++;
+                idx[p] = static_cast<std::int32_t>(i);
+                if constexpr (N > 0) {
+                    std::memcpy(dst + p * static_cast<std::int64_t>(N),
+                                src + t * static_cast<std::int64_t>(N), N);
+                } else {
+                    std::memcpy(dst + p * item, src + t * item, static_cast<std::size_t>(item));
+                }
+            });
         });
-    });
+    };
+    switch (item) {
+    case 1:
+        scatter.template operator()<1>();
+        break;
+    case 4:
+        scatter.template operator()<4>();
+        break;
+    case 8:
+        scatter.template operator()<8>();
+        break;
+    case 16:
+        scatter.template operator()<16>();
+        break;
+    default:
+        scatter.template operator()<0>();
+    }
     return out;
 }
 
