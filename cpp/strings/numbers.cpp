@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
  * @file
- * Decimal text to float64 by the Eisel-Lemire algorithm.
+ * Decimal text to float64 by the Eisel-Lemire algorithm, and float64 to its shortest decimal
+ * by Schubfach.
  *
  * A decimal w * 10^q with w < 10^19 is converted by one (rarely two) 64 x 64-bit products of w
  * with a 128-bit approximation of 5^q, which give the 55 leading bits of the value; these are
@@ -195,6 +196,122 @@ bool parse_decimal(std::string_view text, double& value) {
         bits |= std::uint64_t{1} << 63;
     }
     value = std::bit_cast<double>(bits);
+    return true;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Float64 to the shortest decimal (R. Giulietti, "The Schubfach way to render doubles", 2021).
+
+namespace {
+
+/** floor(log10(2^e)) for |e| <= 5456721. */
+inline int floor_log10_pow2(int e) {
+    return static_cast<int>((std::int64_t{e} * 661971961083LL) >> 41);
+}
+
+/** floor(log10(3/4 2^e)) for |e| <= 5456721. */
+inline int floor_log10_three_quarters_pow2(int e) {
+    return static_cast<int>((std::int64_t{e} * 661971961083LL - 274743187321LL) >> 41);
+}
+
+/** floor(log2(10^e)) for |e| <= 1838394. */
+inline int floor_log2_pow10(int e) {
+    return static_cast<int>((std::int64_t{e} * 913124641741LL) >> 38);
+}
+
+inline std::uint64_t multiply_high(std::uint64_t a, std::uint64_t b) {
+    return static_cast<std::uint64_t>((static_cast<unsigned __int128>(a) * b) >> 64);
+}
+
+/**
+ * The product of g = g1 2^63 + g0 with cp, rounded to odd at 2^-127: the integer part of
+ * g cp 2^-127 with its lowest bit set when the dropped bits are not all zero (section 9.8).
+ */
+inline std::uint64_t round_to_odd(std::uint64_t g1, std::uint64_t g0, std::uint64_t cp) {
+    constexpr std::uint64_t kMask63 = (std::uint64_t{1} << 63) - 1;
+    std::uint64_t x1 = multiply_high(g0, cp);
+    std::uint64_t y0 = g1 * cp;
+    std::uint64_t y1 = multiply_high(g1, cp);
+    std::uint64_t z = (y0 >> 1) + x1;
+    std::uint64_t vbp = y1 + (z >> 63);
+    return vbp | (((z & kMask63) + kMask63) >> 63);
+}
+
+/** Section 9 of the paper: the shortest decimal of the normal value c 2^q. */
+void to_decimal(int q, std::uint64_t c, std::uint64_t& f, int& e) {
+    constexpr std::uint64_t kCMin = std::uint64_t{1} << 52;
+    constexpr int kQMin = -1074;
+    std::uint64_t out = c & 1;
+    std::uint64_t cb = c << 2;
+    std::uint64_t cbr = cb + 2;
+    std::uint64_t cbl;
+    int k;
+    if (c != kCMin || q == kQMin) {
+        // Regular spacing of the neighbours.
+        cbl = cb - 2;
+        k = floor_log10_pow2(q);
+    } else {
+        // At a power of two the lower neighbour is half as far.
+        cbl = cb - 1;
+        k = floor_log10_three_quarters_pow2(q);
+    }
+    int h = q + floor_log2_pow10(-k) + 2;
+    const std::uint64_t* g = kPowersOfTen[k - kSmallestPowerOfTen];
+    std::uint64_t vb = round_to_odd(g[0], g[1], cb << h);
+    std::uint64_t vbl = round_to_odd(g[0], g[1], cbl << h);
+    std::uint64_t vbr = round_to_odd(g[0], g[1], cbr << h);
+    std::uint64_t s = vb >> 2;
+    if (s >= 100) {
+        // s' = floor(s / 10) by a multiplication (table of section 10, n = 17, m = 1).
+        std::uint64_t sp10 = 10 * multiply_high(s, 115292150460684698ULL << 4);
+        std::uint64_t tp10 = sp10 + 10;
+        bool upin = vbl + out <= sp10 << 2;
+        bool wpin = (tp10 << 2) + out <= vbr;
+        if (upin != wpin) {
+            f = upin ? sp10 : tp10;
+            e = k;
+            return;
+        }
+    }
+    std::uint64_t t = s + 1;
+    bool uin = vbl + out <= s << 2;
+    bool win = (t << 2) + out <= vbr;
+    if (uin != win) {
+        f = uin ? s : t;
+        e = k;
+        return;
+    }
+    // Both candidates read back: the nearer one, the even one on a tie.
+    std::int64_t cmp = static_cast<std::int64_t>(vb - ((s + t) << 1));
+    f = cmp < 0 || (cmp == 0 && (s & 1) == 0) ? s : t;
+    e = k;
+}
+
+} // namespace
+
+bool shortest_decimal(double v, std::uint64_t& f, int& e) {
+    constexpr int kP = 53;
+    constexpr int kQMin = -1074;
+    constexpr std::uint64_t kTMask = (std::uint64_t{1} << 52) - 1;
+    auto bits = std::bit_cast<std::uint64_t>(v);
+    std::uint64_t t = bits & kTMask;
+    auto bq = static_cast<int>((bits >> 52) & 0x7FF);
+    if (bq == 0) {
+        return false; // Subnormal: left to the general writer.
+    }
+    int mq = -kQMin + 1 - bq;
+    std::uint64_t c = (std::uint64_t{1} << 52) | t;
+    if (mq > 0 && mq < kP && ((c >> mq) << mq) == c) {
+        // An integer below 2^53: its digits are the shortest.
+        f = c >> mq;
+        e = 0;
+    } else {
+        to_decimal(-mq, c, f, e);
+    }
+    while (f % 10 == 0) {
+        f /= 10;
+        ++e;
+    }
     return true;
 }
 

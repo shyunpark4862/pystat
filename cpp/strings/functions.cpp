@@ -852,9 +852,17 @@ std::pair<NDArray, NDArray> split(const NDArray& x, const std::optional<std::str
     NDArray offsets = NDArray::allocate(DType::Int64, {n + 1});
     auto* off = reinterpret_cast<std::int64_t*>(offsets.data());
     off[0] = 0;
+    bool one_byte = sep && sep->size() == 1;
     for_blocks(n, kValueBlock, [&](std::int64_t, std::int64_t begin, std::int64_t end) {
         for (std::int64_t i = begin; i < end; ++i) {
             const StringElement& e = col[i];
+            if (one_byte) {
+                // One part more than separators, at most limit + 1.
+                auto k =
+                    static_cast<std::int64_t>(count_byte(col.bytes(e), e.length, sep->first()));
+                off[i + 1] = 1 + (limit >= 0 ? std::min(k, limit) : k);
+                continue;
+            }
             off[i + 1] =
                 split_one(col.bytes(e), e.length, sep, limit, [](std::size_t, std::size_t) {});
         }

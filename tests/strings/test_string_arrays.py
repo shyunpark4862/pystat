@@ -190,6 +190,20 @@ def test_number_text_layout_does_not_depend_on_threads():
     ]
 
 
+def test_float_text_is_the_shortest_round_trip():
+    rng = np.random.default_rng(6)
+    bits = rng.integers(0, 2**63, 20_000, dtype=np.uint64) | (
+        rng.integers(0, 2, 20_000, dtype=np.uint64) << np.uint64(63)
+    )
+    numbers = bits.view(np.float64)
+    numbers = numbers[np.isfinite(numbers)]
+    extra = [2.0**k for k in range(-1074, 1024, 7)] + [10.0**k for k in range(-320, 309, 3)]
+    extra += [5e-324, 1e16, 1e15, 0.0001, 123456789.0, -0.0]
+    values_ = numbers.tolist() + extra
+    text = pyst.asarray(np.array(values_)).copy().astype(pyst.string)
+    assert [text[i] for i in range(text.size)] == [repr(v) for v in values_]
+
+
 def test_decimal_table_is_generated():
     import sys
 
