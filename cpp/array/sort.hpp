@@ -55,7 +55,7 @@ void partition_values(DType dtype, const void* data, std::int64_t n, std::int64_
 void order_statistics(const double* data, std::int64_t n, const std::int64_t* ranks,
                       std::int64_t count, double* out);
 
-/** Distinct values of an array, in order of first appearance. */
+/** Distinct values of an array, in the order the function that finds them states. */
 struct Distinct {
     std::vector<std::int64_t> first_index; ///< Position of the first occurrence of each.
     std::vector<std::int64_t> counts;      ///< Occurrences of each.

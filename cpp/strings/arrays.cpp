@@ -14,6 +14,7 @@
 
 #include "array/iterate.hpp"
 #include "array/string_heap.hpp"
+#include "array/string_kernels.hpp"
 #include "strings/column.hpp"
 #include "strings/hash.hpp"
 
@@ -271,5 +272,22 @@ void compare(Binary op, const NDArray& a, const NDArray& b, const NDArray& r) {
         copy_into(target, r);
     }
 }
+
+namespace {
+
+/** Registers the kernels above in the table of the array core while the library loads. */
+[[maybe_unused]] const bool kRegistered = (register_string_kernels({
+                                               .concat = &concat_arrays,
+                                               .compare = &compare,
+                                               .sort_order = &sort_order,
+                                               .sorted = &sorted,
+                                               .ranks = &ranks,
+                                               .sorted_unique = &sorted_unique,
+                                               .first_unique = &first_unique,
+                                               .isin = &isin,
+                                           }),
+                                           true);
+
+} // namespace
 
 } // namespace pyst::strings

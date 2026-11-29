@@ -15,7 +15,7 @@
 #include <string_view>
 #include <type_traits>
 
-namespace pyst::strings {
+namespace pyst::detail {
 
 /** Room that format_real needs. */
 inline constexpr std::size_t kRealText = 48;
@@ -192,4 +192,4 @@ std::size_t format_real(F value, char* out) {
  */
 bool parse_decimal(std::string_view text, double& value);
 
-} // namespace pyst::strings
+} // namespace pyst::detail

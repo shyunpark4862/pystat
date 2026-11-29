@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: MIT
-"""The layer of every module, shared by the dependency checks (docs/modules.md)."""
+"""The layer of every module and the order inside L0, shared by the dependency checks
+(docs/modules.md)."""
 
 # Python module or C++ directory name -> layer. A module may depend on modules of the same or a
-# lower layer only. "bind" holds the bindings of every module and is exempt.
+# lower layer only (inside L0, see L0_ORDER). "bind" holds the bindings of every module and is
+# exempt.
 LAYERS = {
     # L0 foundation
     "base": 0,
@@ -47,3 +49,30 @@ LAYERS = {
     "plot": 5,
 }
 EXEMPT = {"bind", "_loader", "_verbose", "__init__"}
+
+# The order inside L0: a module may depend only on those before it. The infrastructure modules
+# probe, tqdm and warnings stand with base.
+L0_ORDER = {
+    "base": 0,
+    "probe": 0,
+    "tqdm": 0,
+    "warnings": 0,
+    "array": 1,
+    "strings": 2,
+    "random": 3,
+    "special": 4,
+    "linalg": 5,
+    "fft": 6,
+    "sparse": 7,
+}
+
+
+def _rank(module: str, unknown: int) -> tuple[int, int]:
+    layer = LAYERS.get(module, unknown)
+    return layer, L0_ORDER.get(module, 0) if layer == 0 else 0
+
+
+def may_depend(own: str, other: str) -> bool:
+    """Whether module `own` may include or import module `other`: a lower layer, or the same
+    layer and, inside L0, the same module or one before it. Unknown modules rank above all."""
+    return own == other or _rank(other, 99) <= _rank(own, -1)

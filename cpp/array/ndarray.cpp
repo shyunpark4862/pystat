@@ -17,9 +17,9 @@
 #include "array/cast.hpp"
 #include "array/iterate.hpp"
 #include "array/string_heap.hpp"
+#include "array/string_kernels.hpp"
 #include "base/error.hpp"
 #include "base/thread_pool.hpp"
-#include "strings/arrays.hpp"
 
 namespace pyst {
 
@@ -631,8 +631,8 @@ NDArray concat(std::span<const NDArray> arrays, std::int64_t axis, const char* n
         shape[static_cast<std::size_t>(ax)] += a.shape()[static_cast<std::size_t>(ax)];
     }
     if (dtype == DType::String) {
-        return strings::concat_arrays(std::vector<NDArray>(arrays.begin(), arrays.end()), ax,
-                                      shape);
+        return string_kernels().concat(std::vector<NDArray>(arrays.begin(), arrays.end()), ax,
+                                       shape);
     }
     NDArray out = NDArray::allocate(dtype, shape);
     std::int64_t position = 0;

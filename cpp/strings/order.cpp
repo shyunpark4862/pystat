@@ -263,7 +263,7 @@ Distinct sorted_unique(const NDArray& x) {
     const std::vector<Entry>& a = sorted_c.a;
     Distinct u;
     std::int64_t n = c.size();
-    u.inverse.resize(static_cast<std::size_t>(n));
+    u.codes.resize(static_cast<std::size_t>(n));
     for (std::int64_t k = 0; k < n; ++k) {
         const Entry& v = a[static_cast<std::size_t>(k)];
         if (sorted_c.same[static_cast<std::size_t>(k)] == 0) {
@@ -271,7 +271,7 @@ Distinct sorted_unique(const NDArray& x) {
             u.counts.push_back(0);
         }
         ++u.counts.back();
-        u.inverse[v.index] = static_cast<std::int64_t>(u.first_index.size()) - 1;
+        u.codes[v.index] = static_cast<std::int64_t>(u.first_index.size()) - 1;
     }
     return u;
 }

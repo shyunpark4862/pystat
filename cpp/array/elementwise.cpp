@@ -22,8 +22,8 @@
 #include "array/iterate.hpp"
 #include "array/loops.hpp"
 #include "array/string_heap.hpp"
+#include "array/string_kernels.hpp"
 #include "base/error.hpp"
-#include "strings/arrays.hpp"
 
 namespace pyst {
 
@@ -380,7 +380,7 @@ NDArray binary(Binary op, const NDArray& a, const NDArray& b, const NDArray* out
     Shape shape = broadcast_shapes(a.shape(), b.shape(), name);
     NDArray r = prepare_out(shape, result, out, name);
     if (compute == DType::String) {
-        strings::compare(op, a, b, r);
+        string_kernels().compare(op, a, b, r);
         return r;
     }
     check_operands(op, compute, a, b, name, nan);

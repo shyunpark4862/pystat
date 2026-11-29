@@ -12,18 +12,17 @@
  * outside the normal range and longer digit strings are left to the general reader.
  */
 
-#include "strings/numbers.hpp"
+#include "array/number_text.hpp"
 
 #include <bit>
 #include <cstdint>
+#include <cstring>
 
-#include "strings/text.hpp"
-
-namespace pyst::strings {
+namespace pyst::detail {
 
 namespace {
 
-#include "strings/decimal_table.inc"
+#include "array/decimal_table.inc"
 
 struct Product {
     std::uint64_t high, low;
@@ -114,7 +113,8 @@ inline bool read_figures(const char*& p, const char* end, std::uint64_t& w, int&
         }
     }
     while (end - p >= 8 && figures <= 11) {
-        std::uint64_t v = load64(p);
+        std::uint64_t v;
+        std::memcpy(&v, p, 8);
         if (!eight_digits(v)) {
             break;
         }
@@ -315,4 +315,4 @@ bool shortest_decimal(double v, std::uint64_t& f, int& e) {
     return true;
 }
 
-} // namespace pyst::strings
+} // namespace pyst::detail

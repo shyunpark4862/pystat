@@ -3,7 +3,7 @@
  * @file
  * Sorting, searching, distinct values, set operations, membership and hashing of arrays. Real
  * dtypes go to the radix kernels of sort.cpp; complex values sort by comparison; strings sort
- * through their ranks among the distinct strings (strings/arrays.hpp), which keep order and
+ * through their ranks among the distinct strings (array/string_kernels.hpp), which keep order and
  * equality, so the numeric paths serve them too.
  */
 
@@ -25,9 +25,8 @@
 #include "array/iterate.hpp"
 #include "array/sort.hpp"
 #include "array/string_heap.hpp"
+#include "array/string_kernels.hpp"
 #include "base/error.hpp"
-#include "strings/arrays.hpp"
-#include "strings/column.hpp"
 
 namespace pyst {
 
@@ -131,7 +130,7 @@ NDArray pick(const NDArray& a, const std::vector<std::int64_t>& positions) {
 /** Codes of the concatenation of two string arrays, split back into the two parts. */
 std::pair<NDArray, NDArray> joint_codes(const NDArray& a, const NDArray& b, NDArray& joint) {
     joint = concat({flat(a), flat(b)}, 0, "strings");
-    NDArray codes = strings::ranks(joint);
+    NDArray codes = string_kernels().ranks(joint);
     NDArray ca = codes.with_geometry(codes.offset(), {a.size()}, {8}).copy();
     NDArray cb = codes.with_geometry(codes.offset() + a.size() * 8, {b.size()}, {8}).copy();
     return {ca.reshaped(a.shape()), cb.reshaped(b.shape())};
@@ -499,20 +498,20 @@ NDArray sort(const NDArray& x, int axis, bool descending) {
         return sort_numeric(x, axis, descending);
     }
     if (x.ndim() == 1 && !descending) {
-        return strings::sorted(x);
+        return string_kernels().sorted(x);
     }
-    const NDArray codes = strings::ranks(x);
+    const NDArray codes = string_kernels().ranks(x);
     return take_along(x, argsort_numeric(std::span(&codes, 1), axis, descending, true), axis);
 }
 
 NDArray argsort(std::span<const NDArray> keys, int axis, bool descending, bool stable) {
     if (keys.size() == 1 && keys[0].dtype() == DType::String && keys[0].ndim() == 1 &&
         !descending) {
-        return strings::sort_order(keys[0]);
+        return string_kernels().sort_order(keys[0]);
     }
     std::vector<NDArray> numeric(keys.begin(), keys.end());
     for (NDArray& k : numeric) {
-        k = k.dtype() == DType::String ? strings::ranks(k) : k;
+        k = k.dtype() == DType::String ? string_kernels().ranks(k) : k;
     }
     return argsort_numeric(numeric, axis, descending, stable);
 }
@@ -521,7 +520,7 @@ NDArray partition(const NDArray& x, std::int64_t k, int axis, bool indices, cons
     if (x.dtype() != DType::String) {
         return partition_numeric(x, k, axis, indices, function);
     }
-    NDArray idx = partition_numeric(strings::ranks(x), k, axis, true, function);
+    NDArray idx = partition_numeric(string_kernels().ranks(x), k, axis, true, function);
     return indices ? idx : take_along(x, idx, axis);
 }
 
@@ -542,10 +541,10 @@ Unique unique(const NDArray& x, bool first_order, bool positions, bool inverse, 
     if (x.dtype() != DType::String) {
         return unique_numeric(x, first_order, positions, inverse, counts);
     }
-    strings::Distinct s = first_order ? strings::first_unique(x) : strings::sorted_unique(x);
+    Distinct s = first_order ? string_kernels().first_unique(x) : string_kernels().sorted_unique(x);
     Unique u;
     u.first_index = std::move(s.first_index);
-    u.inverse = std::move(s.inverse);
+    u.inverse = std::move(s.codes);
     u.counts = std::move(s.counts);
     u.values = pick(x, u.first_index);
     return u;
@@ -555,7 +554,7 @@ NDArray set_union(const NDArray& a, const NDArray& b) {
     if (a.dtype() == DType::String && b.dtype() == DType::String) {
         NDArray joint;
         joint_codes(a, b, joint);
-        Unique u = unique_numeric(strings::ranks(joint), false, true, false, false);
+        Unique u = unique_numeric(string_kernels().ranks(joint), false, true, false, false);
         return pick(joint, u.first_index);
     }
     auto [fa, fb] = promoted_pair(a, b, "set_union");
@@ -646,7 +645,7 @@ NDArray set_difference(const NDArray& a, const NDArray& b) {
 
 NDArray isin(const NDArray& x, const NDArray& values) {
     if (x.dtype() == DType::String && values.dtype() == DType::String) {
-        return strings::isin(x, values);
+        return string_kernels().isin(x, values);
     }
     auto [fa, fb] = promoted_pair(x, values, "isin");
     NDArray out = NDArray::allocate(DType::Bool, {fa.size()});

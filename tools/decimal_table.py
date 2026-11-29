@@ -3,7 +3,7 @@
 
 Usage: .venv/bin/python tools/decimal_table.py [--check]
 
-Writes ``cpp/strings/decimal_table.inc``; ``--check`` only compares it with the computed text (exit
+Writes ``cpp/array/decimal_table.inc``; ``--check`` only compares it with the computed text (exit
 status 1 when it differs).
 
 Reading: entry q (from -342 to 308) is 5^q scaled by a power of two into [2^127, 2^128), as two
@@ -22,7 +22,7 @@ import sys
 
 import _table
 
-TARGET = _table.ROOT / "cpp" / "strings" / "decimal_table.inc"
+TARGET = _table.ROOT / "cpp" / "array" / "decimal_table.inc"
 SMALLEST, LARGEST = -342, 308
 K_MIN, K_MAX = -324, 292
 

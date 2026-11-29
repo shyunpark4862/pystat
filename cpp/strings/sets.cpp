@@ -123,7 +123,7 @@ Distinct first_unique(const NDArray& x) {
     const StringHeap* heap = c.heap();
     check_indexed(n, "unique");
     Distinct u;
-    u.inverse.resize(static_cast<std::size_t>(n));
+    u.codes.resize(static_cast<std::size_t>(n));
     if (n < kSerialElements) {
         std::vector<Slot> table = make_table(static_cast<std::size_t>(n));
         std::vector<std::int64_t>& firsts = u.first_index;
@@ -134,7 +134,7 @@ Distinct first_unique(const NDArray& x) {
                 u.counts.push_back(0);
             }
             ++u.counts[id];
-            u.inverse[static_cast<std::size_t>(i)] = id;
+            u.codes[static_cast<std::size_t>(i)] = id;
         }
         return u;
     }
@@ -226,7 +226,7 @@ Distinct first_unique(const NDArray& x) {
         }
         for (std::size_t k = starts[static_cast<std::size_t>(p)];
              k < starts[static_cast<std::size_t>(p) + 1]; ++k) {
-            u.inverse[members[k].index] = global[members[k].id];
+            u.codes[members[k].index] = global[members[k].id];
         }
     });
     return u;

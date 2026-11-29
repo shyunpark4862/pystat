@@ -27,9 +27,9 @@
 
 #include "array/format.hpp"
 #include "array/iterate.hpp"
+#include "array/number_text.hpp"
 #include "array/string_heap.hpp"
 #include "base/error.hpp"
-#include "strings/numbers.hpp"
 
 namespace pyst {
 
@@ -404,7 +404,7 @@ std::optional<double> parse_real(std::string_view t) {
     if (t.empty()) {
         return std::nullopt;
     }
-    if (double v = 0; strings::parse_decimal(t, v)) {
+    if (double v = 0; detail::parse_decimal(t, v)) {
         return v;
     }
     std::string_view body = t;
@@ -552,12 +552,12 @@ std::size_t number_text(const char* p, DType d, char* out) {
     case DType::Float64: {
         double v;
         std::memcpy(&v, p, sizeof(v));
-        return strings::format_real(v, out);
+        return detail::format_real(v, out);
     }
     case DType::Float32: {
         float v;
         std::memcpy(&v, p, sizeof(v));
-        return strings::format_real(v, out);
+        return detail::format_real(v, out);
     }
     case DType::Int64:
     case DType::Int32:
@@ -572,7 +572,7 @@ std::size_t number_text(const char* p, DType d, char* out) {
         } else {
             v = *reinterpret_cast<const std::uint8_t*>(p);
         }
-        return static_cast<std::size_t>(std::to_chars(out, out + strings::kRealText, v).ptr - out);
+        return static_cast<std::size_t>(std::to_chars(out, out + detail::kRealText, v).ptr - out);
     }
     default:
         break;
@@ -613,7 +613,7 @@ void string_cast_into(const NDArray& source, const NDArray& target, WarningFlags
                     if (complex) {
                         e = out.make(block, format_number(src, from));
                     } else {
-                        char* w = out.scratch(block, strings::kRealText);
+                        char* w = out.scratch(block, detail::kRealText);
                         e = out.commit(block, number_text(src, from, w));
                     }
                     std::memcpy(p[0] + i * s[0], &e, sizeof(e));

@@ -2,7 +2,8 @@
 /**
  * @file
  * Kernels of the string dtype used by the array core: joining arrays, comparisons, sorting,
- * distinct values and membership.
+ * distinct values (with their codes) and membership. arrays.cpp registers them in the table of
+ * array/string_kernels.hpp.
  */
 
 #pragma once
@@ -12,6 +13,7 @@
 
 #include "array/elementwise.hpp"
 #include "array/ndarray.hpp"
+#include "array/sort.hpp"
 
 namespace pyst::strings {
 
@@ -39,14 +41,6 @@ NDArray sorted(const NDArray& x);
  * int64 array of x's shape. Ranks keep order and equality.
  */
 NDArray ranks(const NDArray& x);
-
-/**
- * The distinct strings of a flattened array: the first index of each, the code of every element
- * (the position of its string among the distinct ones) and the count of each.
- */
-struct Distinct {
-    std::vector<std::int64_t> first_index, inverse, counts;
-};
 
 /** The distinct strings of `x` in ascending order. */
 Distinct sorted_unique(const NDArray& x);

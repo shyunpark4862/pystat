@@ -113,9 +113,9 @@ def test_python_layer_dependencies():
             for name in names:
                 if name in layers.EXEMPT or name.startswith("_core"):
                     continue
-                if layers.LAYERS.get(name, 99) > layers.LAYERS.get(own, -1):
+                if not layers.may_depend(own, name):
                     problems.append(f"{path.relative_to(ROOT)} imports {name}")
-    assert not problems, f"imports from higher layers: {problems}"
+    assert not problems, f"imports from higher layers or later L0 modules: {problems}"
 
 
 _INCLUDE = re.compile(r'#include\s+"([a-z_]+)/')
@@ -132,9 +132,9 @@ def test_cpp_layer_dependencies():
         assert own in layers.LAYERS, f"cpp/{own} has no layer in tools/layers.py"
         for match in _INCLUDE.finditer(path.read_text()):
             other = match.group(1)
-            if layers.LAYERS.get(other, 99) > layers.LAYERS[own]:
+            if not layers.may_depend(own, other):
                 problems.append(f"{path.relative_to(ROOT)} includes {other}")
-    assert not problems, f"includes from higher layers: {problems}"
+    assert not problems, f"includes from higher layers or later L0 modules: {problems}"
 
 
 # Call errors and wrong-typed arguments (conventions section 7, Errors) ----------------------------
