@@ -396,6 +396,83 @@ struct Best {
     std::int64_t index = -1;
 };
 
+/** The largest (Max) or smallest of n >= 16 contiguous values; nan when one is nan. */
+template <bool Max, class T>
+T simd_extreme(const T* q, std::int64_t n) {
+    // Eight accumulators hide the latency of the NEON maximum; vmaxq and vminq return nan when
+    // either operand is nan.
+    if constexpr (std::is_same_v<T, double>) {
+        float64x2_t a[4];
+        for (int k = 0; k < 4; ++k) {
+            a[k] = vld1q_f64(q + 2 * k);
+        }
+        std::int64_t i = 8;
+        for (; i + 8 <= n; i += 8) {
+            for (int k = 0; k < 4; ++k) {
+                float64x2_t v = vld1q_f64(q + i + 2 * k);
+                a[k] = Max ? vmaxq_f64(a[k], v) : vminq_f64(a[k], v);
+            }
+        }
+        float64x2_t m = Max ? vmaxq_f64(vmaxq_f64(a[0], a[1]), vmaxq_f64(a[2], a[3]))
+                            : vminq_f64(vminq_f64(a[0], a[1]), vminq_f64(a[2], a[3]));
+        double r = Max ? vmaxvq_f64(m) : vminvq_f64(m);
+        for (; i < n; ++i) {
+            r = (Max ? q[i] > r : q[i] < r) || std::isnan(q[i]) ? q[i] : r;
+        }
+        return r;
+    } else {
+        float32x4_t a[4];
+        for (int k = 0; k < 4; ++k) {
+            a[k] = vld1q_f32(q + 4 * k);
+        }
+        std::int64_t i = 16;
+        for (; i + 16 <= n; i += 16) {
+            for (int k = 0; k < 4; ++k) {
+                float32x4_t v = vld1q_f32(q + i + 4 * k);
+                a[k] = Max ? vmaxq_f32(a[k], v) : vminq_f32(a[k], v);
+            }
+        }
+        float32x4_t m = Max ? vmaxq_f32(vmaxq_f32(a[0], a[1]), vmaxq_f32(a[2], a[3]))
+                            : vminq_f32(vminq_f32(a[0], a[1]), vminq_f32(a[2], a[3]));
+        float r = Max ? vmaxvq_f32(m) : vminvq_f32(m);
+        for (; i < n; ++i) {
+            r = (Max ? q[i] > r : q[i] < r) || std::isnan(q[i]) ? q[i] : r;
+        }
+        return r;
+    }
+}
+
+/** The index of the first of the n contiguous values equal to r, which one of them is. */
+template <class T>
+std::int64_t first_equal(const T* q, std::int64_t n, T r) {
+    std::int64_t i = 0;
+    if constexpr (std::is_same_v<T, double>) {
+        const float64x2_t v = vdupq_n_f64(r);
+        for (; i + 8 <= n; i += 8) {
+            const uint64x2_t m = vorrq_u64(
+                vorrq_u64(vceqq_f64(vld1q_f64(q + i), v), vceqq_f64(vld1q_f64(q + i + 2), v)),
+                vorrq_u64(vceqq_f64(vld1q_f64(q + i + 4), v), vceqq_f64(vld1q_f64(q + i + 6), v)));
+            if (vmaxvq_u32(vreinterpretq_u32_u64(m)) != 0) {
+                break;
+            }
+        }
+    } else {
+        const float32x4_t v = vdupq_n_f32(r);
+        for (; i + 16 <= n; i += 16) {
+            const uint32x4_t m = vorrq_u32(
+                vorrq_u32(vceqq_f32(vld1q_f32(q + i), v), vceqq_f32(vld1q_f32(q + i + 4), v)),
+                vorrq_u32(vceqq_f32(vld1q_f32(q + i + 8), v), vceqq_f32(vld1q_f32(q + i + 12), v)));
+            if (vmaxvq_u32(m) != 0) {
+                break;
+            }
+        }
+    }
+    while (q[i] != r) {
+        ++i;
+    }
+    return i;
+}
+
 /**
  * min, max, argmin and argmax: the first best value in index order; under propagate the first
  * nan. combine() is order-free (ties go to the smaller index), so every evaluation order of a
@@ -461,6 +538,21 @@ struct ExtremePolicy {
         best.index = replace ? i : best.index;
     }
     P line(const Ptrs<1>& p, const Steps<1>& s, std::int64_t lo, std::int64_t n) const {
+        if constexpr (!Omit && (std::is_same_v<T, double> || std::is_same_v<T, float>)) {
+            if (s[0] == static_cast<std::int64_t>(sizeof(T)) && n >= 64) {
+                // Two vectorized passes over contiguous values: the extreme r in any order, then
+                // the first element equal to it. Without nan, that element is the first best one,
+                // since the values equal to r are exactly those neither better nor worse than it
+                // (zeros of both signs included). A nan r leaves the line to the fold, which
+                // finds the first nan.
+                const T* q = reinterpret_cast<const T*>(p[0]);
+                const T r = simd_extreme<Max>(q, n);
+                if (!is_nan(r)) {
+                    const std::int64_t i = first_equal(q, n, r);
+                    return P{q[i], lo + i};
+                }
+            }
+        }
         return with_loader<T>(p[0], s[0], [&](auto at) {
             P best;
             std::int64_t i = 0;
@@ -502,52 +594,6 @@ struct ExtremePolicy {
         });
     }
 };
-
-/** The largest (Max) or smallest of n >= 16 contiguous values; nan when one is nan. */
-template <bool Max, class T>
-T simd_extreme(const T* q, std::int64_t n) {
-    // Eight accumulators hide the latency of the NEON maximum; vmaxq and vminq return nan when
-    // either operand is nan.
-    if constexpr (std::is_same_v<T, double>) {
-        float64x2_t a[4];
-        for (int k = 0; k < 4; ++k) {
-            a[k] = vld1q_f64(q + 2 * k);
-        }
-        std::int64_t i = 8;
-        for (; i + 8 <= n; i += 8) {
-            for (int k = 0; k < 4; ++k) {
-                float64x2_t v = vld1q_f64(q + i + 2 * k);
-                a[k] = Max ? vmaxq_f64(a[k], v) : vminq_f64(a[k], v);
-            }
-        }
-        float64x2_t m = Max ? vmaxq_f64(vmaxq_f64(a[0], a[1]), vmaxq_f64(a[2], a[3]))
-                            : vminq_f64(vminq_f64(a[0], a[1]), vminq_f64(a[2], a[3]));
-        double r = Max ? vmaxvq_f64(m) : vminvq_f64(m);
-        for (; i < n; ++i) {
-            r = (Max ? q[i] > r : q[i] < r) || std::isnan(q[i]) ? q[i] : r;
-        }
-        return r;
-    } else {
-        float32x4_t a[4];
-        for (int k = 0; k < 4; ++k) {
-            a[k] = vld1q_f32(q + 4 * k);
-        }
-        std::int64_t i = 16;
-        for (; i + 16 <= n; i += 16) {
-            for (int k = 0; k < 4; ++k) {
-                float32x4_t v = vld1q_f32(q + i + 4 * k);
-                a[k] = Max ? vmaxq_f32(a[k], v) : vminq_f32(a[k], v);
-            }
-        }
-        float32x4_t m = Max ? vmaxq_f32(vmaxq_f32(a[0], a[1]), vmaxq_f32(a[2], a[3]))
-                            : vminq_f32(vminq_f32(a[0], a[1]), vminq_f32(a[2], a[3]));
-        float r = Max ? vmaxvq_f32(m) : vminvq_f32(m);
-        for (; i < n; ++i) {
-            r = (Max ? q[i] > r : q[i] < r) || std::isnan(q[i]) ? q[i] : r;
-        }
-        return r;
-    }
-}
 
 /**
  * min and max without nan="omit": the value alone. Folds run in index order, so a value replaces
@@ -1223,14 +1269,18 @@ NDArray scan(Scan op, const NDArray& x_in, std::optional<int> axis, NanPolicy na
     }
     NDArray x = axis ? x_in : x_in.reshaped({x_in.size()});
     int ax = axis ? *axis : 0;
+    // The scanned axis goes last; when it already is, no view or inverse is needed.
+    const bool last = ax == x.ndim() - 1;
     std::vector<int> order;
-    for (int d = 0; d < x.ndim(); ++d) {
-        if (d != ax) {
-            order.push_back(d);
+    if (!last) {
+        for (int d = 0; d < x.ndim(); ++d) {
+            if (d != ax) {
+                order.push_back(d);
+            }
         }
+        order.push_back(ax);
     }
-    order.push_back(ax);
-    NDArray view = x.transposed(order);
+    NDArray view = last ? x : x.transposed(order);
     NDArray c = view.c_contiguous() ? view : view.copy();
     std::int64_t cols = x.shape()[static_cast<std::size_t>(ax)];
     std::int64_t rows = cols == 0 ? 0 : x.size() / cols;
@@ -1254,11 +1304,28 @@ NDArray scan(Scan op, const NDArray& x_in, std::optional<int> axis, NanPolicy na
             }
         }
         const T* data = reinterpret_cast<const T*>(c.data());
+        using A = acc_t<T>;
+        using R =
+            std::conditional_t<std::is_floating_point_v<T> || is_complex_v<T>, T, std::int64_t>;
+        // One row of a running sum or product, the operation and the nan policy fixed at
+        // compile time so that the loop carries nothing but the running value.
+        auto sum_row = [cols]<bool Product, bool Omit>(const T* q, R* o) {
+            A running = Product ? A{1} : A{};
+            for (std::int64_t i = 0; i < cols; ++i) {
+                T v = q[i];
+                if (!(Omit && is_nan(v))) {
+                    running = Product ? wrap_mul(running, static_cast<A>(v))
+                                      : wrap_add(running, static_cast<A>(v));
+                }
+                o[i] = static_cast<R>(running);
+            }
+        };
+        const bool omit = nan == NanPolicy::Omit;
         std::int64_t rows_block =
             std::max<std::int64_t>(1, kBlockElements / std::max<std::int64_t>(1, cols));
         parallel_for((rows + rows_block - 1) / rows_block, [&](std::int64_t blk) {
-            std::int64_t last = std::min(rows, (blk + 1) * rows_block);
-            for (std::int64_t row = blk * rows_block; row < last; ++row) {
+            std::int64_t end = std::min(rows, (blk + 1) * rows_block);
+            for (std::int64_t row = blk * rows_block; row < end; ++row) {
                 const T* q = data + row * cols;
                 if constexpr (!is_complex_v<T>) {
                     if (extreme) {
@@ -1268,7 +1335,7 @@ NDArray scan(Scan op, const NDArray& x_in, std::optional<int> axis, NanPolicy na
                         for (std::int64_t i = 0; i < cols; ++i) {
                             T v = q[i];
                             if (is_nan(v)) {
-                                if (nan == NanPolicy::Omit) {
+                                if (omit) {
                                     store(r.data(), row * cols + i, have ? best : v);
                                     continue;
                                 }
@@ -1288,29 +1355,29 @@ NDArray scan(Scan op, const NDArray& x_in, std::optional<int> axis, NanPolicy na
                         continue;
                     }
                 }
-                using A = acc_t<T>;
-                A running = op == Scan::CumProd ? A{1} : A{};
-                for (std::int64_t i = 0; i < cols; ++i) {
-                    T v = q[i];
-                    if (!(nan == NanPolicy::Omit && is_nan(v))) {
-                        running = op == Scan::CumProd ? wrap_mul(running, static_cast<A>(v))
-                                                      : wrap_add(running, static_cast<A>(v));
-                    }
-                    if constexpr (std::is_floating_point_v<T> || is_complex_v<T>) {
-                        store(r.data(), row * cols + i, static_cast<T>(running));
-                    } else {
-                        store(r.data(), row * cols + i, static_cast<std::int64_t>(running));
-                    }
+                R* o = reinterpret_cast<R*>(r.data()) + row * cols;
+                if (op == Scan::CumProd) {
+                    omit ? sum_row.template operator()<true, true>(q, o)
+                         : sum_row.template operator()<true, false>(q, o);
+                } else {
+                    omit ? sum_row.template operator()<false, true>(q, o)
+                         : sum_row.template operator()<false, false>(q, o);
                 }
             }
         });
     });
-    // Undo the axis move so the result has the input's shape.
-    std::vector<int> inverse(order.size());
-    for (std::size_t k = 0; k < order.size(); ++k) {
-        inverse[static_cast<std::size_t>(order[k])] = static_cast<int>(k);
+    if (last && out == nullptr) {
+        return r;
     }
-    NDArray shaped = r.transposed(inverse);
+    // Undo the axis move so the result has the input's shape.
+    NDArray shaped = r;
+    if (!last) {
+        std::vector<int> inverse(order.size());
+        for (std::size_t k = 0; k < order.size(); ++k) {
+            inverse[static_cast<std::size_t>(order[k])] = static_cast<int>(k);
+        }
+        shaped = r.transposed(inverse);
+    }
     NDArray target = prepare(shaped.shape(), shaped.dtype(), out, name);
     copy_into(shaped, target);
     return target;
