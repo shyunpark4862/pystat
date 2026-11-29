@@ -384,16 +384,19 @@ function. Functions are added in dependency order; each section is written when 
 
 ## 10. Owen's T
 
-- For 0 < a ≤ 1, `T(h, a) = e^(−h²/2) / (2π) ∫₀ᵃ e^(−h²x²/2) / (1 + x²) dx`: the integrand is
-  positive, so composite 20-point Gauss–Legendre keeps relative accuracy. Panels are at most 3/h
-  wide (within 2·10⁻²⁵ against 40-digit quadrature) and end at 10/h, beyond which the integrand
-  is below e⁻⁵⁰ of its value at 0. The weighted values are summed with their exact product errors;
-  the prefactor is a double-double exponential of `−h²/2`.
+- For 0 < a ≤ 1, `T(h, a) = e^(−h²/2) / (2π) ∫₀ᵘ e^(−h²x²/2) / (1 + x²) dx` with
+  `u = min(a, 8.6/h)` (the neglected tail is below 10⁻¹⁷ relative): the integrand is positive, so
+  one Gauss–Legendre rule keeps relative accuracy in float64. The rule has 8 to 24 points, the
+  smallest within 4·10⁻¹⁸ of 40-digit quadrature on a table of u (in quarters) and hu (in
+  halves); the nodes are taken in pairs `u/2 (1 ± s)` in NEON lanes with an exponential from the
+  2^(j/64) table of `exp_dd` and Taylor's series to fifth order. The prefactor is `exp_ext` of
+  `−h²/2` with h² exact, times 1/(2π) in double-double.
 - For a > 1, `T(h, a) = (Q(h) + Q(ah))/2 − Q(h) Q(ah) − T(ah, 1/a)` with `ah` formed exactly;
-  `Q(x) = erfc(x/√2)/2` applies the low part of `x/√2` to first order, since the relative
-  sensitivity of Q grows like x². Above `ah = 40`, Q(ah) and `T(ah, 1/a) ≤ Q(ah)` are below the
-  smallest subnormal number and T = Q(h)/2. T is even in h and odd in a;
-  `T(0, a) = atan(a)/(2π)`, `T(h, ∞) = Q(|h|)/2`.
+  `Q(x) = erfc(x/√2)/2 = e^(−y²) (erfcx(y) − 2 y_lo/√π) / 2`, `y = x/√2` in double-double with
+  y² exact, applies the low part of y to first order, since the relative sensitivity of Q grows
+  like x². Q(ah) and `T(ah, 1/a) ≤ Q(ah)/2` change the result by at most `e^(−(ah)²/2) / Q(h)`
+  relative; where that is below 2⁻⁶⁰ (also for ah beyond the float64 range), T = Q(h)/2. T is
+  even in h and odd in a; `T(0, a) = atan(a)/(2π)`, `T(h, ∞) = Q(|h|)/2`.
 - References integrate rigorously with flint for |a| ≤ 1 and use the identity above for |a| > 1.
 
 ## 11. Modified Bessel functions I and K

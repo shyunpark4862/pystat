@@ -560,3 +560,80 @@ tolerance = 1e-18
 values = "gamma(arb(9) / 8 + k / arb(4))"
 k = [0, 27]
 split = true
+
+# --- Owen's T: Gauss-Legendre rules of 8 to 24 points -----------------------------------------
+
+# The positive halves (decreasing) of the nodes on (-1, 1) and their weights; owens_t picks
+# the rule from the width of the integrand on the interval.
+
+[owens_gl8_nodes]
+values = "gl_node(arb(8), k)"
+k = [0, 3]
+
+[owens_gl8_weights]
+values = "gl_weight(arb(8), k)"
+k = [0, 3]
+
+[owens_gl10_nodes]
+values = "gl_node(arb(10), k)"
+k = [0, 4]
+
+[owens_gl10_weights]
+values = "gl_weight(arb(10), k)"
+k = [0, 4]
+
+[owens_gl12_nodes]
+values = "gl_node(arb(12), k)"
+k = [0, 5]
+
+[owens_gl12_weights]
+values = "gl_weight(arb(12), k)"
+k = [0, 5]
+
+[owens_gl14_nodes]
+values = "gl_node(arb(14), k)"
+k = [0, 6]
+
+[owens_gl14_weights]
+values = "gl_weight(arb(14), k)"
+k = [0, 6]
+
+[owens_gl16_nodes]
+values = "gl_node(arb(16), k)"
+k = [0, 7]
+
+[owens_gl16_weights]
+values = "gl_weight(arb(16), k)"
+k = [0, 7]
+
+[owens_gl18_nodes]
+values = "gl_node(arb(18), k)"
+k = [0, 8]
+
+[owens_gl18_weights]
+values = "gl_weight(arb(18), k)"
+k = [0, 8]
+
+[owens_gl20_nodes]
+values = "gl_node(arb(20), k)"
+k = [0, 9]
+
+[owens_gl20_weights]
+values = "gl_weight(arb(20), k)"
+k = [0, 9]
+
+[owens_gl22_nodes]
+values = "gl_node(arb(22), k)"
+k = [0, 10]
+
+[owens_gl22_weights]
+values = "gl_weight(arb(22), k)"
+k = [0, 10]
+
+[owens_gl24_nodes]
+values = "gl_node(arb(24), k)"
+k = [0, 11]
+
+[owens_gl24_weights]
+values = "gl_weight(arb(24), k)"
+k = [0, 11]

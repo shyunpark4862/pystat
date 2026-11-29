@@ -2757,3 +2757,219 @@ inline constexpr std::array<DoubleDouble, 28> kGammaFineCentre{{
     {0x1.2aae4082f432dp+11, 0x1.eaf2179baa9c2p-44},
     {0x1.ea32d63d31808p+11, 0x1.333a9c521235fp-44},
 }};
+
+// owens_gl8_nodes: gl_node(arb(8), k)
+inline constexpr std::array<double, 4> kOwensGl8Nodes{
+    0x1.ebab1cb0acc67p-1,
+    0x1.97e4ab249f41ep-1,
+    0x1.0d129583284b4p-1,
+    0x1.77ac94f3c7345p-3,
+};
+
+// owens_gl8_weights: gl_weight(arb(8), k)
+inline constexpr std::array<double, 4> kOwensGl8Weights{
+    0x1.9ea1d04ca0374p-4,
+    0x1.c76fb531d2b96p-3,
+    0x1.413c50a255615p-2,
+    0x1.736360b199343p-2,
+};
+
+// owens_gl10_nodes: gl_node(arb(10), k)
+inline constexpr std::array<double, 5> kOwensGl10Nodes{
+    0x1.f2a3e062af2d8p-1,
+    0x1.bae995e9cb2f3p-1,
+    0x1.5bdb9228de198p-1,
+    0x1.bbcc009016adcp-2,
+    0x1.30e507891e27ap-3,
+};
+
+// owens_gl10_weights: gl_weight(arb(10), k)
+inline constexpr std::array<double, 5> kOwensGl10Weights{
+    0x1.1115f8b62dc1fp-4,
+    0x1.32138c878efe5p-3,
+    0x1.c0b059d00bc31p-3,
+    0x1.13baa7a559bfep-2,
+    0x1.2e9de7014d6efp-2,
+};
+
+// owens_gl12_nodes: gl_node(arb(12), k)
+inline constexpr std::array<double, 6> kOwensGl12Nodes{
+    0x1.f68f1d8e42e81p-1,
+    0x1.cee874ffb88b4p-1,
+    0x1.8a30aeed88f36p-1,
+    0x1.2cb4f05c077f9p-1,
+    0x1.78a8d20a8b19dp-2,
+    0x1.007a5f8f630e4p-3,
+};
+
+// owens_gl12_weights: gl_weight(arb(12), k)
+inline constexpr std::array<double, 6> kOwensGl12Weights{
+    0x1.8275d9dea6d8fp-5,
+    0x1.b60602bce6181p-4,
+    0x1.47d7258f22d8fp-3,
+    0x1.a0163e6b1ab72p-3,
+    0x1.de3155c256ab5p-3,
+    0x1.fe40ce6d4f025p-3,
+};
+
+// owens_gl14_nodes: gl_node(arb(14), k)
+inline constexpr std::array<double, 7> kOwensGl14Nodes{
+    0x1.f8fa30fddab0bp-1,
+    0x1.db5bd12b99e9fp-1,
+    0x1.a786ee46dd9c4p-1,
+    0x1.5fe4db09e0c89p-1,
+    0x1.07ceab54ef096p-1,
+    0x1.46c564912d702p-2,
+    0x1.ba97d36de76b0p-4,
+};
+
+// owens_gl14_weights: gl_weight(arb(14), k)
+inline constexpr std::array<double, 7> kOwensGl14Weights{
+    0x1.1fb2d8b27f553p-5,
+    0x1.4853d8adc703dp-4,
+    0x1.f1bd74ef611c1p-4,
+    0x1.41f3bbee2d2f2p-3,
+    0x1.7bfb8e2a8f57ep-3,
+    0x1.a43f1796fab09p-3,
+    0x1.b8dc415514e34p-3,
+};
+
+// owens_gl16_nodes: gl_node(arb(16), k)
+inline constexpr std::array<double, 8> kOwensGl16Nodes{
+    0x1.fa92c264d787ep-1,
+    0x1.e39f56616f9b0p-1,
+    0x1.bb3403514e483p-1,
+    0x1.82c45dda4726bp-1,
+    0x1.3c5a466d5e8b8p-1,
+    0x1.d50259a43a772p-2,
+    0x1.205cae642337cp-2,
+    0x1.852bd6676a9f9p-4,
+};
+
+// owens_gl16_weights: gl_weight(arb(16), k)
+inline constexpr std::array<double, 8> kOwensGl16Weights{
+    0x1.bcddab4b7c211p-6,
+    0x1.fdfb1a2c1265dp-5,
+    0x1.85c4ee79cc258p-4,
+    0x1.fe7af2bad386ap-4,
+    0x1.325f61bca3cbfp-3,
+    0x1.5a6ebbb5a75fcp-3,
+    0x1.75f8c77e0c00fp-3,
+    0x1.83feae80e4dfcp-3,
+};
+
+// owens_gl18_nodes: gl_node(arb(18), k)
+inline constexpr std::array<double, 9> kOwensGl18Nodes{
+    0x1.fbae6e0470f67p-1,
+    0x1.e961c1b84910dp-1,
+    0x1.c90330c3df333p-1,
+    0x1.9b7f3764d70b6p-1,
+    0x1.6224cdda05b6ep-1,
+    0x1.1e9a48496f47ep-1,
+    0x1.a5a218b24aaccp-2,
+    0x1.01ee7676a1ae3p-2,
+    0x1.5b3d0b4884001p-4,
+};
+
+// owens_gl18_weights: gl_weight(arb(18), k)
+inline constexpr std::array<double, 9> kOwensGl18Weights{
+    0x1.622821caa2076p-6,
+    0x1.9742f734750c9p-5,
+    0x1.390a2fc0485c6p-4,
+    0x1.9d7567a3a5731p-4,
+    0x1.f5fc72cc7c308p-4,
+    0x1.2009647765816p-3,
+    0x1.3ccb51a6e0a73p-3,
+    0x1.507030698595dp-3,
+    0x1.5a6752598dbdap-3,
+};
+
+// owens_gl20_nodes: gl_node(arb(20), k)
+inline constexpr std::array<double, 10> kOwensGl20Nodes{
+    0x1.fc7b5a0c71ce0p-1,
+    0x1.ed8dba7bd769fp-1,
+    0x1.d31064173fd92p-1,
+    0x1.ada0bd5efd6e7p-1,
+    0x1.7e1f37346a54ep-1,
+    0x1.45a8d3fa710dbp-1,
+    0x1.05905c13f7ff7p-1,
+    0x1.7eaccf15652c4p-2,
+    0x1.d281636928bc0p-3,
+    0x1.3973df98b86b0p-4,
+};
+
+// owens_gl20_weights: gl_weight(arb(20), k)
+inline constexpr std::array<double, 10> kOwensGl20Weights{
+    0x1.209680274e8afp-6,
+    0x1.4c9b5ea53b67fp-5,
+    0x1.00b467df7e475p-4,
+    0x1.5519fe196e24ap-4,
+    0x1.a1817a317a821p-4,
+    0x1.e41ff31573b48p-4,
+    0x1.0db2c5db26dffp-3,
+    0x1.230348f34a535p-3,
+    0x1.31819b52c5992p-3,
+    0x1.38d6c490a3370p-3,
+};
+
+// owens_gl22_nodes: gl_node(arb(22), k)
+inline constexpr std::array<double, 11> kOwensGl22Nodes{
+    0x1.fd142e0e793b6p-1,
+    0x1.f0abc502b0755p-1,
+    0x1.da9a13fab3035p-1,
+    0x1.bb4bc9438c5d1p-1,
+    0x1.935cb971d6fa0p-1,
+    0x1.6393d5a5c02d8p-1,
+    0x1.2cdf33f5bda8ep-1,
+    0x1.e09ed1195bf37p-2,
+    0x1.5e246c803fe9dp-2,
+    0x1.a9b2ba361170dp-3,
+    0x1.1da6eda27aee3p-4,
+};
+
+// owens_gl22_weights: gl_weight(arb(22), k)
+inline constexpr std::array<double, 11> kOwensGl22Weights{
+    0x1.df5484b4c0606p-7,
+    0x1.14af1a376fc86p-5,
+    0x1.ac631288f201dp-5,
+    0x1.1de2e6d4275f1p-4,
+    0x1.60044e4116982p-4,
+    0x1.9b4bdca70205ep-4,
+    0x1.ce9218653feafp-4,
+    0x1.f8d77bf8e2ffbp-4,
+    0x1.0ca4b1c94c0c1p-3,
+    0x1.17a311af8b359p-3,
+    0x1.1d3015fe92d1fp-3,
+};
+
+// owens_gl24_nodes: gl_node(arb(24), k)
+inline constexpr std::array<double, 12> kOwensGl24Nodes{
+    0x1.fd892de691982p-1,
+    0x1.f30f9f0cbf876p-1,
+    0x1.e06585a70aa4dp-1,
+    0x1.c5d841864d0f5p-1,
+    0x1.a3d74ce0d3700p-1,
+    0x1.7af18edb9ddd6p-1,
+    0x1.4bd2ee5fa1086p-1,
+    0x1.17417bac4d72bp-1,
+    0x1.bc345d81e24b5p-2,
+    0x1.429a8c588e910p-2,
+    0x1.8769542b94f8dp-3,
+    0x1.0660853eda2e8p-4,
+};
+
+// owens_gl24_weights: gl_weight(arb(24), k)
+inline constexpr std::array<double, 12> kOwensGl24Weights{
+    0x1.9465bd3112202p-7,
+    0x1.d375514486f1dp-6,
+    0x1.6ab884f57c979p-5,
+    0x1.e5c6255d25edap-5,
+    0x1.2c6d5c2eff064p-4,
+    0x1.6108ef504463ap-4,
+    0x1.8fd8936444b16p-4,
+    0x1.b8177ba4a68dcp-4,
+    0x1.d91c78acb1b2dp-4,
+    0x1.f25cbce1d1ff6p-4,
+    0x1.01b7117cf8bd8p-3,
+    0x1.060475e763736p-3,
+};
