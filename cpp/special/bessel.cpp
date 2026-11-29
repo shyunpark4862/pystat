@@ -72,21 +72,38 @@ double log_of(Wide w, double x, double sign) {
 }
 
 /**
- * K_mu, K_(mu+1) for |mu| <= 1/2 and 0 < x < 2 by Temme's series (unscaled), accumulated in
- * double-double: near x = 2 the float64 sums lose several digits.
+ * K_mu and 2^-shift K_(mu+1) for |mu| <= 1/2 and 0 < x < 2 by Temme's series (unscaled),
+ * accumulated in double-double: near x = 2 the float64 sums lose several digits. With
+ * x = y 2^-shift (y = x for shift = 0), the scaled K_(mu+1) ~ Gamma(mu + 1) / 2 (2/x)^(mu+1)
+ * stays in range for arguments down to the smallest subnormal.
  */
-void temme_series(double mu, double x, double& k0, double& k1) {
+void temme_series(double mu, double x, int shift, double& k0, double& k1) {
     double half = 0.5 * x;
+    double y = std::ldexp(x, shift);
     double pimu = kPiDd.hi * mu;
     double fact = std::fabs(pimu) < 1e-15 ? 1.0 : pimu / sinpi(mu);
-    double d = -std::log(half);
+    // -log(x/2) = (shift + 1) log 2 - log y; x / 2 itself may be inexact below the normal range.
+    double d = shift == 0 ? -std::log(half) : to_double(kLn2 * (shift + 1.0) - log_dd(y));
     double e = mu * d;
-    double fact2 = std::fabs(e) < 1e-8 ? 1.0 + e * e / 6.0 : std::sinh(e) / e;
     double gam1 = kTemmeGamma1(mu);
     double gam2 = kTemmeGamma2(mu);
-    DD ff{fact * (gam1 * std::cosh(e) + gam2 * fact2 * d), 0.0};
+    DD ff{0.0, 0.0};
+    double ee = 0;
+    if (std::fabs(e) > 1.0 && x < 0.01) {
+        // The rounding of e = mu d, amplified by the exponentials, costs up to |e| ULP (370 for
+        // subnormal x): below x = 0.01, where |e| can exceed 2.6, e, the exponentials and
+        // f_0 = fact (gam1 cosh e + gam2 sinh e / mu) are formed in double-double.
+        DD d_dd = shift == 0 ? -log_dd(half) : kLn2 * (shift + 1.0) - log_dd(y);
+        DD ee_dd = exp_dd(d_dd * mu);
+        DD inverse = DD{1.0, 0.0} / ee_dd;
+        ee = to_double(ee_dd);
+        ff = ((ee_dd + inverse) * (0.5 * gam1) + (ee_dd - inverse) * (0.5 * gam2) / mu) * fact;
+    } else {
+        double fact2 = std::fabs(e) < 1e-8 ? 1.0 + e * e / 6.0 : std::sinh(e) / e;
+        ff = DD{fact * (gam1 * std::cosh(e) + gam2 * fact2 * d), 0.0};
+        ee = std::exp(e);
+    }
     DD sum = ff;
-    double ee = std::exp(e);
     // p = (x/2)^-mu Gamma(1 + mu) / 2, q = (x/2)^mu Gamma(1 - mu) / 2.
     DD p{0.5 * ee / reciprocal_gamma(1.0 + mu), 0.0};
     DD q{0.5 / (ee * reciprocal_gamma(1.0 - mu)), 0.0};
@@ -106,7 +123,7 @@ void temme_series(double mu, double x, double& k0, double& k1) {
         }
     }
     k0 = to_double(sum);
-    k1 = to_double(sum1 * 2.0 / x);
+    k1 = to_double(sum1 * 2.0 / y);
 }
 
 /**
@@ -161,6 +178,47 @@ void steed_fraction(double mu, double x, double& k0, double& k1) {
     k1 = to_double(kk0 * (two_sum(mu, 0.5) + x - a1 * h) / x);
 }
 
+/** Arguments below which I and K come from small_argument_ik. */
+constexpr double kSmallArgument = 0x1p-128;
+
+/**
+ * e^-x I_nu and e^x K_nu for 0 <= nu < 50 and 0 < x < 2^-128, where K_nu ~ Gamma(nu) / 2 (2/x)^nu
+ * and the factors 2 (mu + k) / x of its recurrence leave the float64 range. With x = y 2^-s
+ * (y in [1/2, 1)), the scaled values B_k = 2^(-s k) K_(mu+k) satisfy
+ * B_(k+1) = (2 (mu + k) / y) B_k + 2^(-2s) B_(k-1), whose factors are of order one; K_nu is
+ * B_n 2^(s n). I is its power series, whose terms after the first are below 2^-256 of it.
+ */
+void small_argument_ik(double nu, double x, Wide& is, Wide& ks) {
+    int exponent = 0;
+    double y = std::frexp(x, &exponent);
+    int s = -exponent;
+    double n = std::nearbyint(nu);
+    double mu = nu - n;
+    DD log_half = log_dd(x) - kLn2;
+    is = from_log(log_half * nu - lgamma_dd(two_sum(nu, 1.0)) - x);
+    double k0 = 0;
+    double k1 = 0;
+    temme_series(mu, x, s, k0, k1);
+    if (n == 0) {
+        ks = normalized(k0, 0);
+        return;
+    }
+    DD km{k0, 0.0};
+    DD kp{k1, 0.0};
+    double kscale = 0;
+    for (double k = 1; k < n; ++k) {
+        DD next = (two_sum(mu, k) * 2.0) / y * kp + DD{std::ldexp(km.hi, -2 * s), 0.0};
+        km = kp;
+        kp = next;
+        if (std::fabs(kp.hi) > 1e250) {
+            kp = kp * 0x1p-830;
+            km = km * 0x1p-830;
+            kscale += 830;
+        }
+    }
+    ks = normalized(to_double(kp), kscale + s * n);
+}
+
 /** e^-x I_nu and e^x K_nu, nu >= 0, x > 0, as Wide values. */
 void scaled_ik(double nu, double x, Wide& is, Wide& ks) {
     if (nu >= kDebyeOrder) {
@@ -184,7 +242,9 @@ void scaled_ik(double nu, double x, Wide& is, Wide& ks) {
             scale /= nu;
         }
         // nu (eta - z) = nu (1 / (w + z) + log(z / (1 + w))).
-        DD eta_minus_z = DD{1.0, 0.0} / (w + z) + log_dd(z / (w + 1.0));
+        // Below 2^-900 z may leave the normal range, and its logarithm is formed from x.
+        DD log_ratio = x < 0x1p-900 ? log_dd(x) - log_dd((w + 1.0) * nu) : log_dd(z / (w + 1.0));
+        DD eta_minus_z = DD{1.0, 0.0} / (w + z) + log_ratio;
         DD exponent = eta_minus_z * nu;
         DD quarter = log_dd(w) * 0.5;
         is = from_log(exponent - log_dd(2.0 * kPiDd.hi * nu) * 0.5 - quarter + std::log(sum_i));
@@ -209,6 +269,10 @@ void scaled_ik(double nu, double x, Wide& is, Wide& ks) {
         }
         is = normalized(sum_i / std::sqrt(2.0 * kPiDd.hi * x), 0);
         ks = normalized(sum_k * std::sqrt(kPiDd.hi / (2.0 * x)), 0);
+        return;
+    }
+    if (x < kSmallArgument) {
+        small_argument_ik(nu, x, is, ks);
         return;
     }
     double n = std::nearbyint(nu);
@@ -250,7 +314,7 @@ void scaled_ik(double nu, double x, Wide& is, Wide& ks) {
     double k0 = 0;
     double k1 = 0;
     if (x < 1.0) {
-        temme_series(mu, x, k0, k1);
+        temme_series(mu, x, 0, k0, k1);
         double ex = std::exp(x);
         k0 *= ex;
         k1 *= ex;
