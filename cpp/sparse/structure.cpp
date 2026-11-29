@@ -19,6 +19,7 @@
 #include "array/iterate.hpp"
 #include "base/error.hpp"
 #include "base/thread_pool.hpp"
+#include "linalg/linalg.hpp"
 #include "sparse/arith.hpp"
 #include "sparse/reduce.hpp"
 
@@ -564,20 +565,8 @@ NDArray vector_norm(const SparseMatrix& a, double ord, std::optional<int> axis) 
     DType out = real_dtype(a.dtype());
     WarningFlags ignored;
     if (!axis) {
-        // The norm of all stored values: one line over the data array.
-        SparseMatrix one;
-        one.rows = 1;
-        one.cols = a.nnz();
-        one.csr = true;
-        one.data = a.data;
-        one.indptr = NDArray::allocate(DType::Int64, {2});
-        ptr_of(one)[0] = 0;
-        ptr_of(one)[1] = a.nnz();
-        one.indices = NDArray::allocate(DType::Int32, {0});
-        double v = line_norms(one, ord)[0];
-        NDArray r = NDArray::allocate(DType::Float64, {});
-        *reinterpret_cast<double*>(r.data()) = v;
-        return cast(r, out, ignored);
+        // The norm of all stored values is the dense vector norm of the data array.
+        return linalg::vector_norm(a.data, ord, {}, true, false);
     }
     bool want_csr = *axis == 1;
     SparseMatrix lines = a.csr == want_csr ? a : asformat(a, want_csr);

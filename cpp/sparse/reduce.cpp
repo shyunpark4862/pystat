@@ -11,7 +11,10 @@
 #include <cmath>
 #include <complex>
 #include <limits>
+#include <optional>
 #include <vector>
+
+#include <arm_neon.h>
 
 #include "array/cast.hpp"
 #include "array/iterate.hpp"
@@ -593,6 +596,181 @@ namespace {
  * Under nan="omit", a result line whose every entry is a stored nan has no value left, like an
  * empty reduction (the dense rule): an error for the reductions without an identity.
  */
+/** The extreme of the stored values of one block, the count of those that are not nan, and
+ * whether a nan was seen. */
+template <class T>
+struct Extreme {
+    T best{};
+    std::int64_t values = 0;
+    bool nan = false;
+};
+
+/** Lane-wise Min or Max of four vectors of float64 or float32 with NEON: the propagating forms
+ * (vmaxq, vminq) for "propagate" and "raise", whose result is nan exactly when a nan was read,
+ * and the number-preferring forms (vmaxnmq, vminnmq) for "omit", which start from nan and stay
+ * nan only when every value read was nan. */
+template <class T>
+Extreme<T> block_extreme_neon(const T* v, std::int64_t s, std::int64_t e, bool largest, bool omit) {
+    constexpr bool kDouble = std::is_same_v<T, double>;
+    using V = std::conditional_t<kDouble, float64x2_t, float32x4_t>;
+    constexpr std::int64_t kWidth = kDouble ? 2 : 4;
+    auto dup = [](T x) {
+        if constexpr (kDouble) {
+            return vdupq_n_f64(x);
+        } else {
+            return vdupq_n_f32(x);
+        }
+    };
+    auto load = [](const T* q) {
+        if constexpr (kDouble) {
+            return vld1q_f64(q);
+        } else {
+            return vld1q_f32(q);
+        }
+    };
+    auto pick = [largest, omit](V x, V y) {
+        if constexpr (kDouble) {
+            return omit ? (largest ? vmaxnmq_f64(x, y) : vminnmq_f64(x, y))
+                        : (largest ? vmaxq_f64(x, y) : vminq_f64(x, y));
+        } else {
+            return omit ? (largest ? vmaxnmq_f32(x, y) : vminnmq_f32(x, y))
+                        : (largest ? vmaxq_f32(x, y) : vminq_f32(x, y));
+        }
+    };
+    T init =
+        omit ? std::numeric_limits<T>::quiet_NaN()
+             : (largest ? -std::numeric_limits<T>::infinity() : std::numeric_limits<T>::infinity());
+    V acc0 = dup(init), acc1 = acc0, acc2 = acc0, acc3 = acc0;
+    std::int64_t t = s;
+    for (; t + 4 * kWidth <= e; t += 4 * kWidth) {
+        acc0 = pick(acc0, load(v + t));
+        acc1 = pick(acc1, load(v + t + kWidth));
+        acc2 = pick(acc2, load(v + t + 2 * kWidth));
+        acc3 = pick(acc3, load(v + t + 3 * kWidth));
+    }
+    for (; t + kWidth <= e; t += kWidth) {
+        acc0 = pick(acc0, load(v + t));
+    }
+    V acc = pick(pick(acc0, acc1), pick(acc2, acc3));
+    for (; t < e; ++t) {
+        acc = pick(acc, dup(v[t]));
+    }
+    T lanes[kWidth];
+    if constexpr (kDouble) {
+        vst1q_f64(lanes, acc);
+    } else {
+        vst1q_f32(lanes, acc);
+    }
+    T best = lanes[0];
+    for (std::int64_t k = 1; k < kWidth; ++k) {
+        V x = dup(best), y = dup(lanes[k]);
+        T r[kWidth];
+        if constexpr (kDouble) {
+            vst1q_f64(r, pick(x, y));
+        } else {
+            vst1q_f32(r, pick(x, y));
+        }
+        best = r[0];
+    }
+    Extreme<T> out;
+    if (best != best) {
+        // Propagating: a nan was read. Number-preferring: every value was nan.
+        out.nan = true;
+        return out;
+    }
+    out.best = best;
+    out.values = e - s;
+    if (omit) {
+        // Whether some nan was skipped does not matter under "omit".
+        out.values = 1;
+    }
+    return out;
+}
+
+/** Min or Max of the stored values in [s, e); nan never wins a comparison under "omit". */
+template <class T>
+Extreme<T> block_extreme(const T* v, std::int64_t s, std::int64_t e, bool largest, bool omit) {
+    if constexpr (std::is_same_v<T, double> || std::is_same_v<T, float>) {
+        return block_extreme_neon(v, s, e, largest, omit);
+    } else {
+        Extreme<T> r;
+        for (std::int64_t t = s; t < e; ++t) {
+            if (is_nan(v[t])) {
+                r.nan = true;
+                continue;
+            }
+            if (r.values == 0 || (largest ? less(r.best, v[t]) : less(v[t], r.best))) {
+                r.best = v[t];
+            }
+            ++r.values;
+        }
+        return r;
+    }
+}
+
+/**
+ * Min or Max over the whole matrix straight from the data array, in parallel blocks combined in
+ * block order (the value of an extreme does not depend on the order). Returns nothing when the
+ * result is a zero and implicit zeros exist: then which zero comes first in C order (a stored
+ * -0.0 or an implicit +0.0) decides, and the caller takes the line-wise path.
+ */
+template <class T>
+std::optional<NDArray> whole_extreme(const SparseMatrix& a, bool largest, NanPolicy nan,
+                                     const std::string& name) {
+    const T* v = reinterpret_cast<const T*>(a.data.data());
+    std::int64_t n = a.nnz();
+    bool zeros = n < a.rows * a.cols;
+    std::int64_t blocks = std::max<std::int64_t>(1, (n + kBlockElements - 1) / kBlockElements);
+    std::vector<Extreme<T>> parts(static_cast<std::size_t>(blocks));
+    auto run = [&](std::int64_t b) {
+        parts[static_cast<std::size_t>(b)] =
+            block_extreme(v, b * kBlockElements, std::min(n, (b + 1) * kBlockElements), largest,
+                          nan == NanPolicy::Omit);
+    };
+    if (n < kSerialElements) {
+        for (std::int64_t b = 0; b < blocks; ++b) {
+            run(b);
+        }
+    } else {
+        parallel_for(blocks, run);
+    }
+    Extreme<T> total;
+    for (const Extreme<T>& p : parts) {
+        total.nan = total.nan || p.nan;
+        if (p.values > 0 && (total.values == 0 ||
+                             (largest ? less(total.best, p.best) : less(p.best, total.best)))) {
+            total.best = p.best;
+        }
+        total.values += p.values;
+    }
+    NDArray out = NDArray::allocate(a.dtype(), {});
+    T* o = reinterpret_cast<T*>(out.data());
+    if (total.nan && nan == NanPolicy::Raise) {
+        raise_nan(name);
+    }
+    if (total.nan && nan == NanPolicy::Propagate) {
+        // The first nan in storage order, as the line-wise path returns.
+        for (std::int64_t t = 0; t < n; ++t) {
+            if (is_nan(v[t])) {
+                *o = v[t];
+                return out;
+            }
+        }
+    }
+    if (zeros) {
+        if (total.values > 0 && total.best == T(0)) {
+            return std::nullopt;
+        }
+        if (total.values == 0 || (largest ? less(total.best, T(0)) : less(T(0), total.best))) {
+            *o = T(0);
+            return out;
+        }
+    }
+    // Under "omit" with only nan values and no implicit zeros, check_omitted has raised.
+    *o = total.values > 0 ? total.best : nan_value<T>();
+    return out;
+}
+
 void check_omitted(const SparseMatrix& a, std::optional<int> axis, const std::string& name) {
     std::int64_t lines = a.major(), width = a.minor();
     const std::int64_t* p = a.ptr();
@@ -674,13 +852,22 @@ NDArray reduce(const SparseMatrix& a, Reduce op, std::optional<int> axis, bool k
                 return whole_moments<T>(c, op, nan, ddof, out, name);
             });
         }
-        // Min, Max, ArgMin, ArgMax: reduce rows (C order), then pick among the row results.
-        SparseMatrix rows = c.csr ? c : asformat(c, true);
-        if (rows.rows * rows.cols == 0) {
+        if (c.rows * c.cols == 0) {
             throw ValueError(name + ": the input is empty along the reduced axes; "
                                     "reduce over axes of nonzero length");
         }
         bool arg = op == Reduce::ArgMin || op == Reduce::ArgMax;
+        if (!arg && out == c.dtype()) {
+            std::optional<NDArray> fast = visit_numeric(c.dtype(), [&]<class T>() {
+                return whole_extreme<T>(c, op == Reduce::Max, nan, name);
+            });
+            if (fast) {
+                return *fast;
+            }
+        }
+        // ArgMin, ArgMax and zero results: reduce rows (C order), then pick among the row
+        // results.
+        SparseMatrix rows = c.csr ? c : asformat(c, true);
         NDArray value = visit_numeric(rows.dtype(), [&]<class T>() {
             return reduce_lines<T>(rows,
                                    arg ? (op == Reduce::ArgMin ? Reduce::Min : Reduce::Max) : op,

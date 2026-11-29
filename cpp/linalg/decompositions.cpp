@@ -16,6 +16,8 @@
 
 #include <Accelerate/Accelerate.h>
 
+#include <arm_neon.h>
+
 #include "array/iterate.hpp"
 #include "base/thread_pool.hpp"
 #include "linalg/common.hpp"
@@ -200,6 +202,35 @@ void hermitian_values(const NDArray& a, std::int64_t count, std::int64_t n, std:
  * magnitude (nan wins). */
 enum class Reduce { Squares, Magnitudes, Largest };
 
+/**
+ * Sum of squares of n float32 values in double precision with NEON: sixteen double accumulators
+ * in eight registers (two per fused multiply-add pipe and latency), combined in a fixed tree.
+ */
+double squares_neon(const float* v, std::int64_t n) {
+    float64x2_t acc[8];
+    for (auto& a : acc) {
+        a = vdupq_n_f64(0.0);
+    }
+    std::int64_t i = 0;
+    for (; i + 16 <= n; i += 16) {
+        for (int l = 0; l < 4; ++l) {
+            float32x4_t x = vld1q_f32(v + i + 4 * l);
+            float64x2_t lo = vcvt_f64_f32(vget_low_f32(x));
+            float64x2_t hi = vcvt_high_f64_f32(x);
+            acc[2 * l] = vfmaq_f64(acc[2 * l], lo, lo);
+            acc[2 * l + 1] = vfmaq_f64(acc[2 * l + 1], hi, hi);
+        }
+    }
+    double tail = 0;
+    for (; i < n; ++i) {
+        double x = static_cast<double>(v[i]);
+        tail = std::fma(x, x, tail);
+    }
+    float64x2_t s = vaddq_f64(vaddq_f64(vaddq_f64(acc[0], acc[1]), vaddq_f64(acc[2], acc[3])),
+                              vaddq_f64(vaddq_f64(acc[4], acc[5]), vaddq_f64(acc[6], acc[7])));
+    return (vgetq_lane_f64(s, 0) + vgetq_lane_f64(s, 1)) + tail;
+}
+
 /** One block of a norm reduction with eight independent accumulators, so that the loop
  * vectorizes and is not bound by the latency of one chain. */
 template <class T>
@@ -216,6 +247,11 @@ double reduce_block(const T* v, std::int64_t n, Reduce kind) {
             return kind == Reduce::Squares ? re * re : std::fabs(re);
         }
     };
+    if constexpr (std::is_same_v<T, float>) {
+        if (kind == Reduce::Squares) {
+            return squares_neon(v, n);
+        }
+    }
     if (kind == Reduce::Squares && !kComplex<T>) {
         for (; i + 8 <= n; i += 8) {
             for (int l = 0; l < 8; ++l) {
@@ -250,6 +286,12 @@ double reduce_block(const T* v, std::int64_t n, Reduce kind) {
  * there are several, combined in block order. */
 template <class T>
 double reduce_values(const T* v, std::int64_t n, Reduce kind, bool parallel) {
+    if constexpr (std::is_same_v<T, std::complex<float>>) {
+        // |z|^2 = re^2 + im^2: the sum of squares of the interleaved real parts.
+        if (kind == Reduce::Squares) {
+            return reduce_values(reinterpret_cast<const Real<T>*>(v), 2 * n, kind, parallel);
+        }
+    }
     std::int64_t blocks = (n + kBlockElements - 1) / kBlockElements;
     if (blocks <= 1 || !parallel) {
         double total = 0;
@@ -292,9 +334,10 @@ double norm_of(const T* v, std::int64_t n, double p, bool parallel) {
     }
     double sum = 0;
     if (p == 2) {
-        // Accelerate's dot products are the fastest sums of squares in double precision
-        // (threaded inside); float32 and complex64 accumulate in double in pystat's own blocks.
-        // Accelerate is not called from inside parallel loops.
+        // Accelerate's dot products are the fastest sums of squares in double precision (on
+        // the matrix coprocessor, twice the rate of NEON on one core); float32 and complex64
+        // accumulate in double in pystat's own blocks. Accelerate is not called from inside
+        // parallel loops.
         if constexpr (std::is_same_v<T, double>) {
             sum =
                 parallel ? cblas_ddot(n, v, 1, v, 1) : reduce_values(v, n, Reduce::Squares, false);
