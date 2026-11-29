@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
  * @file
- * Helpers shared by the sparse factorizations: scalar traits and dtype dispatch, and the entry
- * points of the LDL^H factorization. Internal to cpp/sparse.
+ * Helpers shared by the sparse factorizations, and the entry points of each kind's numeric
+ * phase. Internal to cpp/sparse.
  */
 
 #pragma once
@@ -12,54 +12,44 @@
 #include <string>
 #include <vector>
 
+#include "base/error.hpp"
+#include "linalg/blas.hpp"
+#include "linalg/element.hpp"
 #include "linalg/lapack.hpp"
 #include "sparse/factor.hpp"
 
 namespace pyst::sparse::detail {
 
+namespace blas = pyst::linalg::blas;
 namespace lp = pyst::linalg::lapack;
 
-template <class T>
-constexpr bool kIsComplex = lp::kComplex<T>;
+using linalg::detail::conj_of;
+using linalg::detail::is_complex;
+using linalg::detail::to_array;
+using linalg::detail::u;
+using linalg::detail::visit_float;
+using lp::kComplex;
 
-template <class T>
-T conj_of(T v) {
-    if constexpr (kIsComplex<T>) {
-        return std::conj(v);
-    } else {
-        return v;
-    }
-}
+/** The LinAlgError of an exactly singular matrix, which logdet turns into a zero determinant. */
+class SingularError : public LinAlgError {
+public:
+    using LinAlgError::LinAlgError;
+};
+
+/** LinAlgError unless every stored value is finite: matrices that are factored must be finite
+ * (conventions section 7). */
+void check_finite(const NDArray& values, const char* function);
 
 /** v in the (equal or wider) type B. */
 template <class B, class T>
 B widen(T v) {
     using R = lp::Real<B>;
-    if constexpr (kIsComplex<B> && kIsComplex<T>) {
+    if constexpr (kComplex<B> && kComplex<T>) {
         return B(static_cast<R>(v.real()), static_cast<R>(v.imag()));
-    } else if constexpr (kIsComplex<B>) {
+    } else if constexpr (kComplex<B>) {
         return B(static_cast<R>(v), R(0));
     } else {
         return static_cast<B>(v);
-    }
-}
-
-inline std::size_t u(std::int64_t i) {
-    return static_cast<std::size_t>(i);
-}
-
-/** f.template operator()<T>() for the floating dtype d (float64 for anything else). */
-template <class F>
-decltype(auto) visit_float(DType d, F&& f) {
-    switch (d) {
-    case DType::Float32:
-        return f.template operator()<float>();
-    case DType::Complex64:
-        return f.template operator()<std::complex<float>>();
-    case DType::Complex128:
-        return f.template operator()<std::complex<double>>();
-    default:
-        return f.template operator()<double>();
     }
 }
 

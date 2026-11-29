@@ -13,6 +13,7 @@
 
 #include <Accelerate/Accelerate.h>
 
+#include "linalg/blas.hpp"
 #include "linalg/common.hpp"
 #include "linalg/linalg.hpp"
 
@@ -21,19 +22,6 @@ namespace pyst::linalg {
 using namespace detail;
 
 namespace {
-
-#define PYST_LAPACK(name, ...)                                                                     \
-    do {                                                                                           \
-        if constexpr (std::is_same_v<T, float>) {                                                  \
-            s##name##_(__VA_ARGS__);                                                               \
-        } else if constexpr (std::is_same_v<T, double>) {                                          \
-            d##name##_(__VA_ARGS__);                                                               \
-        } else if constexpr (std::is_same_v<T, std::complex<float>>) {                             \
-            c##name##_(__VA_ARGS__);                                                               \
-        } else {                                                                                   \
-            z##name##_(__VA_ARGS__);                                                               \
-        }                                                                                          \
-    } while (false)
 
 /** A column-major rows x cols matrix. */
 template <class T>
@@ -64,22 +52,8 @@ Dense<T> gemm(const Dense<T>& a, char opa, const Dense<T>& b, char opb, T alpha 
     if (m == 0 || n == 0 || k == 0) {
         return out;
     }
-    if constexpr (std::is_same_v<T, double>) {
-        cblas_dgemm(CblasColMajor, op(opa), op(opb), m, n, k, alpha, a.v.data(), a.r, b.v.data(),
-                    b.r, 0.0, out.v.data(), m);
-    } else if constexpr (std::is_same_v<T, float>) {
-        cblas_sgemm(CblasColMajor, op(opa), op(opb), m, n, k, alpha, a.v.data(), a.r, b.v.data(),
-                    b.r, 0.0F, out.v.data(), m);
-    } else {
-        T zero(0);
-        if constexpr (std::is_same_v<T, std::complex<double>>) {
-            cblas_zgemm(CblasColMajor, op(opa), op(opb), m, n, k, &alpha, a.v.data(), a.r,
-                        b.v.data(), b.r, &zero, out.v.data(), m);
-        } else {
-            cblas_cgemm(CblasColMajor, op(opa), op(opb), m, n, k, &alpha, a.v.data(), a.r,
-                        b.v.data(), b.r, &zero, out.v.data(), m);
-        }
-    }
+    blas::gemm(CblasColMajor, op(opa), op(opb), m, n, k, alpha, a.v.data(), a.r, b.v.data(), b.r,
+               T(0), out.v.data(), m);
     return out;
 }
 
@@ -96,33 +70,11 @@ Dense<T> schur_in_place(Dense<T>& a, const char* function, std::int64_t t, std::
     if (n == 0) {
         return u;
     }
-    Int nn = n;
     Int sdim = 0;
-    Int info = 0;
-    char jobvs = 'V';
-    char sort = 'N';
-    Int lwork = -1;
-    T q{};
-    std::vector<__LAPACK_bool> bwork(static_cast<std::size_t>(n));
-    if constexpr (kComplex<T>) {
-        std::vector<T> w(static_cast<std::size_t>(n));
-        std::vector<Real<T>> rwork(static_cast<std::size_t>(n));
-        PYST_LAPACK(gees, &jobvs, &sort, nullptr, &nn, a.v.data(), &nn, &sdim, w.data(), u.v.data(),
-                    &nn, &q, &lwork, rwork.data(), bwork.data(), &info);
-        lwork = std::max<Int>(1, static_cast<Int>(std::real(q)));
-        std::vector<T> work(static_cast<std::size_t>(lwork));
-        PYST_LAPACK(gees, &jobvs, &sort, nullptr, &nn, a.v.data(), &nn, &sdim, w.data(), u.v.data(),
-                    &nn, work.data(), &lwork, rwork.data(), bwork.data(), &info);
-    } else {
-        std::vector<T> wr(static_cast<std::size_t>(n));
-        std::vector<T> wi(static_cast<std::size_t>(n));
-        PYST_LAPACK(gees, &jobvs, &sort, nullptr, &nn, a.v.data(), &nn, &sdim, wr.data(), wi.data(),
-                    u.v.data(), &nn, &q, &lwork, bwork.data(), &info);
-        lwork = std::max<Int>(1, static_cast<Int>(q));
-        std::vector<T> work(static_cast<std::size_t>(lwork));
-        PYST_LAPACK(gees, &jobvs, &sort, nullptr, &nn, a.v.data(), &nn, &sdim, wr.data(), wi.data(),
-                    u.v.data(), &nn, work.data(), &lwork, bwork.data(), &info);
-    }
+    std::vector<T> w(static_cast<std::size_t>(n));
+    std::vector<Real<T>> wi(kComplex<T> ? 0 : static_cast<std::size_t>(n));
+    Int info =
+        lapack::gees('V', 'N', nullptr, n, a.v.data(), n, sdim, w.data(), wi.data(), u.v.data(), n);
     if (info > 0) {
         fail(function, t, count, "did not converge in the Schur decomposition",
              "check the input for extreme values");
@@ -220,16 +172,14 @@ void record_separation(Conditioning& c, std::pair<double, double> sep_scale, boo
 template <class T>
 Int trsyl(char opa, char opb, Int isgn, const Dense<T>& ta, const Dense<T>& tb, Dense<T>& f,
           Real<T>& scale) {
-    Int info = 0;
     Int m = ta.r;
     Int n = tb.r;
     if (m == 0 || n == 0) {
         scale = 1;
         return 0;
     }
-    PYST_LAPACK(trsyl, &opa, &opb, &isgn, &m, &n, ta.v.data(), &m, tb.v.data(), &n, f.v.data(), &m,
-                &scale, &info);
-    return info;
+    return lapack::trsyl(opa, opb, isgn, m, n, ta.v.data(), m, tb.v.data(), n, f.v.data(), m,
+                         scale);
 }
 
 template <class T>
@@ -436,7 +386,7 @@ NDArray solve_sylvester(const NDArray& a_in, const NDArray& b_in, const NDArray&
     NDArray c = contiguous(c_in, with_core(batch, {m, n}), d);
     NDArray out = NDArray::allocate(d, with_core(batch, {m, n}));
     std::int64_t count = shape_size(batch, name);
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         for_each_matrix(
             count, std::max(m, n), conditioning,
             [&](std::int64_t lo, std::int64_t hi, Conditioning& cond) {
@@ -482,7 +432,7 @@ NDArray solve_lyapunov(const NDArray& a_in, const NDArray& q_in, bool discrete,
     NDArray q = contiguous(q_in, with_core(batch, {n, n}), d);
     NDArray out = NDArray::allocate(d, with_core(batch, {n, n}));
     std::int64_t count = shape_size(batch, name);
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         for_each_matrix(count, n, conditioning,
                         [&](std::int64_t lo, std::int64_t hi, Conditioning& cond) {
                             for (std::int64_t t = lo; t < hi; ++t) {
@@ -550,7 +500,7 @@ NDArray solve_riccati(const NDArray& a_in, const NDArray& b_in, const NDArray& q
     if (m == 0) {
         return out;
     }
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         for_each_matrix(
             count, big, conditioning, [&](std::int64_t lo, std::int64_t hi, Conditioning& cond) {
                 for (std::int64_t t = lo; t < hi; ++t) {
@@ -764,7 +714,5 @@ NDArray solve_riccati(const NDArray& a_in, const NDArray& b_in, const NDArray& q
     });
     return out;
 }
-
-#undef PYST_LAPACK
 
 } // namespace pyst::linalg

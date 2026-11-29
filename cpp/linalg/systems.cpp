@@ -350,7 +350,7 @@ NDArray solve(const NDArray& a_in, const NDArray& b_in, Structure structure, boo
     if (m == 0 || k == 0) {
         return finish_rhs(out, batch, m, vector);
     }
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         // Accelerate's triangular solves take a much faster path from 8 right-hand sides on
         // (three times faster at n = 1000), so the probes are padded with zero columns to 8.
         Int cols_all = std::max<Int>(k + 2, 8);
@@ -383,7 +383,7 @@ NDArray inv(const NDArray& a_in, Structure structure, Conditioning& conditioning
     if (n == 0) {
         return out;
     }
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         for_each_matrix(count, n, conditioning,
                         [&](std::int64_t lo, std::int64_t hi, Conditioning& c) {
                             std::vector<T> w;
@@ -443,7 +443,7 @@ NDArray det(const NDArray& a_in) {
     NDArray a = contiguous(a_in, a_in.shape(), d);
     NDArray out = NDArray::allocate(d, batch);
     std::int64_t count = shape_size(batch, name);
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         T* o = reinterpret_cast<T*>(out.data());
         each_lu<T>(
             name, a, count, n, n,
@@ -480,14 +480,13 @@ void logdet(const NDArray& a_in, NDArray& sign, NDArray& log_abs_det) {
     need_square(a_in, name, "a");
     std::int64_t n = rows(a_in);
     DType d = compute_dtype(a_in.dtype(), name);
-    DType real =
-        d == DType::Complex64 ? DType::Float32 : (d == DType::Complex128 ? DType::Float64 : d);
+    DType real = real_dtype(d);
     Shape batch = batch_of(a_in, 2);
     NDArray a = contiguous(a_in, a_in.shape(), d);
     sign = NDArray::allocate(d, batch);
     log_abs_det = NDArray::allocate(real, batch);
     std::int64_t count = shape_size(batch, name);
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         T* s = reinterpret_cast<T*>(sign.data());
         auto* l = reinterpret_cast<Real<T>*>(log_abs_det.data());
         each_lu<T>(
@@ -536,7 +535,7 @@ void lu(const NDArray& a_in, bool packed, NDArray& l, NDArray& u, NDArray& perm)
         u = NDArray::allocate(d, with_core(batch, {k, n}));
     }
     std::int64_t count = shape_size(batch, name);
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         auto* p = reinterpret_cast<std::int64_t*>(perm.data());
         each_lu<T>(name, a, count, m, n,
                    [&](std::int64_t t, std::vector<T>& w, std::vector<Int>& ipiv, Int) {
@@ -597,7 +596,7 @@ NDArray lu_solve(const NDArray& lu_in, const NDArray& perm_in, const NDArray& b_
     if (m == 0 || k == 0) {
         return finish_rhs(out, batch, m, vector);
     }
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         for_each_matrix(count, m, [&](std::int64_t lo, std::int64_t hi) {
             // Zero columns pad the right-hand sides to 8, where Accelerate's triangular solves
             // take their faster path (as in solve).
@@ -705,7 +704,7 @@ NDArray cholesky(const NDArray& a_in, bool upper) {
     NDArray a = contiguous(a_in, a_in.shape(), d);
     NDArray out = NDArray::allocate(d, a_in.shape());
     std::int64_t count = shape_size(batch, name);
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         if constexpr (!kComplex<T>) {
             if (n <= kSmallCholesky) {
                 for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
@@ -767,7 +766,7 @@ void cholesky_pivoted(const NDArray& a_in, bool upper, NDArray& c, NDArray& perm
     perm = NDArray::allocate(DType::Int64, with_core(batch, {n}));
     rank = NDArray::allocate(DType::Int64, batch);
     std::int64_t count = shape_size(batch, name);
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         auto* p = reinterpret_cast<std::int64_t*>(perm.data());
         auto* r = reinterpret_cast<std::int64_t*>(rank.data());
         for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
@@ -820,7 +819,7 @@ NDArray cholesky_solve(const NDArray& c_in, const NDArray& b_in, bool upper) {
     if (m == 0 || k == 0) {
         return finish_rhs(out, batch, m, vector);
     }
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         for_each_matrix(count, m, [&](std::int64_t lo, std::int64_t hi) {
             std::vector<T> wb;
             for (std::int64_t t = lo; t < hi; ++t) {
@@ -855,7 +854,7 @@ NDArray trace(const NDArray& a_in, std::int64_t k) {
     NDArray a = contiguous(a_in, a_in.shape(), d);
     NDArray out = NDArray::allocate(d, batch);
     std::int64_t count = shape_size(batch, name);
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         const T* src = reinterpret_cast<const T*>(a.data());
         T* o = reinterpret_cast<T*>(out.data());
         for (std::int64_t t = 0; t < count; ++t) {

@@ -104,3 +104,24 @@ def test_errors(g):
         L.solve(to_pyst(g), pyst.asarray(np.ones(100)), unit_diagonal=True)
     with pytest.raises(ValueError, match="rows"):
         L.solve(to_pyst(g), pyst.asarray(np.ones(7)))
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf])
+def test_non_finite_matrix_is_an_error(bad):
+    m = np.array([[2.0, 0.0, 0.0], [1.0, bad, 0.0], [0.0, 1.0, 4.0]])
+    a = to_pyst(ss.csc_matrix(m))
+    b = pyst.asarray(np.ones(3))
+    for call in [
+        lambda: L.logdet(a),
+        lambda: L.solve(a, b),
+        lambda: L.solve(a, b, structure="lower"),
+        lambda: L.solve(a, b, structure="positive_definite"),
+        lambda: S.factorize(a, kind="lu"),
+        lambda: S.incomplete_factorize(a),
+    ]:
+        with pytest.raises(pyst.LinAlgError, match="nan or inf"):
+            call()
+    good = np.where(np.isfinite(m), m, 3.0)
+    factor = S.factorize(to_pyst(ss.csc_matrix(good)), kind="lu")
+    with pytest.raises(pyst.LinAlgError, match="nan or inf"):
+        S.refactorize(factor, a)

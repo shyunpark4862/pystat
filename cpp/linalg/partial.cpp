@@ -24,41 +24,20 @@
 #include <numeric>
 #include <vector>
 
-#include <Accelerate/Accelerate.h>
-
 #include "array/cast.hpp"
 #include "base/error.hpp"
-#include "base/thread_pool.hpp"
-#include "linalg/lapack.hpp"
+#include "linalg/blas.hpp"
+#include "linalg/common.hpp"
+#include "linalg/krylov.hpp"
 #include "random/sample.hpp"
 
 namespace pyst::linalg {
 
+using namespace detail;
+
 namespace {
 
 using C = std::complex<double>;
-using lapack::Int;
-
-auto u(std::int64_t i) {
-    return static_cast<std::size_t>(i);
-}
-
-template <class T>
-constexpr bool kCx = !std::is_same_v<T, double>;
-
-template <class T>
-T cj(T v) {
-    if constexpr (kCx<T>) {
-        return std::conj(v);
-    } else {
-        return v;
-    }
-}
-
-template <class T>
-DType dtype_of() {
-    return kCx<T> ? DType::Complex128 : DType::Float64;
-}
 
 /** Columns of an n x m basis, column-major. */
 template <class T>
@@ -69,46 +48,6 @@ struct Basis {
     const T* col(std::int64_t j) const { return data.data() + j * n; }
 };
 
-constexpr std::int64_t kBlock = std::int64_t{1} << 14;
-
-template <class T>
-T dot(const T* x, const T* y, std::int64_t n) {
-    std::int64_t blocks = (n + kBlock - 1) / kBlock;
-    std::vector<T> part(u(std::max<std::int64_t>(blocks, 1)), T{});
-    auto block = [&](std::int64_t b) {
-        std::int64_t lo = b * kBlock, hi = std::min(n, lo + kBlock);
-        T acc[4] = {};
-        std::int64_t i = lo;
-        for (; i + 4 <= hi; i += 4) {
-            for (int l = 0; l < 4; ++l) {
-                acc[l] += cj(x[i + l]) * y[i + l];
-            }
-        }
-        for (; i < hi; ++i) {
-            acc[0] += cj(x[i]) * y[i];
-        }
-        part[u(b)] = (acc[0] + acc[1]) + (acc[2] + acc[3]);
-    };
-    if (blocks >= 16) {
-        parallel_for(blocks, block);
-    } else {
-        for (std::int64_t b = 0; b < blocks; ++b) {
-            block(b);
-        }
-    }
-    T s{};
-    for (const T& v : part) {
-        s += v;
-    }
-    return s;
-}
-
-template <class T>
-double norm(const T* x, std::int64_t n) {
-    return std::sqrt(std::max(0.0, std::real(dot(x, x, n))));
-}
-
-/** The operator on raw vectors of type T, with the inline sparse product when available. */
 /** The operator realized in the computation dtype T. */
 template <class T>
 struct Apply {
@@ -124,18 +63,11 @@ struct Apply {
 /** out (n x c) = v[:, 0:m] (n x m) @ s (m x c), all column-major. */
 template <class T>
 void rotate(const Basis<T>& v, std::int64_t m, const std::vector<T>& s, std::int64_t c, T* out) {
-    auto N = static_cast<int>(v.n), M = static_cast<int>(m), K = static_cast<int>(c);
     if (c == 0 || v.n == 0) {
         return;
     }
-    if constexpr (kCx<T>) {
-        T one(1), zero(0);
-        cblas_zgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, N, K, M, &one, v.data.data(), N,
-                    s.data(), M, &zero, out, N);
-    } else {
-        cblas_dgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, N, K, M, 1.0, v.data.data(), N,
-                    s.data(), M, 0.0, out, N);
-    }
+    blas::gemm(CblasColMajor, CblasNoTrans, CblasNoTrans, v.n, c, m, T(1), v.data.data(), v.n,
+               s.data(), m, T(0), out, v.n);
 }
 
 /** Make w orthogonal to columns 0 .. j-1 of v (two passes of classical Gram-Schmidt with
@@ -143,27 +75,18 @@ void rotate(const Basis<T>& v, std::int64_t m, const std::vector<T>& s, std::int
  * the remainder). */
 template <class T>
 void orthogonalize(Basis<T>& v, std::int64_t j, T* w, std::vector<T>& h) {
-    auto n = static_cast<int>(v.n), jj = static_cast<int>(j);
     h.assign(u(j + 1), T{});
     std::vector<T> c(u(std::max<std::int64_t>(j, 1)));
     for (int pass = 0; pass < 2 && j > 0; ++pass) {
-        if constexpr (kCx<T>) {
-            T one(1), zero(0), minus(-1);
-            cblas_zgemv(CblasColMajor, CblasConjTrans, n, jj, &one, v.data.data(), n, w, 1, &zero,
-                        c.data(), 1);
-            cblas_zgemv(CblasColMajor, CblasNoTrans, n, jj, &minus, v.data.data(), n, c.data(), 1,
-                        &one, w, 1);
-        } else {
-            cblas_dgemv(CblasColMajor, CblasTrans, n, jj, 1.0, v.data.data(), n, w, 1, 0.0,
-                        c.data(), 1);
-            cblas_dgemv(CblasColMajor, CblasNoTrans, n, jj, -1.0, v.data.data(), n, c.data(), 1,
-                        1.0, w, 1);
-        }
+        blas::gemv(CblasColMajor, blas::adjoint_if<T>(true), v.n, j, T(1), v.data.data(), v.n, w, 1,
+                   T(0), c.data(), 1);
+        blas::gemv(CblasColMajor, CblasNoTrans, v.n, j, T(-1), v.data.data(), v.n, c.data(), 1,
+                   T(1), w, 1);
         for (std::int64_t i = 0; i < j; ++i) {
             h[u(i)] += c[u(i)];
         }
     }
-    h[u(j)] = norm(w, v.n);
+    h[u(j)] = norm2(w, v.n);
 }
 
 template <class T>
@@ -178,17 +101,17 @@ void start_vector(const PartialOptions& o, std::int64_t n, T* v) {
         NDArray c = cast(o.v0.c_contiguous() ? o.v0 : o.v0.copy(), dtype_of<T>(), ignored);
         std::memcpy(v, c.data(), u(n) * sizeof(T));
     } else {
-        std::vector<double> z(u(kCx<T> ? 2 * n : n));
+        std::vector<double> z(u(kComplex<T> ? 2 * n : n));
         random::fill_normal(o.draws, static_cast<std::int64_t>(z.size()), z.data());
         for (std::int64_t i = 0; i < n; ++i) {
-            if constexpr (kCx<T>) {
+            if constexpr (kComplex<T>) {
                 v[i] = T(z[u(2 * i)], z[u(2 * i + 1)]);
             } else {
                 v[i] = z[u(i)];
             }
         }
     }
-    double s = norm(v, n);
+    double s = norm2(v, n);
     if (s == 0) {
         throw ValueError(std::string(o.function) +
                          ": v0 must not be zero; pass a nonzero vector or v0=None for a random "
@@ -204,23 +127,8 @@ void start_vector(const PartialOptions& o, std::int64_t n, T* v) {
 template <class T>
 void small_eigh(std::int64_t m, std::vector<T> h, std::vector<double>& w, std::vector<T>& s,
                 const char* function) {
-    Int nn = static_cast<Int>(m), info = 0, lwork = -1;
     w.assign(u(m), 0);
-    char jobz = 'V', uplo = 'L';
-    T q{};
-    if constexpr (kCx<T>) {
-        std::vector<double> rwork(u(std::max<std::int64_t>(1, 3 * m - 2)));
-        zheev_(&jobz, &uplo, &nn, h.data(), &nn, w.data(), &q, &lwork, rwork.data(), &info);
-        lwork = std::max<Int>(1, static_cast<Int>(q.real()));
-        std::vector<T> work(u(lwork));
-        zheev_(&jobz, &uplo, &nn, h.data(), &nn, w.data(), work.data(), &lwork, rwork.data(),
-               &info);
-    } else {
-        dsyev_(&jobz, &uplo, &nn, h.data(), &nn, w.data(), &q, &lwork, &info);
-        lwork = std::max<Int>(1, static_cast<Int>(q));
-        std::vector<T> work(u(lwork));
-        dsyev_(&jobz, &uplo, &nn, h.data(), &nn, w.data(), work.data(), &lwork, &info);
-    }
+    Int info = lapack::syev('V', 'L', m, h.data(), m, w.data());
     if (info != 0) {
         throw LinAlgError(std::string(function) +
                           ": the projected eigenproblem did not converge; check that the "
@@ -264,41 +172,13 @@ std::vector<std::int64_t> wanted_order(const std::vector<C>& z, const std::strin
     return order;
 }
 
-/** The sign rule: the entry of largest magnitude of each vector is real and positive. */
-template <class T>
-void normalize_sign(T* v, std::int64_t n) {
-    std::int64_t best = 0;
-    double m = -1;
-    for (std::int64_t i = 0; i < n; ++i) {
-        double a = std::abs(v[i]);
-        if (a > m * (1 + 1e-14)) {
-            m = a;
-            best = i;
-        }
-    }
-    if (m <= 0) {
-        return;
-    }
-    T phase = v[best] / T(m);
-    T scale = cj(phase);
-    for (std::int64_t i = 0; i < n; ++i) {
-        v[i] *= scale;
-    }
-}
-
-double default_tol(DType precision) {
-    return precision == DType::Float32 || precision == DType::Complex64
-               ? static_cast<double>(std::numeric_limits<float>::epsilon())
-               : std::numeric_limits<double>::epsilon();
-}
-
 template <class T>
 PartialResult lanczos(const Operator& a, const PartialOptions& o, std::string which) {
     std::int64_t n = a.rows, k = o.k;
     // The subspace: max(3k + 1, 30) vectors; on 2-D Laplacians (clustered, double eigenvalues)
     // this needs about as many products as ARPACK's 2k + 1 with implicit restarts.
     std::int64_t m = std::min<std::int64_t>(n, std::max<std::int64_t>(3 * k + 1, 30));
-    double tol = o.tol.value_or(default_tol(o.precision));
+    double tol = o.tol.value_or(epsilon_of(o.precision));
     std::int64_t max_iter = o.max_iter.value_or(std::max<std::int64_t>(1000, 10 * n));
     Apply<T> op(a, false);
     Basis<T> v{n, std::vector<T>(u(n * (m + 1)), T{})};
@@ -394,7 +274,7 @@ PartialResult lanczos(const Operator& a, const PartialOptions& o, std::string wh
             H[u(i + i * m)] = T(theta[u(c)]);
             T b = T(beta) * S[u(m - 1 + c * m)];
             H[u(keep + i * m)] = b;
-            H[u(i + keep * m)] = cj(b);
+            H[u(i + keep * m)] = conj_of(b);
         }
         v = std::move(nv);
         j0 = keep;
@@ -410,7 +290,7 @@ PartialResult lanczos(const Operator& a, const PartialOptions& o, std::string wh
             orthogonalize(v, keep + 1, w, h);
             for (std::int64_t i = 0; i < keep; ++i) {
                 H[u(keep + i * m)] = coupling[u(i)];
-                H[u(i + keep * m)] = cj(coupling[u(i)]);
+                H[u(i + keep * m)] = conj_of(coupling[u(i)]);
             }
             H[u(keep + keep * m)] = h[u(keep)];
             anorm = std::max(anorm, std::abs(std::real(h[u(keep)])));
@@ -466,21 +346,17 @@ PartialResult lanczos(const Operator& a, const PartialOptions& o, std::string wh
                 y[u(i)] += s * src[i];
             }
         }
-        double s = norm(y.data(), n);
+        double s = norm2(y.data(), n);
         for (std::int64_t i = 0; i < n; ++i) {
             y[u(i)] /= s;
         }
-        normalize_sign(y.data(), n);
+        fix_phase(y.data(), n, 1);
         for (std::int64_t i = 0; i < n; ++i) {
             vv[i * k + q] = y[u(i)];
         }
     }
     out.converged = converged;
     return out;
-}
-
-bool complex_dtype(DType d) {
-    return d == DType::Complex64 || d == DType::Complex128;
 }
 
 void check_k(std::int64_t k, std::int64_t n, const char* function) {
@@ -506,7 +382,7 @@ PartialResult partial_eigh(const Operator& a, const PartialOptions& o) {
                          o.which + "\"; pass one of these");
     }
     std::string which = o.shift_invert ? "largest_magnitude" : o.which;
-    bool complex = complex_dtype(a.dtype) || (o.v0.buffer() && complex_dtype(o.v0.dtype()));
+    bool complex = is_complex(a.dtype) || (o.v0.buffer() && is_complex(o.v0.dtype()));
     return complex ? lanczos<C>(a, o, which) : lanczos<double>(a, o, which);
 }
 
@@ -514,17 +390,11 @@ namespace {
 
 /** Schur form of the m x m complex matrix t (column-major) in place, z the Schur vectors. */
 void small_schur(std::int64_t m, std::vector<C>& t, std::vector<C>& z) {
-    Int nn = static_cast<Int>(m), sdim = 0, info = 0, lwork = -1;
-    char jobvs = 'V', sort = 'N';
-    std::vector<C> w(u(m)), q(1);
-    std::vector<double> rwork(u(m));
+    Int sdim = 0;
+    std::vector<C> w(u(m));
     z.assign(u(m * m), C{});
-    zgees_(&jobvs, &sort, nullptr, &nn, t.data(), &nn, &sdim, w.data(), z.data(), &nn, q.data(),
-           &lwork, rwork.data(), nullptr, &info);
-    lwork = std::max<Int>(1, static_cast<Int>(q[0].real()));
-    std::vector<C> work(u(lwork));
-    zgees_(&jobvs, &sort, nullptr, &nn, t.data(), &nn, &sdim, w.data(), z.data(), &nn, work.data(),
-           &lwork, rwork.data(), nullptr, &info);
+    Int info = lapack::gees('V', 'N', nullptr, m, t.data(), m, sdim, w.data(),
+                            static_cast<double*>(nullptr), z.data(), m);
     if (info != 0) {
         throw LinAlgError("partial_eig: the projected Schur decomposition did not converge; "
                           "check that the operator's products are finite");
@@ -533,13 +403,10 @@ void small_schur(std::int64_t m, std::vector<C>& t, std::vector<C>& z) {
 
 /** Reorder the Schur form so that the selected eigenvalues come first. */
 void reorder(std::int64_t m, std::vector<C>& t, std::vector<C>& z, const std::vector<int>& select) {
-    Int nn = static_cast<Int>(m), mm = 0, info = 0, lwork = std::max<Int>(1, nn);
-    char job = 'N', compq = 'V';
     std::vector<__LAPACK_bool> sel(select.begin(), select.end());
-    std::vector<C> w(u(m)), work(u(lwork));
-    double s = 0, sep = 0;
-    ztrsen_(&job, &compq, sel.data(), &nn, t.data(), &nn, z.data(), &nn, w.data(), &mm, &s, &sep,
-            work.data(), &lwork, &info);
+    std::vector<C> w(u(m));
+    Int count = 0;
+    Int info = lapack::trsen(sel.data(), m, t.data(), m, z.data(), m, w.data(), count);
     if (info != 0) {
         throw LinAlgError("partial_eig: reordering the Schur form failed");
     }
@@ -547,13 +414,8 @@ void reorder(std::int64_t m, std::vector<C>& t, std::vector<C>& z, const std::ve
 
 /** Eigenvectors of the upper triangular t (column-major): x, column-major, unit norm. */
 void triangular_vectors(std::int64_t m, std::vector<C> t, std::vector<C>& x) {
-    Int nn = static_cast<Int>(m), mm = 0, info = 0;
-    char side = 'R', howmny = 'A';
     x.assign(u(m * m), C{});
-    std::vector<C> work(u(2 * m));
-    std::vector<double> rwork(u(m));
-    ztrevc_(&side, &howmny, nullptr, &nn, t.data(), &nn, nullptr, &nn, x.data(), &nn, &nn, &mm,
-            work.data(), rwork.data(), &info);
+    lapack::trevc(m, t.data(), m, x.data(), m);
     for (std::int64_t c = 0; c < m; ++c) {
         double s = 0;
         for (std::int64_t r = 0; r < m; ++r) {
@@ -588,7 +450,7 @@ PartialResult partial_eig(const Operator& a, const PartialOptions& o) {
     // The subspace: max(3k + 1, 30) vectors (measured on 2-D Laplacians to need no more
     // products than ARPACK's 2k + 1 with implicit restarts).
     std::int64_t m = std::min<std::int64_t>(n, std::max<std::int64_t>(3 * k + 1, 30));
-    double tol = o.tol.value_or(default_tol(o.precision));
+    double tol = o.tol.value_or(epsilon_of(o.precision));
     std::int64_t max_iter = o.max_iter.value_or(std::max<std::int64_t>(1000, 10 * n));
     Apply<C> op(a, false);
     Basis<C> v{n, std::vector<C>(u(n * (m + 1)), C{})};
@@ -752,11 +614,11 @@ PartialResult partial_eig(const Operator& a, const PartialOptions& o) {
                 y[u(i)] += zx[u(r)] * src[i];
             }
         }
-        double s = norm(y.data(), n);
+        double s = norm2(y.data(), n);
         for (std::int64_t i = 0; i < n; ++i) {
             y[u(i)] /= s;
         }
-        normalize_sign(y.data(), n);
+        fix_phase(y.data(), n, 1);
         for (std::int64_t i = 0; i < n; ++i) {
             vv[i * k + q] = y[u(i)];
         }
@@ -786,7 +648,7 @@ Triplets<T> bidiagonalization(const Operator& a, const PartialOptions& o) {
     std::int64_t rows = a.rows, cols = a.cols, k = o.k;
     std::int64_t m =
         std::min<std::int64_t>(std::min(rows, cols), std::max<std::int64_t>(3 * k + 1, 30));
-    double tol = o.tol.value_or(default_tol(o.precision));
+    double tol = o.tol.value_or(epsilon_of(o.precision));
     std::int64_t max_iter = o.max_iter.value_or(std::max<std::int64_t>(1000, 10 * (rows + cols)));
     Apply<T> op(a, true);
     Basis<T> p{cols, std::vector<T>(u(cols * (m + 1)), T{})};
@@ -859,9 +721,8 @@ Triplets<T> bidiagonalization(const Operator& a, const PartialOptions& o) {
         }
         ub.assign(u(m * m), T{});
         vt.assign(u(mc * mc), T{});
-        auto mm = static_cast<Int>(m), nn = static_cast<Int>(mc);
-        if (lapack::gesdd<T>('A', mm, nn, work.data(), mm, sigma.data(), ub.data(), mm, vt.data(),
-                             nn) != 0) {
+        if (lapack::gesdd<T>('A', m, mc, work.data(), m, sigma.data(), ub.data(), m, vt.data(),
+                             mc) != 0) {
             throw LinAlgError("partial_svd: the projected SVD did not converge; check that the "
                               "operator's products are finite");
         }
@@ -886,7 +747,7 @@ Triplets<T> bidiagonalization(const Operator& a, const PartialOptions& o) {
             std::vector<T> sel(u(m * keep));
             for (std::int64_t i = 0; i < keep; ++i) {
                 for (std::int64_t r = 0; r < m; ++r) {
-                    sel[u(r + i * m)] = cj(vt[u(i + r * m)]);
+                    sel[u(r + i * m)] = conj_of(vt[u(i + r * m)]);
                 }
             }
             rotate(p, m, sel, keep, np.col(0));
@@ -896,7 +757,7 @@ Triplets<T> bidiagonalization(const Operator& a, const PartialOptions& o) {
         std::fill(B.begin(), B.end(), T{});
         for (std::int64_t i = 0; i < keep; ++i) {
             B[u(i + i * m)] = T(sigma[u(i)]);
-            B[u(i + keep * m)] = T(beta) * cj(ub[u(m - 1 + i * m)]);
+            B[u(i + keep * m)] = T(beta) * conj_of(ub[u(m - 1 + i * m)]);
         }
         p = std::move(np);
         q = std::move(nq);
@@ -910,7 +771,7 @@ Triplets<T> bidiagonalization(const Operator& a, const PartialOptions& o) {
     std::vector<T> sel(u(mc * k));
     for (std::int64_t i = 0; i < k; ++i) {
         for (std::int64_t r = 0; r < mc; ++r) {
-            sel[u(r + i * mc)] = cj(vt[u(i + r * mc)]);
+            sel[u(r + i * mc)] = conj_of(vt[u(i + r * mc)]);
         }
     }
     rotate(p, mc, sel, k, out.v.data());
@@ -932,7 +793,7 @@ PartialResult partial_svd(const Operator& a, const PartialOptions& o, const std:
         throw TypeError("partial_svd: the operator needs its adjoint (rmatvec); give the "
                         "LinearOperator an rmatvec, or pass a matrix");
     }
-    bool complex = complex_dtype(a.dtype);
+    bool complex = is_complex(a.dtype);
     PartialResult out;
     auto finish = [&]<class T>(std::vector<T>& uu, std::vector<double>& s, std::vector<T>& vv) {
         // uu: rows x k column-major, vv: cols x k column-major, s descending.
@@ -940,23 +801,9 @@ PartialResult partial_svd(const Operator& a, const PartialOptions& o, const std:
             T* uc = uu.data() + q * rows;
             T* vc = vv.data() + q * cols;
             // The sign rule on u; v follows.
-            std::int64_t best = 0;
-            double mbest = -1;
-            for (std::int64_t i = 0; i < rows; ++i) {
-                double m = std::abs(uc[i]);
-                if (m > mbest * (1 + 1e-14)) {
-                    mbest = m;
-                    best = i;
-                }
-            }
-            if (mbest > 0) {
-                T phase = cj(uc[best] / T(mbest));
-                for (std::int64_t i = 0; i < rows; ++i) {
-                    uc[i] *= phase;
-                }
-                for (std::int64_t i = 0; i < cols; ++i) {
-                    vc[i] *= phase;
-                }
+            T f = fix_phase(uc, rows, 1);
+            for (std::int64_t i = 0; i < cols; ++i) {
+                vc[i] *= f;
             }
         }
         out.u = NDArray::allocate(dtype_of<T>(), {rows, k});
@@ -971,12 +818,12 @@ PartialResult partial_svd(const Operator& a, const PartialOptions& o, const std:
                 ou[i * k + q] = uu[u(i + q * rows)];
             }
             for (std::int64_t i = 0; i < cols; ++i) {
-                ov[q * cols + i] = cj(vv[u(i + q * cols)]); // vh = v^H
+                ov[q * cols + i] = conj_of(vv[u(i + q * cols)]); // vh = v^H
             }
         }
     };
     if (method == "lanczos") {
-        bool cx = complex || (o.v0.buffer() && complex_dtype(o.v0.dtype()));
+        bool cx = complex || (o.v0.buffer() && is_complex(o.v0.dtype()));
         auto run = [&]<class T>() {
             Triplets<T> t = bidiagonalization<T>(a, o);
             finish.template operator()<T>(t.u, t.s, t.v);
@@ -998,16 +845,15 @@ PartialResult partial_svd(const Operator& a, const PartialOptions& o, const std:
     auto run = [&]<class T>() {
         Apply<T> op(a, true);
         auto qr_in_place = [](std::int64_t m, std::int64_t c, std::vector<T>& y) {
-            Int mm = static_cast<Int>(m), cc = static_cast<Int>(c);
             std::vector<T> tau(u(c));
-            lapack::geqrf(mm, cc, y.data(), mm, tau.data());
-            lapack::orgqr(mm, cc, cc, y.data(), mm, tau.data());
+            lapack::geqrf(m, c, y.data(), m, tau.data());
+            lapack::orgqr(m, c, c, y.data(), m, tau.data());
         };
-        std::vector<double> z(u(kCx<T> ? 2 * cols * l : cols * l));
+        std::vector<double> z(u(kComplex<T> ? 2 * cols * l : cols * l));
         random::fill_normal(o.draws, static_cast<std::int64_t>(z.size()), z.data());
         std::vector<T> omega(u(cols * l));
         for (std::int64_t i = 0; i < cols * l; ++i) {
-            if constexpr (kCx<T>) {
+            if constexpr (kComplex<T>) {
                 omega[u(i)] = T(z[u(2 * i)], z[u(2 * i + 1)]);
             } else {
                 omega[u(i)] = z[u(i)];
@@ -1032,28 +878,10 @@ PartialResult partial_svd(const Operator& a, const PartialOptions& o, const std:
         for (std::int64_t c = 0; c < l; ++c) {
             op.adjoint(y.data() + c * rows, w.data() + c * cols);
         }
-        Int mm = static_cast<Int>(cols), cc = static_cast<Int>(l), info = 0, lwork = -1;
         std::vector<double> s(u(l));
         std::vector<T> uw(u(cols * l)), vz(u(l * l));
-        char jobz = 'S';
-        T q{};
-        std::vector<Int> iwork(u(8 * l));
-        if constexpr (kCx<T>) {
-            std::vector<double> rwork(u(std::max<std::int64_t>(1, 5 * l * l + 7 * l)));
-            zgesdd_(&jobz, &mm, &cc, w.data(), &mm, s.data(), uw.data(), &mm, vz.data(), &cc, &q,
-                    &lwork, rwork.data(), iwork.data(), &info);
-            lwork = std::max<Int>(1, static_cast<Int>(q.real()));
-            std::vector<T> work(u(lwork));
-            zgesdd_(&jobz, &mm, &cc, w.data(), &mm, s.data(), uw.data(), &mm, vz.data(), &cc,
-                    work.data(), &lwork, rwork.data(), iwork.data(), &info);
-        } else {
-            dgesdd_(&jobz, &mm, &cc, w.data(), &mm, s.data(), uw.data(), &mm, vz.data(), &cc, &q,
-                    &lwork, iwork.data(), &info);
-            lwork = std::max<Int>(1, static_cast<Int>(q));
-            std::vector<T> work(u(lwork));
-            dgesdd_(&jobz, &mm, &cc, w.data(), &mm, s.data(), uw.data(), &mm, vz.data(), &cc,
-                    work.data(), &lwork, iwork.data(), &info);
-        }
+        Int info =
+            lapack::gesdd('S', cols, l, w.data(), cols, s.data(), uw.data(), cols, vz.data(), l);
         if (info != 0) {
             throw LinAlgError("partial_svd: the projected SVD did not converge; check that the "
                               "operator's products are finite");
@@ -1063,7 +891,7 @@ PartialResult partial_svd(const Operator& a, const PartialOptions& o, const std:
         std::vector<T> uu(u(rows * k), T{}), vv(u(cols * k));
         for (std::int64_t q2 = 0; q2 < k; ++q2) {
             for (std::int64_t r = 0; r < l; ++r) {
-                T zc = cj(vz[u(q2 + r * l)]); // (vz^H)[r, q2]
+                T zc = conj_of(vz[u(q2 + r * l)]); // (vz^H)[r, q2]
                 for (std::int64_t i = 0; i < rows; ++i) {
                     uu[u(i + q2 * rows)] += y[u(i + r * rows)] * zc;
                 }

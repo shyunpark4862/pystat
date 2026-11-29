@@ -64,7 +64,7 @@ R<T> mag(T v) {
 
 template <class T>
 T real_part(T v) {
-    if constexpr (kIsComplex<T>) {
+    if constexpr (kComplex<T>) {
         return T(v.real(), 0);
     } else {
         return v;
@@ -165,11 +165,11 @@ public:
                     }
                 }
                 if (gk == 0 && akk == 0) {
-                    throw LinAlgError(std::string(function) +
-                                      ": the matrix is singular (a zero pivot remains after "
-                                      "pivoting)" +
-                                      "; it has no unique solution, so for a least-squares "
-                                      "solution use iterative_least_squares");
+                    throw SingularError(std::string(function) +
+                                        ": the matrix is singular (a zero pivot remains after "
+                                        "pivoting)" +
+                                        "; it has no unique solution, so for a least-squares "
+                                        "solution use iterative_least_squares");
                 }
                 if (akk >= alpha * gk) {
                     pivot1(k);
@@ -275,24 +275,8 @@ private:
     /** c (m x m) -= w (m x k) * l^H with l (m x k, leading dimension ldl). */
     static void minus_product(std::int64_t m, std::int64_t k, const T* w, const T* l,
                               std::int64_t ldl, T* c, std::int64_t ldc) {
-        auto M = static_cast<int>(m), K = static_cast<int>(k);
-        auto LW = static_cast<int>(m), LL = static_cast<int>(ldl), LC = static_cast<int>(ldc);
-        if constexpr (std::is_same_v<T, double>) {
-            cblas_dgemm(CblasColMajor, CblasNoTrans, CblasTrans, M, M, K, -1.0, w, LW, l, LL, 1.0,
-                        c, LC);
-        } else if constexpr (std::is_same_v<T, float>) {
-            cblas_sgemm(CblasColMajor, CblasNoTrans, CblasTrans, M, M, K, -1.0f, w, LW, l, LL, 1.0f,
-                        c, LC);
-        } else {
-            T minus(-1), one(1);
-            if constexpr (std::is_same_v<T, std::complex<double>>) {
-                cblas_zgemm(CblasColMajor, CblasNoTrans, CblasConjTrans, M, M, K, &minus, w, LW, l,
-                            LL, &one, c, LC);
-            } else {
-                cblas_cgemm(CblasColMajor, CblasNoTrans, CblasConjTrans, M, M, K, &minus, w, LW, l,
-                            LL, &one, c, LC);
-            }
-        }
+        blas::gemm(CblasColMajor, CblasNoTrans, blas::adjoint_if<T>(true), m, m, k, T(-1), w, m, l,
+                   ldl, T(1), c, ldc);
     }
 
     std::vector<T> w_;
@@ -417,15 +401,6 @@ void factor_fronts(const Symbolic& s, const T* avals, Output<T>& out, const char
 }
 
 template <class T>
-NDArray to_ndarray(const std::vector<T>& v, DType d) {
-    NDArray a = NDArray::allocate(d, {static_cast<std::int64_t>(v.size())});
-    if (!v.empty()) {
-        std::memcpy(a.data(), v.data(), v.size() * sizeof(T));
-    }
-    return a;
-}
-
-template <class T>
 const T* data_of(const NDArray& a) {
     return reinterpret_cast<const T*>(a.data());
 }
@@ -438,14 +413,14 @@ void ldlt_numeric(Factor& out, const SparseMatrix& a, const char* function) {
     visit_float(out.dtype, [&]<class T>() {
         Output<T> o;
         factor_fronts<T>(*out.symbolic, data_of<T>(vals), o, function);
-        out.values = to_ndarray(o.L, out.dtype);
-        out.parts = LdltParts{.front_ptr = to_ndarray(o.front_ptr, DType::Int64),
-                              .idx = to_ndarray(o.idx, DType::Int32),
-                              .npiv = to_ndarray(o.npiv, DType::Int64),
-                              .lptr = to_ndarray(o.lptr, DType::Int64),
-                              .psize = to_ndarray(o.psize, DType::UInt8),
-                              .d = to_ndarray(o.d, out.dtype),
-                              .e = to_ndarray(o.e, out.dtype),
+        out.values = to_array(o.L, out.dtype);
+        out.parts = LdltParts{.front_ptr = to_array(o.front_ptr, DType::Int64),
+                              .idx = to_array(o.idx, DType::Int32),
+                              .npiv = to_array(o.npiv, DType::Int64),
+                              .lptr = to_array(o.lptr, DType::Int64),
+                              .psize = to_array(o.psize, DType::UInt8),
+                              .d = to_array(o.d, out.dtype),
+                              .e = to_array(o.e, out.dtype),
                               .a_values = vals.copy()};
     });
 }
@@ -565,7 +540,7 @@ void solve_typed(const Factor& f, B* y, std::int64_t k) {
 void ldlt_solve(const Factor& f, NDArray& work, std::int64_t k) {
     visit_float(f.dtype, [&]<class T>() {
         visit_float(work.dtype(), [&]<class B>() {
-            if constexpr ((kIsComplex<B> || !kIsComplex<T>) &&
+            if constexpr ((kComplex<B> || !kComplex<T>) &&
                           sizeof(lp::Real<B>) >= sizeof(lp::Real<T>)) {
                 solve_typed<T, B>(f, reinterpret_cast<B*>(work.data()), k);
             }

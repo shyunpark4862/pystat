@@ -21,14 +21,11 @@
 #include "array/ndarray.hpp"
 #include "base/error.hpp"
 #include "base/thread_pool.hpp"
+#include "linalg/element.hpp"
 #include "linalg/lapack.hpp"
 #include "linalg/linalg.hpp"
 
 namespace pyst::linalg::detail {
-
-using lapack::Int;
-using lapack::kComplex;
-using lapack::Real;
 
 /**
  * Index of the first entry of largest magnitude among n contiguous values: for real values the
@@ -68,21 +65,46 @@ std::int64_t first_largest(const T* x, std::int64_t n) {
     return best;
 }
 
+/**
+ * The sign rule of section 3: scale a vector (n entries, `stride` apart) by a unit factor so
+ * that its entry of largest magnitude (the first on ties) is real and positive. Returns the
+ * factor.
+ */
+template <class T>
+T fix_phase(T* x, std::int64_t n, std::int64_t stride) {
+    std::int64_t best = 0;
+    Real<T> size = -1;
+    if (stride == 1 && n > 0) {
+        best = first_largest(x, n);
+        size = std::abs(x[best]);
+    } else {
+        for (std::int64_t i = 0; i < n; ++i) {
+            Real<T> m = std::abs(x[i * stride]);
+            if (m > size) {
+                size = m;
+                best = i;
+            }
+        }
+    }
+    if (!(size > 0)) {
+        return T(1);
+    }
+    T f = conj_of(x[best * stride] / size);
+    for (std::int64_t i = 0; i < n; ++i) {
+        x[i * stride] *= f;
+    }
+    x[best * stride] = T(size);
+    return f;
+}
+
 /** The computation dtype of a linear-algebra argument: bool and integers widen to float64. */
 inline DType compute_dtype(DType d, const char* function) {
-    switch (d) {
-    case DType::Float32:
-    case DType::Float64:
-    case DType::Complex64:
-    case DType::Complex128:
-        return d;
-    case DType::String:
+    if (d == DType::String) {
         throw TypeError(std::string(function) +
                         ": linear algebra is not defined for strings; convert numbers stored as "
                         "text with astype(pyst.float64)");
-    default:
-        return DType::Float64;
     }
+    return float_dtype(d);
 }
 
 inline DType joint_dtype(const NDArray& a, const NDArray& b, const char* function) {
@@ -137,34 +159,6 @@ inline NDArray contiguous(const NDArray& x, const Shape& shape, DType d) {
     NDArray out = NDArray::allocate(d, shape);
     cast_into(view, out, ignored);
     return out;
-}
-
-/** Call f.template operator()<T>() for the element type of a floating dtype. */
-template <class F>
-void dispatch(DType d, F&& f) {
-    switch (d) {
-    case DType::Float32:
-        f.template operator()<float>();
-        break;
-    case DType::Float64:
-        f.template operator()<double>();
-        break;
-    case DType::Complex64:
-        f.template operator()<std::complex<float>>();
-        break;
-    default:
-        f.template operator()<std::complex<double>>();
-        break;
-    }
-}
-
-template <class T>
-T conj_of(T v) {
-    if constexpr (kComplex<T>) {
-        return std::conj(v);
-    } else {
-        return v;
-    }
 }
 
 /** Matrices with more elements than this are transposed by several threads. */
@@ -357,29 +351,6 @@ std::complex<double> widen(T v) {
     } else {
         return {static_cast<double>(v), 0.0};
     }
-}
-
-/** Conjugate n values in place (nothing for real types). */
-template <class T>
-void conjugate(T* v, std::int64_t n) {
-    if constexpr (kComplex<T>) {
-        for (std::int64_t i = 0; i < n; ++i) {
-            v[i] = std::conj(v[i]);
-        }
-    }
-}
-
-/** Whether all n values are finite: x - x is 0 exactly for finite x and nan otherwise. */
-template <class T>
-bool all_finite(const T* p, std::int64_t n) {
-    using R = Real<T>;
-    const R* r = reinterpret_cast<const R*>(p);
-    std::int64_t count = kComplex<T> ? 2 * n : n;
-    bool bad = false;
-    for (std::int64_t i = 0; i < count; ++i) {
-        bad |= !(r[i] - r[i] == R(0));
-    }
-    return !bad;
 }
 
 /** The message of non-finite input: matrix arguments that are factored or decomposed must be

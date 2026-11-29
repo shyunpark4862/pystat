@@ -17,28 +17,18 @@
 
 #include "array/cast.hpp"
 #include "base/error.hpp"
+#include "linalg/element.hpp"
 
 namespace pyst::sparse {
 
 namespace {
 
 using C = std::complex<double>;
-
-auto u(std::int64_t i) {
-    return static_cast<std::size_t>(i);
-}
-
-template <class T>
-constexpr bool kCx = std::is_same_v<T, C>;
-
-template <class T>
-T cj(T v) {
-    if constexpr (kCx<T>) {
-        return std::conj(v);
-    } else {
-        return v;
-    }
-}
+using linalg::detail::conj_of;
+using linalg::detail::dtype_of;
+using linalg::detail::is_complex;
+using linalg::detail::kComplex;
+using linalg::detail::u;
 
 /** y = op(x) for one vector; the lengths are those of the operator. */
 template <class T>
@@ -114,13 +104,13 @@ double estimate(std::int64_t rows, std::int64_t n, const Product<T>& fwd, const 
         std::vector<T> s(y.size());
         for (std::size_t i = 0; i < y.size(); ++i) {
             double m = std::abs(y[i]);
-            if constexpr (kCx<T>) {
+            if constexpr (kComplex<T>) {
                 s[i] = m == 0 ? T(1) : y[i] / m;
             } else {
                 s[i] = y[i] >= 0 ? 1.0 : -1.0;
             }
         }
-        if constexpr (!kCx<T>) {
+        if constexpr (!kComplex<T>) {
             // Every column of s parallel to a column of the previous signs: no new information.
             if (!old_signs.empty()) {
                 bool all_parallel = true;
@@ -262,12 +252,12 @@ double inf_norm(const std::vector<T>& x) {
 template <class T>
 NDArray run(const linalg::Operator& a, const NDArray& b, double t0,
             const std::vector<double>* times, const ExpmShift& shift, DType out) {
-    DType d = kCx<T> ? DType::Complex128 : DType::Float64;
+    DType d = dtype_of<T>();
     std::int64_t n = a.cols;
     std::int64_t k = b.ndim() == 2 ? b.shape()[1] : 1;
     linalg::LinearMap map = a.realize(d, a.has_adjoint);
     T mu{};
-    if constexpr (kCx<T>) {
+    if constexpr (kComplex<T>) {
         mu = shift.mu;
     } else {
         mu = shift.mu.real();
@@ -284,7 +274,7 @@ NDArray run(const linalg::Operator& a, const NDArray& b, double t0,
         map.apply_adjoint(x, y);
         if (mu != T{}) {
             for (std::int64_t i = 0; i < n; ++i) {
-                y[i] -= cj(mu) * x[i];
+                y[i] -= conj_of(mu) * x[i];
             }
         }
     };
@@ -379,10 +369,6 @@ NDArray run(const linalg::Operator& a, const NDArray& b, double t0,
     return cast(r, out, ignored);
 }
 
-bool complex_dtype(DType d) {
-    return d == DType::Complex64 || d == DType::Complex128;
-}
-
 } // namespace
 
 double one_norm_estimate(const linalg::Operator& a, std::int64_t blocks) {
@@ -394,7 +380,7 @@ double one_norm_estimate(const linalg::Operator& a, std::int64_t blocks) {
         throw TypeError("one_norm_estimate: the LinearOperator needs its rmatvec; give it an "
                         "rmatvec, or pass a sparse matrix");
     }
-    bool cx = complex_dtype(a.dtype);
+    bool cx = is_complex(a.dtype);
     linalg::LinearMap map = a.realize(cx ? DType::Complex128 : DType::Float64, true);
     auto go = [&]<class T>() {
         Product<T> f = [&](const T* x, T* y) {
@@ -431,7 +417,7 @@ NDArray expm_multiply(const linalg::Operator& a, const NDArray& b, double t,
         throw TypeError("expm_multiply: the LinearOperator needs its rmatvec (for the 1-norm "
                         "estimate); give it an rmatvec, or pass a sparse matrix");
     }
-    bool cx = complex_dtype(a.dtype) || complex_dtype(b.dtype()) || shift.mu.imag() != 0;
+    bool cx = is_complex(a.dtype) || is_complex(b.dtype()) || shift.mu.imag() != 0;
     return cx ? run<C>(a, b, t, times, shift, out) : run<double>(a, b, t, times, shift, out);
 }
 

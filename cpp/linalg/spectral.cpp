@@ -15,6 +15,7 @@
 
 #include <Accelerate/Accelerate.h>
 
+#include "linalg/blas.hpp"
 #include "linalg/common.hpp"
 #include "linalg/linalg.hpp"
 
@@ -23,33 +24,6 @@ namespace pyst::linalg {
 using namespace detail;
 
 namespace {
-
-#define PYST_LAPACK(name, ...)                                                                     \
-    do {                                                                                           \
-        if constexpr (std::is_same_v<T, float>) {                                                  \
-            s##name##_(__VA_ARGS__);                                                               \
-        } else if constexpr (std::is_same_v<T, double>) {                                          \
-            d##name##_(__VA_ARGS__);                                                               \
-        } else if constexpr (std::is_same_v<T, std::complex<float>>) {                             \
-            c##name##_(__VA_ARGS__);                                                               \
-        } else {                                                                                   \
-            z##name##_(__VA_ARGS__);                                                               \
-        }                                                                                          \
-    } while (false)
-
-// The orthogonal (real) or unitary (complex) generator of Q from reflectors.
-#define PYST_LAPACK_ORUN(or_, un_, ...)                                                            \
-    do {                                                                                           \
-        if constexpr (std::is_same_v<T, float>) {                                                  \
-            s##or_##_(__VA_ARGS__);                                                                \
-        } else if constexpr (std::is_same_v<T, double>) {                                          \
-            d##or_##_(__VA_ARGS__);                                                                \
-        } else if constexpr (std::is_same_v<T, std::complex<float>>) {                             \
-            c##un_##_(__VA_ARGS__);                                                                \
-        } else {                                                                                   \
-            z##un_##_(__VA_ARGS__);                                                                \
-        }                                                                                          \
-    } while (false)
 
 /** The eigenvalue selection of schur and qz, read by the LAPACK callbacks below. */
 thread_local SchurSort current_sort = SchurSort::None;
@@ -95,86 +69,36 @@ __LAPACK_bool select_complex_pencil(C* a, C* b) {
                : 0;
 }
 
-template <class T>
-Int query(T q) {
-    return std::max<Int>(1, static_cast<Int>(std::real(q)));
-}
-
 /** Schur form a = z t zᴴ in place (a becomes t, vs gets z); returns info, sdim the count. */
 template <class T>
 Int gees(Int n, T* a, T* vs, Int& sdim) {
-    Int info = 0;
-    char jobvs = 'V';
     char sort = current_sort == SchurSort::None ? 'N' : 'S';
-    Int lwork = -1;
-    T q{};
-    std::vector<__LAPACK_bool> bwork(static_cast<std::size_t>(std::max<Int>(n, 1)));
+    std::size_t len = static_cast<std::size_t>(std::max<Int>(n, 1));
+    std::vector<T> w(len);
     if constexpr (kComplex<T>) {
-        std::vector<T> w(static_cast<std::size_t>(std::max<Int>(n, 1)));
-        std::vector<Real<T>> rwork(static_cast<std::size_t>(std::max<Int>(n, 1)));
-        auto sel = &select_complex<T>;
-        PYST_LAPACK(gees, &jobvs, &sort, sel, &n, a, &n, &sdim, w.data(), vs, &n, &q, &lwork,
-                    rwork.data(), bwork.data(), &info);
-        lwork = query(q);
-        std::vector<T> work(static_cast<std::size_t>(lwork));
-        PYST_LAPACK(gees, &jobvs, &sort, sel, &n, a, &n, &sdim, w.data(), vs, &n, work.data(),
-                    &lwork, rwork.data(), bwork.data(), &info);
+        return lapack::gees('V', sort, &select_complex<T>, n, a, n, sdim, w.data(),
+                            static_cast<Real<T>*>(nullptr), vs, n);
     } else {
-        std::vector<T> wr(static_cast<std::size_t>(std::max<Int>(n, 1)));
-        std::vector<T> wi(static_cast<std::size_t>(std::max<Int>(n, 1)));
-        auto sel = &select_real<T>;
-        PYST_LAPACK(gees, &jobvs, &sort, sel, &n, a, &n, &sdim, wr.data(), wi.data(), vs, &n, &q,
-                    &lwork, bwork.data(), &info);
-        lwork = query(q);
-        std::vector<T> work(static_cast<std::size_t>(lwork));
-        PYST_LAPACK(gees, &jobvs, &sort, sel, &n, a, &n, &sdim, wr.data(), wi.data(), vs, &n,
-                    work.data(), &lwork, bwork.data(), &info);
+        std::vector<T> wi(len);
+        return lapack::gees('V', sort, &select_real<T>, n, a, n, sdim, w.data(), wi.data(), vs, n);
     }
-    return info;
 }
 
 /** Generalized Schur form a = q aa zᴴ, b = q bb zᴴ in place (a, b become aa, bb). */
 template <class T>
 Int gges(Int n, T* a, T* b, T* vsl, T* vsr, Int& sdim) {
-    Int info = 0;
-    char job = 'V';
     char sort = current_sort == SchurSort::None ? 'N' : 'S';
-    Int lwork = -1;
-    T q{};
     std::size_t len = static_cast<std::size_t>(std::max<Int>(n, 1));
-    std::vector<__LAPACK_bool> bwork(len);
+    std::vector<T> alpha(len);
     std::vector<T> beta(len);
     if constexpr (kComplex<T>) {
-        std::vector<T> alpha(len);
-        std::vector<Real<T>> rwork(8 * len);
-        auto sel = &select_complex_pencil<T>;
-        PYST_LAPACK(gges, &job, &job, &sort, sel, &n, a, &n, b, &n, &sdim, alpha.data(),
-                    beta.data(), vsl, &n, vsr, &n, &q, &lwork, rwork.data(), bwork.data(), &info);
-        lwork = query(q);
-        std::vector<T> work(static_cast<std::size_t>(lwork));
-        PYST_LAPACK(gges, &job, &job, &sort, sel, &n, a, &n, b, &n, &sdim, alpha.data(),
-                    beta.data(), vsl, &n, vsr, &n, work.data(), &lwork, rwork.data(), bwork.data(),
-                    &info);
+        return lapack::gges('V', sort, &select_complex_pencil<T>, n, a, n, b, n, sdim, alpha.data(),
+                            static_cast<Real<T>*>(nullptr), beta.data(), vsl, n, vsr, n);
     } else {
-        std::vector<T> ar(len);
-        std::vector<T> ai(len);
-        auto sel = &select_real_pencil<T>;
-        PYST_LAPACK(gges, &job, &job, &sort, sel, &n, a, &n, b, &n, &sdim, ar.data(), ai.data(),
-                    beta.data(), vsl, &n, vsr, &n, &q, &lwork, bwork.data(), &info);
-        lwork = query(q);
-        std::vector<T> work(static_cast<std::size_t>(lwork));
-        PYST_LAPACK(gges, &job, &job, &sort, sel, &n, a, &n, b, &n, &sdim, ar.data(), ai.data(),
-                    beta.data(), vsl, &n, vsr, &n, work.data(), &lwork, bwork.data(), &info);
+        std::vector<T> alphai(len);
+        return lapack::gges('V', sort, &select_real_pencil<T>, n, a, n, b, n, sdim, alpha.data(),
+                            alphai.data(), beta.data(), vsl, n, vsr, n);
     }
-    return info;
-}
-
-DType real_dtype_of(DType d) {
-    return d == DType::Complex64 ? DType::Float32 : (d == DType::Complex128 ? DType::Float64 : d);
-}
-
-DType complex_dtype_of(DType d) {
-    return d == DType::Float32 || d == DType::Complex64 ? DType::Complex64 : DType::Complex128;
 }
 
 /** Restores the previous selection when a call ends, also on errors. */
@@ -190,9 +114,6 @@ struct SortScope {
 template <class T>
 void gemm_rows(bool ta, bool tb, std::int64_t m, std::int64_t n, std::int64_t k, const T* a,
                std::int64_t lda, const T* b, std::int64_t ldb, T* c, std::int64_t ldc) {
-    auto op = [](bool t) {
-        return t ? (kComplex<T> ? CblasConjTrans : CblasTrans) : CblasNoTrans;
-    };
     if (m == 0 || n == 0) {
         return;
     }
@@ -200,20 +121,8 @@ void gemm_rows(bool ta, bool tb, std::int64_t m, std::int64_t n, std::int64_t k,
         std::fill(c, c + m * ldc, T(0));
         return;
     }
-    if constexpr (std::is_same_v<T, double>) {
-        cblas_dgemm(CblasRowMajor, op(ta), op(tb), m, n, k, 1.0, a, lda, b, ldb, 0.0, c, ldc);
-    } else if constexpr (std::is_same_v<T, float>) {
-        cblas_sgemm(CblasRowMajor, op(ta), op(tb), m, n, k, 1.0F, a, lda, b, ldb, 0.0F, c, ldc);
-    } else {
-        T one(1), zero(0);
-        if constexpr (std::is_same_v<T, std::complex<double>>) {
-            cblas_zgemm(CblasRowMajor, op(ta), op(tb), m, n, k, &one, a, lda, b, ldb, &zero, c,
-                        ldc);
-        } else {
-            cblas_cgemm(CblasRowMajor, op(ta), op(tb), m, n, k, &one, a, lda, b, ldb, &zero, c,
-                        ldc);
-        }
-    }
+    blas::gemm(CblasRowMajor, blas::adjoint_if<T>(ta), blas::adjoint_if<T>(tb), m, n, k, T(1), a,
+               lda, b, ldb, T(0), c, ldc);
 }
 
 /** Store a column-major n x n buffer into matrix t of a C-order stack. */
@@ -229,7 +138,7 @@ void need_finite_stack(const NDArray& a_in, const char* function) {
     NDArray a = contiguous(a_in, a_in.shape(), d);
     std::int64_t size = rows(a) * cols(a);
     std::int64_t count = shape_size(batch_of(a, 2), function);
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         for (std::int64_t t = 0; t < count; ++t) {
             need_finite<T>(a, t, size, function, count);
         }
@@ -274,7 +183,7 @@ void hessenberg(const NDArray& a_in, NDArray& h, NDArray& q) {
     h = NDArray::allocate(d, a_in.shape());
     q = NDArray::allocate(d, a_in.shape());
     std::int64_t count = shape_size(batch, name);
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
             std::vector<T> w;
             std::vector<T> tau(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
@@ -284,16 +193,8 @@ void hessenberg(const NDArray& a_in, NDArray& h, NDArray& q) {
                 Int nn = n;
                 Int ilo = 1;
                 Int ihi = n;
-                Int info = 0;
                 if (n > 1) {
-                    Int lwork = -1;
-                    T qy{};
-                    PYST_LAPACK(gehrd, &nn, &ilo, &ihi, w.data(), &nn, tau.data(), &qy, &lwork,
-                                &info);
-                    lwork = query(qy);
-                    std::vector<T> work(static_cast<std::size_t>(lwork));
-                    PYST_LAPACK(gehrd, &nn, &ilo, &ihi, w.data(), &nn, tau.data(), work.data(),
-                                &lwork, &info);
+                    lapack::gehrd(nn, ilo, ihi, w.data(), nn, tau.data());
                 }
                 std::vector<T> qw = w;
                 // H is w with the reflectors below the subdiagonal cleared.
@@ -303,14 +204,7 @@ void hessenberg(const NDArray& a_in, NDArray& h, NDArray& q) {
                     }
                 }
                 if (n > 1) {
-                    Int lwork = -1;
-                    T qy{};
-                    PYST_LAPACK_ORUN(orghr, unghr, &nn, &ilo, &ihi, qw.data(), &nn, tau.data(), &qy,
-                                     &lwork, &info);
-                    lwork = query(qy);
-                    std::vector<T> work(static_cast<std::size_t>(lwork));
-                    PYST_LAPACK_ORUN(orghr, unghr, &nn, &ilo, &ihi, qw.data(), &nn, tau.data(),
-                                     work.data(), &lwork, &info);
+                    lapack::orghr(nn, ilo, ihi, qw.data(), nn, tau.data());
                 } else if (n == 1) {
                     qw[0] = T(1);
                 }
@@ -327,12 +221,12 @@ void schur(const NDArray& a_in, bool complex_output, SchurSort sort, NDArray& t_
     need_square(a_in, name, "a");
     std::int64_t n = rows(a_in);
     DType d = compute_dtype(a_in.dtype(), name);
-    bool input_complex = d == DType::Complex64 || d == DType::Complex128;
+    bool input_complex = is_complex(d);
     if (input_complex && !complex_output) {
         throw ValueError("schur: complex input has no real Schur form; use output=\"complex\"");
     }
     if (complex_output) {
-        d = complex_dtype_of(d);
+        d = complex_dtype(d);
     }
     Shape batch = batch_of(a_in, 2);
     NDArray a = contiguous(a_in, a_in.shape(), d);
@@ -340,7 +234,7 @@ void schur(const NDArray& a_in, bool complex_output, SchurSort sort, NDArray& t_
     z_out = NDArray::allocate(d, a_in.shape());
     count_out = NDArray::allocate(DType::Int64, batch);
     std::int64_t count = shape_size(batch, name);
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         auto* c = reinterpret_cast<std::int64_t*>(count_out.data());
         for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
             // The selection is thread-local: every block sets it on the thread that runs it.
@@ -380,13 +274,13 @@ void qz(const NDArray& a_in, const NDArray& b_in, bool complex_output, SchurSort
                          "n x n 'a'");
     }
     DType d = joint_dtype(a_in, b_in, name);
-    bool input_complex = d == DType::Complex64 || d == DType::Complex128;
+    bool input_complex = is_complex(d);
     if (input_complex && !complex_output) {
         throw ValueError("qz: complex input has no real generalized Schur form; use "
                          "output=\"complex\"");
     }
     if (complex_output) {
-        d = complex_dtype_of(d);
+        d = complex_dtype(d);
     }
     Shape batch = broadcast_shapes(batch_of(a_in, 2), batch_of(b_in, 2), name);
     Shape full = with_core(batch, {n, n});
@@ -398,7 +292,7 @@ void qz(const NDArray& a_in, const NDArray& b_in, bool complex_output, SchurSort
     z = NDArray::allocate(d, full);
     count_out = NDArray::allocate(DType::Int64, batch);
     std::int64_t count = shape_size(batch, name);
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         auto* c = reinterpret_cast<std::int64_t*>(count_out.data());
         for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
             SortScope scope(sort);
@@ -450,7 +344,7 @@ void polar(const NDArray& a_in, bool left, NDArray& u_out, NDArray& p_out) {
     u_out = NDArray::allocate(d, with_core(batch, {m, n}));
     p_out = NDArray::allocate(d, with_core(batch, {side, side}));
     std::int64_t count = shape_size(batch, name);
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         for_each_matrix(count, std::max(m, n), [&](std::int64_t lo, std::int64_t hi) {
             for (std::int64_t t = lo; t < hi; ++t) {
                 const T* uu = reinterpret_cast<const T*>(u.data()) + t * m * k;
@@ -493,7 +387,7 @@ NDArray null_space(const NDArray& a_in, double rtol) {
     double tol = rtol < 0 ? default_rtol(a_in) : rtol;
     DType d = vh.dtype();
     NDArray out;
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         const auto* ss = reinterpret_cast<const Real<T>*>(s.data());
         std::int64_t k = std::min(m, n);
         std::int64_t r = 0;
@@ -527,7 +421,7 @@ NDArray column_space(const NDArray& a_in, double rtol) {
     double tol = rtol < 0 ? default_rtol(a_in) : rtol;
     DType d = u.dtype();
     NDArray out;
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         const auto* ss = reinterpret_cast<const Real<T>*>(s.data());
         std::int64_t k = std::min(m, n);
         std::int64_t r = 0;
@@ -563,8 +457,8 @@ NDArray subspace_angles(const NDArray& a_in, const NDArray& b_in) {
     std::int64_t ka = cols(qa);
     std::int64_t kb = cols(qb);
     std::int64_t k = std::min(ka, kb);
-    NDArray out = NDArray::allocate(real_dtype_of(d), {k});
-    dispatch(d, [&]<class T>() {
+    NDArray out = NDArray::allocate(real_dtype(d), {k});
+    visit_float(d, [&]<class T>() {
         const T* x = reinterpret_cast<const T*>(qa.data());
         const T* y = reinterpret_cast<const T*>(qb.data());
         // c = qaᴴ qb (ka x kb): its singular values are the cosines.
@@ -630,7 +524,7 @@ void eig_tridiagonal(const NDArray& d_in, const NDArray& e_in, bool vectors, con
                          "the n - 1 off-diagonal entries");
     }
     DType d = joint_dtype(d_in, e_in, name);
-    if (d == DType::Complex64 || d == DType::Complex128) {
+    if (is_complex(d)) {
         throw TypeError("eig_tridiagonal: takes the real diagonals of a symmetric tridiagonal "
                         "matrix; for a Hermitian one use eig with structure=\"hermitian\"");
     }
@@ -656,7 +550,7 @@ void eig_tridiagonal(const NDArray& d_in, const NDArray& e_in, bool vectors, con
         }
         return;
     }
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         if constexpr (!kComplex<T>) {
             std::int64_t width = range.by_index ? range.last - range.first : n;
             std::vector<T> diag;
@@ -681,42 +575,13 @@ void eig_tridiagonal(const NDArray& d_in, const NDArray& e_in, bool vectors, con
                 Int info = 0;
                 char jobz = vectors ? 'V' : 'N';
                 if (n > 0 && !range.by_index && !range.by_value) {
-                    Int lwork = -1;
-                    Int liwork = -1;
-                    T qy{};
-                    Int iq = 0;
-                    PYST_LAPACK(stevd, &jobz, &nn, diag.data(), off.data(), z, &nn, &qy, &lwork,
-                                &iq, &liwork, &info);
-                    lwork = query(qy);
-                    liwork = std::max<Int>(1, iq);
-                    auto work =
-                        std::make_unique_for_overwrite<T[]>(static_cast<std::size_t>(lwork));
-                    std::vector<Int> iwork(static_cast<std::size_t>(liwork));
-                    PYST_LAPACK(stevd, &jobz, &nn, diag.data(), off.data(), z, &nn, work.get(),
-                                &lwork, iwork.data(), &liwork, &info);
+                    info = lapack::stevd(jobz, nn, diag.data(), off.data(), z, nn);
                     std::copy(diag.begin(), diag.end(), values.begin());
                 } else if (n > 0 && width > 0) {
                     char rng = range.by_index ? 'I' : 'V';
-                    T vl = static_cast<T>(range.low);
-                    T vu = static_cast<T>(range.high);
-                    Int il = range.first + 1;
-                    Int iu = range.last;
-                    T abstol = 0;
-                    std::vector<Int> isuppz(static_cast<std::size_t>(2 * n));
-                    Int lwork = -1;
-                    Int liwork = -1;
-                    T qy{};
-                    Int iq = 0;
-                    PYST_LAPACK(stevr, &jobz, &rng, &nn, diag.data(), off.data(), &vl, &vu, &il,
-                                &iu, &abstol, &found, values.data(), z, &nn, isuppz.data(), &qy,
-                                &lwork, &iq, &liwork, &info);
-                    lwork = query(qy);
-                    liwork = std::max<Int>(1, iq);
-                    std::vector<T> work(static_cast<std::size_t>(lwork));
-                    std::vector<Int> iwork(static_cast<std::size_t>(liwork));
-                    PYST_LAPACK(stevr, &jobz, &rng, &nn, diag.data(), off.data(), &vl, &vu, &il,
-                                &iu, &abstol, &found, values.data(), z, &nn, isuppz.data(),
-                                work.data(), &lwork, iwork.data(), &liwork, &info);
+                    info = lapack::stevr(jobz, rng, nn, diag.data(), off.data(),
+                                         static_cast<T>(range.low), static_cast<T>(range.high),
+                                         range.first + 1, range.last, found, values.data(), z, nn);
                 } else {
                     found = 0;
                 }
@@ -755,8 +620,5 @@ void eig_tridiagonal(const NDArray& d_in, const NDArray& e_in, bool vectors, con
         }
     });
 }
-
-#undef PYST_LAPACK
-#undef PYST_LAPACK_ORUN
 
 } // namespace pyst::linalg

@@ -21,19 +21,6 @@ namespace {
 
 using namespace detail;
 
-DType float_dtype(DType a, DType b) {
-    DType d = promote(a, b).value_or(DType::Float64);
-    switch (d) {
-    case DType::Float32:
-    case DType::Float64:
-    case DType::Complex64:
-    case DType::Complex128:
-        return d;
-    default:
-        return DType::Float64;
-    }
-}
-
 /** Row-oriented substitution with the lower (or upper) triangle of the CSR matrix t. */
 template <class T>
 void substitute(const SparseMatrix& t, const T* tv, T* x, std::int64_t k, bool lower, bool unit,
@@ -59,12 +46,12 @@ void substitute(const SparseMatrix& t, const T* tv, T* x, std::int64_t k, bool l
             }
         }
         if (diag == T{}) {
-            throw LinAlgError(std::string(function) +
-                              ": the triangular matrix is singular (zero "
-                              "diagonal entry at " +
-                              std::to_string(i) +
-                              "); it has no unique solution, so for a least-squares solution use "
-                              "iterative_least_squares");
+            throw SingularError(std::string(function) +
+                                ": the triangular matrix is singular (zero "
+                                "diagonal entry at " +
+                                std::to_string(i) +
+                                "); it has no unique solution, so for a least-squares solution use "
+                                "iterative_least_squares");
         }
         if (!unit) {
             for (std::int64_t c = 0; c < k; ++c) {
@@ -82,7 +69,8 @@ NDArray triangular(const SparseMatrix& a, const NDArray& b, bool lower, bool tra
     if (!t.csr) {
         t = asformat(t, true);
     }
-    DType d = float_dtype(a.dtype(), b.dtype());
+    check_finite(t.data, function);
+    DType d = linalg::detail::float_dtype(promote(a.dtype(), b.dtype()).value_or(DType::Float64));
     WarningFlags ignored;
     NDArray x = cast(b.c_contiguous() ? b : b.copy(), d, ignored);
     if (x.data() == b.data()) {
@@ -97,7 +85,7 @@ NDArray triangular(const SparseMatrix& a, const NDArray& b, bool lower, bool tra
     return x;
 }
 
-void check_b(const SparseMatrix& a, const NDArray& b, std::int64_t rows, const char* function) {
+void check_b(const NDArray& b, std::int64_t rows, const char* function) {
     if (b.ndim() != 1 && b.ndim() != 2) {
         throw ValueError(std::string(function) + ": b must have one or two dimensions, got " +
                          std::to_string(b.ndim()) + "; pass b of shape (n,) or (n, k)");
@@ -112,7 +100,6 @@ void check_b(const SparseMatrix& a, const NDArray& b, std::int64_t rows, const c
                         ": b must be numeric; convert numbers stored as text with "
                         "b.astype(pyst.float64)");
     }
-    (void)a;
 }
 
 } // namespace
@@ -124,16 +111,12 @@ NDArray solve(const SparseMatrix& a, const NDArray& b, linalg::Structure structu
         throw ValueError("solve: a must be square, got (" + std::to_string(a.rows) + ", " +
                          std::to_string(a.cols) + "); use least_squares for rectangular systems");
     }
-    check_b(a, b, a.rows, function);
+    check_b(b, a.rows, function);
     using linalg::Structure;
     if (structure == Structure::Lower || structure == Structure::Upper) {
         return triangular(a, b, structure == Structure::Lower, transpose, unit_diagonal);
     }
-    if (unit_diagonal) {
-        throw ValueError("solve: unit_diagonal applies to structure=\"lower\" or \"upper\" "
-                         "only; pass one of these or omit unit_diagonal");
-    }
-    bool complex = a.dtype() == DType::Complex64 || a.dtype() == DType::Complex128;
+    bool complex = is_complex(a.dtype());
     std::string kind = "lu";
     if (structure == Structure::PositiveDefinite) {
         kind = "cholesky";
@@ -146,7 +129,7 @@ NDArray solve(const SparseMatrix& a, const NDArray& b, linalg::Structure structu
 }
 
 NDArray least_squares(const SparseMatrix& a, const NDArray& b) {
-    check_b(a, b, a.rows, "least_squares");
+    check_b(b, a.rows, "least_squares");
     Factor f = factorize(a, "qr", "default", "least_squares");
     return factor_solve(f, b, false);
 }
@@ -159,17 +142,13 @@ void logdet(const SparseMatrix& a, NDArray& sign, NDArray& logabsdet) {
     try {
         Factor f = factorize(a, "lu", "default", "logdet");
         factor_logdet(f, sign, logabsdet);
-    } catch (const LinAlgError&) {
+    } catch (const SingularError&) {
         // A singular matrix has determinant 0: sign 0 and log|det| = -inf, as for dense input.
-        bool complex = a.dtype() == DType::Complex64 || a.dtype() == DType::Complex128;
-        DType real = a.dtype() == DType::Float32 || a.dtype() == DType::Complex64 ? DType::Float32
-                                                                                  : DType::Float64;
+        DType real = linalg::detail::real_dtype(a.dtype());
         WarningFlags ignored;
         NDArray z = NDArray::allocate(DType::Float64, {});
         *reinterpret_cast<double*>(z.data()) = 0.0;
-        sign = cast(
-            z, complex ? (real == DType::Float32 ? DType::Complex64 : DType::Complex128) : real,
-            ignored);
+        sign = cast(z, is_complex(a.dtype()) ? linalg::detail::complex_dtype(real) : real, ignored);
         *reinterpret_cast<double*>(z.data()) = -std::numeric_limits<double>::infinity();
         logabsdet = cast(z, real, ignored);
     }

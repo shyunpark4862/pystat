@@ -33,15 +33,6 @@ namespace pyst::sparse::detail {
 namespace {
 
 template <class T>
-NDArray to_ndarray(const std::vector<T>& v, DType d) {
-    NDArray a = NDArray::allocate(d, {static_cast<std::int64_t>(v.size())});
-    if (!v.empty()) {
-        std::memcpy(a.data(), v.data(), v.size() * sizeof(T));
-    }
-    return a;
-}
-
-template <class T>
 const T* data_of(const NDArray& a) {
     return reinterpret_cast<const T*>(a.data());
 }
@@ -137,10 +128,10 @@ void factor_columns(const SparseMatrix& a, const T* av, const std::vector<std::i
             }
         }
         if (ipiv < 0 || !(best > 0)) {
-            throw LinAlgError(std::string(function) + ": the matrix is singular (column " +
-                              std::to_string(col) + " has no nonzero pivot after elimination)" +
-                              "; it has no unique solution, so for a least-squares solution use "
-                              "iterative_least_squares");
+            throw SingularError(std::string(function) + ": the matrix is singular (column " +
+                                std::to_string(col) + " has no nonzero pivot after elimination)" +
+                                "; it has no unique solution, so for a least-squares solution use "
+                                "iterative_least_squares");
         }
         T pivot = x[u(ipiv)];
         for (std::int64_t r = top; r < n; ++r) {
@@ -165,13 +156,13 @@ void factor_columns(const SparseMatrix& a, const T* av, const std::vector<std::i
         i = pinv[u(i)];
     }
     out.values = NDArray::allocate(out.dtype, {0});
-    out.parts = LuParts{.Lp = to_ndarray(Lp, DType::Int64),
-                        .Li = to_ndarray(Li, DType::Int32),
-                        .Lx = to_ndarray(Lx, out.dtype),
-                        .Up = to_ndarray(Up, DType::Int64),
-                        .Ui = to_ndarray(Ui, DType::Int32),
-                        .Ux = to_ndarray(Ux, out.dtype),
-                        .pinv = to_ndarray(pinv, DType::Int32),
+    out.parts = LuParts{.Lp = to_array(Lp, DType::Int64),
+                        .Li = to_array(Li, DType::Int32),
+                        .Lx = to_array(Lx, out.dtype),
+                        .Up = to_array(Up, DType::Int64),
+                        .Ui = to_array(Ui, DType::Int32),
+                        .Ux = to_array(Ux, out.dtype),
+                        .pinv = to_array(pinv, DType::Int32),
                         .q = NDArray::allocate(DType::Int32, {0})};
 }
 
@@ -314,7 +305,7 @@ void lu_numeric(Factor& out, const SparseMatrix& a_in, const char* function) {
 void lu_solve(const Factor& f, NDArray& work, std::int64_t k, bool transpose) {
     visit_float(f.dtype, [&]<class T>() {
         visit_float(work.dtype(), [&]<class B>() {
-            if constexpr ((kIsComplex<B> || !kIsComplex<T>) &&
+            if constexpr ((kComplex<B> || !kComplex<T>) &&
                           sizeof(lp::Real<B>) >= sizeof(lp::Real<T>)) {
                 solve_typed<T, B>(f, reinterpret_cast<B*>(work.data()), k, transpose);
             }
@@ -336,7 +327,7 @@ void lu_logdet(const Factor& f, double& logabs, std::complex<double>& phase) {
             T d = Ux[Up[c + 1] - 1];
             double m = static_cast<double>(std::abs(d));
             logabs += std::log(m);
-            if constexpr (kIsComplex<T>) {
+            if constexpr (kComplex<T>) {
                 phase *= std::complex<double>(static_cast<double>(d.real()) / m,
                                               static_cast<double>(d.imag()) / m);
             } else {

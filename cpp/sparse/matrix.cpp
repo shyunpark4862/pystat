@@ -17,6 +17,7 @@
 #include "array/iterate.hpp"
 #include "base/error.hpp"
 #include "base/thread_pool.hpp"
+#include "linalg/element.hpp"
 #include "random/sample.hpp"
 
 namespace pyst::sparse {
@@ -603,9 +604,8 @@ SparseMatrix random(std::int64_t m, std::int64_t n, double density, DType d, boo
     // values at the same positions.
     random::Draws values = draws;
     values.stream = 2;
-    bool complex = d == DType::Complex64 || d == DType::Complex128;
-    std::int64_t count = complex ? 2 * k : k;
-    if (d == DType::Float32 || d == DType::Complex64) {
+    std::int64_t count = linalg::detail::is_complex(d) ? 2 * k : k;
+    if (linalg::detail::is_single(d)) {
         random::fill_uniform(values, count, as<float>(out.data));
     } else {
         random::fill_uniform(values, count, as<double>(out.data));

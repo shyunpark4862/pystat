@@ -69,23 +69,8 @@ void gemm_minus(std::int64_t m, std::int64_t n, std::int64_t k, const T* a, std:
         }
         return;
     }
-    auto M = static_cast<int>(m), N = static_cast<int>(n), K = static_cast<int>(k);
-    auto LA = static_cast<int>(lda), LB = static_cast<int>(ldb), LC = static_cast<int>(ldc);
-    if constexpr (std::is_same_v<T, double>) {
-        cblas_dgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, M, N, K, -1.0, a, LA, b, LB, 1.0, c,
-                    LC);
-    } else if constexpr (std::is_same_v<T, float>) {
-        cblas_sgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, M, N, K, -1.0f, a, LA, b, LB, 1.0f,
-                    c, LC);
-    } else if constexpr (std::is_same_v<T, std::complex<double>>) {
-        T minus(-1), one(1);
-        cblas_zgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, M, N, K, &minus, a, LA, b, LB, &one,
-                    c, LC);
-    } else {
-        T minus(-1), one(1);
-        cblas_cgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, M, N, K, &minus, a, LA, b, LB, &one,
-                    c, LC);
-    }
+    blas::gemm(CblasColMajor, CblasNoTrans, CblasNoTrans, m, n, k, T(-1), a, lda, b, ldb, T(1), c,
+               ldc);
 }
 
 /** b (m x n) = l^-1 b for unit lower triangular l (m x m), column-major. */
@@ -110,32 +95,8 @@ void trsm_unit_lower(std::int64_t m, std::int64_t n, const T* l, std::int64_t ld
         }
         return;
     }
-    auto M = static_cast<int>(m), N = static_cast<int>(n);
-    auto LL = static_cast<int>(ldl), LB = static_cast<int>(ldb);
-    if constexpr (std::is_same_v<T, double>) {
-        cblas_dtrsm(CblasColMajor, CblasLeft, CblasLower, CblasNoTrans, CblasUnit, M, N, 1.0, l, LL,
-                    b, LB);
-    } else if constexpr (std::is_same_v<T, float>) {
-        cblas_strsm(CblasColMajor, CblasLeft, CblasLower, CblasNoTrans, CblasUnit, M, N, 1.0f, l,
-                    LL, b, LB);
-    } else if constexpr (std::is_same_v<T, std::complex<double>>) {
-        T one(1);
-        cblas_ztrsm(CblasColMajor, CblasLeft, CblasLower, CblasNoTrans, CblasUnit, M, N, &one, l,
-                    LL, b, LB);
-    } else {
-        T one(1);
-        cblas_ctrsm(CblasColMajor, CblasLeft, CblasLower, CblasNoTrans, CblasUnit, M, N, &one, l,
-                    LL, b, LB);
-    }
-}
-
-template <class T>
-NDArray to_ndarray(const std::vector<T>& v, DType d) {
-    NDArray a = NDArray::allocate(d, {static_cast<std::int64_t>(v.size())});
-    if (!v.empty()) {
-        std::memcpy(a.data(), v.data(), v.size() * sizeof(T));
-    }
-    return a;
+    blas::trsm(CblasColMajor, CblasLeft, CblasLower, CblasNoTrans, CblasUnit, m, n, T(1), l, ldl, b,
+               ldb);
 }
 
 template <class T>
@@ -389,14 +350,14 @@ bool factor_fronts(const Symbolic& s, const SparseMatrix& a, const T* av, Factor
         }
     }
     out.values = NDArray::allocate(out.dtype, {0});
-    out.parts = LuParts{.Lp = to_ndarray(Lp, DType::Int64),
-                        .Li = to_ndarray(Li, DType::Int32),
-                        .Lx = to_ndarray(Lx, out.dtype),
-                        .Up = to_ndarray(Up, DType::Int64),
-                        .Ui = to_ndarray(Ui, DType::Int32),
-                        .Ux = to_ndarray(Ux, out.dtype),
-                        .pinv = to_ndarray(pinv, DType::Int32),
-                        .q = to_ndarray(q, DType::Int32)};
+    out.parts = LuParts{.Lp = to_array(Lp, DType::Int64),
+                        .Li = to_array(Li, DType::Int32),
+                        .Lx = to_array(Lx, out.dtype),
+                        .Up = to_array(Up, DType::Int64),
+                        .Ui = to_array(Ui, DType::Int32),
+                        .Ux = to_array(Ux, out.dtype),
+                        .pinv = to_array(pinv, DType::Int32),
+                        .q = to_array(q, DType::Int32)};
     return true;
 }
 

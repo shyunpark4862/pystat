@@ -14,6 +14,7 @@
 
 #include <Accelerate/Accelerate.h>
 
+#include "linalg/blas.hpp"
 #include "linalg/common.hpp"
 #include "linalg/linalg.hpp"
 
@@ -53,19 +54,7 @@ void rot(std::int64_t n, T* x, T* y, Real<T> c, T s) {
     if (n <= 0) {
         return;
     }
-    if constexpr (std::is_same_v<T, double>) {
-        cblas_drot(n, x, 1, y, 1, c, s);
-    } else if constexpr (std::is_same_v<T, float>) {
-        cblas_srot(n, x, 1, y, 1, c, s);
-    } else {
-        lapack::Int len = n;
-        lapack::Int one = 1;
-        if constexpr (std::is_same_v<T, std::complex<double>>) {
-            zrot_(&len, x, &one, y, &one, &c, &s);
-        } else {
-            crot_(&len, x, &one, y, &one, &c, &s);
-        }
-    }
+    blas::rot(n, x, 1, y, 1, c, s);
 }
 
 template <class T>
@@ -113,16 +102,8 @@ void annihilate(Factor<T>& f, std::int64_t i, std::int64_t j, std::int64_t col) 
 /** y = alpha op(Q) x + beta y with BLAS gemv; op is Qᴴ when `adjoint`. */
 template <class T>
 void gemv(Factor<T>& f, bool adjoint, T alpha, const T* x, T beta, T* y) {
-    auto op = adjoint ? (kComplex<T> ? CblasConjTrans : CblasTrans) : CblasNoTrans;
-    if constexpr (std::is_same_v<T, double>) {
-        cblas_dgemv(CblasColMajor, op, f.m, f.kq, alpha, f.q.data(), f.m, x, 1, beta, y, 1);
-    } else if constexpr (std::is_same_v<T, float>) {
-        cblas_sgemv(CblasColMajor, op, f.m, f.kq, alpha, f.q.data(), f.m, x, 1, beta, y, 1);
-    } else if constexpr (std::is_same_v<T, std::complex<double>>) {
-        cblas_zgemv(CblasColMajor, op, f.m, f.kq, &alpha, f.q.data(), f.m, x, 1, &beta, y, 1);
-    } else {
-        cblas_cgemv(CblasColMajor, op, f.m, f.kq, &alpha, f.q.data(), f.m, x, 1, &beta, y, 1);
-    }
+    blas::gemv(CblasColMajor, blas::adjoint_if<T>(adjoint), f.m, f.kq, alpha, f.q.data(), f.m, x, 1,
+               beta, y, 1);
 }
 
 /** w = Qᴴ x (kq entries). */
@@ -437,7 +418,7 @@ void run(const char* function, const NDArray& q_in, const NDArray& r_in, DType d
     NDArray q = contiguous(q_in, with_core(batch, {m, kq}), d);
     NDArray r = contiguous(r_in, with_core(batch, {kq, n}), d);
     std::int64_t count = shape_size(batch, function);
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         std::vector<Factor<T>> done(static_cast<std::size_t>(count));
         for_each_matrix(count, std::max(m, n), [&](std::int64_t lo, std::int64_t hi) {
             for (std::int64_t t = lo; t < hi; ++t) {

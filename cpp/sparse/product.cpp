@@ -21,30 +21,14 @@
 #include "array/matmul.hpp"
 #include "base/error.hpp"
 #include "base/thread_pool.hpp"
+#include "linalg/csr.hpp"
 
 namespace pyst::sparse {
 
 namespace {
 
-template <class F>
-void each_line(std::int64_t lines, std::int64_t work_items, F f) {
-    if (lines == 0) {
-        return;
-    }
-    std::int64_t work = work_items + lines;
-    if (work < kSerialElements) {
-        for (std::int64_t i = 0; i < lines; ++i) {
-            f(i);
-        }
-        return;
-    }
-    std::int64_t per = std::max<std::int64_t>(1, kBlockElements * lines / work);
-    parallel_for((lines + per - 1) / per, [&](std::int64_t b) {
-        for (std::int64_t i = b * per; i < std::min(lines, (b + 1) * per); ++i) {
-            f(i);
-        }
-    });
-}
+using linalg::detail::each_line;
+using linalg::detail::madd;
 
 /** The dtype of the dense product of dtypes a and b. */
 DType product_dtype(DType a, DType b) {
@@ -74,18 +58,7 @@ NDArray as_dtype(const NDArray& x, DType d) {
     return c.dtype() == d ? c : cast(c, d, ignored);
 }
 
-/** Wrapping arithmetic for the integer accumulator, ordinary arithmetic otherwise. */
-template <class C>
-inline C madd(C acc, C a, C b) {
-    if constexpr (std::is_same_v<C, std::int64_t>) {
-        return static_cast<std::int64_t>(static_cast<std::uint64_t>(acc) +
-                                         static_cast<std::uint64_t>(a) *
-                                             static_cast<std::uint64_t>(b));
-    } else {
-        return acc + a * b;
-    }
-}
-
+/** a + b, wrapping for the integer accumulator. */
 template <class C>
 inline C add(C a, C b) {
     if constexpr (std::is_same_v<C, std::int64_t>) {
@@ -102,13 +75,7 @@ void csr_times(const SparseMatrix& a, const C* v, const C* x, std::int64_t k, C*
     const std::int64_t* p = a.ptr();
     const std::int32_t* ix = a.idx();
     if (k == 1) {
-        each_line(a.rows, a.nnz(), [&](std::int64_t i) {
-            C s{};
-            for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
-                s = madd(s, v[t], x[ix[t]]);
-            }
-            y[i] = s;
-        });
+        linalg::detail::csr_matvec(a.rows, p, ix, v, x, y);
         return;
     }
     each_line(a.rows, a.nnz() * k, [&](std::int64_t i) {

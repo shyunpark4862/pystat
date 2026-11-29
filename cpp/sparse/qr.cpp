@@ -35,15 +35,6 @@ namespace pyst::sparse::detail {
 namespace {
 
 template <class T>
-NDArray to_ndarray(const std::vector<T>& v, DType d) {
-    NDArray a = NDArray::allocate(d, {static_cast<std::int64_t>(v.size())});
-    if (!v.empty()) {
-        std::memcpy(a.data(), v.data(), v.size() * sizeof(T));
-    }
-    return a;
-}
-
-template <class T>
 const T* data_of(const NDArray& a) {
     return reinterpret_cast<const T*>(a.data());
 }
@@ -58,7 +49,7 @@ SparseMatrix factored(const SparseMatrix& a, bool& transposed) {
     SparseMatrix r = a.csr ? a : asformat(a, true);
     SparseMatrix c = r.transposed(); // CSC of a^T
     c = copy(c);
-    if (c.dtype() == DType::Complex64 || c.dtype() == DType::Complex128) {
+    if (is_complex(c.dtype())) {
         c.data = unary(Unary::Conj, c.data, nullptr, "factorize");
     }
     return c;
@@ -97,7 +88,7 @@ T house(T* x, std::int64_t n, lp::Real<T>& beta) {
         sigma += std::norm(x[i]);
     }
     Rl a0 = std::abs(x[0]);
-    if (sigma == 0 && (!kIsComplex<T> || std::imag(x[0]) == 0)) {
+    if (sigma == 0 && (!kComplex<T> || std::imag(x[0]) == 0)) {
         beta = 0;
         return x[0];
     }
@@ -249,14 +240,14 @@ void factor_qr(const SparseMatrix& c, const T* cv, const std::vector<std::int32_
     }
     std::vector<T> beta_t(beta.begin(), beta.end());
     out.values = NDArray::allocate(out.dtype, {0});
-    out.parts = QrParts{.Vp = to_ndarray(Vp, DType::Int64),
-                        .Vi = to_ndarray(Vi, DType::Int32),
-                        .Vx = to_ndarray(Vx, out.dtype),
-                        .beta = to_ndarray(beta_t, out.dtype),
-                        .Rp = to_ndarray(Rp, DType::Int64),
-                        .Ri = to_ndarray(Ri, DType::Int32),
-                        .Rx = to_ndarray(Rx, out.dtype),
-                        .pinv = to_ndarray(pinv, DType::Int32),
+    out.parts = QrParts{.Vp = to_array(Vp, DType::Int64),
+                        .Vi = to_array(Vi, DType::Int32),
+                        .Vx = to_array(Vx, out.dtype),
+                        .beta = to_array(beta_t, out.dtype),
+                        .Rp = to_array(Rp, DType::Int64),
+                        .Ri = to_array(Ri, DType::Int32),
+                        .Rx = to_array(Rx, out.dtype),
+                        .pinv = to_array(pinv, DType::Int32),
                         .m2 = m2,
                         .transposed = transposed};
 }
@@ -439,7 +430,7 @@ NDArray qr_solve(const Factor& f, const NDArray& b, DType d, bool transpose) {
     // The factored c is a (tall) or a^H (wide). Solving a x = b is least squares on c, or the
     // minimum-norm solution of c^H x = b; a^T x = b is conj of the other one on conj(b).
     bool least_squares = factored_t == transpose;
-    bool conj_io = transpose && (d == DType::Complex64 || d == DType::Complex128);
+    bool conj_io = transpose && is_complex(d);
     std::int64_t k = b.ndim() == 2 ? b.shape()[1] : 1;
     std::int64_t crow = parts.pinv.size(), ccol = f.symbolic->n;
     std::int64_t out_rows = least_squares ? ccol : crow;
@@ -451,7 +442,7 @@ NDArray qr_solve(const Factor& f, const NDArray& b, DType d, bool transpose) {
     NDArray x = NDArray::allocate(d, b.ndim() == 2 ? Shape{out_rows, k} : Shape{out_rows});
     visit_float(f.dtype, [&]<class T>() {
         visit_float(d, [&]<class B>() {
-            if constexpr ((kIsComplex<B> || !kIsComplex<T>) &&
+            if constexpr ((kComplex<B> || !kComplex<T>) &&
                           sizeof(lp::Real<B>) >= sizeof(lp::Real<T>)) {
                 const B* bv = reinterpret_cast<const B*>(bc.data());
                 B* xv = reinterpret_cast<B*>(x.data());
@@ -483,7 +474,7 @@ void qr_logdet(const Factor& f, double& logabs, std::complex<double>& phase) {
             T dgl = Rx[Rp[j + 1] - 1];
             double mag = static_cast<double>(std::abs(dgl));
             logabs += std::log(mag);
-            if constexpr (kIsComplex<T>) {
+            if constexpr (kComplex<T>) {
                 phase *= std::complex<double>(static_cast<double>(dgl.real()) / mag,
                                               static_cast<double>(dgl.imag()) / mag);
             } else {

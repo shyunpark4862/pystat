@@ -14,6 +14,7 @@
 
 #include <Accelerate/Accelerate.h>
 
+#include "linalg/blas.hpp"
 #include "linalg/common.hpp"
 #include "linalg/linalg.hpp"
 
@@ -42,21 +43,7 @@ Shape batch_of_vector(const NDArray& a) {
 
 template <class T>
 void gemm_plain(std::int64_t n, const T* a, const T* b, T* c) {
-    if constexpr (std::is_same_v<T, double>) {
-        cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, n, n, n, 1.0, a, n, b, n, 0.0, c, n);
-    } else if constexpr (std::is_same_v<T, float>) {
-        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, n, n, n, 1.0F, a, n, b, n, 0.0F, c,
-                    n);
-    } else {
-        T one(1), zero(0);
-        if constexpr (std::is_same_v<T, std::complex<double>>) {
-            cblas_zgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, n, n, n, &one, a, n, b, n, &zero,
-                        c, n);
-        } else {
-            cblas_cgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, n, n, n, &one, a, n, b, n, &zero,
-                        c, n);
-        }
-    }
+    blas::gemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, n, n, n, T(1), a, n, b, n, T(0), c, n);
 }
 
 /** |re| + |im| (|x| for real), LAPACK's cabs1 for pivot comparisons. */
@@ -301,7 +288,7 @@ NDArray cross(const NDArray& a_in, const NDArray& b_in, int axis) {
     NDArray y = contiguous(bt, bt.shape(), d);
     NDArray out = NDArray::allocate(d, at_.shape());
     std::int64_t count = out.size() / 3;
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         const T* p = at<T>(x);
         const T* q = at<T>(y);
         T* o = at<T>(out);
@@ -336,7 +323,7 @@ NDArray kron(const NDArray& a_in, const NDArray& b_in) {
     NDArray b = contiguous(b_in, with_core(batch, {p, q}), d);
     NDArray out = NDArray::allocate(d, with_core(batch, {m * p, n * q}));
     std::int64_t count = shape_size(batch, name);
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         for (std::int64_t t = 0; t < count; ++t) {
             const T* x = at<T>(a) + t * m * n;
             const T* y = at<T>(b) + t * p * q;
@@ -378,7 +365,7 @@ NDArray block_diag(const std::vector<NDArray>& blocks) {
     }
     NDArray out = NDArray::allocate(d, with_core(batch, {total_rows, total_cols}), true);
     std::int64_t count = shape_size(batch, name);
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         std::int64_t r0 = 0;
         std::int64_t c0 = 0;
         for (const NDArray& blk : blocks) {
@@ -422,7 +409,7 @@ NDArray toeplitz(const NDArray& c_in, const NDArray* r_in) {
     if (m == 0 || n == 0) {
         return out;
     }
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         // u[x] = t_(x - (m - 1)) for x = m - 1 - i + j, so that row i of T is the contiguous
         // slice u[m - 1 - i .. m - 1 - i + n): u holds c reversed, then r[1:] (or conj(c)[1:]).
         std::vector<T> u(static_cast<std::size_t>(m + n - 1));
@@ -453,7 +440,7 @@ NDArray circulant(const NDArray& c_in) {
     NDArray c = contiguous(c_in, c_in.shape(), d);
     NDArray out = NDArray::allocate(d, with_core(batch, {n, n}));
     std::int64_t count = shape_size(batch, name);
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         // Row i is c[i], c[i - 1], ..., c[0], c[n - 1], ...: a slice of c reversed twice over.
         std::vector<T> u(static_cast<std::size_t>(2 * std::max<std::int64_t>(n, 1)));
         for (std::int64_t t = 0; t < count; ++t) {
@@ -493,7 +480,7 @@ NDArray hankel(const NDArray& c_in, const NDArray* r_in) {
     if (m == 0 || n == 0) {
         return out;
     }
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         // h = c followed by r[1:] (or zeros): row i of H is the slice h[i .. i + n).
         std::vector<T> h(static_cast<std::size_t>(m + n - 1));
         for (std::int64_t t = 0; t < count; ++t) {
@@ -531,7 +518,7 @@ NDArray matrix_power(const NDArray& a_in, std::int64_t power, Conditioning& cond
         // No products: gemm does not take empty operands.
         return out;
     }
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
             std::vector<T> result(static_cast<std::size_t>(n * n));
             std::vector<T> square(static_cast<std::size_t>(n * n));
@@ -578,7 +565,7 @@ void ldl(const NDArray& a_in, bool hermitian, NDArray& l, NDArray& dmat, NDArray
     dmat = NDArray::allocate(d, a_in.shape());
     perm = NDArray::allocate(DType::Int64, with_core(batch, {n}));
     std::int64_t count = shape_size(batch, name);
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         bool herm = hermitian && kComplex<T>;
         auto adj = [&](T v) {
             return herm ? conj_of(v) : v;
@@ -661,7 +648,7 @@ NDArray cholesky_update(const NDArray& c_in, const NDArray& v_in, bool downdate,
     NDArray v = contiguous(v_in, with_core(batch, {n}), d);
     NDArray out = NDArray::allocate(d, with_core(batch, {n, n}));
     std::int64_t count = shape_size(batch, name);
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
             std::vector<T> lw(static_cast<std::size_t>(n * n));
             std::vector<T> x(static_cast<std::size_t>(n));
@@ -748,7 +735,7 @@ NDArray solve_banded(const NDArray& ab_in, const NDArray& b_in, std::int64_t low
     if (n == 0 || k == 0) {
         return finish_rhs(out, batch, n, vector);
     }
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         Int cols_all = k + 2;
         for_each_matrix(
             count, n, conditioning, [&](std::int64_t lo, std::int64_t hi, Conditioning& cond) {
@@ -924,7 +911,7 @@ NDArray solve_toeplitz(const NDArray& c_in, const NDArray& r_in, const NDArray& 
     NDArray b = contiguous(b_mat, with_core(batch, {n, k}), d);
     NDArray out = NDArray::allocate(d, with_core(batch, {n, k}));
     std::int64_t count = shape_size(batch, name);
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         double eps = static_cast<double>(std::numeric_limits<Real<T>>::epsilon());
         for_each_matrix(
             count, n, conditioning, [&](std::int64_t lo, std::int64_t hi, Conditioning& cond) {

@@ -752,6 +752,244 @@ Real<T> ptcon(Int n, const Real<T>* d, const T* e, Real<T> anorm) {
     return rcond;
 }
 
+/** Hermitian eigenproblem, the whole spectrum, by QR iteration (syev / heev); with jobz 'V' the
+ * vectors overwrite a. */
+template <class T>
+Int syev(char jobz, char uplo, Int n, T* a, Int lda, Real<T>* w) {
+    Int info = 0;
+    Int lwork = -1;
+    T q{};
+    if constexpr (kComplex<T>) {
+        Real<T>* rwork = workspace<Real<T>, 2>(std::max<Int>(1, 3 * n - 2));
+        PYST_LAPACK_SYHE(syev, heev, &jobz, &uplo, &n, a, &lda, w, &q, &lwork, rwork, &info);
+        lwork = query_size(q);
+        T* work = workspace<T, 1>(lwork);
+        PYST_LAPACK_SYHE(syev, heev, &jobz, &uplo, &n, a, &lda, w, work, &lwork, rwork, &info);
+    } else {
+        PYST_LAPACK(syev, &jobz, &uplo, &n, a, &lda, w, &q, &lwork, &info);
+        lwork = query_size(q);
+        T* work = workspace<T, 1>(lwork);
+        PYST_LAPACK(syev, &jobz, &uplo, &n, a, &lda, w, work, &lwork, &info);
+    }
+    return info;
+}
+
+/**
+ * Schur form a = vs t vsᴴ in place (gees; vs with jobvs 'V'). With sort 'S' the eigenvalues
+ * that `select` accepts come first and sdim is their count; select may be nullptr for sort 'N'.
+ * w gets the eigenvalues (complex T), or their real parts with the imaginary parts in wi (real
+ * T; wi is not read for complex T).
+ */
+template <class T, class Select>
+Int gees(char jobvs, char sort, Select select, Int n, T* a, Int lda, Int& sdim, T* w, Real<T>* wi,
+         T* vs, Int ldvs) {
+    Int info = 0;
+    Int lwork = -1;
+    T q{};
+    __LAPACK_bool* bwork = workspace<__LAPACK_bool, 5>(std::max<Int>(n, 1));
+    if constexpr (kComplex<T>) {
+        Real<T>* rwork = workspace<Real<T>, 2>(std::max<Int>(n, 1));
+        PYST_LAPACK(gees, &jobvs, &sort, select, &n, a, &lda, &sdim, w, vs, &ldvs, &q, &lwork,
+                    rwork, bwork, &info);
+        lwork = query_size(q);
+        T* work = workspace<T, 1>(lwork);
+        PYST_LAPACK(gees, &jobvs, &sort, select, &n, a, &lda, &sdim, w, vs, &ldvs, work, &lwork,
+                    rwork, bwork, &info);
+    } else {
+        PYST_LAPACK(gees, &jobvs, &sort, select, &n, a, &lda, &sdim, w, wi, vs, &ldvs, &q, &lwork,
+                    bwork, &info);
+        lwork = query_size(q);
+        T* work = workspace<T, 1>(lwork);
+        PYST_LAPACK(gees, &jobvs, &sort, select, &n, a, &lda, &sdim, w, wi, vs, &ldvs, work, &lwork,
+                    bwork, &info);
+    }
+    return info;
+}
+
+/**
+ * Generalized Schur form a = vsl s vsrᴴ, b = vsl p vsrᴴ in place (gges, both sides with job
+ * 'V'); sort and select as for gees. The eigenvalues are alpha / beta, with alpha = alpha +
+ * i alphai for real T (alphai is not read for complex T).
+ */
+template <class T, class Select>
+Int gges(char job, char sort, Select select, Int n, T* a, Int lda, T* b, Int ldb, Int& sdim,
+         T* alpha, Real<T>* alphai, T* beta, T* vsl, Int ldvsl, T* vsr, Int ldvsr) {
+    Int info = 0;
+    Int lwork = -1;
+    T q{};
+    __LAPACK_bool* bwork = workspace<__LAPACK_bool, 5>(std::max<Int>(n, 1));
+    if constexpr (kComplex<T>) {
+        Real<T>* rwork = workspace<Real<T>, 2>(8 * std::max<Int>(n, 1));
+        PYST_LAPACK(gges, &job, &job, &sort, select, &n, a, &lda, b, &ldb, &sdim, alpha, beta, vsl,
+                    &ldvsl, vsr, &ldvsr, &q, &lwork, rwork, bwork, &info);
+        lwork = query_size(q);
+        T* work = workspace<T, 1>(lwork);
+        PYST_LAPACK(gges, &job, &job, &sort, select, &n, a, &lda, b, &ldb, &sdim, alpha, beta, vsl,
+                    &ldvsl, vsr, &ldvsr, work, &lwork, rwork, bwork, &info);
+    } else {
+        PYST_LAPACK(gges, &job, &job, &sort, select, &n, a, &lda, b, &ldb, &sdim, alpha, alphai,
+                    beta, vsl, &ldvsl, vsr, &ldvsr, &q, &lwork, bwork, &info);
+        lwork = query_size(q);
+        T* work = workspace<T, 1>(lwork);
+        PYST_LAPACK(gges, &job, &job, &sort, select, &n, a, &lda, b, &ldb, &sdim, alpha, alphai,
+                    beta, vsl, &ldvsl, vsr, &ldvsr, work, &lwork, bwork, &info);
+    }
+    return info;
+}
+
+/** Reorder a complex Schur form t = q s qᴴ so that the selected eigenvalues come first
+ * (trsen, job 'N', compq 'V'); m gets their count. */
+template <class T>
+Int trsen(const __LAPACK_bool* select, Int n, T* t, Int ldt, T* q, Int ldq, T* w, Int& m) {
+    static_assert(kComplex<T>, "trsen is wrapped for complex Schur forms only");
+    Int info = 0;
+    char job = 'N';
+    char compq = 'V';
+    Int lwork = std::max<Int>(1, n);
+    T* work = workspace<T, 1>(lwork);
+    Real<T> s = 0;
+    Real<T> sep = 0;
+    PYST_LAPACK(trsen, &job, &compq, select, &n, t, &ldt, q, &ldq, w, &m, &s, &sep, work, &lwork,
+                &info);
+    return info;
+}
+
+/** All right eigenvectors of a complex upper triangular t (trevc, side 'R', howmny 'A') into
+ * the n x n x. */
+template <class T>
+Int trevc(Int n, T* t, Int ldt, T* x, Int ldx) {
+    static_assert(kComplex<T>, "trevc is wrapped for complex triangular matrices only");
+    Int info = 0;
+    Int m = 0;
+    char side = 'R';
+    char howmny = 'A';
+    T* work = workspace<T, 1>(2 * std::max<Int>(n, 1));
+    Real<T>* rwork = workspace<Real<T>, 2>(std::max<Int>(n, 1));
+    PYST_LAPACK(trevc, &side, &howmny, nullptr, &n, t, &ldt, nullptr, &n, x, &ldx, &n, &m, work,
+                rwork, &info);
+    return info;
+}
+
+/** Solve op_a(a) x + isgn x op_b(b) = scale c for (quasi-)triangular a (m x m) and b (n x n),
+ * c overwritten by x (trsyl). */
+template <class T>
+Int trsyl(char trana, char tranb, Int isgn, Int m, Int n, const T* a, Int lda, const T* b, Int ldb,
+          T* c, Int ldc, Real<T>& scale) {
+    Int info = 0;
+    PYST_LAPACK(trsyl, &trana, &tranb, &isgn, &m, &n, a, &lda, b, &ldb, c, &ldc, &scale, &info);
+    return info;
+}
+
+/** The same by the blocked, level-3 algorithm (trsyl3). */
+template <class T>
+Int trsyl3(char trana, char tranb, Int isgn, Int m, Int n, const T* a, Int lda, const T* b, Int ldb,
+           T* c, Int ldc, Real<T>& scale) {
+    Int info = 0;
+    Int ldswork = -1;
+    Real<T> query[2] = {0, 0};
+    if constexpr (kComplex<T>) {
+        PYST_LAPACK(trsyl3, &trana, &tranb, &isgn, &m, &n, a, &lda, b, &ldb, c, &ldc, &scale, query,
+                    &ldswork, &info);
+        ldswork = std::max<Int>(2, static_cast<Int>(query[0]));
+        Real<T>* swork =
+            workspace<Real<T>, 2>(ldswork * std::max<Int>(2, static_cast<Int>(query[1])));
+        PYST_LAPACK(trsyl3, &trana, &tranb, &isgn, &m, &n, a, &lda, b, &ldb, c, &ldc, &scale, swork,
+                    &ldswork, &info);
+    } else {
+        Int liwork = -1;
+        Int iquery = 0;
+        PYST_LAPACK(trsyl3, &trana, &tranb, &isgn, &m, &n, a, &lda, b, &ldb, c, &ldc, &scale,
+                    &iquery, &liwork, query, &ldswork, &info);
+        liwork = std::max<Int>(1, iquery);
+        ldswork = std::max<Int>(2, static_cast<Int>(query[0]));
+        Int* iwork = workspace<Int, 3>(liwork);
+        Real<T>* swork =
+            workspace<Real<T>, 2>(ldswork * std::max<Int>(2, static_cast<Int>(query[1])));
+        PYST_LAPACK(trsyl3, &trana, &tranb, &isgn, &m, &n, a, &lda, b, &ldb, c, &ldc, &scale, iwork,
+                    &liwork, swork, &ldswork, &info);
+    }
+    return info;
+}
+
+/** Hessenberg reduction (gehrd); tau has n - 1 entries. */
+template <class T>
+Int gehrd(Int n, Int ilo, Int ihi, T* a, Int lda, T* tau) {
+    Int info = 0;
+    Int lwork = -1;
+    T q{};
+    PYST_LAPACK(gehrd, &n, &ilo, &ihi, a, &lda, tau, &q, &lwork, &info);
+    lwork = query_size(q);
+    T* work = workspace<T, 1>(lwork);
+    PYST_LAPACK(gehrd, &n, &ilo, &ihi, a, &lda, tau, work, &lwork, &info);
+    return info;
+}
+
+/** The orthogonal (real) or unitary (complex) Q of gehrd's reflectors (orghr / unghr). */
+template <class T>
+Int orghr(Int n, Int ilo, Int ihi, T* a, Int lda, const T* tau) {
+    Int info = 0;
+    Int lwork = -1;
+    T q{};
+    auto call = [&](T* work) {
+        if constexpr (std::is_same_v<T, float>) {
+            sorghr_(&n, &ilo, &ihi, a, &lda, tau, work, &lwork, &info);
+        } else if constexpr (std::is_same_v<T, double>) {
+            dorghr_(&n, &ilo, &ihi, a, &lda, tau, work, &lwork, &info);
+        } else if constexpr (std::is_same_v<T, std::complex<float>>) {
+            cunghr_(&n, &ilo, &ihi, a, &lda, tau, work, &lwork, &info);
+        } else {
+            zunghr_(&n, &ilo, &ihi, a, &lda, tau, work, &lwork, &info);
+        }
+    };
+    call(&q);
+    lwork = query_size(q);
+    call(workspace<T, 1>(lwork));
+    return info;
+}
+
+/** Symmetric tridiagonal eigenproblem, the whole spectrum, by divide and conquer (stevd); d
+ * gets the eigenvalues, e (n - 1 entries) is destroyed. */
+template <class T>
+Int stevd(char jobz, Int n, T* d, T* e, T* z, Int ldz) {
+    static_assert(!kComplex<T>, "stevd takes a real tridiagonal matrix");
+    Int info = 0;
+    Int lwork = -1;
+    Int liwork = -1;
+    T q{};
+    Int iq = 0;
+    PYST_LAPACK(stevd, &jobz, &n, d, e, z, &ldz, &q, &lwork, &iq, &liwork, &info);
+    lwork = query_size(q);
+    liwork = std::max<Int>(1, iq);
+    T* work = workspace<T, 1>(lwork);
+    Int* iwork = workspace<Int, 3>(liwork);
+    PYST_LAPACK(stevd, &jobz, &n, d, e, z, &ldz, work, &lwork, iwork, &liwork, &info);
+    return info;
+}
+
+/** Selected eigenpairs of a symmetric tridiagonal matrix by relatively robust representations
+ * (stevr); range 'V' (vl < w <= vu) or 'I' (il..iu, 1-based); found gets the count. */
+template <class T>
+Int stevr(char jobz, char range, Int n, T* d, T* e, T vl, T vu, Int il, Int iu, Int& found, T* w,
+          T* z, Int ldz) {
+    static_assert(!kComplex<T>, "stevr takes a real tridiagonal matrix");
+    Int info = 0;
+    T abstol = 0;
+    Int* isuppz = workspace<Int, 4>(2 * std::max<Int>(1, n));
+    Int lwork = -1;
+    Int liwork = -1;
+    T q{};
+    Int iq = 0;
+    PYST_LAPACK(stevr, &jobz, &range, &n, d, e, &vl, &vu, &il, &iu, &abstol, &found, w, z, &ldz,
+                isuppz, &q, &lwork, &iq, &liwork, &info);
+    lwork = query_size(q);
+    liwork = std::max<Int>(1, iq);
+    T* work = workspace<T, 1>(lwork);
+    Int* iwork = workspace<Int, 3>(liwork);
+    PYST_LAPACK(stevr, &jobz, &range, &n, d, e, &vl, &vu, &il, &iu, &abstol, &found, w, z, &ldz,
+                isuppz, work, &lwork, iwork, &liwork, &info);
+    return info;
+}
+
 #undef PYST_LAPACK
 #undef PYST_LAPACK_SYHE
 

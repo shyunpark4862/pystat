@@ -23,6 +23,7 @@
 #include "array/iterate.hpp"
 #include "base/error.hpp"
 #include "base/thread_pool.hpp"
+#include "linalg/element.hpp"
 #include "linalg/linalg.hpp"
 #include "sparse/arith.hpp"
 #include "sparse/reduce.hpp"
@@ -364,10 +365,6 @@ std::vector<double> line_norms(const SparseMatrix& a, double ord) {
     return out;
 }
 
-DType real_dtype(DType d) {
-    return d == DType::Float32 || d == DType::Complex64 ? DType::Float32 : DType::Float64;
-}
-
 } // namespace
 
 SparseMatrix select(const SparseMatrix& a, const Selection& rows, const Selection& cols) {
@@ -660,7 +657,7 @@ SparseMatrix drop_zeros(const SparseMatrix& a, double tol) {
 }
 
 NDArray vector_norm(const SparseMatrix& a, double ord, std::optional<int> axis) {
-    DType out = real_dtype(a.dtype());
+    DType out = linalg::detail::real_dtype(a.dtype());
     WarningFlags ignored;
     if (!axis) {
         // The norm of all stored values is the dense vector norm of the data array.

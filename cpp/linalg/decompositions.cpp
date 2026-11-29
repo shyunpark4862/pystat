@@ -20,6 +20,7 @@
 
 #include "array/iterate.hpp"
 #include "base/thread_pool.hpp"
+#include "linalg/blas.hpp"
 #include "linalg/common.hpp"
 #include "linalg/linalg.hpp"
 
@@ -29,54 +30,8 @@ using namespace detail;
 
 namespace {
 
-DType real_dtype_of(DType d) {
-    if (d == DType::Complex64) {
-        return DType::Float32;
-    }
-    if (d == DType::Complex128) {
-        return DType::Float64;
-    }
-    return d;
-}
-
-DType complex_dtype_of(DType d) {
-    return d == DType::Float32 || d == DType::Complex64 ? DType::Complex64 : DType::Complex128;
-}
-
 template <class T>
 using Complex = std::complex<Real<T>>;
-
-/**
- * The sign rule of section 3: scale a vector (n entries, `stride` apart) by a unit factor so
- * that its entry of largest magnitude (the first on ties) is real and positive. Returns the
- * factor.
- */
-template <class T>
-T fix_phase(T* x, std::int64_t n, std::int64_t stride) {
-    std::int64_t best = 0;
-    Real<T> size = -1;
-    if (stride == 1 && n > 0) {
-        best = first_largest(x, n);
-        size = std::abs(x[best]);
-    } else {
-        for (std::int64_t i = 0; i < n; ++i) {
-            Real<T> m = std::abs(x[i * stride]);
-            if (m > size) {
-                size = m;
-                best = i;
-            }
-        }
-    }
-    if (!(size > 0)) {
-        return T(1);
-    }
-    T f = conj_of(x[best * stride] / size);
-    for (std::int64_t i = 0; i < n; ++i) {
-        x[i * stride] *= f;
-    }
-    x[best * stride] = T(size);
-    return f;
-}
 
 /** The largest order of the real symmetric eigenproblems solved by small_jacobi, and of the
  * smaller side of the real singular value problems solved by small_svd (whose larger side is at
@@ -751,12 +706,6 @@ double norm_of(const T* v, std::int64_t n, double p, bool parallel) {
     return top * std::pow(scaled, 1 / p);
 }
 
-Real<double> eps_of(DType d) {
-    return d == DType::Float32 || d == DType::Complex64
-               ? static_cast<double>(std::numeric_limits<float>::epsilon())
-               : std::numeric_limits<double>::epsilon();
-}
-
 /** A result array of shape `batch`, as `d`. */
 NDArray per_matrix(DType d, const Shape& batch) {
     return NDArray::allocate(d, batch);
@@ -782,7 +731,7 @@ void qr(const NDArray& a_in, QrMode mode, bool pivoting, NDArray& q, NDArray& r,
         perm = NDArray::allocate(DType::Int64, with_core(batch, {n}));
     }
     std::int64_t count = shape_size(batch, name);
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         for_each_matrix(count, std::max(m, n), [&](std::int64_t lo, std::int64_t hi) {
             std::vector<T> w;
             std::vector<T> tau(static_cast<std::size_t>(std::max<std::int64_t>(k, 1)));
@@ -840,7 +789,7 @@ void svd(const NDArray& a_in, bool full, bool vectors, NDArray& u, NDArray& s, N
     DType d = compute_dtype(a_in.dtype(), name);
     Shape batch = batch_of(a_in, 2);
     NDArray a = contiguous(a_in, a_in.shape(), d);
-    s = NDArray::allocate(real_dtype_of(d), with_core(batch, {k}));
+    s = NDArray::allocate(real_dtype(d), with_core(batch, {k}));
     char job = !vectors ? 'N' : (full ? 'A' : 'S');
     std::int64_t ku = full ? m : k;
     std::int64_t kv = full ? n : k;
@@ -849,7 +798,7 @@ void svd(const NDArray& a_in, bool full, bool vectors, NDArray& u, NDArray& s, N
         vh = NDArray::allocate(d, with_core(batch, {kv, n}));
     }
     std::int64_t count = shape_size(batch, name);
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         for_each_matrix(count, std::max(m, n), [&](std::int64_t lo, std::int64_t hi) {
             for (std::int64_t t = lo; t < hi; ++t) {
                 T* uo = vectors ? reinterpret_cast<T*>(u.data()) + t * m * ku : nullptr;
@@ -908,7 +857,7 @@ void eig(const NDArray& a_in, const NDArray* b_in, bool hermitian, bool vectors,
         b = contiguous(*b_in, with_core(batch, {n, n}), d);
     }
     if (hermitian) {
-        dispatch(d, [&]<class T>() {
+        visit_float(d, [&]<class T>() {
             std::int64_t width = range.by_index ? range.last - range.first : n;
             // The eigenvalues of matrix t (all of them ascending in `values`, or the subset of
             // syevr) and its vectors (columns of z); the result is [first, first + found).
@@ -1019,14 +968,14 @@ void eig(const NDArray& a_in, const NDArray* b_in, bool hermitian, bool vectors,
                 std::int64_t first = 0;
                 std::int64_t found = 0;
                 compute(0, wa, wb, values, z, first, found);
-                w = NDArray::allocate(real_dtype_of(d), with_core(batch, {found}));
+                w = NDArray::allocate(real_dtype(d), with_core(batch, {found}));
                 if (vectors) {
                     v = NDArray::allocate(d, with_core(batch, {n, found}));
                 }
                 write(0, values, z, first, found);
                 return;
             }
-            w = NDArray::allocate(real_dtype_of(d), with_core(batch, {width}));
+            w = NDArray::allocate(real_dtype(d), with_core(batch, {width}));
             if (vectors) {
                 v = NDArray::allocate(d, with_core(batch, {n, width}));
             }
@@ -1045,12 +994,12 @@ void eig(const NDArray& a_in, const NDArray* b_in, bool hermitian, bool vectors,
         });
         return;
     }
-    DType cd = complex_dtype_of(d);
+    DType cd = complex_dtype(d);
     w = NDArray::allocate(cd, with_core(batch, {n}));
     if (vectors) {
         v = NDArray::allocate(cd, with_core(batch, {n, n}));
     }
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         using C = Complex<T>;
         for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
             std::vector<T> wa;
@@ -1148,7 +1097,7 @@ void eig(const NDArray& a_in, const NDArray* b_in, bool hermitian, bool vectors,
 double default_rtol(const NDArray& a) {
     DType d = compute_dtype(a.dtype(), "rank");
     std::int64_t size = a.ndim() >= 2 ? std::max(rows(a), cols(a)) : 1;
-    return static_cast<double>(std::max<std::int64_t>(size, 1)) * eps_of(d);
+    return static_cast<double>(std::max<std::int64_t>(size, 1)) * epsilon_of(d);
 }
 
 void least_squares(const NDArray& a_in, const NDArray& b_in, double rtol, bool use_svd, NDArray& x,
@@ -1168,8 +1117,8 @@ void least_squares(const NDArray& a_in, const NDArray& b_in, double rtol, bool u
     rank = per_matrix(DType::Int64, batch);
     std::int64_t count = shape_size(batch, name);
     double tol =
-        rtol < 0 ? static_cast<double>(std::max<std::int64_t>({m, n, 1})) * eps_of(d) : rtol;
-    dispatch(d, [&]<class T>() {
+        rtol < 0 ? static_cast<double>(std::max<std::int64_t>({m, n, 1})) * epsilon_of(d) : rtol;
+    visit_float(d, [&]<class T>() {
         std::int64_t ld = std::max<std::int64_t>({m, n, 1});
         auto* ro = reinterpret_cast<std::int64_t*>(rank.data());
         for_each_matrix(count, ld, [&](std::int64_t lo, std::int64_t hi) {
@@ -1233,7 +1182,7 @@ NDArray rank(const NDArray& a_in, double rtol, bool hermitian) {
     NDArray out = per_matrix(DType::Int64, batch);
     std::int64_t count = shape_size(batch, name);
     double tol = rtol < 0 ? default_rtol(a_in) : rtol;
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         std::vector<Real<T>> s;
         std::int64_t k = hermitian ? n : std::min(m, n);
         if (hermitian) {
@@ -1264,23 +1213,8 @@ namespace {
 template <class T>
 void gemm(bool ta, bool tb, std::int64_t m, std::int64_t n, std::int64_t k, const T* a,
           std::int64_t lda, const T* b, std::int64_t ldb, T* c, std::int64_t ldc) {
-    auto op = [](bool t) {
-        return t ? (kComplex<T> ? CblasConjTrans : CblasTrans) : CblasNoTrans;
-    };
-    if constexpr (std::is_same_v<T, double>) {
-        cblas_dgemm(CblasRowMajor, op(ta), op(tb), m, n, k, 1.0, a, lda, b, ldb, 0.0, c, ldc);
-    } else if constexpr (std::is_same_v<T, float>) {
-        cblas_sgemm(CblasRowMajor, op(ta), op(tb), m, n, k, 1.0F, a, lda, b, ldb, 0.0F, c, ldc);
-    } else {
-        T one(1), zero(0);
-        if constexpr (std::is_same_v<T, std::complex<double>>) {
-            cblas_zgemm(CblasRowMajor, op(ta), op(tb), m, n, k, &one, a, lda, b, ldb, &zero, c,
-                        ldc);
-        } else {
-            cblas_cgemm(CblasRowMajor, op(ta), op(tb), m, n, k, &one, a, lda, b, ldb, &zero, c,
-                        ldc);
-        }
-    }
+    blas::gemm(CblasRowMajor, blas::adjoint_if<T>(ta), blas::adjoint_if<T>(tb), m, n, k, T(1), a,
+               lda, b, ldb, T(0), c, ldc);
 }
 
 } // namespace
@@ -1300,7 +1234,7 @@ NDArray pinv(const NDArray& a_in, double rtol, bool hermitian) {
     NDArray out = NDArray::allocate(d, with_core(batch, {n, m}));
     std::int64_t count = shape_size(batch, name);
     double tol = rtol < 0 ? default_rtol(a_in) : rtol;
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         for_each_matrix(count, std::max(m, n), [&](std::int64_t lo, std::int64_t hi) {
             std::vector<Real<T>> s(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
             std::vector<T> u;
@@ -1392,9 +1326,9 @@ NDArray matrix_norm(const NDArray& a_in, MatrixOrd ord, bool keepdims) {
     DType d = compute_dtype(a_in.dtype(), name);
     Shape batch = batch_of(a_in, 2);
     NDArray a = contiguous(a_in, a_in.shape(), d);
-    NDArray out = per_matrix(real_dtype_of(d), batch);
+    NDArray out = per_matrix(real_dtype(d), batch);
     std::int64_t count = shape_size(batch, name);
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         auto* o = reinterpret_cast<Real<T>*>(out.data());
         if (ord == MatrixOrd::Two || ord == MatrixOrd::Nuc) {
             std::vector<Real<T>> s;
@@ -1457,9 +1391,9 @@ NDArray cond(const NDArray& a_in, MatrixOrd ord, bool estimate) {
     DType d = compute_dtype(a_in.dtype(), name);
     Shape batch = batch_of(a_in, 2);
     NDArray a = contiguous(a_in, a_in.shape(), d);
-    NDArray out = per_matrix(real_dtype_of(d), batch);
+    NDArray out = per_matrix(real_dtype(d), batch);
     std::int64_t count = shape_size(batch, name);
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         auto* o = reinterpret_cast<Real<T>*>(out.data());
         const Real<T> inf = std::numeric_limits<Real<T>>::infinity();
         if (ord == MatrixOrd::Two) {
@@ -1570,8 +1504,8 @@ NDArray vector_norm(const NDArray& x_in, double p, const std::vector<int>& axes_
     NDArray moved = x_in.transposed(order);
     NDArray x = contiguous(moved, moved.shape(), d);
     std::int64_t outer = shape_size(kept, name);
-    NDArray out = NDArray::allocate(real_dtype_of(d), kept);
-    dispatch(d, [&]<class T>() {
+    NDArray out = NDArray::allocate(real_dtype(d), kept);
+    visit_float(d, [&]<class T>() {
         const T* base = reinterpret_cast<const T*>(x.data());
         auto* o = reinterpret_cast<Real<T>*>(out.data());
         if (outer == 1) {

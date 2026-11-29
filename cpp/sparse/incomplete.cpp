@@ -27,15 +27,6 @@ namespace pyst::sparse::detail {
 namespace {
 
 template <class T>
-NDArray to_ndarray(const std::vector<T>& v, DType d) {
-    NDArray a = NDArray::allocate(d, {static_cast<std::int64_t>(v.size())});
-    if (!v.empty()) {
-        std::memcpy(a.data(), v.data(), v.size() * sizeof(T));
-    }
-    return a;
-}
-
-template <class T>
 const T* data_of(const NDArray& a) {
     return reinterpret_cast<const T*>(a.data());
 }
@@ -93,10 +84,10 @@ void ilu0(const SparseMatrix& a, Factor& out, const char* function) {
         }
     }
     out.values = NDArray::allocate(out.dtype, {0});
-    out.parts = IncompleteLuParts{.indptr = to_ndarray(ptr, DType::Int64),
-                                  .indices = to_ndarray(idx, DType::Int32),
-                                  .values = to_ndarray(v, out.dtype),
-                                  .diag = to_ndarray(diag, DType::Int64)};
+    out.parts = IncompleteLuParts{.indptr = to_array(ptr, DType::Int64),
+                                  .indices = to_array(idx, DType::Int32),
+                                  .values = to_array(v, out.dtype),
+                                  .diag = to_array(diag, DType::Int64)};
 }
 
 template <class T>
@@ -160,9 +151,9 @@ void ic0(const SparseMatrix& a, Factor& out, const char* function) {
         }
     }
     out.values = NDArray::allocate(out.dtype, {0});
-    out.parts = IncompleteCholeskyParts{.indptr = to_ndarray(ptr, DType::Int64),
-                                        .indices = to_ndarray(idx, DType::Int32),
-                                        .values = to_ndarray(v, out.dtype)};
+    out.parts = IncompleteCholeskyParts{.indptr = to_array(ptr, DType::Int64),
+                                        .indices = to_array(idx, DType::Int32),
+                                        .values = to_array(v, out.dtype)};
 }
 
 template <class T, class B>
@@ -290,7 +281,7 @@ void incomplete_numeric(Factor& out, const SparseMatrix& a_in, const char* funct
 void incomplete_solve(const Factor& f, NDArray& work, std::int64_t k, bool transpose) {
     visit_float(f.dtype, [&]<class T>() {
         visit_float(work.dtype(), [&]<class B>() {
-            if constexpr ((kIsComplex<B> || !kIsComplex<T>) &&
+            if constexpr ((kComplex<B> || !kComplex<T>) &&
                           sizeof(lp::Real<B>) >= sizeof(lp::Real<T>)) {
                 B* y = reinterpret_cast<B*>(work.data());
                 if (f.kind == FactorKind::IncompleteLu) {

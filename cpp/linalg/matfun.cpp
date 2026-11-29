@@ -18,6 +18,7 @@
 
 #include <Accelerate/Accelerate.h>
 
+#include "linalg/blas.hpp"
 #include "linalg/common.hpp"
 #include "linalg/linalg.hpp"
 #include "special/approx.hpp"
@@ -28,19 +29,6 @@ using namespace detail;
 
 namespace {
 
-#define PYST_LAPACK(name, ...)                                                                     \
-    do {                                                                                           \
-        if constexpr (std::is_same_v<T, float>) {                                                  \
-            s##name##_(__VA_ARGS__);                                                               \
-        } else if constexpr (std::is_same_v<T, double>) {                                          \
-            d##name##_(__VA_ARGS__);                                                               \
-        } else if constexpr (std::is_same_v<T, std::complex<float>>) {                             \
-            c##name##_(__VA_ARGS__);                                                               \
-        } else {                                                                                   \
-            z##name##_(__VA_ARGS__);                                                               \
-        }                                                                                          \
-    } while (false)
-
 /** A column-major n x n matrix. */
 template <class T>
 using Mat = std::vector<T>;
@@ -48,21 +36,7 @@ using Mat = std::vector<T>;
 /** c = a b for column-major n x n matrices. */
 template <class T>
 void mul(std::int64_t n, const T* a, const T* b, T* c) {
-    if constexpr (std::is_same_v<T, double>) {
-        cblas_dgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, n, n, n, 1.0, a, n, b, n, 0.0, c, n);
-    } else if constexpr (std::is_same_v<T, float>) {
-        cblas_sgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, n, n, n, 1.0F, a, n, b, n, 0.0F, c,
-                    n);
-    } else {
-        T one(1), zero(0);
-        if constexpr (std::is_same_v<T, std::complex<double>>) {
-            cblas_zgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, n, n, n, &one, a, n, b, n, &zero,
-                        c, n);
-        } else {
-            cblas_cgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, n, n, n, &one, a, n, b, n, &zero,
-                        c, n);
-        }
-    }
+    blas::gemm(CblasColMajor, CblasNoTrans, CblasNoTrans, n, n, n, T(1), a, n, b, n, T(0), c, n);
 }
 
 template <class T>
@@ -101,21 +75,7 @@ Real<T> one_norm(std::int64_t n, const T* a) {
 /** c = a b + c for column-major n x n matrices. */
 template <class T>
 void mul_add(std::int64_t n, const T* a, const T* b, T* c) {
-    if constexpr (std::is_same_v<T, double>) {
-        cblas_dgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, n, n, n, 1.0, a, n, b, n, 1.0, c, n);
-    } else if constexpr (std::is_same_v<T, float>) {
-        cblas_sgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, n, n, n, 1.0F, a, n, b, n, 1.0F, c,
-                    n);
-    } else {
-        T one(1);
-        if constexpr (std::is_same_v<T, std::complex<double>>) {
-            cblas_zgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, n, n, n, &one, a, n, b, n, &one,
-                        c, n);
-        } else {
-            cblas_cgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, n, n, n, &one, a, n, b, n, &one,
-                        c, n);
-        }
-    }
+    blas::gemm(CblasColMajor, CblasNoTrans, CblasNoTrans, n, n, n, T(1), a, n, b, n, T(1), c, n);
 }
 
 /**
@@ -161,19 +121,7 @@ void combine(std::int64_t n, const std::array<const T*, K>& m,
 /** y = a v or aᴴ v for a column-major n x n matrix (BLAS gemv). */
 template <class T>
 void gemv_cm(bool adjoint, std::int64_t n, const T* a, const T* v, T* y) {
-    auto op = adjoint ? (kComplex<T> ? CblasConjTrans : CblasTrans) : CblasNoTrans;
-    if constexpr (std::is_same_v<T, double>) {
-        cblas_dgemv(CblasColMajor, op, n, n, 1.0, a, n, v, 1, 0.0, y, 1);
-    } else if constexpr (std::is_same_v<T, float>) {
-        cblas_sgemv(CblasColMajor, op, n, n, 1.0F, a, n, v, 1, 0.0F, y, 1);
-    } else {
-        T one(1), zero(0);
-        if constexpr (std::is_same_v<T, std::complex<double>>) {
-            cblas_zgemv(CblasColMajor, op, n, n, &one, a, n, v, 1, &zero, y, 1);
-        } else {
-            cblas_cgemv(CblasColMajor, op, n, n, &one, a, n, v, 1, &zero, y, 1);
-        }
-    }
+    blas::gemv(CblasColMajor, blas::adjoint_if<T>(adjoint), n, n, T(1), a, n, v, 1, T(0), y, 1);
 }
 
 /**
@@ -482,27 +430,14 @@ void expm_one(std::int64_t n, Mat<T>& a, Mat<T>& r, ExpmWork<T>& w) {
 template <class C>
 void complex_schur(std::int64_t n, Mat<C>& t, Mat<C>& z, const char* function, std::int64_t index,
                    std::int64_t count) {
-    using T = C;
     z.assign(static_cast<std::size_t>(std::max<std::int64_t>(n * n, 1)), C(0));
     if (n == 0) {
         return;
     }
-    Int nn = n;
     Int sdim = 0;
-    Int info = 0;
-    char jobvs = 'V';
-    char sort = 'N';
-    Int lwork = -1;
-    C q{};
     std::vector<C> w(static_cast<std::size_t>(n));
-    std::vector<Real<C>> rwork(static_cast<std::size_t>(n));
-    std::vector<__LAPACK_bool> bwork(static_cast<std::size_t>(n));
-    PYST_LAPACK(gees, &jobvs, &sort, nullptr, &nn, t.data(), &nn, &sdim, w.data(), z.data(), &nn,
-                &q, &lwork, rwork.data(), bwork.data(), &info);
-    lwork = std::max<Int>(1, static_cast<Int>(q.real()));
-    std::vector<C> work(static_cast<std::size_t>(lwork));
-    PYST_LAPACK(gees, &jobvs, &sort, nullptr, &nn, t.data(), &nn, &sdim, w.data(), z.data(), &nn,
-                work.data(), &lwork, rwork.data(), bwork.data(), &info);
+    Int info = lapack::gees('V', 'N', nullptr, n, t.data(), n, sdim, w.data(),
+                            static_cast<Real<C>*>(nullptr), z.data(), n);
     if (info > 0) {
         fail(function, index, count, "did not converge in the Schur decomposition",
              "check the input for extreme values");
@@ -516,33 +451,8 @@ void complex_schur(std::int64_t n, Mat<C>& t, Mat<C>& z, const char* function, s
  */
 template <class T>
 void triangular_sylvester(Int m, Int k, const T* a, Int lda, const T* b, Int ldb, T* c, Int ldc) {
-    char no = 'N';
-    Int isgn = 1;
-    Int info = 0;
     Real<T> scale = 1;
-    Int ldswork = -1;
-    Real<T> query[2] = {0, 0};
-    if constexpr (kComplex<T>) {
-        PYST_LAPACK(trsyl3, &no, &no, &isgn, &m, &k, a, &lda, b, &ldb, c, &ldc, &scale, query,
-                    &ldswork, &info);
-        ldswork = std::max<Int>(2, static_cast<Int>(query[0]));
-        std::vector<Real<T>> swork(
-            static_cast<std::size_t>(ldswork * std::max<Int>(2, static_cast<Int>(query[1]))));
-        PYST_LAPACK(trsyl3, &no, &no, &isgn, &m, &k, a, &lda, b, &ldb, c, &ldc, &scale,
-                    swork.data(), &ldswork, &info);
-    } else {
-        Int liwork = -1;
-        Int iquery = 0;
-        PYST_LAPACK(trsyl3, &no, &no, &isgn, &m, &k, a, &lda, b, &ldb, c, &ldc, &scale, &iquery,
-                    &liwork, query, &ldswork, &info);
-        liwork = std::max<Int>(1, iquery);
-        ldswork = std::max<Int>(2, static_cast<Int>(query[0]));
-        std::vector<Int> iwork(static_cast<std::size_t>(liwork));
-        std::vector<Real<T>> swork(
-            static_cast<std::size_t>(ldswork * std::max<Int>(2, static_cast<Int>(query[1]))));
-        PYST_LAPACK(trsyl3, &no, &no, &isgn, &m, &k, a, &lda, b, &ldb, c, &ldc, &scale,
-                    iwork.data(), &liwork, swork.data(), &ldswork, &info);
-    }
+    lapack::trsyl3('N', 'N', 1, m, k, a, lda, b, ldb, c, ldc, scale);
     if (scale != 1) {
         for (Int j = 0; j < k; ++j) {
             for (Int i = 0; i < m; ++i) {
@@ -652,22 +562,11 @@ void real_schur(std::int64_t n, Mat<T>& t, Mat<T>& z, const char* function, std:
     if (n == 0) {
         return;
     }
-    Int nn = n;
     Int sdim = 0;
-    Int info = 0;
-    char jobvs = 'V';
-    char sort = 'N';
-    Int lwork = -1;
-    T q{};
     std::vector<T> wr(static_cast<std::size_t>(n));
     std::vector<T> wi(static_cast<std::size_t>(n));
-    std::vector<__LAPACK_bool> bwork(static_cast<std::size_t>(n));
-    PYST_LAPACK(gees, &jobvs, &sort, nullptr, &nn, t.data(), &nn, &sdim, wr.data(), wi.data(),
-                z.data(), &nn, &q, &lwork, bwork.data(), &info);
-    lwork = std::max<Int>(1, static_cast<Int>(q));
-    std::vector<T> work(static_cast<std::size_t>(lwork));
-    PYST_LAPACK(gees, &jobvs, &sort, nullptr, &nn, t.data(), &nn, &sdim, wr.data(), wi.data(),
-                z.data(), &nn, work.data(), &lwork, bwork.data(), &info);
+    Int info =
+        lapack::gees('V', 'N', nullptr, n, t.data(), n, sdim, wr.data(), wi.data(), z.data(), n);
     if (info > 0) {
         fail(function, index, count, "did not converge in the Schur decomposition",
              "check the input for extreme values");
@@ -677,12 +576,8 @@ void real_schur(std::int64_t n, Mat<T>& t, Mat<T>& z, const char* function, std:
 /** Solve r_ii x + x r_jj = c in place for blocks of the quasi-triangular r (dtrsyl). */
 template <class T>
 void block_sylvester(std::int64_t n, T* rii, Int p, T* rjj, Int q, T* c) {
-    Int ld = n;
-    Int isgn = 1;
     T scale = 1;
-    Int info = 0;
-    char no = 'N';
-    PYST_LAPACK(trsyl, &no, &no, &isgn, &p, &q, rii, &ld, rjj, &ld, c, &ld, &scale, &info);
+    lapack::trsyl('N', 'N', 1, p, q, rii, n, rjj, n, c, n, scale);
     if (scale != 1) {
         for (Int j = 0; j < q; ++j) {
             for (Int i = 0; i < p; ++i) {
@@ -911,7 +806,7 @@ NDArray matrix_function(const NDArray& a_in, Function fn, bool hermitian) {
     if (n == 0) {
         return out;
     }
-    dispatch(d, [&]<class T>() {
+    visit_float(d, [&]<class T>() {
         using C = std::complex<Real<T>>;
         for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
             Mat<T> w;
@@ -1046,8 +941,6 @@ NDArray matrix_function(const NDArray& a_in, Function fn, bool hermitian) {
     });
     return out;
 }
-
-#undef PYST_LAPACK
 
 } // namespace
 

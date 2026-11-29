@@ -3,8 +3,8 @@
  * @file
  * CG, MINRES (Paige and Saunders 1975), restarted GMRES (Saad and Schultz 1986) and BiCGSTAB
  * (van der Vorst 1992), the last two preconditioned on the right, and LSMR (Fong and Saunders
- * 2011). Inner products are pairwise sums over fixed blocks combined in order, so iterates do
- * not depend on the thread count.
+ * 2011). Inner products are the Krylov sums of linalg/krylov.hpp, so iterates do not depend on
+ * the thread count.
  */
 
 #include "sparse/iterative.hpp"
@@ -19,7 +19,7 @@
 
 #include "array/cast.hpp"
 #include "base/error.hpp"
-#include "base/thread_pool.hpp"
+#include "linalg/krylov.hpp"
 #include "sparse/factor_detail.hpp"
 
 namespace pyst::sparse {
@@ -31,69 +31,14 @@ using namespace detail;
 template <class T>
 using R = lp::Real<T>;
 
-constexpr std::int64_t kDotBlock = std::int64_t{1} << 14;
-
-/** sum over i of conj(x_i) y_i: pairwise within blocks, blocks combined in order. */
 template <class T>
 T dot(const std::vector<T>& x, const std::vector<T>& y) {
-    auto n = static_cast<std::int64_t>(x.size());
-    std::int64_t blocks = (n + kDotBlock - 1) / kDotBlock;
-    std::vector<T> part(u(std::max<std::int64_t>(blocks, 1)), T{});
-    auto block = [&](std::int64_t b) {
-        std::int64_t lo = b * kDotBlock, hi = std::min(n, lo + kDotBlock);
-        // Pairwise in eight lanes.
-        T acc[8] = {};
-        std::int64_t i = lo;
-        for (; i + 8 <= hi; i += 8) {
-            for (int l = 0; l < 8; ++l) {
-                acc[l] += conj_of(x[u(i + l)]) * y[u(i + l)];
-            }
-        }
-        for (; i < hi; ++i) {
-            acc[0] += conj_of(x[u(i)]) * y[u(i)];
-        }
-        part[u(b)] =
-            ((acc[0] + acc[1]) + (acc[2] + acc[3])) + ((acc[4] + acc[5]) + (acc[6] + acc[7]));
-    };
-    if (blocks >= 16) {
-        parallel_for(blocks, block);
-    } else {
-        for (std::int64_t b = 0; b < blocks; ++b) {
-            block(b);
-        }
-    }
-    T s{};
-    for (const T& v : part) {
-        s += v;
-    }
-    return s;
+    return linalg::detail::dot(x.data(), y.data(), static_cast<std::int64_t>(x.size()));
 }
 
 template <class T>
 R<T> norm2(const std::vector<T>& x) {
-    R<T> direct = std::sqrt(std::real(dot(x, x)));
-    if (std::isfinite(direct) && direct > std::sqrt(std::numeric_limits<R<T>>::min()) /
-                                              std::numeric_limits<R<T>>::epsilon()) {
-        return direct;
-    }
-    // Scaled against overflow and underflow: the largest magnitude, then the sum of squares of
-    // the ratios.
-    R<T> scale = 0;
-    for (const T& v : x) {
-        auto m = static_cast<R<T>>(std::abs(v));
-        if (std::isnan(m)) {
-            return m; // NaN propagates: a NaN residual never counts as converged
-        }
-        scale = std::max(scale, m);
-    }
-    if (scale == 0 || !std::isfinite(scale)) {
-        return scale;
-    }
-    std::vector<T> y(x.size());
-    for (std::size_t i = 0; i < x.size(); ++i) {
-        y[i] = x[i] / scale;
-    }
-    return scale * std::sqrt(std::real(dot(y, y)));
+    return linalg::detail::norm2(x.data(), static_cast<std::int64_t>(x.size()));
 }
 
 /** y += a x */
@@ -102,13 +47,6 @@ void axpy(T a, const std::vector<T>& x, std::vector<T>& y) {
     for (std::size_t i = 0; i < x.size(); ++i) {
         y[i] += a * x[i];
     }
-}
-
-template <class T>
-NDArray to_array(const std::vector<T>& v, DType d) {
-    NDArray a = NDArray::allocate(d, {static_cast<std::int64_t>(v.size())});
-    std::memcpy(a.data(), v.data(), v.size() * sizeof(T));
-    return a;
 }
 
 template <class T>
@@ -372,22 +310,11 @@ void bicgstab(const Problem<T>& p, const std::vector<T>& b, std::vector<T>& x, R
 }
 
 DType compute_dtype(DType a, DType b) {
-    DType d = promote(a, b).value_or(DType::Float64);
-    switch (d) {
-    case DType::Float32:
-    case DType::Float64:
-    case DType::Complex64:
-    case DType::Complex128:
-        return d;
-    default:
-        return DType::Float64;
-    }
+    return linalg::detail::float_dtype(promote(a, b).value_or(DType::Float64));
 }
 
 double default_rtol(DType d) {
-    return d == DType::Float32 || d == DType::Complex64
-               ? std::sqrt(static_cast<double>(std::numeric_limits<float>::epsilon()))
-               : std::sqrt(std::numeric_limits<double>::epsilon());
+    return std::sqrt(linalg::detail::epsilon_of(d));
 }
 
 } // namespace
