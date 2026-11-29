@@ -12,10 +12,13 @@
 #include <string>
 #include <utility>
 
+#include <arm_neon.h>
+
 #include "array/cast.hpp"
 #include "array/iterate.hpp"
 #include "array/string_heap.hpp"
 #include "base/error.hpp"
+#include "base/thread_pool.hpp"
 #include "strings/arrays.hpp"
 
 namespace pyst {
@@ -253,6 +256,209 @@ Shape broadcast_strides(const NDArray& array, const Shape& target) {
     return strides;
 }
 
+namespace {
+
+/** A 16-byte item (complex128, a string view), moved as one unit. */
+struct Item16 {
+    std::uint64_t low, high;
+};
+
+/**
+ * Copy n items of type W from steps of ss bytes to steps of sd bytes. A fixed item size lets each
+ * item move as one load and one store instead of a call to memcpy.
+ */
+template <class W>
+void copy_run(char* d, std::int64_t sd, const char* s, std::int64_t ss, std::int64_t n) {
+    constexpr auto w = static_cast<std::int64_t>(sizeof(W));
+    if (sd == w && ss == w) {
+        std::memmove(d, s, static_cast<std::size_t>(n * w));
+        return;
+    }
+    if (ss == 0) {
+        W v;
+        std::memcpy(&v, s, sizeof(W));
+        if (sd == w) {
+            for (std::int64_t i = 0; i < n; ++i) {
+                std::memcpy(d + i * w, &v, sizeof(W));
+            }
+            return;
+        }
+        for (std::int64_t i = 0; i < n; ++i) {
+            std::memcpy(d + i * sd, &v, sizeof(W));
+        }
+        return;
+    }
+    if (sd == w) {
+        for (std::int64_t i = 0; i < n; ++i) {
+            std::memcpy(d + i * w, s + i * ss, sizeof(W));
+        }
+        return;
+    }
+    for (std::int64_t i = 0; i < n; ++i) {
+        std::memcpy(d + i * sd, s + i * ss, sizeof(W));
+    }
+}
+
+/** Side of the square tiles of a transposing copy: 256 bytes of a source line per tile row. */
+template <class W>
+constexpr std::int64_t kTileSide = std::clamp<std::int64_t>(256 / sizeof(W), 16, 64);
+
+/**
+ * One tile of a transposing copy: rows [i0, i1) along the source's contiguous axis and columns
+ * [j0, j1) along the target's contiguous axis. Within a tile both the source lines and the target
+ * lines stay in the first-level cache.
+ */
+template <class W>
+void copy_tile(char* d, std::int64_t dp, const char* s, std::int64_t sl, std::int64_t i0,
+               std::int64_t i1, std::int64_t j0, std::int64_t j1) {
+    constexpr auto w = static_cast<std::int64_t>(sizeof(W));
+    std::int64_t i = i0;
+    if constexpr (sizeof(W) == 8) {
+        // Pairs of rows and columns as 2 x 2 blocks: two contiguous source loads, a zip, and two
+        // contiguous target stores.
+        for (; i + 2 <= i1; i += 2) {
+            std::int64_t j = j0;
+            for (; j + 2 <= j1; j += 2) {
+                uint64x2_t a =
+                    vld1q_u64(reinterpret_cast<const std::uint64_t*>(s + i * w + j * sl));
+                uint64x2_t b =
+                    vld1q_u64(reinterpret_cast<const std::uint64_t*>(s + i * w + (j + 1) * sl));
+                vst1q_u64(reinterpret_cast<std::uint64_t*>(d + i * dp + j * w), vzip1q_u64(a, b));
+                vst1q_u64(reinterpret_cast<std::uint64_t*>(d + (i + 1) * dp + j * w),
+                          vzip2q_u64(a, b));
+            }
+            for (; j < j1; ++j) {
+                std::memcpy(d + i * dp + j * w, s + i * w + j * sl, sizeof(W));
+                std::memcpy(d + (i + 1) * dp + j * w, s + (i + 1) * w + j * sl, sizeof(W));
+            }
+        }
+    } else if constexpr (sizeof(W) == 4) {
+        // 4 x 4 blocks: four contiguous source loads, two rounds of zips, four target stores.
+        for (; i + 4 <= i1; i += 4) {
+            std::int64_t j = j0;
+            for (; j + 4 <= j1; j += 4) {
+                const char* q = s + i * w + j * sl;
+                uint32x4_t r0 = vld1q_u32(reinterpret_cast<const std::uint32_t*>(q));
+                uint32x4_t r1 = vld1q_u32(reinterpret_cast<const std::uint32_t*>(q + sl));
+                uint32x4_t r2 = vld1q_u32(reinterpret_cast<const std::uint32_t*>(q + 2 * sl));
+                uint32x4_t r3 = vld1q_u32(reinterpret_cast<const std::uint32_t*>(q + 3 * sl));
+                uint32x4_t t0 = vtrn1q_u32(r0, r1), t1 = vtrn2q_u32(r0, r1);
+                uint32x4_t t2 = vtrn1q_u32(r2, r3), t3 = vtrn2q_u32(r2, r3);
+                auto c0 = vreinterpretq_u32_u64(
+                    vzip1q_u64(vreinterpretq_u64_u32(t0), vreinterpretq_u64_u32(t2)));
+                auto c1 = vreinterpretq_u32_u64(
+                    vzip1q_u64(vreinterpretq_u64_u32(t1), vreinterpretq_u64_u32(t3)));
+                auto c2 = vreinterpretq_u32_u64(
+                    vzip2q_u64(vreinterpretq_u64_u32(t0), vreinterpretq_u64_u32(t2)));
+                auto c3 = vreinterpretq_u32_u64(
+                    vzip2q_u64(vreinterpretq_u64_u32(t1), vreinterpretq_u64_u32(t3)));
+                char* o = d + i * dp + j * w;
+                vst1q_u32(reinterpret_cast<std::uint32_t*>(o), c0);
+                vst1q_u32(reinterpret_cast<std::uint32_t*>(o + dp), c1);
+                vst1q_u32(reinterpret_cast<std::uint32_t*>(o + 2 * dp), c2);
+                vst1q_u32(reinterpret_cast<std::uint32_t*>(o + 3 * dp), c3);
+            }
+            for (std::int64_t r = i; r < i + 4; ++r) {
+                for (std::int64_t c = j; c < j1; ++c) {
+                    // The columns past the last whole block of four.
+                    std::memcpy(d + r * dp + c * w, s + r * w + c * sl, sizeof(W));
+                }
+            }
+        }
+    }
+    for (; i < i1; ++i) {
+        for (std::int64_t j = j0; j < j1; ++j) {
+            std::memcpy(d + i * dp + j * w, s + i * w + j * sl, sizeof(W));
+        }
+    }
+}
+
+/**
+ * Copy a geometry whose target runs along memory while the source runs along another axis p in
+ * tiles over (p, last axis). Returns false when the geometry is not of that kind.
+ */
+template <class W>
+bool copy_transposed(const LoopGeometry<2>& g, char* dst, const char* src) {
+    constexpr auto w = static_cast<std::int64_t>(sizeof(W));
+    const int nd = g.nd;
+    if (nd < 2) {
+        return false;
+    }
+    const auto last = static_cast<std::size_t>(nd - 1);
+    const std::int64_t sl = g.strides[1][last];
+    if (g.strides[0][last] != w || sl == w || sl == 0) {
+        return false;
+    }
+    int p = -1;
+    for (int d = 0; d < nd - 1; ++d) {
+        if (g.strides[1][static_cast<std::size_t>(d)] == w) {
+            p = d;
+        }
+    }
+    if (p < 0) {
+        return false;
+    }
+    const auto pp = static_cast<std::size_t>(p);
+    const std::int64_t np = g.shape[pp], nl = g.shape[last], dp = g.strides[0][pp];
+    std::int64_t outer = 1;
+    for (int d = 0; d < nd - 1; ++d) {
+        if (d != p) {
+            outer *= g.shape[static_cast<std::size_t>(d)];
+        }
+    }
+    constexpr std::int64_t tile = kTileSide<W>;
+    // A task covers one row of tiles over a chunk of columns: some 16 K items.
+    const std::int64_t chunk = std::max<std::int64_t>(tile, (std::int64_t{1} << 14) / tile);
+    const std::int64_t row_tiles = (np + tile - 1) / tile;
+    const std::int64_t column_chunks = (nl + chunk - 1) / chunk;
+    const std::int64_t tasks = outer * row_tiles * column_chunks;
+    auto run = [&](std::int64_t task) {
+        std::int64_t c = task % column_chunks;
+        std::int64_t rest = task / column_chunks;
+        std::int64_t r = rest % row_tiles;
+        std::int64_t o = rest / row_tiles;
+        char* d = dst;
+        const char* s = src;
+        for (int k = nd - 2; k >= 0; --k) {
+            if (k == p) {
+                continue;
+            }
+            const auto kk = static_cast<std::size_t>(k);
+            std::int64_t index = o % g.shape[kk];
+            o /= g.shape[kk];
+            d += index * g.strides[0][kk];
+            s += index * g.strides[1][kk];
+        }
+        const std::int64_t i0 = r * tile, i1 = std::min(np, i0 + tile);
+        const std::int64_t c1 = std::min(nl, (c + 1) * chunk);
+        for (std::int64_t j0 = c * chunk; j0 < c1; j0 += tile) {
+            copy_tile<W>(d, dp, s, sl, i0, i1, j0, std::min(c1, j0 + tile));
+        }
+    };
+    if (outer * np * nl < kSerialWork) {
+        for (std::int64_t t = 0; t < tasks; ++t) {
+            run(t);
+        }
+    } else {
+        parallel_for(tasks, run);
+    }
+    return true;
+}
+
+template <class W>
+void copy_items(const NDArray& source, const NDArray& target) {
+    std::array<char*, 2> base{target.data(), source.data()};
+    std::array<Shape, 2> strides{target.strides(), broadcast_strides(source, target.shape())};
+    if (copy_transposed<W>(coalesce<2>(target.shape(), strides), base[0], base[1])) {
+        return;
+    }
+    strided_loop<2>(target.shape(), base, strides,
+                    [](std::int64_t, std::array<char*, 2> p, std::array<std::int64_t, 2> s,
+                       std::int64_t n) { copy_run<W>(p[0], s[0], p[1], s[1], n); });
+}
+
+} // namespace
+
 void copy_into(const NDArray& source, const NDArray& target) {
     if (target.dtype() == DType::String && source.strings() != target.strings()) {
         // Elements of another heap are rebuilt in the target's heap. Inline strings are copied
@@ -314,21 +520,20 @@ void copy_into(const NDArray& source, const NDArray& target) {
         out.publish();
         return;
     }
-    std::int64_t item = target.itemsize();
-    std::array<char*, 2> base{target.data(), source.data()};
-    std::array<Shape, 2> strides{target.strides(), broadcast_strides(source, target.shape())};
-    strided_loop<2>(target.shape(), base, strides,
-                    [item](std::int64_t, std::array<char*, 2> p, std::array<std::int64_t, 2> s,
-                           std::int64_t n) {
-                        if (s[0] == item && s[1] == item) {
-                            std::memmove(p[0], p[1], static_cast<std::size_t>(n * item));
-                            return;
-                        }
-                        for (std::int64_t i = 0; i < n; ++i) {
-                            std::memcpy(p[0] + i * s[0], p[1] + i * s[1],
-                                        static_cast<std::size_t>(item));
-                        }
-                    });
+    switch (target.itemsize()) {
+    case 1:
+        copy_items<std::uint8_t>(source, target);
+        break;
+    case 4:
+        copy_items<std::uint32_t>(source, target);
+        break;
+    case 8:
+        copy_items<std::uint64_t>(source, target);
+        break;
+    default:
+        copy_items<Item16>(source, target);
+        break;
+    }
 }
 
 NDArray concat(const std::vector<NDArray>& arrays, std::int64_t axis, const char* name) {

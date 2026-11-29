@@ -157,3 +157,26 @@ def test_summarized_output():
 def test_special_values_print_as_python_spells_them():
     text = repr(pyst.array([math.nan, math.inf, -math.inf]))
     assert text == "pyst.array([ nan,  inf, -inf])"
+
+
+@pytest.mark.parametrize(
+    "dtype", ["bool", "uint8", "int32", "int64", "float32", "float64", "complex64", "complex128"]
+)
+@pytest.mark.parametrize("shape", [(1, 1), (3, 5), (37, 70), (130, 67), (600, 600)])
+def test_transposed_and_strided_copies(dtype, shape):
+    # Tiles of the transposing copy have ragged edges in every combination of these shapes.
+    a = np.arange(math.prod(shape) * 2).reshape((shape[0], 2 * shape[1])).astype(dtype)
+    x = pyst.asarray(a)
+    assert np.array_equal(pyst.transpose(x, (1, 0)).copy().to_numpy(), a.T)
+    assert np.array_equal(pyst.transpose(x[:, ::2], (1, 0)).copy().to_numpy(), a[:, ::2].T)
+    assert np.array_equal(x[::-1, ::3].copy().to_numpy(), a[::-1, ::3])
+    c = a.reshape((shape[0], 2, shape[1]))
+    y = pyst.asarray(c)
+    assert np.array_equal(pyst.transpose(y, (2, 0, 1)).copy().to_numpy(), c.transpose(2, 0, 1))
+    assert np.array_equal(pyst.transpose(y, (1, 2, 0)).copy().to_numpy(), c.transpose(1, 2, 0))
+
+
+def test_strings_transposed_copy():
+    words = np.array([["a", "bb"], ["ccc", "a much longer string than twelve bytes"]])
+    x = pyst.array(words.tolist())
+    assert pyst.transpose(x, (1, 0)).copy().to_numpy().tolist() == words.T.tolist()
