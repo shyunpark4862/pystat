@@ -44,6 +44,10 @@ inline constexpr std::size_t kMaxResults = 3;
  * result is float64 or float32 and receives the float64 values rounded once. A result may be an
  * argument; an argument that overlaps a result in any other way is copied first.
  *
+ * `cost` is the typical work of one element in units of one addition (about 0.2 ns on the target
+ * machine, as for strided_loop); it sets the size of the parallel blocks and the size below which
+ * the call runs on one thread. Results do not depend on it: every element is evaluated alone.
+ *
  * Safe to call without the GIL.
  *
  * @return The AccuracyWarning count and the number of elements.
@@ -51,13 +55,14 @@ inline constexpr std::size_t kMaxResults = 3;
  *      each other.
  */
 WarningFlags evaluate(const RealBatch& kernel, std::span<const NDArray> args,
-                      std::span<const NDArray> results);
+                      std::span<const NDArray> results, std::int64_t cost);
 
 /**
  * The same for a complex kernel: `z` is complex64 or complex128 (converted to complex128 on load)
  * and `result` complex64 or complex128 of z's broadcast shape.
  */
-WarningFlags evaluate(const ComplexBatch& kernel, const NDArray& z, const NDArray& result);
+WarningFlags evaluate(const ComplexBatch& kernel, const NDArray& z, const NDArray& result,
+                      std::int64_t cost);
 
 /**
  * The same for an integer kernel: `a` and `b` of integer dtypes are converted to int64 on load,

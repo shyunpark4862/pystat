@@ -21,6 +21,67 @@ namespace {
 /** Elements per call of a batched kernel: the conversion buffers stay in the L1 cache. */
 constexpr std::int64_t kChunk = 256;
 
+/**
+ * The fewest elements of a parallel block of a one-dimensional loop. Kernels that take
+ * microseconds per element (iterative inverses, hypergeometric series) are worth spreading over
+ * the threads from a few hundred elements on, below the smallest block of strided_loop.
+ */
+constexpr std::int64_t kMinFlatBlock = 64;
+
+/** Elements per block of the one-dimensional loops of element_loop. */
+constexpr std::int64_t flat_block(std::int64_t cost) {
+    return std::clamp(kBlockWork / std::max<std::int64_t>(cost, 1), kMinFlatBlock, kBlockElements);
+}
+
+/** An upper bound on the number of blocks of element_loop, to size per-block counts. */
+std::int64_t element_blocks_upper_bound(const Shape& shape, std::int64_t cost) {
+    std::int64_t total = 1;
+    for (std::int64_t e : shape) {
+        total *= e;
+    }
+    return std::max(loop_blocks_upper_bound(shape, cost), total / flat_block(cost) + 2);
+}
+
+/**
+ * Run `inner(block, pointers, steps, n)` over the broadcast shape, as strided_loop does. A loop
+ * that coalesces to one dimension is cut into blocks of about kBlockWork / cost elements (at
+ * least kMinFlatBlock), so that expensive kernels run in parallel on short inputs too; other
+ * shapes go to strided_loop with the cost. Every element is evaluated alone, so the blocks never
+ * change a result; per-block counts are combined in block order.
+ * element_blocks_upper_bound bounds the number of blocks.
+ */
+template <int N, class Inner>
+void element_loop(const Shape& shape, const std::array<char*, N>& base,
+                  const std::array<Shape, N>& strides, std::int64_t cost, Inner&& inner) {
+    const LoopGeometry<N> g = coalesce<N>(shape, strides);
+    if (g.nd != 1 || cost <= 0) {
+        strided_loop<N>(shape, base, strides, inner, cost);
+        return;
+    }
+    const std::int64_t n = g.shape[0];
+    std::array<std::int64_t, N> steps{};
+    for (std::size_t k = 0; k < N; ++k) {
+        steps[k] = g.strides[k][0];
+    }
+    const std::int64_t per_block = flat_block(cost);
+    const std::int64_t n_blocks = (n + per_block - 1) / per_block;
+    auto run_block = [&](std::int64_t block) {
+        const std::int64_t start = block * per_block;
+        std::array<char*, N> p;
+        for (std::size_t k = 0; k < N; ++k) {
+            p[k] = base[k] + start * steps[k];
+        }
+        inner(block, p, steps, std::min(per_block, n - start));
+    };
+    if (n_blocks == 1 || n * cost < kSerialWork) {
+        for (std::int64_t block = 0; block < n_blocks; ++block) {
+            run_block(block);
+        }
+    } else {
+        parallel_for(n_blocks, run_block);
+    }
+}
+
 template <class T>
 T load(const char* p) {
     T v;
@@ -125,7 +186,7 @@ std::int64_t sum(const SmallVector<std::int64_t, 8>& counts) {
 
 template <std::size_t N, std::size_t K>
 WarningFlags evaluate_real(const RealBatch& kernel, std::span<const NDArray> args_in,
-                           std::span<const NDArray> results) {
+                           std::span<const NDArray> results, std::int64_t cost) {
     constexpr int kOperands = static_cast<int>(N + K);
     const Shape& shape = results[0].shape();
     std::array<NDArray, N> args;
@@ -144,9 +205,9 @@ WarningFlags evaluate_real(const RealBatch& kernel, std::span<const NDArray> arg
         dtypes[N + k] = results[k].dtype();
     }
     // Per-block counts; small inputs have one or two blocks, kept inside the object.
-    SmallVector<std::int64_t, 8> outside(static_cast<std::size_t>(loop_blocks_upper_bound(shape)),
-                                         0);
-    strided_loop<kOperands>(shape, base, strides,
+    SmallVector<std::int64_t, 8> outside(
+        static_cast<std::size_t>(element_blocks_upper_bound(shape, cost)), 0);
+    element_loop<kOperands>(shape, base, strides, cost,
                             [&](std::int64_t block, const std::array<char*, N + K>& p,
                                 const std::array<std::int64_t, N + K>& step, std::int64_t n) {
                                 std::array<std::array<double, kChunk>, N> xs;
@@ -189,34 +250,35 @@ WarningFlags evaluate_real(const RealBatch& kernel, std::span<const NDArray> arg
 
 template <std::size_t N>
 WarningFlags evaluate_arguments(const RealBatch& kernel, std::span<const NDArray> args,
-                                std::span<const NDArray> results) {
+                                std::span<const NDArray> results, std::int64_t cost) {
     switch (results.size()) {
     case 1:
-        return evaluate_real<N, 1>(kernel, args, results);
+        return evaluate_real<N, 1>(kernel, args, results, cost);
     case 2:
-        return evaluate_real<N, 2>(kernel, args, results);
+        return evaluate_real<N, 2>(kernel, args, results, cost);
     default:
-        return evaluate_real<N, 3>(kernel, args, results);
+        return evaluate_real<N, 3>(kernel, args, results, cost);
     }
 }
 
 } // namespace
 
 WarningFlags evaluate(const RealBatch& kernel, std::span<const NDArray> args,
-                      std::span<const NDArray> results) {
+                      std::span<const NDArray> results, std::int64_t cost) {
     switch (args.size()) {
     case 1:
-        return evaluate_arguments<1>(kernel, args, results);
+        return evaluate_arguments<1>(kernel, args, results, cost);
     case 2:
-        return evaluate_arguments<2>(kernel, args, results);
+        return evaluate_arguments<2>(kernel, args, results, cost);
     case 3:
-        return evaluate_arguments<3>(kernel, args, results);
+        return evaluate_arguments<3>(kernel, args, results, cost);
     default:
-        return evaluate_arguments<4>(kernel, args, results);
+        return evaluate_arguments<4>(kernel, args, results, cost);
     }
 }
 
-WarningFlags evaluate(const ComplexBatch& kernel, const NDArray& z, const NDArray& result) {
+WarningFlags evaluate(const ComplexBatch& kernel, const NDArray& z, const NDArray& result,
+                      std::int64_t cost) {
     const Shape& shape = result.shape();
     NDArray a = without_overlap(z, std::span<const NDArray>(&result, 1));
     std::array<char*, 2> base{a.data(), result.data()};
@@ -224,9 +286,9 @@ WarningFlags evaluate(const ComplexBatch& kernel, const NDArray& z, const NDArra
     const bool wide_in = a.dtype() == DType::Complex128;
     const bool wide_out = result.dtype() == DType::Complex128;
     // Per-block counts; small inputs have one or two blocks, kept inside the object.
-    SmallVector<std::int64_t, 8> outside(static_cast<std::size_t>(loop_blocks_upper_bound(shape)),
-                                         0);
-    strided_loop<2>(shape, base, strides,
+    SmallVector<std::int64_t, 8> outside(
+        static_cast<std::size_t>(element_blocks_upper_bound(shape, cost)), 0);
+    element_loop<2>(shape, base, strides, cost,
                     [&](std::int64_t block, const std::array<char*, 2>& p,
                         const std::array<std::int64_t, 2>& step, std::int64_t n) {
                         std::array<Complex, kChunk> xs;
