@@ -10,6 +10,7 @@
 
 #include "bind/bindings.hpp"
 #include "probe/probe.hpp"
+#include "special/special.hpp"
 
 namespace nb = nanobind;
 
@@ -67,6 +68,16 @@ NB_MODULE(_core, m) {
     pyst::bind::bind_strings(m);
     pyst::bind::bind_random(m);
     pyst::bind::bind_special(m);
+    {
+        // A Python float inside erf's guaranteed domain skips the general call: the same kernel
+        // on one element, as the general call runs it; others warn there.
+        nb::module_ special = m.attr("special");
+        pyst::bind::add_scalar_path(special, "erf", "(x, *, out=None)", [](double x, double& y) {
+            pyst::special::DomainCount count;
+            pyst::special::erf(&x, &y, 1, count);
+            return count.outside == 0;
+        });
+    }
     pyst::bind::bind_linalg(m);
     pyst::bind::bind_fft(m);
     pyst::bind::bind_sparse(m);

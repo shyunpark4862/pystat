@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -737,7 +738,49 @@ void bind_fast_functions(nb::module_& m) {
     }
 }
 
+/** Functions with a scalar path: the replaced function object and the kernel, per slot. */
+constexpr std::size_t kMaxScalarPaths = 32;
+std::array<PyObject*, kMaxScalarPaths> g_scalar_original{};
+std::array<ScalarKernel, kMaxScalarPaths> g_scalar_kernel{};
+
+template <std::size_t I>
+PyObject* scalar_path_entry(PyObject*, PyObject* const* args, Py_ssize_t nargs,
+                            PyObject* kwnames) noexcept {
+    if (kwnames == nullptr && nargs == 1 && PyFloat_CheckExact(args[0])) [[likely]] {
+        double y;
+        if (g_scalar_kernel[I](PyFloat_AS_DOUBLE(args[0]), y)) [[likely]] {
+            return PyFloat_FromDouble(y);
+        }
+    }
+    return PyObject_Vectorcall(g_scalar_original[I], args, static_cast<std::size_t>(nargs),
+                               kwnames);
+}
+
+template <std::size_t... I>
+constexpr std::array<FastCall, sizeof...(I)> scalar_path_entries(std::index_sequence<I...>) {
+    return {&scalar_path_entry<I>...};
+}
+
 } // namespace
+
+void add_scalar_path(nb::module_& m, const char* name, const char* signature, ScalarKernel kernel) {
+    static std::size_t used = 0;
+    constexpr auto kEntries = scalar_path_entries(std::make_index_sequence<kMaxScalarPaths>{});
+    if (used == kMaxScalarPaths) {
+        throw std::logic_error("add_scalar_path: every slot is taken; raise kMaxScalarPaths");
+    }
+    nb::object original = m.attr(name);
+    std::string doc = nb::cast<std::string>(original.attr("__doc__"));
+    // nanobind's docstring starts with its own signature line; the text follows a blank line.
+    std::size_t text = doc.find("\n\n");
+    doc = std::string(name) + signature + "\n--\n\n" +
+          (text == std::string::npos ? doc : doc.substr(text + 2));
+    // The original lives as long as the process, as the module that held it.
+    g_scalar_original[used] = original.release().ptr();
+    g_scalar_kernel[used] = kernel;
+    add_fast_function(m, name, kEntries[used], doc);
+    ++used;
+}
 
 std::vector<PyType_Slot> elementwise_slots() {
     std::vector<PyType_Slot> slots;

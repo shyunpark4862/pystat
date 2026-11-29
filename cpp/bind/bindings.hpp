@@ -88,6 +88,23 @@ std::vector<PyType_Slot> elementwise_slots();
 /** Register the element-wise functions and the remaining ndarray operator methods. */
 void bind_elementwise(nb::module_& m);
 
+/**
+ * A float64 kernel of one Python float for add_scalar_path: sets `y` and returns true when the
+ * value needs nothing more (no warning, no error); false sends the call to the full function.
+ */
+using ScalarKernel = bool (*)(double x, double& y);
+
+/**
+ * Give the function `name` of `m` a path for one exact Python float without keywords: the
+ * function object is replaced by a built-in with CPython's fast-call convention that computes
+ * such a call with `kernel` and passes every other call, unchanged, to the original function
+ * (which also handles the calls the kernel declines). `signature` is the text signature, such
+ * as "(x, *, out=None)"; the docstring is that of the original function. The kernel must give
+ * the bits that the original function gives for the same float. At most 32
+ * functions can have one.
+ */
+void add_scalar_path(nb::module_& m, const char* name, const char* signature, ScalarKernel kernel);
+
 /** Register reductions, scans, diff, the softmax family and concat. */
 void bind_reduce(nb::module_& m);
 
