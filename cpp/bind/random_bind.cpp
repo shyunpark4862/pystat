@@ -17,6 +17,7 @@
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/vector.h>
 
+#include "array/cast.hpp"
 #include "array/ndarray.hpp"
 #include "array/string_heap.hpp"
 #include "base/error.hpp"
@@ -160,18 +161,8 @@ NDArray int64_operand(nb::handle v, const char* name, const char* parameter) {
                             std::string(info(d).name) + "; convert with " + parameter +
                             ".astype(pyst.int64)");
         }
-        NDArray out = NDArray::allocate(DType::Int64, a.shape());
-        if (d == DType::Int64) {
-            copy_into(a, out);
-        } else {
-            NDArray c = a.copy();
-            auto* o = reinterpret_cast<std::int64_t*>(out.data());
-            for (std::int64_t i = 0; i < c.size(); ++i) {
-                o[i] = d == DType::UInt8 ? reinterpret_cast<const std::uint8_t*>(c.data())[i]
-                                         : reinterpret_cast<const std::int32_t*>(c.data())[i];
-            }
-        }
-        return out;
+        WarningFlags widening; // Widening to int64 is exact.
+        return cast(a, DType::Int64, widening);
     }
     std::int64_t x = index_arg(v, name, parameter);
     NDArray out = NDArray::allocate(DType::Int64, {});
@@ -185,11 +176,10 @@ NDArray broadcast_to(const NDArray& a, const Shape& shape) {
         return a;
     }
     NDArray out = NDArray::allocate(a.dtype(), shape);
-    copy_into(a.with_geometry(a.offset(), a.shape(), a.strides()), out);
+    copy_into(a, out);
     return out;
 }
 
-/** Rows of `a` (along axis 0) at `rows`, giving shape `lead + a.shape[1:]`. */
 /**
  * Copy `count` units of `size` bytes from src[idx[k] * size] to dst[k * size]: typed copies for
  * the common sizes, memcpy otherwise; in parallel blocks when there are many (each unit is
@@ -426,28 +416,19 @@ std::vector<double> probabilities(nb::handle p, std::int64_t n, const char* name
                          std::to_string(n) + "); pass an array of shape (" + std::to_string(n) +
                          ",)");
     }
-    NDArray c = a.copy();
-    std::vector<double> q(static_cast<std::size_t>(n));
-    for (std::int64_t i = 0; i < n; ++i) {
-        q[static_cast<std::size_t>(i)] =
-            a.dtype() == DType::Float64
-                ? reinterpret_cast<const double*>(c.data())[i]
-                : static_cast<double>(reinterpret_cast<const float*>(c.data())[i]);
-    }
-    // Neumaier summation, so that the tolerance check does not depend on rounding of the sum.
-    double sum = 0;
-    double carry = 0;
-    for (double v : q) {
-        if (!(v >= 0) || !std::isfinite(v)) {
+    WarningFlags widening; // float32 to float64 is exact.
+    NDArray c = cast(a, DType::Float64, widening);
+    const auto* values = reinterpret_cast<const double*>(c.data());
+    std::vector<double> q(values, values + n);
+    for (double value : q) {
+        if (!(value >= 0) || !std::isfinite(value)) {
             throw ValueError(std::string(name) +
                              ": 'p' must hold finite non-negative probabilities; replace "
                              "negative, nan and inf entries before the call");
         }
-        double t = sum + v;
-        carry += std::fabs(sum) >= v ? (sum - t) + v : (v - t) + sum;
-        sum = t;
     }
-    sum += carry;
+    // Compensated, so that the tolerance check does not depend on rounding of the sum.
+    double sum = random::compensated_sum(q.data(), q.size());
     if (!(std::fabs(sum - 1.0) <= kProbabilityTolerance)) {
         throw ValueError(std::string(name) + ": 'p' must sum to 1, got " + std::to_string(sum) +
                          "; divide the weights by their sum");
@@ -467,7 +448,6 @@ nb::object choice(nb::handle a, nb::handle shape, nb::handle replace, nb::handle
                         nb::type_name(a.type()).c_str() +
                         "; to draw from 0 .. n-1 write choice(pyst.arange(n))");
     }
-    bool from_array = true;
     NDArray source = nb::cast<NDArray>(a);
     if (source.ndim() == 0) {
         throw ValueError(std::string(name) + ": 'x' must have at least one dimension; "
@@ -512,9 +492,6 @@ nb::object choice(nb::handle a, nb::handle shape, nb::handle replace, nb::handle
             random::weighted_order_prefix(draws, q.data(), n, count, out);
         }
     });
-    if (!from_array) {
-        return s ? nb::cast(idx) : first_to_python(idx);
-    }
     NDArray rows = take_rows(source, out, count, s.value_or(Shape{}));
     if (!s && rows.ndim() == 0) {
         return element_to_python(rows.data(), rows.dtype(), rows.strings().get());
@@ -639,9 +616,15 @@ NDArray latin_hypercube(nb::handle n, nb::handle dim, nb::handle centered, nb::h
     return out;
 }
 
-double discrepancy(nb::handle x, const std::string& method) {
+double discrepancy(nb::handle x, nb::handle method_value) {
     const char* name = "discrepancy";
     NDArray a = array_arg(x, name, "x");
+    if (scalar_kind(method_value) != PyScalar::Str) {
+        throw TypeError(std::string(name) + ": 'method' must be a str, got " +
+                        nb::type_name(method_value.type()).c_str() +
+                        "; pass a str, for example method=\"centered\"");
+    }
+    std::string method = nb::cast<std::string>(method_value);
     if (a.dtype() != DType::Float64 && a.dtype() != DType::Float32) {
         throw TypeError(std::string(name) + ": 'x' must be a float array, got dtype " +
                         std::string(info(a.dtype()).name) +
@@ -665,16 +648,8 @@ double discrepancy(nb::handle x, const std::string& method) {
         throw ValueError(std::string(name) + ": unknown method '" + method +
                          "'; use 'centered', 'wrap_around', 'mixture' or 'l2_star'");
     }
-    NDArray c = NDArray::allocate(DType::Float64, a.shape());
-    if (a.dtype() == DType::Float64) {
-        copy_into(a, c);
-    } else {
-        NDArray f = a.copy();
-        for (std::int64_t i = 0; i < f.size(); ++i) {
-            reinterpret_cast<double*>(c.data())[i] =
-                static_cast<double>(reinterpret_cast<const float*>(f.data())[i]);
-        }
-    }
+    WarningFlags widening; // float32 to float64 is exact.
+    NDArray c = cast(a, DType::Float64, widening);
     const auto* v = reinterpret_cast<const double*>(c.data());
     for (std::int64_t i = 0; i < c.size(); ++i) {
         if (!(v[i] >= 0.0 && v[i] <= 1.0)) {
@@ -764,19 +739,21 @@ void bind_random(nb::module_& parent) {
     m.def("sobol", &sobol, nb::arg("n"), nb::arg("dimensions"), nb::kw_only(),
           nb::arg("scramble") = true, nb::arg("start") = nb::int_(0),
           nb::arg("rng").none() = nb::none(),
-          "Return n Sobol points in [0, 1)^dim (Joe-Kuo direction numbers, up to 21201 "
+          "Return n Sobol points in [0, 1)^dimensions (Joe-Kuo direction numbers, up to 21201 "
           "dimensions), starting at index `start`; `scramble=True` applies nested scrambling "
           "drawn from `rng`.");
     m.def("halton", &halton, nb::arg("n"), nb::arg("dimensions"), nb::kw_only(),
           nb::arg("scramble") = true, nb::arg("start") = nb::int_(0),
           nb::arg("rng").none() = nb::none(),
-          "Return n Halton points in [0, 1)^dim, starting at index `start`; `scramble=True` "
+          "Return n Halton points in [0, 1)^dimensions, starting at index `start`; `scramble=True` "
           "applies random digit permutations drawn from `rng`.");
-    m.def("latin_hypercube", &latin_hypercube, nb::arg("n"), nb::arg("dimensions"), nb::kw_only(),
-          nb::arg("centered") = false, nb::arg("rng").none() = nb::none(),
-          "Return a Latin hypercube sample of n points in [0, 1)^dim: one point in each of n "
-          "strata per coordinate.");
-    m.def("discrepancy", &discrepancy, nb::arg("x"), nb::kw_only(), nb::arg("method") = "centered",
+    m.def(
+        "latin_hypercube", &latin_hypercube, nb::arg("n"), nb::arg("dimensions"), nb::kw_only(),
+        nb::arg("centered") = false, nb::arg("rng").none() = nb::none(),
+        "Return a Latin hypercube sample of n points in [0, 1)^dimensions: one point in each of n "
+        "strata per coordinate.");
+    m.def("discrepancy", &discrepancy, nb::arg("x"), nb::kw_only(),
+          nb::arg("method").none() = "centered",
           "Return the L2 discrepancy of the points `x` (shape (n, d)) in the unit cube: "
           "'centered', 'wrap_around', 'mixture' or 'l2_star'.");
 

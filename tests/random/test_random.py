@@ -431,6 +431,8 @@ def test_discrepancy_arguments():
         R.discrepancy(pyst.array([[0.5]]), method="star")
     with pytest.raises(ValueError, match="two-dimensional"):
         R.discrepancy(pyst.array([0.5]))
+    with pytest.raises(TypeError, match="discrepancy: 'method' must be a str"):
+        R.discrepancy(pyst.array([[0.5]]), method=1)
 
 
 # --- internal samplers --------------------------------------------------------------------------

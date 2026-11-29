@@ -8,6 +8,8 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
@@ -17,24 +19,59 @@
 
 namespace pyst::random {
 
-/** Run `body(begin, end)` over [0, n) in fixed blocks, in parallel when n is large. */
+/**
+ * Run `body(begin, end)` over [0, n) in blocks of `per`, in parallel when `work` (n unless
+ * given) reaches kSerialElements, else once over all of [0, n). Every kernel of the module
+ * computes each element independently of the split, so the blocks only distribute the work.
+ */
 template <class Body>
-void for_blocks(std::int64_t n, Body body) {
-    if (n < kSerialElements) {
+void for_blocks(std::int64_t n, Body body, std::int64_t per = kBlockElements,
+                std::int64_t work = -1) {
+    if ((work < 0 ? n : work) < kSerialElements) {
         body(std::int64_t{0}, n);
         return;
     }
-    std::int64_t blocks = (n + kBlockElements - 1) / kBlockElements;
-    parallel_for(blocks, [&](std::int64_t b) {
-        body(b * kBlockElements, std::min(n, (b + 1) * kBlockElements));
+    std::int64_t blocks = (n + per - 1) / per;
+    parallel_for(blocks, [&](std::int64_t b) { body(b * per, std::min(n, (b + 1) * per)); });
+}
+
+/** Elements whose word 0 is generated together before the per-element work. */
+inline constexpr std::int64_t kWordChunk = 1024;
+
+/**
+ * Run `body(i, word0)` for i in [0, n), with word0 the word 0 of element first + i of `d`, in
+ * parallel blocks.
+ */
+template <class Body>
+void each_element(const Draws& d, std::uint64_t first, std::int64_t n, Body body) {
+    for_blocks(n, [&](std::int64_t begin, std::int64_t end) {
+        std::array<std::uint64_t, kWordChunk> words{};
+        for (std::int64_t s = begin; s < end; s += kWordChunk) {
+            std::int64_t m = std::min(kWordChunk, end - s);
+            d.fill_first(first + static_cast<std::uint64_t>(s), m, words.data());
+            for (std::int64_t k = 0; k < m; ++k) {
+                body(s + k, words[static_cast<std::size_t>(k)]);
+            }
+        }
     });
 }
 
-/** Uniform float64 values in [0, 1) for elements 0 .. n. */
-void fill_uniform(const Draws& d, std::int64_t n, double* out);
+/** Neumaier's compensated sum of v[0 .. n) in index order. */
+inline double compensated_sum(const double* v, std::size_t n) {
+    double sum = 0;
+    double carry = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        double x = v[i];
+        double t = sum + x;
+        carry += std::fabs(sum) >= std::fabs(x) ? (sum - t) + x : (x - t) + sum;
+        sum = t;
+    }
+    return sum + carry;
+}
 
-/** Uniform float32 values in [0, 1) for elements 0 .. n. */
-void fill_uniform(const Draws& d, std::int64_t n, float* out);
+/** Uniform values in [0, 1) for elements 0 .. n, as T (float64 or float32). */
+template <class T>
+void fill_uniform(const Draws& d, std::int64_t n, T* out);
 
 /**
  * Integers in [low, high) for elements 0 .. n, written as T (int64, int32 or uint8);

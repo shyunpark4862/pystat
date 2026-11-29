@@ -6,9 +6,9 @@
 
 #include "random/generator.hpp"
 
-#include <stdexcept>
-
 #include <sys/random.h>
+
+#include "base/error.hpp"
 
 namespace pyst::random {
 
@@ -41,8 +41,8 @@ Key key_from_words(const std::vector<std::uint64_t>& words, std::uint64_t kind) 
 Key entropy_key() {
     Key k{};
     if (getentropy(k.data(), sizeof(k)) != 0) {
-        throw std::runtime_error("random: the operating system did not provide entropy; pass a "
-                                 "seed, for example rng=pyst.random.Generator(0)");
+        throw ValueError("random: the operating system did not provide entropy for a generator "
+                         "without a seed; pass a seed, for example rng=pyst.random.Generator(0)");
     }
     return k;
 }

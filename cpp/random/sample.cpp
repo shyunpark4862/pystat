@@ -11,6 +11,7 @@
 #include <limits>
 #include <memory>
 #include <numeric>
+#include <type_traits>
 #include <utility>
 
 namespace pyst::random {
@@ -19,24 +20,6 @@ namespace {
 
 /** choice without replacement uses Floyd's algorithm when n is at least this many times k. */
 constexpr std::int64_t kFloydRatio = 16;
-
-/** Elements whose word 0 is generated together before the per-element work. */
-constexpr std::int64_t kWordChunk = 1024;
-
-/** Run `body(i, word0)` for every element of [0, n), in parallel blocks. */
-template <class Body>
-void each_element(const Draws& d, std::int64_t n, Body body) {
-    for_blocks(n, [&](std::int64_t begin, std::int64_t end) {
-        std::array<std::uint64_t, kWordChunk> words{};
-        for (std::int64_t s = begin; s < end; s += kWordChunk) {
-            std::int64_t m = std::min(kWordChunk, end - s);
-            d.fill_first(static_cast<std::uint64_t>(s), m, words.data());
-            for (std::int64_t k = 0; k < m; ++k) {
-                body(s + k, words[static_cast<std::size_t>(k)]);
-            }
-        }
-    });
-}
 
 /** A set of non-negative integers with room for `capacity` of them (open addressing). */
 class TakenSet {
@@ -161,31 +144,19 @@ constexpr Ziggurat kExponentialZiggurat{kZigguratExponentialX, kZigguratExponent
 
 } // namespace
 
-void fill_uniform(const Draws& d, std::int64_t n, double* out) {
-    for_blocks(n, [&](std::int64_t begin, std::int64_t end) {
-        std::array<std::uint64_t, kWordChunk> words{};
-        for (std::int64_t s = begin; s < end; s += kWordChunk) {
-            std::int64_t m = std::min(kWordChunk, end - s);
-            d.fill_first(static_cast<std::uint64_t>(s), m, words.data());
-            for (std::int64_t k = 0; k < m; ++k) {
-                out[s + k] = unit_double(words[static_cast<std::size_t>(k)]);
-            }
+template <class T>
+void fill_uniform(const Draws& d, std::int64_t n, T* out) {
+    each_element(d, 0, n, [&](std::int64_t i, std::uint64_t w) {
+        if constexpr (std::is_same_v<T, float>) {
+            out[i] = unit_float(w);
+        } else {
+            out[i] = unit_double(w);
         }
     });
 }
 
-void fill_uniform(const Draws& d, std::int64_t n, float* out) {
-    for_blocks(n, [&](std::int64_t begin, std::int64_t end) {
-        std::array<std::uint64_t, kWordChunk> words{};
-        for (std::int64_t s = begin; s < end; s += kWordChunk) {
-            std::int64_t m = std::min(kWordChunk, end - s);
-            d.fill_first(static_cast<std::uint64_t>(s), m, words.data());
-            for (std::int64_t k = 0; k < m; ++k) {
-                out[s + k] = unit_float(words[static_cast<std::size_t>(k)]);
-            }
-        }
-    });
-}
+template void fill_uniform(const Draws&, std::int64_t, double*);
+template void fill_uniform(const Draws&, std::int64_t, float*);
 
 std::uint64_t bounded(const Draws& d, std::uint64_t i, std::uint64_t word0, std::uint64_t range) {
     unsigned __int128 m = static_cast<unsigned __int128>(word0) * range;
@@ -208,13 +179,13 @@ void fill_integers(const Draws& d, std::int64_t n, const std::int64_t* low, std:
         // One range for every element: the bounds stay in registers.
         auto lo = static_cast<std::uint64_t>(*low);
         std::uint64_t range = static_cast<std::uint64_t>(*high) - lo;
-        each_element(d, n, [&](std::int64_t i, std::uint64_t w) {
+        each_element(d, 0, n, [&](std::int64_t i, std::uint64_t w) {
             out[i] = static_cast<T>(static_cast<std::int64_t>(
                 lo + bounded(d, static_cast<std::uint64_t>(i), w, range)));
         });
         return;
     }
-    each_element(d, n, [&](std::int64_t i, std::uint64_t w) {
+    each_element(d, 0, n, [&](std::int64_t i, std::uint64_t w) {
         auto lo = static_cast<std::uint64_t>(low[i * low_step]);
         std::uint64_t range = static_cast<std::uint64_t>(high[i * high_step]) - lo;
         out[i] = static_cast<T>(
@@ -336,7 +307,7 @@ void random_order_prefix(const Draws& d, std::int64_t n, std::int64_t k, std::in
 void weighted_order_prefix(const Draws& d, const double* p, std::int64_t n, std::int64_t k,
                            std::int64_t* out) {
     std::vector<std::pair<double, std::int64_t>> v(static_cast<std::size_t>(n));
-    each_element(d, n, [&](std::int64_t j, std::uint64_t w) {
+    each_element(d, 0, n, [&](std::int64_t j, std::uint64_t w) {
         double e = -std::log(unit_double_open_low(w));
         v[static_cast<std::size_t>(j)] = {
             p[j] > 0 ? e / p[j] : std::numeric_limits<double>::infinity(), j};
@@ -383,7 +354,7 @@ AliasTable alias_table(const double* p, std::int64_t n) {
 
 void fill_alias(const Draws& d, const AliasTable& table, std::int64_t count, std::int64_t* out) {
     auto n = static_cast<std::uint64_t>(table.alias.size());
-    each_element(d, count, [&](std::int64_t i, std::uint64_t w) {
+    each_element(d, 0, count, [&](std::int64_t i, std::uint64_t w) {
         unsigned __int128 m = static_cast<unsigned __int128>(w) * n;
         auto column = static_cast<std::size_t>(m >> 64U);
         auto low = static_cast<std::uint64_t>(m);
@@ -464,21 +435,21 @@ double standard_gamma(ElementWords& words, double shape) {
 }
 
 void fill_normal(const Draws& d, std::int64_t n, double* out) {
-    each_element(d, n, [&](std::int64_t i, std::uint64_t w) {
+    each_element(d, 0, n, [&](std::int64_t i, std::uint64_t w) {
         ElementWords words(d, static_cast<std::uint64_t>(i), w);
         out[i] = standard_normal(words);
     });
 }
 
 void fill_exponential(const Draws& d, std::int64_t n, double* out) {
-    each_element(d, n, [&](std::int64_t i, std::uint64_t w) {
+    each_element(d, 0, n, [&](std::int64_t i, std::uint64_t w) {
         ElementWords words(d, static_cast<std::uint64_t>(i), w);
         out[i] = standard_exponential(words);
     });
 }
 
 void fill_gamma(const Draws& d, double shape, std::int64_t n, double* out) {
-    each_element(d, n, [&](std::int64_t i, std::uint64_t w) {
+    each_element(d, 0, n, [&](std::int64_t i, std::uint64_t w) {
         ElementWords words(d, static_cast<std::uint64_t>(i), w);
         out[i] = standard_gamma(words, shape);
     });

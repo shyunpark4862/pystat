@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
  * @file
- * Halton points, Latin hypercube samples and L2 discrepancies.
+ * Halton and Sobol points, Latin hypercube samples and L2 discrepancies.
  */
 
 #include "random/qmc.hpp"
@@ -96,20 +96,9 @@ std::vector<std::uint64_t> primes(std::int64_t count) {
 /** The largest double below one. */
 constexpr double kBelowOne = 1.0 - 0x1.0p-53;
 
-/** Neumaier's compensated sum of `v` in index order. */
-double compensated_sum(const std::vector<double>& v) {
-    double sum = 0;
-    double carry = 0;
-    for (double x : v) {
-        double t = sum + x;
-        carry += std::fabs(sum) >= std::fabs(x) ? (sum - t) + x : (x - t) + sum;
-        sum = t;
-    }
-    return sum + carry;
-}
-
-/** The correctly rounded value of r / p for 0 <= r < p < 2^74. */
+/** The correctly rounded value of r / p for 0 <= r < p < 2^126. */
 double ratio(unsigned __int128 r, unsigned __int128 p) {
+    using U128 = unsigned __int128;
     if (r == 0) {
         return 0.0;
     }
@@ -118,10 +107,26 @@ double ratio(unsigned __int128 r, unsigned __int128 p) {
         r *= 2;
         ++shift;
     }
-    // Now r / p is in [1/2, 1): 53 quotient bits, rounded to nearest even by the remainder.
-    unsigned __int128 scaled = r << 53U;
-    unsigned __int128 m = scaled / p;
-    unsigned __int128 rest = scaled - m * p;
+    // Now r / p is in [1/2, 1): 53 quotient bits, rounded to nearest even by the remainder. Below
+    // 2^75, r 2^53 fits 128 bits and one division gives them; above, long division bit by bit
+    // keeps the remainder below p.
+    U128 m = 0;
+    U128 rest = 0;
+    if (p < (U128{1} << 75U)) {
+        U128 scaled = r << 53U;
+        m = scaled / p;
+        rest = scaled - m * p;
+    } else {
+        rest = r;
+        for (int bit = 0; bit < 53; ++bit) {
+            rest <<= 1U;
+            m <<= 1U;
+            if (rest >= p) {
+                rest -= p;
+                m |= 1U;
+            }
+        }
+    }
     if (2 * rest > p || (2 * rest == p && (m & 1U) != 0)) {
         ++m;
     }
@@ -222,10 +227,7 @@ void halton(std::int64_t n, std::int64_t dim, std::int64_t start, const Draws* d
     // b^-j) and update the numerator by the changed contributions only. The numerator is exact,
     // so the split into blocks does not change any value.
     std::int64_t per = std::max<std::int64_t>(1, kBlockElements / std::max<std::int64_t>(dim, 1));
-    std::int64_t blocks = (n + per - 1) / per;
-    auto block = [&](std::int64_t blk) {
-        std::int64_t i0 = blk * per;
-        std::int64_t i1 = std::min(n, i0 + per);
+    auto block = [&](std::int64_t i0, std::int64_t i1) {
         std::vector<std::uint64_t> a;
         for (std::int64_t d = 0; d < dim; ++d) {
             auto ud = static_cast<std::size_t>(d);
@@ -234,9 +236,9 @@ void halton(std::int64_t n, std::int64_t dim, std::int64_t start, const Draws* d
             const U128* c = contribution[ud].data();
             std::size_t digits = pw.size() - 1;
             U128 p = pw[digits];
-            bool exact = p < (U128{1} << 74U);
-            double pd = static_cast<double>(p);
-            double inverse = 1.0 / pd;
+            // ratio_fast needs p < 2^74; larger p (bases above 2^24) take the exact division.
+            bool fast = p < (U128{1} << 74U);
+            double inverse = 1.0 / static_cast<double>(p);
             a.assign(digits, 0);
             auto k = static_cast<std::uint64_t>(start + i0);
             U128 r = 0;
@@ -246,8 +248,7 @@ void halton(std::int64_t n, std::int64_t dim, std::int64_t start, const Draws* d
                 r += c[j * b + a[j]];
             }
             for (std::int64_t i = i0; i < i1; ++i) {
-                double x = exact ? (r == 0 ? 0.0 : ratio_fast(r, p, inverse))
-                                 : static_cast<double>(r) / pd;
+                double x = r == 0 ? 0.0 : fast ? ratio_fast(r, p, inverse) : ratio(r, p);
                 out[i * dim + d] = std::min(x, kBelowOne);
                 // Indices past b^J wrap, as the digits beyond position J are not read.
                 for (std::size_t j = 0; j < digits; ++j) {
@@ -263,13 +264,7 @@ void halton(std::int64_t n, std::int64_t dim, std::int64_t start, const Draws* d
             }
         }
     };
-    if (n * dim < kSerialElements) {
-        for (std::int64_t blk = 0; blk < blocks; ++blk) {
-            block(blk);
-        }
-    } else {
-        parallel_for(blocks, block);
-    }
+    for_blocks(n, block, per, n * dim);
 }
 
 std::int64_t sobol_max_dim() {
@@ -326,24 +321,21 @@ void latin_hypercube(std::int64_t n, std::int64_t dim, bool centered, const Draw
     for (std::int64_t d = 0; d < dim; ++d) {
         auto first = static_cast<std::uint64_t>(d * n);
         random_order(draws, first, n, order.data());
-        for_blocks(n, [&](std::int64_t begin, std::int64_t end) {
-            // The offsets' words in chunks: four elements share a block (design section 2).
-            constexpr std::int64_t kChunk = 1024;
-            std::array<std::uint64_t, kChunk> words{};
-            for (std::int64_t s = begin; s < end; s += kChunk) {
-                std::int64_t m = std::min(kChunk, end - s);
-                if (!centered) {
-                    offsets.fill_first(first + static_cast<std::uint64_t>(s), m, words.data());
+        auto point = [&](std::int64_t i, double u) {
+            double x = (static_cast<double>(order[static_cast<std::size_t>(i)]) + u) /
+                       static_cast<double>(n);
+            out[i * dim + d] = std::min(x, kBelowOne);
+        };
+        if (centered) {
+            for_blocks(n, [&](std::int64_t begin, std::int64_t end) {
+                for (std::int64_t i = begin; i < end; ++i) {
+                    point(i, 0.5);
                 }
-                for (std::int64_t t = 0; t < m; ++t) {
-                    std::int64_t i = s + t;
-                    double u = centered ? 0.5 : unit_double(words[static_cast<std::size_t>(t)]);
-                    double x = (static_cast<double>(order[static_cast<std::size_t>(i)]) + u) /
-                               static_cast<double>(n);
-                    out[i * dim + d] = std::min(x, kBelowOne);
-                }
-            }
-        });
+            });
+        } else {
+            each_element(offsets, first, n,
+                         [&](std::int64_t i, std::uint64_t w) { point(i, unit_double(w)); });
+        }
     }
 }
 
@@ -426,11 +418,11 @@ double discrepancy(const double* x, std::int64_t n, std::int64_t dim, Discrepanc
             for (std::int64_t j = i + 1; j < n; ++j) {
                 terms.push_back(2.0 * pair(i, j));
             }
-            rows[static_cast<std::size_t>(i)] = compensated_sum(terms);
+            rows[static_cast<std::size_t>(i)] = compensated_sum(terms.data(), terms.size());
         }
     });
-    double squared =
-        constant + single_weight * compensated_sum(single) + compensated_sum(rows) / (dn * dn);
+    double squared = constant + single_weight * compensated_sum(single.data(), single.size()) +
+                     compensated_sum(rows.data(), rows.size()) / (dn * dn);
     return std::sqrt(std::max(0.0, squared));
 }
 
