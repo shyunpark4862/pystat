@@ -7,11 +7,15 @@
 #include "sparse/structure.hpp"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <complex>
 #include <cstring>
 #include <limits>
 #include <numeric>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "array/cast.hpp"
@@ -105,12 +109,79 @@ SparseMatrix select_major(const SparseMatrix& a, const std::vector<std::int64_t>
 }
 
 /** The minor positions of a in the order of `which`. */
+/** Values of `Bytes` bytes as an unsigned type or two words: copies keep every bit. */
+template <int Bytes>
+using ValueBits = std::conditional_t<
+    Bytes == 1, std::uint8_t,
+    std::conditional_t<Bytes == 2, std::uint16_t,
+                       std::conditional_t<Bytes == 4, std::uint32_t,
+                                          std::conditional_t<Bytes == 8, std::uint64_t,
+                                                             std::array<std::uint64_t, 2>>>>>;
+
+/** Run f.template operator()<ValueBits<size>>() for the value sizes of the dtypes. */
+template <class F>
+void with_value_bits(std::int64_t size, F f) {
+    switch (size) {
+    case 1:
+        f.template operator()<ValueBits<1>>();
+        return;
+    case 2:
+        f.template operator()<ValueBits<2>>();
+        return;
+    case 4:
+        f.template operator()<ValueBits<4>>();
+        return;
+    case 8:
+        f.template operator()<ValueBits<8>>();
+        return;
+    default:
+        f.template operator()<ValueBits<16>>();
+        return;
+    }
+}
+
+/** Sort the n entries of a line by their distinct indices, moving the values along: insertion
+ * for short lines, an index sort through scratch space otherwise. */
+template <class V>
+void sort_line(std::int32_t* idx, V* val, std::int64_t n) {
+    constexpr std::int64_t kInsertion = 32;
+    if (n <= kInsertion) {
+        for (std::int64_t t = 1; t < n; ++t) {
+            std::int32_t k = idx[t];
+            V v = val[t];
+            std::int64_t u = t;
+            while (u > 0 && idx[u - 1] > k) {
+                idx[u] = idx[u - 1];
+                val[u] = val[u - 1];
+                --u;
+            }
+            idx[u] = k;
+            val[u] = v;
+        }
+        return;
+    }
+    thread_local std::vector<std::pair<std::int32_t, V>> scratch;
+    scratch.resize(static_cast<std::size_t>(n));
+    for (std::int64_t t = 0; t < n; ++t) {
+        scratch[static_cast<std::size_t>(t)] = {idx[t], val[t]};
+    }
+    std::sort(scratch.begin(), scratch.end(),
+              [](const auto& x, const auto& y) { return x.first < y.first; });
+    for (std::int64_t t = 0; t < n; ++t) {
+        idx[t] = scratch[static_cast<std::size_t>(t)].first;
+        val[t] = scratch[static_cast<std::size_t>(t)].second;
+    }
+}
+
 SparseMatrix select_minor(const SparseMatrix& a, const std::vector<std::int64_t>& which) {
     std::int64_t width = a.minor();
     auto count = static_cast<std::int64_t>(which.size());
     const std::int64_t* p = a.ptr();
     const std::int32_t* ix = a.idx();
     std::int64_t item = a.data.itemsize();
+    std::int64_t nnz = a.nnz();
+    constexpr std::int64_t kAhead = 16;
+    bool far = width > (std::int64_t{1} << 18);
     std::int64_t rows = a.csr ? a.rows : count;
     std::int64_t cols = a.csr ? count : a.cols;
     bool increasing = true;
@@ -118,15 +189,19 @@ SparseMatrix select_minor(const SparseMatrix& a, const std::vector<std::int64_t>
         increasing = increasing &&
                      which[static_cast<std::size_t>(q)] > which[static_cast<std::size_t>(q - 1)];
     }
-    // Inverse table: the new positions of every old minor index, increasing (CSR-like).
-    std::vector<std::int64_t> start(static_cast<std::size_t>(width + 1), 0);
+    // Inverse table: the new positions of every old minor index, increasing (CSR-like). New
+    // positions fit in 32 bits (they are indices), which halves the table that every stored
+    // entry looks up.
+    std::vector<std::int32_t> start(static_cast<std::size_t>(width + 1), 0);
     for (std::int64_t j : which) {
         ++start[static_cast<std::size_t>(j + 1)];
     }
     std::partial_sum(start.begin(), start.end(), start.begin());
-    std::vector<std::int32_t> targets(static_cast<std::size_t>(count));
+    // One more target than selected columns: a line reads targets[start[j]] for unselected j
+    // too, where start[j] may be count.
+    std::vector<std::int32_t> targets(static_cast<std::size_t>(count + 1), 0);
     {
-        std::vector<std::int64_t> next(start.begin(), start.end() - 1);
+        std::vector<std::int32_t> next(start.begin(), start.end() - 1);
         for (std::int64_t q = 0; q < count; ++q) {
             auto j = static_cast<std::size_t>(which[static_cast<std::size_t>(q)]);
             targets[static_cast<std::size_t>(next[j]++)] = static_cast<std::int32_t>(q);
@@ -135,44 +210,67 @@ SparseMatrix select_minor(const SparseMatrix& a, const std::vector<std::int64_t>
     std::vector<std::int64_t> counts(static_cast<std::size_t>(a.major() + 1), 0);
     each_line(a.major(), a.nnz(), [&](std::int64_t i) {
         std::int64_t c = 0;
-        for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
-            auto j = static_cast<std::size_t>(ix[t]);
-            c += start[j + 1] - start[j];
+        const std::int32_t* first = start.data();
+        std::int64_t t_end = p[i + 1];
+        for (std::int64_t t = p[i]; t < t_end; ++t) {
+            // The lookups are random: beyond the core's cache, fetch the one a few entries
+            // ahead.
+            if (far && t + kAhead < nnz) {
+                __builtin_prefetch(first + ix[t + kAhead]);
+            }
+            std::int32_t j = ix[t];
+            c += first[j + 1] - first[j];
         }
         counts[static_cast<std::size_t>(i + 1)] = c;
     });
-    return build(rows, cols, a.csr, a.dtype(), counts, a.nnz(),
-                 [&](SparseMatrix& out, std::int64_t i, std::int64_t q0) {
-                     std::int32_t* oi = idx_of(out);
-                     char* od = out.data.data();
-                     const char* src = a.data.data();
-                     std::int64_t q = q0;
-                     for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
-                         auto j = static_cast<std::size_t>(ix[t]);
-                         for (std::int64_t s = start[j]; s < start[j + 1]; ++s) {
-                             oi[q] = targets[static_cast<std::size_t>(s)];
-                             std::memcpy(od + q * item, src + t * item,
-                                         static_cast<std::size_t>(item));
-                             ++q;
-                         }
-                     }
-                     if (!increasing && q - q0 > 1) {
-                         // Sort the line by new position (positions are distinct).
-                         std::vector<std::int64_t> order(static_cast<std::size_t>(q - q0));
-                         std::iota(order.begin(), order.end(), q0);
-                         std::sort(order.begin(), order.end(),
-                                   [&](std::int64_t x, std::int64_t y) { return oi[x] < oi[y]; });
-                         std::vector<std::int32_t> ni(order.size());
-                         std::vector<char> nd(order.size() * static_cast<std::size_t>(item));
-                         for (std::size_t s = 0; s < order.size(); ++s) {
-                             ni[s] = oi[order[s]];
-                             std::memcpy(nd.data() + s * static_cast<std::size_t>(item),
-                                         od + order[s] * item, static_cast<std::size_t>(item));
-                         }
-                         std::copy(ni.begin(), ni.end(), oi + q0);
-                         std::memcpy(od + q0 * item, nd.data(), nd.size());
-                     }
-                 });
+    std::partial_sum(counts.begin(), counts.end(), counts.begin());
+    SparseMatrix out = allocate(rows, cols, a.csr, a.dtype(), counts.back());
+    std::copy(counts.begin(), counts.end(), ptr_of(out));
+    std::int32_t* oi = idx_of(out);
+    with_value_bits(item, [&]<class V>() {
+        const V* src = reinterpret_cast<const V*>(a.data.data());
+        V* od = reinterpret_cast<V*>(out.data.data());
+        each_line(a.major(), nnz, [&](std::int64_t i) {
+            // Locals, so that the stores below cannot be taken to change them.
+            const std::int32_t* first = start.data();
+            const std::int32_t* target = targets.data();
+            const std::int32_t* index = ix;
+            const V* value = src;
+            std::int64_t q0 = counts[static_cast<std::size_t>(i)];
+            std::int64_t t_end = p[i + 1];
+            // The line in chunks of 64 entries: a mask of the selected entries is formed
+            // without stores or branches (most columns are not selected, at random, and a
+            // store whose address depends on the previous lookups would hold up the next
+            // ones), then the selected entries are written.
+            std::int64_t q = q0;
+            for (std::int64_t base = p[i]; base < t_end; base += 64) {
+                std::int64_t stop = std::min<std::int64_t>(base + 64, t_end);
+                std::uint64_t mask = 0;
+                for (std::int64_t t = base; t < stop; ++t) {
+                    if (far && t + kAhead < nnz) {
+                        __builtin_prefetch(first + index[t + kAhead]);
+                    }
+                    std::int32_t j = index[t];
+                    mask |= static_cast<std::uint64_t>(first[j + 1] > first[j])
+                            << static_cast<unsigned>(t - base);
+                }
+                while (mask != 0) {
+                    std::int64_t t = base + std::countr_zero(mask);
+                    mask &= mask - 1;
+                    std::int32_t j = index[t];
+                    for (std::int32_t r = first[j]; r < first[j + 1]; ++r) {
+                        oi[q] = target[r];
+                        od[q] = value[t];
+                        ++q;
+                    }
+                }
+            }
+            if (!increasing && q - q0 > 1) {
+                sort_line(oi + q0, od + q0, q - q0);
+            }
+        });
+    });
+    return out;
 }
 
 SparseMatrix cast_to(const SparseMatrix& a, DType d, bool csr) {
