@@ -685,6 +685,50 @@ PyObject* binary_entry(PyObject*, PyObject* const* args, Py_ssize_t nargs,
     return binary_general<I>(args, nargs, kwnames);
 }
 
+/** The binary functions with a nan policy (maximum, minimum). */
+struct NanEntry {
+    const char* name;
+    Binary op;
+    const char* doc;
+};
+
+constexpr NanEntry kNanFunctions[] = {
+    {"maximum", Binary::Maximum,
+     "The larger of a and b, element-wise; nan=\"omit\" returns the other operand where one is "
+     "nan."},
+    {"minimum", Binary::Minimum,
+     "The smaller of a and b, element-wise; nan=\"omit\" returns the other operand where one is "
+     "nan."},
+};
+
+template <std::size_t I>
+PyObject* nan_entry(PyObject*, PyObject* const* args, Py_ssize_t nargs,
+                    PyObject* kwnames) noexcept {
+    const NanEntry& e = kNanFunctions[I];
+    try {
+        if (kwnames == nullptr && nargs == 2) [[likely]] {
+            return binary_function(e.op, args[0], args[1], nb::none(), e.name).release().ptr();
+        }
+        static const std::vector<std::string_view> names{"a", "b", "nan", "out"};
+        std::vector<PyObject*> values;
+        read_arguments(e.name, args, nargs, kwnames, names, 2, values);
+        NanPolicy nan = NanPolicy::Propagate;
+        if (values[2] != nullptr) {
+            if (!PyUnicode_Check(values[2])) {
+                throw TypeError(std::string(e.name) + ": nan must be a str, got " +
+                                nb::type_name(nb::handle(values[2]).type()).c_str() +
+                                "; pass \"propagate\", \"omit\" or \"raise\"");
+            }
+            nan = nan_arg(nb::cast<std::string>(nb::handle(values[2])), e.name);
+        }
+        nb::handle out = values[3] != nullptr ? nb::handle(values[3]) : nb::none();
+        return binary_function(e.op, values[0], values[1], out, e.name, nan).release().ptr();
+    } catch (...) {
+        set_python_error();
+        return nullptr;
+    }
+}
+
 using FastCall = PyObject* (*)(PyObject*, PyObject* const*, Py_ssize_t, PyObject*);
 
 template <std::size_t... I>
@@ -695,6 +739,11 @@ constexpr std::array<FastCall, sizeof...(I)> unary_entries(std::index_sequence<I
 template <std::size_t... I>
 constexpr std::array<FastCall, sizeof...(I)> binary_entries(std::index_sequence<I...>) {
     return {&binary_entry<I>...};
+}
+
+template <std::size_t... I>
+constexpr std::array<FastCall, sizeof...(I)> nan_entries(std::index_sequence<I...>) {
+    return {&nan_entry<I>...};
 }
 
 /**
@@ -735,6 +784,13 @@ void bind_fast_functions(nb::module_& m) {
         g_binary_float[i] = float64_binary_loop(e.op);
         add_fast_function(m, e.name, kBinary[i],
                           std::string(e.name) + "(a, b, *, out=None)\n--\n\n" + e.doc);
+    }
+    constexpr auto kNan = nan_entries(std::make_index_sequence<std::size(kNanFunctions)>{});
+    for (std::size_t i = 0; i < std::size(kNanFunctions); ++i) {
+        const NanEntry& e = kNanFunctions[i];
+        add_fast_function(m, e.name, kNan[i],
+                          std::string(e.name) + "(a, b, *, nan='propagate', out=None)\n--\n\n" +
+                              e.doc);
     }
 }
 
@@ -932,23 +988,6 @@ void bind_elementwise(nb::module_& m) {
         nb::is_method(), nb::arg("ndigits") = nb::none());
 
     bind_fast_functions(m);
-    for (auto [name, op] :
-         {std::pair{"maximum", Binary::Maximum}, std::pair{"minimum", Binary::Minimum}}) {
-        Binary o = op;
-        const char* n = name;
-        m.def(
-            name,
-            [o, n](nb::handle a, nb::handle b, const std::string& nan, nb::handle out) {
-                return binary_function(o, a, b, out, n, nan_arg(nan, n));
-            },
-            nb::arg("a"), nb::arg("b"), nb::kw_only(), nb::arg("nan") = "propagate",
-            nb::arg("out") = nb::none(),
-            o == Binary::Maximum
-                ? "The larger of a and b, element-wise; nan=\"omit\" returns the other operand "
-                  "where one is nan."
-                : "The smaller of a and b, element-wise; nan=\"omit\" returns the other operand "
-                  "where one is nan.");
-    }
 }
 
 } // namespace pyst::bind

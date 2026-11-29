@@ -142,6 +142,15 @@ NDArray NDArray::with_geometry(std::int64_t offset, Shape shape, Shape strides) 
     return a;
 }
 
+NDArray NDArray::with_first_axis(std::int64_t offset, std::int64_t extent,
+                                 std::int64_t stride) const {
+    NDArray a = *this;
+    a.offset_ = offset;
+    a.shape_[0] = extent;
+    a.strides_[0] = stride;
+    return a;
+}
+
 NDArray NDArray::transposed(const std::vector<int>& axes) const {
     if (axes.size() != shape_.size()) {
         throw ValueError("transpose: 'order' must list each of the " + std::to_string(ndim()) +
@@ -225,6 +234,9 @@ NDArray NDArray::read_only() const {
 }
 
 Shape broadcast_shapes(const Shape& a, const Shape& b, const char* function) {
+    if (a == b) {
+        return a;
+    }
     std::size_t nd = std::max(a.size(), b.size());
     Shape out(nd);
     for (std::size_t i = 0; i < nd; ++i) {
@@ -460,6 +472,25 @@ void copy_items(const NDArray& source, const NDArray& target) {
 } // namespace
 
 void copy_into(const NDArray& source, const NDArray& target) {
+    if (target.dtype() != DType::String && source.shape() == target.shape() &&
+        target.size() <= kBlockElements) {
+        // Copies that strided_loop would run on this thread as one run, or as one run per row of
+        // a matrix with contiguous rows: moves of the bytes, without building the iteration.
+        const std::int64_t w = target.itemsize();
+        if (source.c_contiguous() && target.c_contiguous()) {
+            std::memmove(target.data(), source.data(), static_cast<std::size_t>(target.size() * w));
+            return;
+        }
+        if (target.ndim() == 2 && source.strides()[1] == w && target.strides()[1] == w) {
+            const std::int64_t rows = target.shape()[0];
+            const auto bytes = static_cast<std::size_t>(target.shape()[1] * w);
+            for (std::int64_t i = 0; i < rows; ++i) {
+                std::memmove(target.data() + i * target.strides()[0],
+                             source.data() + i * source.strides()[0], bytes);
+            }
+            return;
+        }
+    }
     if (target.dtype() == DType::String && source.strings() != target.strings()) {
         // Elements of another heap are rebuilt in the target's heap. Inline strings are copied
         // as they are; long ones are appended per block, so the layout of the target's heap does
@@ -536,7 +567,7 @@ void copy_into(const NDArray& source, const NDArray& target) {
     }
 }
 
-NDArray concat(const std::vector<NDArray>& arrays, std::int64_t axis, const char* name) {
+NDArray concat(std::span<const NDArray> arrays, std::int64_t axis, const char* name) {
     if (arrays.empty()) {
         throw ValueError(std::string(name) + ": needs at least one array; pass a non-empty list");
     }
@@ -575,7 +606,8 @@ NDArray concat(const std::vector<NDArray>& arrays, std::int64_t axis, const char
         shape[static_cast<std::size_t>(ax)] += a.shape()[static_cast<std::size_t>(ax)];
     }
     if (dtype == DType::String) {
-        return strings::concat_arrays(arrays, ax, shape);
+        return strings::concat_arrays(std::vector<NDArray>(arrays.begin(), arrays.end()), ax,
+                                      shape);
     }
     NDArray out = NDArray::allocate(dtype, shape);
     std::int64_t position = 0;

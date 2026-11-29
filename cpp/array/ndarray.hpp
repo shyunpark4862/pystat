@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include "base/buffer.hpp"
@@ -80,6 +81,14 @@ public:
     /** A view with the same buffer and new geometry. */
     NDArray with_geometry(std::int64_t offset, Shape shape, Shape strides) const;
 
+    /**
+     * A view with the same buffer and geometry except the first axis, which gets `extent` and
+     * `stride`, and the byte offset `offset` (a slice along the first axis).
+     *
+     * @pre ndim() > 0.
+     */
+    NDArray with_first_axis(std::int64_t offset, std::int64_t extent, std::int64_t stride) const;
+
     /** A view with the axes in the given order. */
     NDArray transposed(const std::vector<int>& axes) const;
 
@@ -144,6 +153,11 @@ void copy_into(const NDArray& source, const NDArray& target);
  * @throws ValueError naming `name` for an empty list, differing dimensions or extents, or an
  *         axis out of range.
  */
-NDArray concat(const std::vector<NDArray>& arrays, std::int64_t axis, const char* name);
+NDArray concat(std::span<const NDArray> arrays, std::int64_t axis, const char* name);
+
+/** concat of a vector of arrays. */
+inline NDArray concat(const std::vector<NDArray>& arrays, std::int64_t axis, const char* name) {
+    return concat(std::span<const NDArray>(arrays), axis, name);
+}
 
 } // namespace pyst

@@ -198,7 +198,17 @@ public:
     }
 
     friend bool operator==(const SmallVector& a, const SmallVector& b) noexcept {
-        return std::equal(a.begin(), a.end(), b.begin(), b.end());
+        // A plain loop: std::equal becomes a call to memcmp, which costs more than comparing the
+        // few elements of a shape.
+        if (a.size_ != b.size_) {
+            return false;
+        }
+        for (size_type i = 0; i < a.size_; ++i) {
+            if (!(a.data_[i] == b.data_[i])) {
+                return false;
+            }
+        }
+        return true;
     }
 
     friend auto operator<=>(const SmallVector& a, const SmallVector& b) noexcept {
@@ -253,7 +263,8 @@ private:
         size_ = n;
     }
 
-    void grow(size_type n) {
+    // Out of line, so that the common calls that fit stay small enough to inline.
+    [[gnu::noinline]] void grow(size_type n) {
         n = std::max<size_type>(n, N + 1);
         auto* p = static_cast<T*>(std::malloc(n * sizeof(T)));
         if (p == nullptr) {

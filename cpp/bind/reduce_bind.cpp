@@ -4,7 +4,9 @@
  * Bindings of the reductions, cumulative operations, `diff`, the softmax family and `concat`.
  */
 
+#include <array>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -297,11 +299,25 @@ void bind_reduce(nb::module_& m) {
                 }
                 return nb::cast(sparse::concat(parts, static_cast<int>(ax < 0 ? ax + 2 : ax)));
             }
-            std::vector<NDArray> parts;
-            parts.reserve(static_cast<std::size_t>(count));
-            for (Py_ssize_t i = 0; i < count; ++i) {
-                parts.push_back(array_arg(item[i], "concat"));
+            // A few arrays are held on the stack: the heap allocation of a vector costs more
+            // than joining short arrays.
+            constexpr Py_ssize_t kOnStack = 8;
+            std::array<NDArray, kOnStack> few;
+            std::vector<NDArray> many;
+            if (count > kOnStack) {
+                many.reserve(static_cast<std::size_t>(count));
             }
+            for (Py_ssize_t i = 0; i < count; ++i) {
+                if (count > kOnStack) {
+                    many.push_back(array_arg(item[i], "concat"));
+                } else {
+                    few[static_cast<std::size_t>(i)] = array_arg(item[i], "concat");
+                }
+            }
+            std::span<const NDArray> parts =
+                count > kOnStack
+                    ? std::span<const NDArray>(many)
+                    : std::span<const NDArray>(few.data(), static_cast<std::size_t>(count));
             return to_python(concat(parts, index_arg(axis, "concat", "axis"), "concat"));
         },
         nb::arg("arrays"), nb::kw_only(), nb::arg("axis") = 0,

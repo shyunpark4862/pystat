@@ -88,6 +88,16 @@ bool int_key(PyObject* key) {
 
 /** A view selected by integers, slices, None and Ellipsis. Shape () means one element. */
 NDArray basic_index(const NDArray& a, nb::handle key, const char* function) {
+    if (PySlice_Check(key.ptr()) && a.ndim() > 0) {
+        // One slice: the first axis changes, the others stay.
+        Py_ssize_t start, stop, step;
+        if (PySlice_Unpack(key.ptr(), &start, &stop, &step) != 0) {
+            throw nb::python_error();
+        }
+        Py_ssize_t n =
+            PySlice_AdjustIndices(static_cast<Py_ssize_t>(a.shape()[0]), &start, &stop, step);
+        return a.with_first_axis(a.offset() + start * a.strides()[0], n, step * a.strides()[0]);
+    }
     // The parts are borrowed from `key`, which the caller keeps alive.
     SmallVector<nb::handle, 8> parts;
     if (PyTuple_Check(key.ptr())) {
@@ -289,6 +299,9 @@ PyObject* subscript_slot(PyObject* self, PyObject* key) noexcept {
                 .release()
                 .ptr();
         }
+        if (PySlice_Check(key) && a.ndim() > 0) {
+            return to_python(basic_index(a, key, "__getitem__")).release().ptr();
+        }
         if (has_array_index(key)) {
             return to_python(gather(a, key)).release().ptr();
         }
@@ -411,6 +424,40 @@ PyGetSetDef g_properties[] = {
     {nullptr, nullptr, nullptr, nullptr, nullptr},
 };
 
+/** x.__getitem__(key) called by name: the subscript slot without the slot wrapper's tuple. */
+PyObject* getitem_method(PyObject* self, PyObject* const* args, Py_ssize_t nargs) noexcept {
+    if (nargs != 1) {
+        PyErr_SetString(PyExc_TypeError,
+                        "__getitem__: takes one argument; pass the key, as in x.__getitem__(key)");
+        return nullptr;
+    }
+    return subscript_slot(self, args[0]);
+}
+
+/** x.__setitem__(key, value) called by name: the assignment slot without the wrapper's tuple. */
+PyObject* setitem_method(PyObject* self, PyObject* const* args, Py_ssize_t nargs) noexcept {
+    if (nargs != 2) {
+        PyErr_SetString(PyExc_TypeError, "__setitem__: takes two arguments; pass the key and the "
+                                         "value, as in x.__setitem__(key, value)");
+        return nullptr;
+    }
+    if (assign_subscript_slot(self, args[0], args[1]) != 0) {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
+}
+
+// The indexing methods called by name (x.__setitem__(k, v)) take the fast-call convention; with
+// METH_COEXIST they replace the slot wrappers CPython would otherwise put under those names,
+// which pack the arguments into a tuple on every call. The slots themselves serve x[k] = v.
+PyMethodDef g_methods[] = {
+    {"__getitem__", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&getitem_method)),
+     METH_FASTCALL | METH_COEXIST, "Return self[key]."},
+    {"__setitem__", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&setitem_method)),
+     METH_FASTCALL | METH_COEXIST, "Set self[key] to value."},
+    {nullptr, nullptr, 0, nullptr},
+};
+
 /** The slots of the ndarray type: buffer protocol, indexing, length and the operators. */
 std::vector<PyType_Slot> ndarray_slots() {
     std::vector<PyType_Slot> slots = {
@@ -419,6 +466,7 @@ std::vector<PyType_Slot> ndarray_slots() {
         {Py_mp_ass_subscript, reinterpret_cast<void*>(&assign_subscript_slot)},
         {Py_mp_length, reinterpret_cast<void*>(&length_slot)},
         {Py_tp_getset, reinterpret_cast<void*>(g_properties)},
+        {Py_tp_methods, reinterpret_cast<void*>(g_methods)},
         {Py_sq_item, reinterpret_cast<void*>(&item_slot)},
         {Py_sq_ass_item, reinterpret_cast<void*>(&assign_item_slot)},
         {Py_sq_length, reinterpret_cast<void*>(&length_slot)},

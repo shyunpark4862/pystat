@@ -115,18 +115,52 @@ CastLoop loader_cast(DType from, DType to) {
     return from == to ? nullptr : cast_loop(from, to);
 }
 
+/**
+ * The step of `x` in a loop over the C-contiguous array `out` when strided_loop would walk it as
+ * one run: the item size for a C-contiguous array of out's shape, 0 for a zero-dimensional one;
+ * -1 otherwise.
+ */
+std::int64_t single_run_step(const NDArray& x, const NDArray& out) {
+    if (x.ndim() == 0) {
+        return 0;
+    }
+    return x.shape() == out.shape() && x.c_contiguous() ? x.itemsize() : -1;
+}
+
+/**
+ * True when strided_loop would make a single run of `n` elements of a loop of `cost` over
+ * operands that are single runs and a C-contiguous `out`: one block on the calling thread. The
+ * drivers then call dispatch on it directly, with the same pointers, steps and length, which
+ * skips building the iteration on small calls.
+ */
+bool single_run(const NDArray& out, std::int64_t n, std::int64_t cost) {
+    return n > 0 && n <= block_elements(cost) && out.ndim() > 0 && out.c_contiguous();
+}
+
 } // namespace
 
 void run_binary(const BinaryLoop& loop, const NDArray& a, const NDArray& b, const NDArray& out) {
-    std::array<char*, 3> base{out.data(), a.data(), b.data()};
-    std::array<Shape, 3> strides{out.strides(), broadcast_strides(a, out.shape()),
-                                 broadcast_strides(b, out.shape())};
     const Access in = access(loop.compute);
     const Access res = access(loop.result);
     const CastLoop cast_a = loader_cast(a.dtype(), loop.compute);
     const CastLoop cast_b = loader_cast(b.dtype(), loop.compute);
     const std::int64_t cost =
         loop.cost + (cast_a != nullptr ? kCastCost : 0) + (cast_b != nullptr ? kCastCost : 0);
+    if (cast_a == nullptr && cast_b == nullptr) {
+        const std::int64_t n = out.size();
+        if (single_run(out, n, cost)) {
+            const std::int64_t sa = single_run_step(a, out);
+            const std::int64_t sb = single_run_step(b, out);
+            if (sa >= 0 && sb >= 0) {
+                dispatch(loop, in, res, {a.data(), sa}, {b.data(), sb}, out.data(), out.itemsize(),
+                         n);
+                return;
+            }
+        }
+    }
+    std::array<char*, 3> base{out.data(), a.data(), b.data()};
+    std::array<Shape, 3> strides{out.strides(), broadcast_strides(a, out.shape()),
+                                 broadcast_strides(b, out.shape())};
     if (cast_a == nullptr && cast_b == nullptr) {
         strided_loop<3>(
             out.shape(), base, strides,
@@ -155,12 +189,20 @@ void run_binary(const BinaryLoop& loop, const NDArray& a, const NDArray& b, cons
 }
 
 void run_unary(const UnaryLoop& loop, const NDArray& x, const NDArray& out) {
-    std::array<char*, 2> base{out.data(), x.data()};
-    std::array<Shape, 2> strides{out.strides(), broadcast_strides(x, out.shape())};
     const Access in = access(loop.compute);
     const Access res = access(loop.result);
     const CastLoop cast_x = loader_cast(x.dtype(), loop.compute);
     const std::int64_t cost = loop.cost + (cast_x != nullptr ? kCastCost : 0);
+    if (cast_x == nullptr) {
+        const std::int64_t n = out.size();
+        const std::int64_t sx = single_run_step(x, out);
+        if (single_run(out, n, cost) && sx >= 0) {
+            dispatch(loop, in, res, {x.data(), sx}, out.data(), out.itemsize(), n);
+            return;
+        }
+    }
+    std::array<char*, 2> base{out.data(), x.data()};
+    std::array<Shape, 2> strides{out.strides(), broadcast_strides(x, out.shape())};
     if (cast_x == nullptr) {
         strided_loop<2>(
             out.shape(), base, strides,
