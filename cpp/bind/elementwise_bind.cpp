@@ -719,8 +719,8 @@ void bind_fast_functions(nb::module_& m) {
     constexpr auto kUnary = unary_entries(std::make_index_sequence<std::size(kUnaryFunctions)>{});
     for (std::size_t i = 0; i < std::size(kUnaryFunctions); ++i) {
         const UnaryEntry& e = kUnaryFunctions[i];
-        g_unary_float[i] = float64_unary_loop(e.op);
-        g_unary_complex[i] = complex128_unary_loop(e.op);
+        g_unary_float[i] = unary_loop(e.op, DType::Float64);
+        g_unary_complex[i] = unary_loop(e.op, DType::Complex128);
         add_fast_function(m, e.name, kUnary[i],
                           std::string(e.name) + "(x, *, out=None)\n--\n\n" + e.doc);
     }

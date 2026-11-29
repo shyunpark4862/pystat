@@ -104,15 +104,16 @@ struct UnaryLoop;
 struct BinaryLoop;
 
 /**
- * The loops of unary `op` when float64 input computes and gives float64, otherwise null: what a
- * Python float runs (unary_element), for call paths that look the loop up once.
+ * The loops of unary `op` when input of dtype `d` computes in `d` and gives `d`, otherwise null:
+ * what a Python scalar of dtype `d` runs (unary_element), for call paths that look the loop up
+ * once.
  */
-const UnaryLoop* float64_unary_loop(Unary op);
+const UnaryLoop* unary_loop(Unary op, DType d);
 
-/** The same for complex128 input that computes and gives complex128. */
-const UnaryLoop* complex128_unary_loop(Unary op);
-
-/** The same for binary `op` with two float64 operands and nan="propagate". */
+/**
+ * The loops of binary `op` when two float64 operands compute and give float64 under
+ * nan="propagate", otherwise null.
+ */
 const BinaryLoop* float64_binary_loop(Binary op);
 
 /**

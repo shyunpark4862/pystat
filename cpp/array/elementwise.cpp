@@ -119,6 +119,22 @@ const BinaryLoop* binary_loop(Binary op, DType compute, NanPolicy nan) {
 }
 
 /**
+ * The loops of unary `op` for input of dtype `x`.
+ *
+ * @throws TypeError naming `name` when the operation is not defined for `x`.
+ */
+const UnaryLoop& find_unary_loop(Unary op, DType x, const char* name) {
+    DType compute, result;
+    unary_dtypes(op, x, name, compute, result);
+    const UnaryLoop* loop = is_complex_dtype(compute) ? detail::complex_unary_loop(op, compute)
+                                                      : detail::real_unary_loop(op, compute);
+    if (loop == nullptr || loop->result != result) {
+        undefined(name, x);
+    }
+    return *loop;
+}
+
+/**
  * The checks that precede a numeric binary kernel: integer division by zero, negative integer
  * powers and shift counts, and nan under nan="raise".
  */
@@ -434,16 +450,10 @@ DType binary_element(Binary op, DType a, const void* pa, DType b, const void* pb
 }
 
 DType unary_element(Unary op, DType x, const void* in, void* out, const char* name) {
-    DType compute, result;
-    unary_dtypes(op, x, name, compute, result);
-    const UnaryLoop* loop = is_complex_dtype(compute) ? detail::complex_unary_loop(op, compute)
-                                                      : detail::real_unary_loop(op, compute);
-    if (loop == nullptr || loop->result != result) {
-        undefined(name, x);
-    }
+    const UnaryLoop& loop = find_unary_loop(op, x, name);
     Converted c;
-    loop->strided(load_as(x, loop->compute, in, c), 0, static_cast<char*>(out), 0, 1);
-    return result;
+    loop.strided(load_as(x, loop.compute, in, c), 0, static_cast<char*>(out), 0, 1);
+    return loop.result;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -457,44 +467,19 @@ NDArray unary(Unary op, const NDArray& x, const NDArray* out, const char* name) 
         cast_into(r, *out, ignored);
         return *out;
     }
-    DType compute, result;
-    unary_dtypes(op, x.dtype(), name, compute, result);
-    NDArray r = prepare_out(x.shape(), result, out, name);
-    const UnaryLoop* loop = is_complex_dtype(compute) ? detail::complex_unary_loop(op, compute)
-                                                      : detail::real_unary_loop(op, compute);
-    if (loop == nullptr || loop->result != result) {
-        undefined(name, x.dtype());
-    }
-    run_unary(*loop, x, r);
+    const UnaryLoop& loop = find_unary_loop(op, x.dtype(), name);
+    NDArray r = prepare_out(x.shape(), loop.result, out, name);
+    run_unary(loop, x, r);
     return r;
 }
 
-const UnaryLoop* float64_unary_loop(Unary op) {
-    DType compute, result;
+const UnaryLoop* unary_loop(Unary op, DType d) {
     try {
-        unary_dtypes(op, DType::Float64, "", compute, result);
+        const UnaryLoop& loop = find_unary_loop(op, d, "");
+        return loop.compute == d && loop.result == d ? &loop : nullptr;
     } catch (const TypeError&) {
         return nullptr;
     }
-    if (compute != DType::Float64 || result != DType::Float64) {
-        return nullptr;
-    }
-    const UnaryLoop* loop = detail::real_unary_loop(op, compute);
-    return loop != nullptr && loop->result == result ? loop : nullptr;
-}
-
-const UnaryLoop* complex128_unary_loop(Unary op) {
-    DType compute, result;
-    try {
-        unary_dtypes(op, DType::Complex128, "", compute, result);
-    } catch (const TypeError&) {
-        return nullptr;
-    }
-    if (compute != DType::Complex128 || result != DType::Complex128) {
-        return nullptr;
-    }
-    const UnaryLoop* loop = detail::complex_unary_loop(op, compute);
-    return loop != nullptr && loop->result == result ? loop : nullptr;
 }
 
 const BinaryLoop* float64_binary_loop(Binary op) {
