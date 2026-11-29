@@ -47,6 +47,9 @@ inline constexpr std::int64_t kChunk = 8192;
 /** Rows fetched ahead by the lane kernel. */
 inline constexpr std::int64_t kAhead = 8;
 
+/** Rows of a tile up to this many bytes are fetched ahead in software. */
+inline constexpr std::int64_t kPrefetchSpan = 2048;
+
 /** A list of axes; short lists stay inside the object. */
 using AxisList = SmallVector<int, kInlineDims>;
 
@@ -433,10 +436,14 @@ void run_pass(const Source<Policy::kOperands>& src, int axis, const Policy& poli
     for (int o = 0; o < K; ++o) {
         lane_step[static_cast<std::size_t>(o)] = src.strides[static_cast<std::size_t>(o)][la];
     }
-    // Tiles of lanes are independent, so their width changes only the speed, never a result:
-    // narrower tiles when there would be too few tasks for the threads.
-    std::int64_t tile = std::max<std::int64_t>(16, 1024 / static_cast<std::int64_t>(sizeof(P)));
-    if (total >= kSerialElements) {
+    // Tiles of lanes are independent, so their width changes only the speed, never a result.
+    // Wide tiles read each row of the input in long runs, which the hardware prefetches; a tree
+    // keeps a partial row per level and takes narrower tiles than a fold. Tiles narrow only when
+    // there would be too few tasks for the threads.
+    const std::int64_t tile_bytes = Policy::kTree ? 8192 : 32768;
+    std::int64_t tile =
+        std::max<std::int64_t>(16, tile_bytes / static_cast<std::int64_t>(sizeof(P)));
+    if (total >= kSerialElements && num_threads() > 1) {
         std::int64_t want = 4 * num_threads();
         while (tile > 16 && n_outer * ((n_lanes + tile - 1) / tile) * chunks < want) {
             tile /= 2;
@@ -491,11 +498,11 @@ void run_pass(const Source<Policy::kOperands>& src, int axis, const Policy& poli
             Ptrs<K> p =
                 advance<K>(advance<K>(locate<K>(src, outer, o), lane_step, first), step, lo);
             P* dst = chunks > 1 ? partial.data() + t * tile : result;
-            // The rows of a tile are far apart in memory; fetching a few rows ahead keeps the
-            // loads streaming.
+            // The rows of a tile are far apart in memory; fetching a few rows ahead keeps short
+            // runs streaming (long runs the hardware prefetches by itself).
             const std::int64_t span = lane_step[0] * nl;
             auto row = [&](std::int64_t i, P* d, bool init) {
-                if (span > 0 && i + kAhead < len) {
+                if (span > 0 && span <= kPrefetchSpan && i + kAhead < len) {
                     const char* q = p[0] + (i + kAhead) * step[0];
                     for (std::int64_t b = 0; b < span; b += 64) {
                         __builtin_prefetch(q + b);
