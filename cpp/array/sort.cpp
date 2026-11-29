@@ -541,6 +541,205 @@ void isin_typed(const T* x, std::int64_t n, const T* values, std::int64_t m, boo
     });
 }
 
+/**
+ * The key of rank r (0-based) among n keys, and in `equal_before` how many keys equal to it rank
+ * below r: a radix select from the most significant byte, which keeps only the keys of the
+ * bucket holding rank r for the next byte.
+ */
+template <class K>
+K select_key(const K* keys, std::int64_t n, std::int64_t r, std::int64_t& equal_before) {
+    std::vector<K> kept;
+    const K* c = keys;
+    std::int64_t m = n;
+    // Bytes above the highest bit in which the keys differ are the same in every key.
+    K low = std::numeric_limits<K>::max(), high = 0;
+    for (std::int64_t i = 0; i < n; ++i) {
+        low = std::min(low, keys[i]);
+        high = std::max(high, keys[i]);
+    }
+    if (low == high) {
+        equal_before = r;
+        return low;
+    }
+    const int top =
+        (static_cast<int>(8 * sizeof(K)) - 1 - std::countl_zero(static_cast<K>(low ^ high))) / 8;
+    for (int d = top; d >= 0; --d) {
+        std::array<std::int64_t, 256> h{};
+        for (std::int64_t i = 0; i < m; ++i) {
+            ++h[digit(c[i], d)];
+        }
+        std::uint32_t b = 0;
+        while (r >= h[b]) {
+            r -= h[b];
+            ++b;
+        }
+        if (h[b] == m) {
+            continue;
+        }
+        std::vector<K> next;
+        next.reserve(static_cast<std::size_t>(h[b]));
+        for (std::int64_t i = 0; i < m; ++i) {
+            if (digit(c[i], d) == b) {
+                next.push_back(c[i]);
+            }
+        }
+        kept.swap(next);
+        c = kept.data();
+        m = static_cast<std::int64_t>(kept.size());
+    }
+    // Every key left is equal; r is the rank among them.
+    equal_before = r;
+    return c[0];
+}
+
+template <class T>
+void partition_typed(const T* data, std::int64_t n, std::int64_t k, std::int64_t* index) {
+    using K = Key<T>;
+    if (n < kSmallSort) {
+        struct Ranked {
+            K key;
+            std::int64_t index;
+        };
+        std::array<Ranked, kSmallSort> r;
+        for (std::int64_t i = 0; i < n; ++i) {
+            r[static_cast<std::size_t>(i)] = {rank_key(data[i], false), i};
+        }
+        // Ties broken by position make the order total, so the arrangement depends on the
+        // input alone.
+        std::nth_element(r.begin(), r.begin() + k, r.begin() + n,
+                         [](const Ranked& a, const Ranked& b) {
+                             return a.key < b.key || (a.key == b.key && a.index < b.index);
+                         });
+        for (std::int64_t i = 0; i < n; ++i) {
+            index[i] = r[static_cast<std::size_t>(i)].index;
+        }
+        return;
+    }
+    std::vector<K> keys(static_cast<std::size_t>(n));
+    for (std::int64_t i = 0; i < n; ++i) {
+        keys[static_cast<std::size_t>(i)] = rank_key(data[i], false);
+    }
+    std::int64_t occurrence = 0;
+    const K pivot = select_key(keys.data(), n, k, occurrence);
+    // A stable three-way split around the element of rank k in the order (key, position): the
+    // elements before it, in input order, then it, then the rest. Each index is stored through a
+    // pointer chosen without branching.
+    std::int64_t low = 0, high = k + 1, equal = 0;
+    for (std::int64_t i = 0; i < n; ++i) {
+        const K x = keys[static_cast<std::size_t>(i)];
+        const auto same = static_cast<std::int64_t>(x == pivot);
+        const auto before = static_cast<std::int64_t>(x < pivot) | (same & (equal < occurrence));
+        const auto is_pivot = same & static_cast<std::int64_t>(equal == occurrence);
+        const auto after = 1 - before - is_pivot;
+        // Masks, not branches: the comparisons are as unpredictable as the data.
+        const std::int64_t at = (low & -before) | (k & -is_pivot) | (high & -after);
+        index[at] = i;
+        low += before;
+        high += after;
+        equal += same;
+    }
+}
+
+/**
+ * The keys of the sorted ranks `ranks[0..count)` among the m keys `c`, from byte d down: one
+ * count of the byte, one pass that moves the keys of every bucket holding a rank into a buffer of
+ * its own, and the same for each such bucket on the next byte. A bucket holding every key is
+ * passed on without a copy.
+ */
+template <class K>
+void select_many(const K* c, std::int64_t m, int d, const std::int64_t* ranks, std::int64_t count,
+                 K* out) {
+    if (count == 0) {
+        return;
+    }
+    if (m <= 64 || d < 0) {
+        std::vector<K> sorted(c, c + m);
+        std::sort(sorted.begin(), sorted.end());
+        for (std::int64_t q = 0; q < count; ++q) {
+            out[q] = sorted[static_cast<std::size_t>(ranks[q])];
+        }
+        return;
+    }
+    std::array<std::int64_t, 256> h{};
+    for (std::int64_t i = 0; i < m; ++i) {
+        ++h[digit(c[i], d)];
+    }
+    std::array<std::int64_t, 257> start{};
+    for (std::size_t b = 0; b < 256; ++b) {
+        start[b + 1] = start[b] + h[b];
+    }
+    // The ranks of each bucket: [first[b], first[b + 1]) of `ranks`.
+    std::array<std::int64_t, 257> first{};
+    {
+        std::int64_t q = 0;
+        for (std::size_t b = 0; b < 256; ++b) {
+            first[b] = q;
+            while (q < count && ranks[q] < start[b + 1]) {
+                ++q;
+            }
+        }
+        first[256] = q;
+    }
+    for (std::size_t b = 0; b < 256; ++b) {
+        if (first[b + 1] > first[b] && h[b] == m) {
+            select_many(c, m, d - 1, ranks, count, out);
+            return;
+        }
+    }
+    std::array<std::vector<K>, 256> parts;
+    std::array<bool, 256> needed{};
+    for (std::size_t b = 0; b < 256; ++b) {
+        needed[b] = first[b + 1] > first[b];
+        if (needed[b]) {
+            parts[b].reserve(static_cast<std::size_t>(h[b]));
+        }
+    }
+    for (std::int64_t i = 0; i < m; ++i) {
+        const std::uint32_t b = digit(c[i], d);
+        if (needed[b]) {
+            parts[b].push_back(c[i]);
+        }
+    }
+    for (std::size_t b = 0; b < 256; ++b) {
+        if (!needed[b]) {
+            continue;
+        }
+        std::vector<std::int64_t> local;
+        for (std::int64_t q = first[b]; q < first[b + 1]; ++q) {
+            local.push_back(ranks[q] - start[b]);
+        }
+        select_many(parts[b].data(), h[b], d - 1, local.data(),
+                    static_cast<std::int64_t>(local.size()), out + first[b]);
+        std::vector<K>().swap(parts[b]);
+    }
+}
+
+/** Order statistics of n real values: the value of each requested rank, by radix selection. */
+template <class T>
+void order_statistics_typed(const T* data, std::int64_t n, const std::int64_t* ranks,
+                            std::int64_t count, T* out) {
+    using K = Key<T>;
+    std::vector<K> keys(static_cast<std::size_t>(n));
+    K low = std::numeric_limits<K>::max(), high = 0;
+    for (std::int64_t i = 0; i < n; ++i) {
+        const K k = encode(data[i]);
+        keys[static_cast<std::size_t>(i)] = k;
+        low = std::min(low, k);
+        high = std::max(high, k);
+    }
+    std::vector<K> found(static_cast<std::size_t>(count));
+    // Bytes above the highest bit in which the keys differ are the same in every key.
+    const int top =
+        low == high
+            ? 0
+            : (static_cast<int>(8 * sizeof(K)) - 1 - std::countl_zero(static_cast<K>(low ^ high))) /
+                  8;
+    select_many(keys.data(), n, top, ranks, count, found.data());
+    for (std::int64_t q = 0; q < count; ++q) {
+        out[q] = decode<T>(found[static_cast<std::size_t>(q)]);
+    }
+}
+
 template <class F>
 void visit_real(DType dtype, F&& f) {
     switch (dtype) {
@@ -609,6 +808,17 @@ bool count_distinct(DType dtype, const void* data, std::int64_t n,
         }
     });
     return done;
+}
+
+void partition_order(DType dtype, const void* data, std::int64_t n, std::int64_t k,
+                     std::int64_t* index) {
+    visit_real(dtype,
+               [&]<class T>() { partition_typed(static_cast<const T*>(data), n, k, index); });
+}
+
+void order_statistics(const double* data, std::int64_t n, const std::int64_t* ranks,
+                      std::int64_t count, double* out) {
+    order_statistics_typed(data, n, ranks, count, out);
 }
 
 } // namespace pyst

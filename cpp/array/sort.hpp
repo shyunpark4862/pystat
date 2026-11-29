@@ -36,6 +36,22 @@ void sort_values(DType dtype, void* data, std::int64_t n, bool descending);
 void argsort_values(DType dtype, const void* data, std::int64_t n, bool descending,
                     std::int64_t* index);
 
+/**
+ * Indices 0, ..., n - 1 of the `n` values `data` of a radix-sortable `dtype` arranged so that
+ * position k holds the element that a stable ascending sort (nan last, zeros of either sign
+ * alike) puts there, every earlier position one that sorts before it and every later one one
+ * that sorts after it. The arrangement is a function of the input alone.
+ */
+void partition_order(DType dtype, const void* data, std::int64_t n, std::int64_t k,
+                     std::int64_t* index);
+
+/**
+ * The values of the given 0-based ranks, sorted and distinct, among `n` float64 values without
+ * nan, in the order of their keys (-0.0 before 0.0), by radix selection.
+ */
+void order_statistics(const double* data, std::int64_t n, const std::int64_t* ranks,
+                      std::int64_t count, double* out);
+
 /** Distinct values of an array, in order of first appearance. */
 struct Distinct {
     std::vector<std::int64_t> first_index; ///< Position of the first occurrence of each.

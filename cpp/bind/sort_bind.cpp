@@ -13,6 +13,7 @@
 #include <cmath>
 #include <complex>
 #include <cstring>
+#include <functional>
 #include <numeric>
 #include <optional>
 #include <string>
@@ -348,18 +349,22 @@ NDArray partition(const NDArray& x, std::int64_t k, int axis, bool indices) {
         for_rows(r.rows, r.cols, [&](std::int64_t row) {
             const T* q = p + row * r.cols;
             std::vector<std::int64_t> idx(static_cast<std::size_t>(r.cols));
-            std::iota(idx.begin(), idx.end(), std::int64_t{0});
-            // Ties are broken by position, so the result is a function of the input alone.
-            std::nth_element(idx.begin(), idx.begin() + k, idx.end(),
-                             [q](std::int64_t i, std::int64_t j) {
-                                 if (before(q[i], q[j], false)) {
-                                     return true;
-                                 }
-                                 if (before(q[j], q[i], false)) {
-                                     return false;
-                                 }
-                                 return i < j;
-                             });
+            if (radix_sortable(x.dtype())) {
+                partition_order(x.dtype(), q, r.cols, k, idx.data());
+            } else {
+                std::iota(idx.begin(), idx.end(), std::int64_t{0});
+                // Ties are broken by position, so the result is a function of the input alone.
+                std::nth_element(idx.begin(), idx.begin() + k, idx.end(),
+                                 [q](std::int64_t i, std::int64_t j) {
+                                     if (before(q[i], q[j], false)) {
+                                         return true;
+                                     }
+                                     if (before(q[j], q[i], false)) {
+                                         return false;
+                                     }
+                                     return i < j;
+                                 });
+            }
             if (indices) {
                 std::memcpy(out.data() + row * r.cols * 8, idx.data(),
                             static_cast<std::size_t>(r.cols) * 8);
@@ -690,9 +695,14 @@ constexpr double kThirdHi = 0x1.5555555555555p-2;
 constexpr double kThirdLo = 0x1.5555555555555p-56;
 
 /** Quantile p of the sorted sample x[0..n) by Hyndman-Fan definition `type`. */
-double sample_quantile(const double* x, std::int64_t n, double p, int type) {
+/**
+ * The quantile p of n values by definition `type`, reading the values through `order(i)`, the
+ * order statistic of 0-based rank i.
+ */
+template <class Order>
+double sample_quantile(const Order& order, std::int64_t n, double p, int type) {
     auto at = [&](std::int64_t j) {
-        return x[std::clamp<std::int64_t>(j, 1, n) - 1];
+        return order(std::clamp<std::int64_t>(j, 1, n) - 1);
     };
     double nd = static_cast<double>(n);
     if (type <= 3) {
@@ -739,10 +749,10 @@ double sample_quantile(const double* x, std::int64_t n, double p, int type) {
         break;
     }
     if (h.j < 1) {
-        return x[0];
+        return order(0);
     }
     if (h.j >= n) {
-        return x[n - 1];
+        return order(n - 1);
     }
     double lo = at(h.j), hi = at(h.j + 1);
     if (h.g == 0) {
@@ -951,22 +961,75 @@ nb::object quantile_impl(nb::handle x, nb::handle q, nb::handle axis, const std:
     std::vector<double> results(static_cast<std::size_t>(rows) * nq);
     for_rows(rows, cols, [&](std::int64_t row) {
         std::vector<std::pair<double, double>> v;
+        // Without weights the values alone, without nan, in `s`.
+        std::vector<double> s;
         bool has_nan = false;
-        for (std::int64_t c = 0; c < cols; ++c) {
-            double value = p[row * cols + c];
-            if (std::isnan(value)) {
-                has_nan = true;
-                continue;
+        const double* q = p + row * cols;
+        if (wp == nullptr) {
+            s.resize(static_cast<std::size_t>(cols));
+            std::size_t kept = 0;
+            for (std::int64_t c = 0; c < cols; ++c) {
+                const double value = q[c];
+                s[kept] = value;
+                kept += std::isnan(value) ? 0 : 1;
             }
-            v.push_back({value, wp ? wp[row * cols + c] : 1.0});
+            has_nan = kept < s.size();
+            s.resize(kept);
+        } else {
+            for (std::int64_t c = 0; c < cols; ++c) {
+                double value = q[c];
+                if (std::isnan(value)) {
+                    has_nan = true;
+                    continue;
+                }
+                v.push_back({value, wp[row * cols + c]});
+            }
         }
+        const bool empty = wp == nullptr ? s.empty() : v.empty();
         if (has_nan && nan == "raise") {
             throw ValueError(std::string(name) + ": the input contains nan and nan=\"raise\"; "
                                                  "use nan=\"omit\" to skip nan values");
         }
+        std::vector<double> unweighted(nq);
+        if (wp == nullptr && !empty && !(has_nan && nan == "propagate")) {
+            const auto m = static_cast<std::int64_t>(s.size());
+            // The order statistics every quantile reads: a first evaluation records their
+            // ranks, which do not depend on the values.
+            std::vector<std::int64_t> ranks;
+            for (std::size_t k = 0; k < nq; ++k) {
+                sample_quantile(
+                    [&](std::int64_t i) {
+                        ranks.push_back(i);
+                        return 0.0;
+                    },
+                    m, ps[k], type);
+            }
+            std::sort(ranks.begin(), ranks.end());
+            ranks.erase(std::unique(ranks.begin(), ranks.end()), ranks.end());
+            std::function<double(std::int64_t)> order;
+            std::vector<double> stats;
+            if (m < 64 || static_cast<std::int64_t>(ranks.size()) > 32) {
+                // Few values or many ranks: one sort serves them all.
+                sort_values(DType::Float64, s.data(), m, false);
+                order = [&](std::int64_t i) {
+                    return s[static_cast<std::size_t>(i)];
+                };
+            } else {
+                stats.resize(ranks.size());
+                order_statistics(s.data(), m, ranks.data(), static_cast<std::int64_t>(ranks.size()),
+                                 stats.data());
+                order = [&](std::int64_t i) {
+                    auto at = std::lower_bound(ranks.begin(), ranks.end(), i);
+                    return stats[static_cast<std::size_t>(at - ranks.begin())];
+                };
+            }
+            for (std::size_t k = 0; k < nq; ++k) {
+                unweighted[k] = sample_quantile(order, m, ps[k], type);
+            }
+        }
         for (std::size_t k = 0; k < nq; ++k) {
             double r;
-            if ((has_nan && nan == "propagate") || v.empty()) {
+            if ((has_nan && nan == "propagate") || empty) {
                 r = std::numeric_limits<double>::quiet_NaN();
             } else if (wp != nullptr) {
                 std::sort(v.begin(), v.end());
@@ -984,12 +1047,7 @@ nb::object quantile_impl(nb::handle x, nb::handle q, nb::handle axis, const std:
                     }
                 }
             } else {
-                std::vector<double> s;
-                for (auto& e : v) {
-                    s.push_back(e.first);
-                }
-                std::sort(s.begin(), s.end());
-                r = sample_quantile(s.data(), static_cast<std::int64_t>(s.size()), ps[k], type);
+                r = unweighted[k];
             }
             results[static_cast<std::size_t>(row) * nq + k] = r;
         }
