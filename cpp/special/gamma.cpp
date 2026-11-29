@@ -5,6 +5,7 @@
  * coefficients (docs/design/special.md section 5).
  */
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -210,6 +211,164 @@ DD log_abs_gamma_ext(DD z, double& sign) {
 /** True when every argument lies within kExtLimit, where the 70-bit paths suffice. */
 bool ext_range(double a, double b) {
     return std::fabs(a) <= kExtLimit && std::fabs(b) <= kExtLimit;
+}
+
+/**
+ * Gamma(x + l) for 1 <= x < 8 and a low part |l| <= 2^-52 x from the pieces of width 1/4 of
+ * kGammaFine, with the constant term replaced by Gamma at the centre as a double-double (they
+ * differ by about 1e-18 relative) and the sum left unrounded: the error is that of the rest of the
+ * polynomial, about 0.3 ULP. x - centre is exact (Sterbenz), and l enters through the argument of
+ * the polynomial, where its rounding costs below 2^-56 relative.
+ */
+[[gnu::always_inline]] inline DD gamma_fine(double x, double l) {
+    auto k = std::min<std::size_t>(static_cast<std::size_t>((x - 1.0) * 4.0),
+                                   kGammaFine.pieces.size() - 1);
+    const auto& p = kGammaFine.pieces[k];
+    double t = ((x - p.mid) + l) * p.scale;
+    double q = p.c[p.c.size() - 1];
+    for (std::size_t j = p.c.size() - 1; j-- > 1;) {
+        q = std::fma(q, t, p.c[j]);
+    }
+    return quick_two_sum(kGammaFineCentre[k].hi, std::fma(q, t, kGammaFineCentre[k].lo));
+}
+
+/**
+ * A ratio of Gamma functions, prod Gamma(numerator arguments) / prod Gamma(denominator arguments),
+ * in float64: arguments from 8 on add lgamma_ext (about 70 bits) to the exponent e; arguments in
+ * (0, 8) multiply the products n and d by the polynomial gamma_fine (within 0.3 ULP), x < 1 by
+ * Gamma(1 + x) / x;
+ * negative arguments by the reflection Gamma(x) = pi / (sin(pi x) Gamma(1 - x)) with the sine
+ * reduced exactly. No shift products are needed; n, d and the value (n / d) exp(e) are
+ * double-doubles until the result is rounded once. The arguments must be off the poles, |x| <=
+ * kExtLimit and |x| >= 2^-300, so that the products neither overflow nor underflow.
+ */
+struct GammaRatio {
+    DD n{1.0, 0.0};
+    DD d{1.0, 0.0};
+    DDAccumulator e;
+    /** The multiple of log(2 pi) / 2 in the exponent. */
+    double half_log_two_pi = 0.0;
+
+    /** Rounding errors of the float64 factors, in units of 2^-53 relative. */
+    double roundings = 0.0;
+    /** The bound on the absolute error of the exponent. */
+    double exponent_error = 0.0;
+
+    /**
+     * Gamma(x) for x > 0 into the ratio with about 70 bits: below 8 by the upward shift
+     * Gamma(x) = Gamma(x + k) / (x (x + 1) ... (x + k - 1)), the factors exact double-doubles and
+     * their product a double-double, so that only the error of Stirling's sum remains.
+     */
+    void add_shifted(DD x, bool numerator) {
+        if (x.hi < 8.0) {
+            auto k = static_cast<int>(std::ceil(8.0 - x.hi));
+            DD product = x;
+            for (int j = 1; j < k; ++j) {
+                product = product * (two_sum(x.hi, static_cast<double>(j)) + x.lo);
+            }
+            DD& other = numerator ? d : n;
+            other = other * product;
+            x = two_sum(x.hi, static_cast<double>(k)) + x.lo;
+        }
+        add_positive(x, numerator, true);
+    }
+
+    /**
+     * Gamma(x) for x > 0 into the ratio. With `precise`, the leading term 1/(12 x) of the Stirling
+     * remainder is a double-double, as in lgamma_ext(DD), so that the remainder is accurate to
+     * 1e-21 instead of 2e-18.
+     */
+    [[gnu::always_inline]] void add_positive(DD x, bool numerator, bool precise = false) {
+        if (x.hi >= 8.0) {
+            // Stirling's sum as lgamma_ext, its large parts (x - 1/2) log x and x collected with
+            // their rounding errors; the low part of x enters through
+            // psi(x) = log x - 1/(2x) - 1/(12x^2) + O(x^-4).
+            double sign = numerator ? 1.0 : -1.0;
+            double w = 1.0 / x.hi;
+            DD l = detail::log_ext(x.hi);
+            double xm = x.hi - 0.5;
+            DD p = two_prod(xm, l.hi);
+            double mu = 0;
+            if (precise) {
+                DD twelfth = DD{w, std::fma(-w, x.hi, 1.0) * w} / 12.0;
+                double w2 = w * w;
+                e.add({sign * twelfth.hi, sign * twelfth.lo});
+                mu = w * w2 * kStirlingScaledTail.pieces[0](w2);
+            } else {
+                mu = w * kStirlingScaled.pieces[0](w * w);
+            }
+            double psi = l.hi - w * std::fma(w, 1.0 / 12.0, 0.5);
+            e.add({sign * p.hi, 0.0});
+            e.add({-sign * x.hi, sign * (p.lo + std::fma(xm, l.lo, std::fma(psi, x.lo, mu)))});
+            half_log_two_pi += sign;
+            exponent_error += lgamma_ext_error(x.hi) + (precise ? 0.0 : 2e-18);
+            return;
+        }
+        // gamma_fine within 0.3 ULP, the low part of the argument and the products.
+        roundings += 0.5;
+        DD& same = numerator ? n : d;
+        if (x.hi >= 1.0) {
+            same = same * gamma_fine(x.hi, x.lo);
+            return;
+        }
+        // Gamma(x) = Gamma(1 + x) / x with 1 + x = h + l exact.
+        DD h = two_sum(1.0, x.hi);
+        same = same * gamma_fine(h.hi, h.lo + x.lo);
+        DD& other = numerator ? d : n;
+        other = other * x.hi;
+    }
+
+    [[gnu::always_inline]] void add(DD x, bool numerator) {
+        if (x.hi > 0) {
+            add_positive(x, numerator);
+            return;
+        }
+        // Gamma(x) = pi / (sin(pi x) Gamma(1 - x)).
+        double s = trig_pi(x, false);
+        roundings += 1.2;
+        DD& same = numerator ? n : d;
+        DD& other = numerator ? d : n;
+        same = same * kPiDd;
+        other = other * s;
+        add_positive(-x + 1.0, !numerator);
+    }
+
+    /** The ratio; inf or 0 where it leaves the float64 range. */
+    [[nodiscard]] DD exponent() const {
+        DD v = e.value();
+        return half_log_two_pi == 0 ? v : v + kHalfLogTwoPi * half_log_two_pi;
+    }
+
+    [[nodiscard]] DD ratio() const { return n / d; }
+
+    /** A bound on the absolute error of log |n / d| + e. */
+    [[nodiscard]] double error_bound() const {
+        return (roundings + 0.1) * 0x1p-53 + exponent_error + 1e-20;
+    }
+};
+
+/** The value m exp(e) of a GammaRatio with m = n / d and e its exponent, rounded once; inf or 0
+ * where it leaves the float64 range. */
+double ratio_value(DD m, DD e) {
+    if (e.hi == 0 && e.lo == 0) {
+        return to_double(m);
+    }
+    if (std::fabs(e.hi) > 600.0) {
+        // exp(e) alone may leave the float64 range where m exp(e) does not.
+        double v = detail::exp_ext(log_ext(m.hi < 0 ? -m : m) + e);
+        return m.hi < 0 ? -v : v;
+    }
+    DD x = detail::exp_ext_dd(e);
+    return std::fma(m.hi, x.hi, std::fma(m.hi, x.lo, m.lo * x.hi));
+}
+
+/**
+ * Whether the arguments of a GammaRatio lie in its range (the poles are checked apart): within
+ * kExtLimit and not below 2^-300 in magnitude.
+ */
+bool ratio_range(double x) {
+    double a = std::fabs(x);
+    return a <= kExtLimit && a >= 0x1p-300;
 }
 
 /**
@@ -429,6 +588,11 @@ double gamma_sign(double x) {
 }
 
 double reciprocal_gamma(double x) {
+    if (x < 0 && ratio_range(x) && !is_pole(x)) {
+        GammaRatio r;
+        r.add({x, 0}, false);
+        return ratio_value(r.ratio(), r.exponent());
+    }
     if (std::isnan(x) || x == -kInf) {
         return x == -kInf ? kNan : x;
     }
@@ -439,8 +603,13 @@ double reciprocal_gamma(double x) {
         return x == 0 ? x : 0.0;
     }
     if (x > 0) {
-        if (x < 8.0) {
-            return 1.0 / gamma_positive(x);
+        if (x >= 1.0 && x < 8.0) {
+            return to_double(DD{1.0, 0.0} / gamma_fine(x, 0.0));
+        }
+        if (x < 1.0) {
+            // 1 / Gamma(x) = x / Gamma(1 + x) with 1 + x = h + l exact.
+            DD h = two_sum(1.0, x);
+            return to_double(DD{x, 0.0} / gamma_fine(h.hi, h.lo));
         }
         if (x < 171.0) {
             return detail::exp_ext(-lgamma_ext(x));
@@ -565,7 +734,29 @@ double zeta(double s, double q) {
     return 1.0 + std::exp2(-s) * (1.0 + std::exp2(-s * 0.5849625007211562));
 }
 
+namespace {
+
+/** Fills r with Gamma(x + m) / Gamma(x) where the float64 ratio serves; false elsewhere. */
+[[gnu::always_inline]] inline bool pochhammer_ratio(double x, double m, GammaRatio& r) {
+    if (!(std::isfinite(x) && std::isfinite(m)) || m == 0 || (is_integer(m) && m > 0 && m <= 64)) {
+        return false;
+    }
+    DD z = two_sum(x, m);
+    if (!ratio_range(x) || !ratio_range(z.hi) || is_pole(x) || is_pole(z)) {
+        return false;
+    }
+    r.add(z, true);
+    r.add({x, 0}, false);
+    return true;
+}
+
+} // namespace
+
 double pochhammer(double x, double m) {
+    GammaRatio r;
+    if (pochhammer_ratio(x, m, r)) {
+        return ratio_value(r.ratio(), r.exponent());
+    }
     if (std::isnan(x) || std::isnan(m)) {
         return kNan;
     }
@@ -651,12 +842,49 @@ DD log_abs_beta_ext(double a, double b, double& sign) {
 
 } // namespace
 
+namespace {
+
+/** Fills r with B(a, b) where the float64 ratio serves; false elsewhere. */
+[[gnu::always_inline]] inline bool beta_ratio(double a, double b, GammaRatio& r) {
+    if (!(std::isfinite(a) && std::isfinite(b)) || a == 1.0 || b == 1.0) {
+        return false;
+    }
+    DD z = two_sum(a, b);
+    if (!ratio_range(a) || !ratio_range(b) || !ratio_range(z.hi) || is_pole(a) || is_pole(b) ||
+        is_pole(z)) {
+        return false;
+    }
+    r.add({a, 0}, true);
+    r.add({b, 0}, true);
+    r.add(z, false);
+    return true;
+}
+
+/**
+ * log |B(a, b)| from the parts of its GammaRatio, where the error bound is below 2 ULP of the
+ * result (false elsewhere: near log B = 0 the bound exceeds it).
+ */
+bool log_beta_finish(DD m, DD e, double bound, double& out) {
+    DD f = log_ext(m.hi < 0 ? -m : m) + e;
+    if (std::fabs(f.hi) * 0x1p-51 >= bound) {
+        out = to_double(f);
+        return true;
+    }
+    return false;
+}
+
+} // namespace
+
 DD log_beta_dd(double a, double b) {
     double sign = 0;
     return log_abs_beta_dd(a, b, sign);
 }
 
 double beta(double a, double b) {
+    GammaRatio r;
+    if (beta_ratio(a, b, r)) {
+        return ratio_value(r.ratio(), r.exponent());
+    }
     if (std::isnan(a) || std::isnan(b)) {
         return kNan;
     }
@@ -695,7 +923,10 @@ double beta(double a, double b) {
     return sign * to_double(exp_dd(l));
 }
 
-double log_beta(double a, double b) {
+namespace {
+
+/** log_beta where its float64 ratio does not serve. */
+double log_beta_slow(double a, double b) {
     if (std::isnan(a) || std::isnan(b)) {
         return kNan;
     }
@@ -716,19 +947,66 @@ double log_beta(double a, double b) {
         return -kInf;
     }
     double sign = 0;
-    if (ext_range(a, b) && std::fabs(a + b) <= kExtLimit) {
-        // Accept the 70-bit sum where its error bound is below 2^-60 of the result (0.01 ULP);
+    if (a > 0 && b > 0 && ratio_range(a) && ratio_range(b) && ratio_range(a + b)) {
+        // The 70-bit ratio where its error bound is below 2^-56 of the result (1/8 ULP).
+        GammaRatio r;
+        r.add_shifted({a, 0}, true);
+        r.add_shifted({b, 0}, true);
+        r.add_shifted(two_sum(a, b), false);
+        DD l = log_ext(r.ratio()) + r.exponent();
+        if (std::fabs(l.hi) * 0x1p-56 >= r.exponent_error + 1e-20) {
+            return to_double(l);
+        }
+    } else if (ext_range(a, b) && std::fabs(a + b) <= kExtLimit) {
+        // Accept the 70-bit sum where its error bound is below 2^-56 of the result (1/8 ULP);
         // log B near 0 needs the double-double sum.
         DD l = log_abs_beta_ext(a, b, sign);
         double bound = lgamma_ext_error(a) + lgamma_ext_error(b) + lgamma_ext_error(a + b);
-        if (std::fabs(l.hi) * 0x1p-60 >= bound) {
+        if (std::fabs(l.hi) * 0x1p-56 >= bound) {
             return to_double(l);
         }
     }
     return to_double(log_abs_beta_dd(a, b, sign));
 }
 
+} // namespace
+
+double log_beta(double a, double b) {
+    GammaRatio r;
+    double out = 0;
+    if (beta_ratio(a, b, r) && log_beta_finish(r.ratio(), r.exponent(), r.error_bound(), out)) {
+        return out;
+    }
+    return log_beta_slow(a, b);
+}
+
+namespace {
+
+/** Fills r with C(n, k) where the float64 ratio serves; false elsewhere. */
+[[gnu::always_inline]] inline bool binomial_ratio(double n, double k, GammaRatio& r) {
+    if (!(std::isfinite(n) && std::isfinite(k)) || (is_integer(n) && is_integer(k))) {
+        return false;
+    }
+    DD n1 = two_sum(n, 1.0);
+    DD k1 = two_sum(k, 1.0);
+    DD nk1 = two_sum(n, -k) + 1.0;
+    if (!ratio_range(n1.hi) || !ratio_range(k1.hi) || !ratio_range(nk1.hi) || is_pole(n1) ||
+        is_pole(k1) || is_pole(nk1)) {
+        return false;
+    }
+    r.add(n1, true);
+    r.add(k1, false);
+    r.add(nk1, false);
+    return true;
+}
+
+} // namespace
+
 double binomial(double n, double k) {
+    GammaRatio r;
+    if (binomial_ratio(n, k, r)) {
+        return ratio_value(r.ratio(), r.exponent());
+    }
     if (std::isnan(n) || std::isnan(k)) {
         return kNan;
     }
@@ -812,25 +1090,87 @@ void zeta(const double* s, const double* q, double* y, std::int64_t n, DomainCou
         kDomainZeta, [](double a, double b) { return zeta(a, b); }, {s, q}, y, n, count);
 }
 
+namespace {
+
+/**
+ * The batched kernel of a function with a GammaRatio path, in blocks: the first pass forms the
+ * ratios (or evaluates the elements they do not serve), the second their exponentials, so that
+ * the long dependency chains of the two passes overlap across elements. `finish(m, e, bound, out)`
+ * turns the parts into the result or returns false, and `slow` evaluates the rest.
+ */
+template <std::size_t M, class Ratio, class Finish, class Slow>
+void ratio_batch(const std::array<Box<2>, M>& domain, Ratio ratio, Finish finish, Slow slow,
+                 const double* x0, const double* x1, double* y, std::int64_t n,
+                 DomainCount& count) {
+    constexpr std::int64_t kBlock = 64;
+    std::array<double, kBlock> a{};
+    std::array<double, kBlock> b{};
+    std::array<DD, kBlock> m{};
+    std::array<double, kBlock> bound{};
+    std::array<DD, kBlock> e{};
+    std::array<bool, kBlock> fast{};
+    std::int64_t outside = 0;
+    for (std::int64_t start = 0; start < n; start += kBlock) {
+        std::int64_t len = std::min(kBlock, n - start);
+        for (std::int64_t i = 0; i < len; ++i) {
+            auto j = static_cast<std::size_t>(i);
+            a[j] = x0[start + i];
+            b[j] = x1[start + i];
+            GammaRatio r;
+            fast[j] = ratio(a[j], b[j], r);
+            if (fast[j]) {
+                m[j] = r.ratio();
+                e[j] = r.exponent();
+                bound[j] = r.error_bound();
+            }
+        }
+        for (std::int64_t i = 0; i < len; ++i) {
+            auto j = static_cast<std::size_t>(i);
+            double v = 0;
+            if (!fast[j] || !finish(m[j], e[j], bound[j], v)) {
+                v = slow(a[j], b[j]);
+            }
+            y[start + i] = v;
+            outside += counts_outside(domain, {a[j], b[j]}, v) ? 1 : 0;
+        }
+    }
+    count.outside += outside;
+}
+
+bool value_finish(DD m, DD e, [[maybe_unused]] double bound, double& out) {
+    out = ratio_value(m, e);
+    return true;
+}
+
+} // namespace
+
 void pochhammer(const double* x, const double* m, double* y, std::int64_t n, DomainCount& count) {
-    detail::batch<2>(
-        kDomainPochhammer, [](double a, double b) { return pochhammer(a, b); }, {x, m}, y, n,
-        count);
+    ratio_batch(
+        kDomainPochhammer,
+        [](double p, double q, GammaRatio& r) { return pochhammer_ratio(p, q, r); },
+        [](DD m, DD e, double bound, double& out) { return value_finish(m, e, bound, out); },
+        [](double p, double q) { return pochhammer(p, q); }, x, m, y, n, count);
 }
 
 void beta(const double* a, const double* b, double* y, std::int64_t n, DomainCount& count) {
-    detail::batch<2>(
-        kDomainBeta, [](double p, double q) { return beta(p, q); }, {a, b}, y, n, count);
+    ratio_batch(
+        kDomainBeta, [](double p, double q, GammaRatio& r) { return beta_ratio(p, q, r); },
+        [](DD m, DD e, double bound, double& out) { return value_finish(m, e, bound, out); },
+        [](double p, double q) { return beta(p, q); }, a, b, y, n, count);
 }
 
 void log_beta(const double* a, const double* b, double* y, std::int64_t n, DomainCount& count) {
-    detail::batch<2>(
-        kDomainLogBeta, [](double p, double q) { return log_beta(p, q); }, {a, b}, y, n, count);
+    ratio_batch(
+        kDomainLogBeta, [](double p, double q, GammaRatio& r) { return beta_ratio(p, q, r); },
+        [](DD m, DD e, double bound, double& out) { return log_beta_finish(m, e, bound, out); },
+        log_beta_slow, a, b, y, n, count);
 }
 
 void binomial(const double* m, const double* k, double* y, std::int64_t n, DomainCount& count) {
-    detail::batch<2>(
-        kDomainBinomial, [](double a, double b) { return binomial(a, b); }, {m, k}, y, n, count);
+    ratio_batch(
+        kDomainBinomial, [](double p, double q, GammaRatio& r) { return binomial_ratio(p, q, r); },
+        [](DD m, DD e, double bound, double& out) { return value_finish(m, e, bound, out); },
+        [](double p, double q) { return binomial(p, q); }, m, k, y, n, count);
 }
 
 } // namespace pyst::special

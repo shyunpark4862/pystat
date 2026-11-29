@@ -19,7 +19,8 @@ rounded to float64; all pieces of an entry share that degree.
 
 An entry with ``value`` is a constant instead: the expression rounded to float64, or, with
 ``split = true``, a double-double {hi, lo}. An entry with ``values`` and ``k = [first, last]`` is an
-array of float64 constants, the expression evaluated at k = first .. last. An entry with
+array of float64 constants, the expression evaluated at k = first .. last (double-doubles with
+``split = true``). An entry with
 ``kind = "debye"`` and ``terms`` is the table of Debye's polynomials for the uniform asymptotic
 expansions of Bessel functions. An entry with ``kind = "complex_taylor"`` is a grid of Taylor
 polynomials of an analytic function (``f``: ``erfcx`` or ``rgamma``) over the square cells of
@@ -358,9 +359,18 @@ def _constant(name: str, entry: dict) -> str:
             )
         return comment + f"inline constexpr double {_ident(name)} = {hi.hex()};\n"
     first, last = entry["k"]
-    items = [
-        float(_evaluate(entry["values"], k=flint.arb(k)).mid()) for k in range(first, last + 1)
-    ]
+    balls = [_evaluate(entry["values"], k=flint.arb(k)) for k in range(first, last + 1)]
+    if entry.get("split"):
+        pairs = []
+        for v in balls:
+            hi = float(v.mid())
+            pairs.append(f"{{{hi.hex()}, {float((v - flint.arb(hi)).mid()).hex()}}}")
+        text = ",\n    ".join(pairs)
+        return (
+            comment + f"inline constexpr std::array<DoubleDouble, {len(pairs)}> "
+            f"{_ident(name)}{{{{\n    {text},\n}}}};\n"
+        )
+    items = [float(v.mid()) for v in balls]
     text = ",\n    ".join(v.hex() for v in items)
     return (
         comment

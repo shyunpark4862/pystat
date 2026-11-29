@@ -442,10 +442,10 @@ void bind_special(nb::module_& parent) {
     PYST_BINARY(polygamma, "n", "x", 200,
                 "Return the n-th derivative of the digamma function (n = 0 is digamma itself); "
                 "n must be a non-negative integer.");
-    PYST_BINARY(pochhammer, "x", "m", 250, "Return the rising factorial gamma(x + m) / gamma(x).");
-    PYST_BINARY(beta, "a", "b", 350, "Return the beta function gamma(a) gamma(b) / gamma(a + b).");
-    PYST_BINARY(log_beta, "a", "b", 500, "Return log |beta(a, b)|.");
-    PYST_BINARY(binomial, "n", "k", 350,
+    PYST_BINARY(pochhammer, "x", "m", 130, "Return the rising factorial gamma(x + m) / gamma(x).");
+    PYST_BINARY(beta, "a", "b", 170, "Return the beta function gamma(a) gamma(b) / gamma(a + b).");
+    PYST_BINARY(log_beta, "a", "b", 220, "Return log |beta(a, b)|.");
+    PYST_BINARY(binomial, "n", "k", 180,
                 "Return the binomial coefficient for real n and k; exact for integer results "
                 "below 2**53.");
     m.def(

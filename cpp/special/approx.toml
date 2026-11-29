@@ -546,3 +546,17 @@ threshold = 1e-19
 f = "(x - log(1 + x)) / (x * x)"
 breaks = [-0.40625, -0.1875, 0.0, 0.1875, 0.40625]
 tolerance = 1e-18
+
+# Gamma(x) on [1, 8) in pieces of width 1/4, over which Gamma changes by less than a factor 1.7,
+# so that the rounded coefficients cost about half an ULP (gamma_mid's wider pieces cost 2).
+[gamma_fine]
+f = "gamma(x)"
+breaks = [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0, 3.25, 3.5, 3.75, 4.0, 4.25, 4.5, 4.75, 5.0, 5.25, 5.5, 5.75, 6.0, 6.25, 6.5, 6.75, 7.0, 7.25, 7.5, 7.75, 8.0]
+tolerance = 1e-18
+
+# Gamma at the centres of the pieces of gamma_fine as double-doubles: the constant terms of the
+# pieces, so that their rounding stays out of the result.
+[gamma_fine_centre]
+values = "gamma(arb(9) / 8 + k / arb(4))"
+k = [0, 27]
+split = true

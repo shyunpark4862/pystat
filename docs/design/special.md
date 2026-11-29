@@ -137,9 +137,22 @@ function. Functions are added in dependency order; each section is written when 
   log |Γ| crosses zero, so the contract on the negative axis divides the error by the condition
   number `|x ψ(x) / log |Γ(x)||`. `return_sign=True` returns
   `pyst.special.results.LogGamma(sign, log_abs_gamma)`, in the order of `pyst.linalg.logdet`.
-- `reciprocal_gamma(x)`: `1/Γ(x)` for x > 0 (double-double beyond 171), `sin(πx) Γ(1 − x) / π`
-  for x < 0, in double-double logarithms where Γ(1 − x) overflows (the product is finite down to
-  about −171.09, and next to the poles down to about −177), exactly 0 at the poles.
+- `reciprocal_gamma(x)`: `1/Γ(x)` for x > 0 (`x / Γ(1 + x)` below 1 and `1 / Γ(x)` up to 8 from
+  `gamma_fine` as double-doubles, double-double beyond 171), the Gamma ratio below for
+  −256 ≤ x < 0, and below that `sin(πx) Γ(1 − x) / π` in double-double logarithms (the product
+  is finite down to about −171.09, and next to the poles down to about −177), exactly 0 at the
+  poles.
+- **Gamma ratios** (`GammaRatio`, for `pochhammer`, `beta`, `log_beta`, `binomial` and
+  `reciprocal_gamma` with every argument within 2⁻³⁰⁰ ≤ |z| ≤ 256 off the poles): arguments from
+  8 on add Stirling's sum to an exponent, its large parts `(z − ½) log_ext(z)` and z collected
+  with their rounding errors (about 70 bits); arguments in (0, 8) multiply double-double products
+  by `gamma_fine` (pieces of width 1/4 on [1, 8) whose constant term is Γ at the centre as a
+  double-double and whose sum is left unrounded, within 0.3 ULP; `Γ(1 + z)/z` below 1; the low
+  part of z enters through the argument of the polynomial); negative arguments by the reflection
+  with `sin(πz)` reduced exactly. No shift products are needed; the value `(n/d) exp(e)` is
+  rounded once, and folds `log(n/d)` into the exponent where `exp(e)` alone would leave the range.
+  The batched kernels form the ratios of a block of 64 elements first and their exponentials in a
+  second pass, so that the two dependency chains overlap across elements.
 - `polygamma(0, x)` (digamma): `(x − x₀) P(x)` around the positive zero `x₀` (stored as a
   double-double, so `x − x₀` keeps its relative accuracy), polynomials on [2, 10), the asymptotic
   series beyond, `ψ(x + 1) − 1/x` below 1 and the reflection `ψ(1 − x) − π cot(πx)` for x < 0.
@@ -156,13 +169,17 @@ function. Functions are added in dependency order; each section is written when 
   the difference of the Stirling series written without cancellation,
   `(x − ½) log1p(m/x) + m log(x + m) − m + μ(x + m) − μ(x)`, in double-double; otherwise a
   difference of `log |Γ|` in double-double with signs. Both arguments at poles give the ratio of
-  residues; only x at a pole gives 0; only x + m at a pole gives `nan`. Where |x| and |x + m| are
-  at most 256, the difference of `log |Γ|` comes from `lgamma_ext` and `exp_ext` instead.
+  residues; only x at a pole gives 0; only x + m at a pole gives `nan`. Where the Gamma ratio
+  serves, it gives `Γ(x + m) / Γ(x)`; elsewhere for |x| and |x + m| at most 256, the difference of
+  `log |Γ|` comes from `lgamma_ext` and `exp_ext`.
 - `beta`, `log_beta`: `log Γ(min) − log poch(max, min)` (the formula above) when the larger
   argument is at least 8, else a sum of `log |Γ|` in double-double; the result is the
-  double-double exponential. Where |a|, |b| and |a + b| are at most 256 the sum comes from
-  `lgamma_ext` (and `exp_ext` for `beta`); `log_beta` keeps the double-double sum where the error
-  bound of the 70-bit sum exceeds 2⁻⁶⁰ of the result. `binomial` takes the 70-bit sum likewise.
+  double-double exponential. Where the Gamma ratio serves, `beta` is its value; `log_beta` takes
+  `log_ext(n/d) + e` where its error bound is below 2 ULP of the result, else the same ratio with
+  the arguments below 8 shifted upwards by exact double-double products (about 70 bits) where
+  that bound is below 2⁻⁵⁶ of the result, else the double-double sum. Elsewhere for |a|, |b| and
+  |a + b| at most 256 the sum comes from `lgamma_ext` (and `exp_ext` for `beta`). `binomial`
+  takes the Gamma ratio and then the 70-bit sum likewise.
 - `binomial(n, k)`: exact multiplicative evaluation in 128-bit integers for integer arguments
   while the value fits 64 bits, `(−1)ᵏ C(k − n − 1, k)` for negative integers n, otherwise
   `Γ(n + 1) / (Γ(k + 1) Γ(n − k + 1))` in double-double logarithms (0 where a denominator Γ has a
