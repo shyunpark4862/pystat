@@ -639,10 +639,15 @@ bool continued_2f1(DD p, DD q, double c, DD w_target, DD& m, int& e) {
     return true;
 }
 
-/** w^p = m 2^e for w > 0 in double-double, from log_ext (absolute error below 5e-21). */
+/** w^p = m 2^e for w > 0 in double-double, from log_ext (absolute error below 5e-21); inside the
+ * float64 range, exp_ext_dd takes the exponent directly and e = 0. */
 DD pow_split(DD w, DD p, int& e) {
-    DD l = detail::log_ext(w.hi) + w.lo / w.hi;
-    return exp_split(l * p, e);
+    DD l = (detail::log_ext(w.hi) + w.lo / w.hi) * p;
+    if (std::fabs(l.hi) < 700.0) {
+        e = 0;
+        return detail::exp_ext_dd(l);
+    }
+    return exp_split(l, e);
 }
 
 /** True for an exact integer. */
@@ -726,17 +731,24 @@ bool connection_2f1(DD p, DD q, double c, DD w, DD& m, int& e) {
     return true;
 }
 
-/** 2F1(p, q; c; z) for 0 <= z < 1 with w = 1 - z, both exact in double-double. */
-bool gauss_2f1(DD p, DD q, double c, DD z, DD w, DD& m, int& e) {
+/**
+ * 2F1(p, q; c; z) for 0 <= z < 1, z exact in double-double, with w = 1 - z exact in double-double
+ * from `one_minus_x`: w itself, or its reciprocal for Pfaff's z = x / (x - 1). w is formed only
+ * where z needs it.
+ */
+bool gauss_2f1(DD p, DD q, double c, DD z, DD one_minus_x, bool reciprocal, DD& m, int& e) {
     bool polynomial = is_nonpositive_integer(p.hi) && p.lo == 0;
     polynomial = polynomial || (is_nonpositive_integer(q.hi) && q.lo == 0);
-    if (!polynomial && z.hi >= kConnectionFrom && connection_2f1(p, q, c, w, m, e)) {
-        return true;
+    if (!polynomial && z.hi >= kConnectionFrom) {
+        DD w = reciprocal ? DD{1.0, 0.0} / one_minus_x : one_minus_x;
+        if (connection_2f1(p, q, c, w, m, e)) {
+            return true;
+        }
+        if (z.hi > 0.9) {
+            return continued_2f1(p, q, c, w, m, e);
+        }
     }
-    if (polynomial || z.hi <= 0.9) {
-        return series_2f1(p, q, c, z, m, e);
-    }
-    return continued_2f1(p, q, c, w, m, e);
+    return series_2f1(p, q, c, z, m, e);
 }
 
 } // namespace
@@ -850,12 +862,12 @@ double hyp2f1(double a, double b, double c, double x) {
         // whichever has terms of one sign.
         bool direct = (a > 0 && b > 0) || !(cma.hi > 0 && cmb.hi > 0);
         if (direct) {
-            if (!gauss_2f1(DD{a, 0.0}, DD{b, 0.0}, c, DD{x, 0.0}, one_minus_x, m, e)) {
+            if (!gauss_2f1(DD{a, 0.0}, DD{b, 0.0}, c, DD{x, 0.0}, one_minus_x, false, m, e)) {
                 return kNan;
             }
             return scaled_to_double(m, e);
         }
-        if (!gauss_2f1(cma, cmb, c, DD{x, 0.0}, one_minus_x, m, e)) {
+        if (!gauss_2f1(cma, cmb, c, DD{x, 0.0}, one_minus_x, false, m, e)) {
             return kNan;
         }
         int ep = 0;
@@ -868,7 +880,7 @@ double hyp2f1(double a, double b, double c, double x) {
     DD p = swap ? DD{b, 0.0} : DD{a, 0.0};
     DD q = swap ? cma : cmb;
     DD z = DD{x, 0.0} / -one_minus_x;
-    if (!gauss_2f1(p, q, c, z, DD{1.0, 0.0} / one_minus_x, m, e)) {
+    if (!gauss_2f1(p, q, c, z, one_minus_x, true, m, e)) {
         return kNan;
     }
     int ep = 0;
