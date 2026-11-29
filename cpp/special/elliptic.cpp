@@ -269,13 +269,19 @@ void complete_ke_dd(double m, DD& k, DD& e) {
     double weight = 0.5;
     for (int i = 0; i < 60; ++i) {
         DD c = (a - b) * 0.5;
-        if (std::fabs(c.hi) <= 1e-33 * a.hi) {
+        DD next = (a + b) * 0.5;
+        weight *= 2.0;
+        // Once c_n <= 1e-17 a, the next mean is within c_(n+1) = c_n^2 / (4 a_(n+1)) <= 3e-35 a
+        // of the limit and the next term of the sum below 1e-68: stopping here, rather than at a
+        // c of 1e-33 that the rounding of the double-double means may never reach, saves the
+        // last steps.
+        if (std::fabs(c.hi) <= 1e-17 * a.hi) {
+            a = next;
+            sum = sum + c * c * weight;
             break;
         }
-        DD next = (a + b) * 0.5;
         b = sqrt_dd(a * b);
         a = next;
-        weight *= 2.0;
         sum = sum + c * c * weight;
     }
     k = kPiDd / (a.hi * 2.0) - kPiDd * (a.lo / (2.0 * a.hi * a.hi));
@@ -390,10 +396,12 @@ DD complete_k_complement_dd(DD mc) {
     DD b = sqrt_dd(mc);
     for (int i = 0; i < 60; ++i) {
         DD c = (a - b) * 0.5;
-        if (std::fabs(c.hi) <= 1e-33 * a.hi) {
+        DD next = (a + b) * 0.5;
+        // As in complete_ke_dd: from c_n <= 1e-17 a on, the next mean is the limit to 3e-35.
+        if (std::fabs(c.hi) <= 1e-17 * a.hi) {
+            a = next;
             break;
         }
-        DD next = (a + b) * 0.5;
         b = sqrt_dd(a * b);
         a = next;
     }
