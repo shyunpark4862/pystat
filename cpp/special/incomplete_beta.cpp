@@ -5,10 +5,12 @@
  * section 7).
  */
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <utility>
 
 #include "special/approx.hpp"
 #include "special/batch.hpp"
@@ -205,9 +207,321 @@ Pair beta_pair(double a, double b, double x, bool upper, bool exact) {
     return {DD{1.0, 0.0} - j, j};
 }
 
-} // namespace
+/** A float64 product with the roundings of its factors and products carried apart. */
+struct Product {
+    double hi = 1.0;
+    double lo = 0.0;
 
-double beta_inc(double a, double b, double x, bool upper) {
+    void multiply(DD f) {
+        double p = hi * f.hi;
+        lo = std::fma(hi, f.hi, -p) + (lo * f.hi + hi * f.lo);
+        hi = p;
+    }
+};
+
+/** A sum of double-doubles: the high parts by two_sum, the low parts in float64. */
+struct Sum {
+    double hi = 0.0;
+    double lo = 0.0;
+
+    void add(DD v) {
+        DD s = two_sum(hi, v.hi);
+        hi = s.hi;
+        lo += s.lo + v.lo;
+    }
+};
+
+/** log z for z = hi + lo > 0 with about 70 bits. */
+DD log_ext(DD z) {
+    DD l = detail::log_ext(z.hi);
+    return {l.hi, l.lo + z.lo / z.hi};
+}
+
+/**
+ * The shift of log Gamma(z) = log Gamma(z + k) - log(z (z + 1) ... (z + k - 1)) to z + k in
+ * [8, 9), for 0 < z < 8 (k = 0 for z >= 8): with z = n + f, n = floor(z), the factors are f + m for
+ * m = n ... 7, each exact as a double-double from one fast two-sum, and z + k = f + 8.
+ */
+struct Shift {
+    Product product;
+    double k = 0.0;
+    DD shifted{0.0, 0.0};
+};
+
+[[gnu::always_inline]] inline Shift shift_up(DD z) {
+    Shift r;
+    bool small = z.hi < 8.0;
+    double n = std::floor(z.hi);
+    double f = z.hi - n;
+    double first = small ? n : 8.0;
+    r.k = 8.0 - first;
+    for (int j = 0; j < 8; ++j) {
+        auto m = static_cast<double>(j);
+        double s = m + f;
+        DD factor{s, (f - (s - m)) + z.lo};
+        r.product.multiply(m >= first ? factor : DD{1.0, 0.0});
+    }
+    double top = 8.0 + f;
+    r.shifted = small ? DD{top, (f - (top - 8.0)) + z.lo} : z;
+    return r;
+}
+
+/**
+ * (z - 1/2) log z + mu(z) for z >= 8, Stirling's series without -z + log(2 pi) / 2, about 70
+ * bits; mu(z) = P(1 / z^2) / z is below 0.011 and needs only float64.
+ */
+[[gnu::always_inline]] inline DD stirling_part(DD z) {
+    double w = 1.0 / z.hi;
+    double mu = w * kStirlingScaled.pieces[0](w * w);
+    DD lz = detail::log_ext(z.hi);
+    lz.lo += z.lo * w;
+    DD l = lz * DD{z.hi - 0.5, z.lo};
+    return {l.hi, l.lo + mu};
+}
+
+/** Parameters inside which the float64 algorithms of beta_fast apply. */
+constexpr double kFastLow = 1e-3;
+constexpr double kFastHigh = 1e5;
+
+/**
+ * x^a y^b / (d B(a, b)) with x and y = 1 - x exact, about 70 bits, as a double-double; 0 when it
+ * is below about e^-700. -log B(a, b) comes from Stirling's series after the upward shifts of a, b
+ * and a + b to at least 8 (the terms -z cancel up to the integer shifts), and the ratio of the
+ * shift products multiplies the exponential. `with_y` false leaves out y^b.
+ */
+DD prefix_fast(double a, double b, DD x, DD y, double d, bool with_y) {
+    DD s = two_sum(a, b);
+    Shift ha = shift_up({a, 0.0});
+    Shift hb = shift_up({b, 0.0});
+    Shift hs = shift_up(s);
+    Product num = ha.product;
+    num.multiply({hb.product.hi, hb.product.lo});
+    Product den = hs.product;
+    den.multiply({d, 0.0});
+    Sum l;
+    l.add(stirling_part(hs.shifted));
+    l.add(-stirling_part(ha.shifted));
+    l.add(-stirling_part(hb.shifted));
+    l.add({(ha.k + hb.k) - hs.k, 0.0});
+    l.add(-kHalfLogTwoPi);
+    DD lx = log_ext(x);
+    l.add(two_prod(lx.hi, a));
+    l.lo += lx.lo * a;
+    if (with_y) {
+        DD ly = log_ext(y);
+        l.add(two_prod(ly.hi, b));
+        l.lo += ly.lo * b;
+    }
+    if (!(l.hi > -700.0)) {
+        return {0.0, 0.0};
+    }
+    double inv = 1.0 / den.hi;
+    double q = num.hi * inv;
+    double q_lo = (std::fma(-q, den.hi, num.hi) + num.lo - q * den.lo) * inv;
+    return detail::exp_ext_dd(quick_two_sum(l.hi, l.lo)) * DD{q, q_lo};
+}
+
+/**
+ * 1 + a sum_(j >= 1) (1 - b)_j x^j / (j! (a + j)), the power series of DiDonato and Morris's
+ * BPSER: I_x(a, b) = x^a / (a B(a, b)) times it.
+ */
+double power_series(double a, double b, double x) {
+    double c = 1.0;
+    double s = 0.0;
+    for (double j = 1; j < 400; ++j) {
+        c *= (j - b) * x / j;
+        double t = c / (a + j);
+        s += t;
+        if (std::fabs(t) <= 0x1p-56 * std::fabs(s)) {
+            break;
+        }
+    }
+    return std::fma(a, s, 1.0);
+}
+
+/** The most steps of fraction_f64. */
+constexpr int kFractionSteps = 64;
+
+/**
+ * The continued fraction of DiDonato and Morris's BFRAC in float64, I_x(a, b) = x^a y^b / B(a, b)
+ * times it, for lambda = a y - b x >= 0, where its terms are positive: r = 1 / (beta_0 +
+ * alpha_1 / (beta_1 + alpha_2 / (beta_2 + ...))). The forward recurrence of the convergents
+ * (rescaled every fourth step) finds the number of steps; the value is then evaluated backward
+ * from one step further, where each rounding is damped by the steps above it (about 2 ULP,
+ * against up to 6 for the forward value). Returns 0 when it has not converged after `limit` steps.
+ */
+double fraction_f64(double a, double b, double x, double y, double lambda, int limit) {
+    // Written before being read: no initialization.
+    std::array<double, kFractionSteps + 2> alpha;
+    std::array<double, kFractionSteps + 2> beta_;
+    double c = 1.0 + lambda;
+    double c0 = b / a;
+    double inv_a = 1.0 / a;
+    double yp1 = y + 1.0;
+    double beta0 = c / (1.0 + inv_a);
+    // With s_n = a + 2n - 1: alpha_n = p (p + b/a) (a/s_n)^2 w x and
+    // beta_n = n + w/s_n + (a + n)/s_(n+1) (c + n (y + 1)), p = 1 + (n - 1)/a, w = n (b - n) x.
+    double inv_s = 1.0 / (a + 1.0);
+    auto coefficient = [&](int k) {
+        auto n = static_cast<double>(k);
+        double p = 1.0 + (n - 1.0) * inv_a;
+        double inv_next = 1.0 / (a + (2.0 * n + 1.0));
+        double w = n * (b - n) * x;
+        double e = a * inv_s;
+        alpha[static_cast<std::size_t>(k)] = (p * (p + c0) * e * e) * (w * x);
+        beta_[static_cast<std::size_t>(k)] = n + w * inv_s + (a + n) * inv_next * (c + n * yp1);
+        inv_s = inv_next;
+    };
+    double an = 0.0;
+    double bn = 1.0;
+    double anp1 = 1.0;
+    double bnp1 = beta0;
+    double r = 1.0 / beta0;
+    int steps = 0;
+    for (int k = 1; k <= limit; ++k) {
+        coefficient(k);
+        double al = alpha[static_cast<std::size_t>(k)];
+        double be = beta_[static_cast<std::size_t>(k)];
+        double a2 = std::fma(al, an, be * anp1);
+        double b2 = std::fma(al, bn, be * bnp1);
+        an = anp1;
+        bn = bnp1;
+        anp1 = a2;
+        bnp1 = b2;
+        if ((k & 1) == 0) {
+            double r0 = r;
+            r = a2 / b2;
+            if (std::fabs(r - r0) <= 0x1p-55 * r) {
+                steps = k;
+                break;
+            }
+        }
+        if ((k & 3) == 0) {
+            double inv = 1.0 / b2;
+            an *= inv;
+            bn *= inv;
+            anp1 *= inv;
+            bnp1 = 1.0;
+        }
+    }
+    if (steps == 0) {
+        return 0.0;
+    }
+    // Backward: g_k = beta_k + alpha_(k+1) / g_(k+1) as the ratio u / v of two recurrences
+    // without divisions, rescaled by powers of two.
+    coefficient(steps + 1);
+    double u = beta_[static_cast<std::size_t>(steps + 1)];
+    double v = 1.0;
+    for (int k = steps; k >= 1; --k) {
+        double next = std::fma(beta_[static_cast<std::size_t>(k)], u,
+                               alpha[static_cast<std::size_t>(k + 1)] * v);
+        v = u;
+        u = next;
+        if (std::fabs(u) > 0x1p500) {
+            u *= 0x1p-500;
+            v *= 0x1p-500;
+        }
+    }
+    // r = 1 / (beta_0 + alpha_1 / g_1) = u / (beta_0 u + alpha_1 v).
+    return u / std::fma(beta0, u, alpha[1] * v);
+}
+
+/** How plan_fast leaves an element to finish_fast. */
+enum class Method : unsigned char { kSeries, kFraction, kSlow };
+
+/**
+ * The float64 evaluation of one element, split in two: plan_fast chooses the side and the method
+ * and computes the prefix, which has no hard-to-predict branches, so that the batched loop overlaps
+ * the prefixes of consecutive elements; finish_fast runs the series or the fraction.
+ */
+struct Plan {
+    double a;
+    double b;
+    DD x;
+    DD y;
+    double lambda;
+    DD prefix;
+    Method method;
+    bool complement;
+};
+
+/**
+ * The prefix of I_x(a, b) for the power series where b x <= 0.7 and x <= 0.7, else for the
+ * continued fraction (lambda = a y - b x).
+ */
+void plan_side(Plan& p) {
+    double xf = to_double(p.x);
+    if (p.b * xf <= 0.7 && xf <= 0.2) {
+        p.method = Method::kSeries;
+        p.prefix = prefix_fast(p.a, p.b, p.x, p.y, p.a, false);
+    } else {
+        p.method = Method::kFraction;
+        p.prefix = prefix_fast(p.a, p.b, p.x, p.y, 1.0, true);
+    }
+    if (!(p.prefix.hi > 0)) {
+        p.method = Method::kSlow;
+    }
+}
+
+/** I_x(a, b) of a planned side, or false where the fraction has not converged. */
+bool finish_side(const Plan& p, double& t) {
+    if (p.method == Method::kSeries) {
+        t = to_double(p.prefix * power_series(p.a, p.b, to_double(p.x)));
+        return true;
+    }
+    double r = fraction_f64(p.a, p.b, to_double(p.x), to_double(p.y), p.lambda, kFractionSteps);
+    t = to_double(p.prefix * r);
+    return r > 0;
+}
+
+/**
+ * The plan of I_x(a, b), or of 1 - I_x(a, b) with `upper`, for 0 < x < 1 and parameters inside
+ * [kFastLow, kFastHigh]; anything else is left to the double-double path. The side with
+ * lambda >= 0 (x at most the mean) is evaluated.
+ */
+Plan plan_fast(double a, double b, double x, bool upper) {
+    Plan p{a, b, {x, 0.0}, two_sum(1.0, -x), 0.0, {0.0, 0.0}, Method::kSlow, upper};
+    if (!(a >= kFastLow && a <= kFastHigh && b >= kFastLow && b <= kFastHigh && x > 0 && x < 1)) {
+        return p;
+    }
+    p.lambda = to_double(two_prod(a, p.y.hi) - two_prod(b, x) + a * p.y.lo);
+    if (p.lambda < 0) {
+        std::swap(p.a, p.b);
+        std::swap(p.x, p.y);
+        p.lambda = -p.lambda;
+        p.complement = !upper;
+    }
+    plan_side(p);
+    return p;
+}
+
+/**
+ * The value of a plan, or false for the double-double path. When the wanted value is 1 - T and the
+ * tail T exceeds 1/2, the other side (lambda < 0) is evaluated directly instead: the fraction,
+ * evaluated backward, keeps its accuracy a little beyond the mean.
+ */
+bool finish_fast(const Plan& p, double& out) {
+    if (p.method == Method::kSlow) {
+        return false;
+    }
+    double t = 0.0;
+    if (!finish_side(p, t)) {
+        return false;
+    }
+    if (p.complement) {
+        if (t > 0.5) {
+            Plan q{p.b, p.a, p.y, p.x, -p.lambda, {0.0, 0.0}, Method::kSlow, false};
+            plan_side(q);
+            return q.method != Method::kSlow && finish_side(q, out);
+        }
+        t = 1.0 - t;
+    }
+    out = t;
+    return true;
+}
+
+/** The double-double evaluation, for everything that finish_fast leaves. */
+double beta_inc_slow(double a, double b, double x, bool upper) {
     if (std::isnan(a) || std::isnan(b) || std::isnan(x) || !(a > 0) || !(b > 0) || x < 0 || x > 1 ||
         std::isinf(a) || std::isinf(b)) {
         return kNan;
@@ -217,6 +531,13 @@ double beta_inc(double a, double b, double x, bool upper) {
     }
     Pair r = beta_pair(a, b, x, upper, false);
     return to_double(upper ? r.upper : r.lower);
+}
+
+} // namespace
+
+double beta_inc(double a, double b, double x, bool upper) {
+    double v = 0.0;
+    return finish_fast(plan_fast(a, b, x, upper), v) ? v : beta_inc_slow(a, b, x, upper);
 }
 
 double beta_inc_inv(double a, double b, double p, bool upper) {
@@ -350,17 +671,47 @@ double beta_inc_inv(double a, double b, double p, bool upper) {
     return complement != flip ? to_double(two_sum(1.0, -u)) : u;
 }
 
+namespace {
+
+/**
+ * The batched beta_inc in blocks: first the plans of a block (its arguments read before any result
+ * is written, so that y may alias them), then their values.
+ */
+template <std::size_t M>
+void beta_inc_blocks(const std::array<Box<3>, M>& domain, const double* a, const double* b,
+                     const double* x, double* y, std::int64_t n, bool upper, DomainCount& count) {
+    constexpr std::int64_t kBlock = 32;
+    std::array<Plan, kBlock> plans;
+    std::array<std::array<double, 3>, kBlock> args;
+    std::int64_t outside = 0;
+    for (std::int64_t start = 0; start < n; start += kBlock) {
+        std::int64_t m = std::min(kBlock, n - start);
+        for (std::int64_t i = 0; i < m; ++i) {
+            auto k = static_cast<std::size_t>(i);
+            args[k] = {a[start + i], b[start + i], x[start + i]};
+            plans[k] = plan_fast(args[k][0], args[k][1], args[k][2], upper);
+        }
+        for (std::int64_t i = 0; i < m; ++i) {
+            auto k = static_cast<std::size_t>(i);
+            double v = 0.0;
+            if (!finish_fast(plans[k], v)) {
+                v = beta_inc_slow(args[k][0], args[k][1], args[k][2], upper);
+            }
+            y[start + i] = v;
+            outside += counts_outside(domain, args[k], v) ? 1 : 0;
+        }
+    }
+    count.outside += outside;
+}
+
+} // namespace
+
 void beta_inc(const double* a, const double* b, const double* x, double* y, std::int64_t n,
               bool upper, DomainCount& count) {
     if (upper) {
-        detail::batch<3>(
-            kDomainBetaIncUpper,
-            [](double s, double t, double u) { return beta_inc(s, t, u, true); }, {a, b, x}, y, n,
-            count);
+        beta_inc_blocks(kDomainBetaIncUpper, a, b, x, y, n, true, count);
     } else {
-        detail::batch<3>(
-            kDomainBetaInc, [](double s, double t, double u) { return beta_inc(s, t, u, false); },
-            {a, b, x}, y, n, count);
+        beta_inc_blocks(kDomainBetaInc, a, b, x, y, n, false, count);
     }
 }
 
