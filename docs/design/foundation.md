@@ -125,8 +125,14 @@ so each one names the measurement that confirms it in step 6 of the layer cycle.
   `PYSTAT_NUM_THREADS` sets the initial value (the golden and benchmark tools use it).
 - Work is split into blocks whose size depends on the data, not on the thread count. Workers take
   blocks from a shared atomic counter (dynamic assignment); results are combined in block order.
+  Independent work (each block writes its own results, or results that combine exactly) may size
+  its blocks by the thread count through `independent_blocks`.
 - Below a size threshold the calling thread does the work alone; the threshold is set per kernel
-  family from benchmarks.
+  family from benchmarks (`kSerialElements`, 2^15, for cheap elements).
+- Every module splits work with the helpers of `base/thread_pool.hpp`: `parallel_blocks` (fixed
+  blocks) and `parallel_lines` (independent lines of uneven work).
+- Kernels keep scratch buffers per thread in `base/workspace.hpp`; a buffer above 64 MiB is freed
+  when its last user is done.
 - A parallel region entered from inside another runs serially on the current thread.
 - Kernels on inputs of at least 2^14 elements release the GIL (`maybe_without_gil` in
   `bind/bindings.hpp`). Several Python threads may call into the pool at once; their tasks queue
