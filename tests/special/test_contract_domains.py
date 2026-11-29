@@ -301,9 +301,11 @@ def test_out_may_be_an_argument_or_overlap_one():
 def test_out_errors():
     S = pyst.special
     x = pyst.array([0.5, 1.5])
-    with pytest.raises(ValueError, match=r"out has shape \(3,\).*result has shape \(2,\)"):
+    with pytest.raises(
+        ValueError, match=r"^erf: out must have the result's shape and dtype float64"
+    ):
         S.erf(x, out=pyst.zeros(3))
-    with pytest.raises(ValueError, match="dtype float32.*dtype float64"):
+    with pytest.raises(ValueError, match="out must have the result's shape and dtype float64"):
         S.erf(x, out=pyst.zeros(2).astype(pyst.float32))
     with pytest.raises(TypeError, match="out must be a tuple of 2 arrays"):
         S.fresnel(x, out=pyst.zeros(2))

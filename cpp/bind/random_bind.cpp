@@ -22,6 +22,7 @@
 #include "array/string_heap.hpp"
 #include "base/error.hpp"
 #include "bind/bindings.hpp"
+#include "bind/call.hpp"
 #include "bind/convert.hpp"
 #include "random/generator.hpp"
 #include "random/qmc.hpp"
@@ -37,26 +38,13 @@ using random::Generator;
 /** Probabilities must sum to one within this relative tolerance (they are then normalized). */
 const double kProbabilityTolerance = std::sqrt(DBL_EPSILON);
 
-/** Above this many elements a kernel runs without the GIL. */
-constexpr std::int64_t kReleaseElements = 1 << 14;
-
-template <class F>
-void run(std::int64_t n, F&& f) {
-    if (n >= kReleaseElements) {
-        nb::gil_scoped_release release;
-        f();
-    } else {
-        f();
-    }
-}
-
 /** The 64-bit words of a non-negative Python int, least significant first (at least one). */
 std::vector<std::uint64_t> int_words(nb::handle value, const char* name) {
     PyObject* o = value.ptr();
     if (PyBool_Check(o) || !PyLong_Check(o)) {
         throw TypeError(std::string(name) +
                         ": a seed must be a non-negative int or a sequence of them, got " +
-                        nb::type_name(value.type()).c_str() + "; pass an int such as 12345");
+                        type_of(value) + "; pass an int such as 12345");
     }
     if (PyObject_RichCompareBool(o, nb::int_(0).ptr(), Py_LT) == 1) {
         throw ValueError(std::string(name) +
@@ -87,7 +75,7 @@ random::Key seed_key(nb::handle seed, const char* name) {
     }
     if (PyList_Check(seed.ptr()) || PyTuple_Check(seed.ptr())) {
         std::vector<std::uint64_t> all;
-        for (nb::handle item : nb::borrow<nb::sequence>(seed)) {
+        for (nb::handle item : sequence_arg(seed, name, "seed")) {
             std::vector<std::uint64_t> w = int_words(item, name);
             all.push_back(w.size());
             all.insert(all.end(), w.begin(), w.end());
@@ -95,18 +83,6 @@ random::Key seed_key(nb::handle seed, const char* name) {
         return random::key_from_words(all, 1);
     }
     return random::key_from_words(int_words(seed, name), 0);
-}
-
-Generator& rng_arg(nb::handle rng, const char* name) {
-    if (rng.is_none()) {
-        return random::default_generator();
-    }
-    if (!nb::isinstance<Generator>(rng)) {
-        throw TypeError(std::string(name) + ": 'rng' must be a pystat.random.Generator, got " +
-                        nb::type_name(rng.type()).c_str() +
-                        "; create one with pyst.random.Generator(seed)");
-    }
-    return nb::cast<Generator&>(rng);
 }
 
 /** The output shape, or no value for a scalar result (shape None or ()). */
@@ -122,38 +98,10 @@ std::optional<Shape> out_shape(nb::handle shape, const char* name) {
     return s;
 }
 
-NDArray array_arg(nb::handle x, const char* name, const char* parameter) {
-    if (!nb::isinstance<NDArray>(x)) {
-        throw TypeError(std::string(name) + ": expected a pystat.ndarray for '" + parameter +
-                        "', got " + nb::type_name(x.type()).c_str() + "; convert with pyst.array");
-    }
-    return nb::cast<NDArray>(x);
-}
-
-bool bool_arg(nb::handle value, const char* name, const char* parameter) {
-    if (!PyBool_Check(value.ptr())) {
-        throw TypeError(std::string(name) + ": '" + parameter + "' must be True or False; pass " +
-                        parameter + "=True or " + parameter + "=False");
-    }
-    return value.ptr() == Py_True;
-}
-
-int axis_arg(nb::handle axis, int ndim, const char* name) {
-    std::int64_t a = index_arg(axis, name, "axis");
-    std::int64_t b = a < 0 ? a + ndim : a;
-    if (b < 0 || b >= ndim) {
-        throw ValueError(std::string(name) + ": axis " + std::to_string(a) +
-                         " is out of range for " + std::to_string(ndim) +
-                         " dimensions; pass an axis from " + std::to_string(-ndim) + " to " +
-                         std::to_string(ndim - 1));
-    }
-    return static_cast<int>(b);
-}
-
 /** A C-contiguous int64 copy of an integer array or Python int, or TypeError. */
 NDArray int64_operand(nb::handle v, const char* name, const char* parameter) {
-    if (nb::isinstance<NDArray>(v)) {
-        NDArray a = nb::cast<NDArray>(v);
+    if (const NDArray* given = array_ptr(v)) {
+        const NDArray& a = *given;
         DType d = a.dtype();
         if (d != DType::UInt8 && d != DType::Int32 && d != DType::Int64) {
             throw TypeError(std::string(name) + ": '" + parameter +
@@ -225,12 +173,12 @@ void gather_units(char* dst, const char* src, const std::int64_t* idx, std::int6
 }
 
 /** Rows of `a` (along axis 0) at `rows`, giving shape `lead + a.shape[1:]`. */
-NDArray take_rows(const NDArray& a, const std::int64_t* rows, std::int64_t count,
-                  const Shape& lead) {
+NDArray take_rows(const NDArray& a, const std::int64_t* rows, std::int64_t count, const Shape& lead,
+                  const char* name) {
     NDArray c = a.c_contiguous() ? a : a.copy();
     Shape shape = lead;
     shape.insert(shape.end(), a.shape().begin() + 1, a.shape().end());
-    NDArray out = NDArray::allocate(a.dtype(), shape);
+    NDArray out = NDArray::allocate(a.dtype(), shape, false, false, name);
     out.share_strings(c);
     std::int64_t extent = a.shape()[0];
     std::int64_t row_bytes = extent == 0 ? 0 : c.size() / extent * c.itemsize();
@@ -246,21 +194,21 @@ nb::object uniform(nb::handle shape, nb::handle dtype, nb::handle rng) {
                          std::string(info(d).name) + "; pass dtype=\"float64\" or \"float32\"");
     }
     std::optional<Shape> s = out_shape(shape, name);
-    Draws draws = rng_arg(rng, name).reserve();
+    Draws draws = generator_arg(rng, name).reserve();
     if (!s) {
         std::uint64_t w = draws.first(0);
         return d == DType::Float64 ? nb::cast(random::unit_double(w))
                                    : nb::cast(static_cast<double>(random::unit_float(w)));
     }
-    NDArray out = NDArray::allocate(d, *s);
-    run(out.size(), [&] {
+    NDArray out = NDArray::allocate(d, *s, false, false, name);
+    maybe_without_gil(out.size(), [&] {
         if (d == DType::Float64) {
             random::fill_uniform(draws, out.size(), reinterpret_cast<double*>(out.data()));
         } else {
             random::fill_uniform(draws, out.size(), reinterpret_cast<float*>(out.data()));
         }
     });
-    return nb::cast(out);
+    return to_python(std::move(out));
 }
 
 nb::object integers(nb::handle low, nb::handle high, nb::handle shape, nb::handle dtype,
@@ -311,15 +259,15 @@ nb::object integers(nb::handle low, nb::handle high, nb::handle shape, nb::handl
                              "; pass a wider dtype, for example dtype=\"int64\"");
         }
     }
-    Draws draws = rng_arg(rng, name).reserve();
+    Draws draws = generator_arg(rng, name).reserve();
     if (!s) {
         auto base = static_cast<std::uint64_t>(*lp);
         std::uint64_t range = static_cast<std::uint64_t>(*hp) - base;
         return nb::int_(
             static_cast<std::int64_t>(base + random::bounded(draws, 0, draws.first(0), range)));
     }
-    NDArray out = NDArray::allocate(d, *s);
-    run(n, [&] {
+    NDArray out = NDArray::allocate(d, *s, false, false, name);
+    maybe_without_gil(n, [&] {
         if (d == DType::Int64) {
             random::fill_integers(draws, n, lp, ls, hp, hs,
                                   reinterpret_cast<std::int64_t*>(out.data()));
@@ -331,18 +279,19 @@ nb::object integers(nb::handle low, nb::handle high, nb::handle shape, nb::handl
                                   reinterpret_cast<std::uint8_t*>(out.data()));
         }
     });
-    return nb::cast(out);
+    return to_python(std::move(out));
 }
 
 NDArray permutation(nb::handle x, nb::handle axis, nb::handle independent, nb::handle rng) {
     const char* name = "permutation";
     bool each = bool_arg(independent, name, "independent");
-    if (!nb::isinstance<NDArray>(x)) {
+    const NDArray* given = array_ptr(x);
+    if (given == nullptr) {
         throw TypeError(std::string(name) + ": expected a pystat.ndarray for 'x', got " +
-                        nb::type_name(x.type()).c_str() +
-                        "; for a permutation of 0 .. n-1 write permutation(pyst.arange(n))");
+                        type_of(x) +
+                        "; for a permutation of 0 .. n-1 write permutation(pyst.arange(0, n))");
     }
-    NDArray a = nb::cast<NDArray>(x);
+    const NDArray& a = *given;
     if (a.ndim() == 0) {
         throw ValueError(std::string(name) + ": 'x' must have at least one dimension; "
                                              "reshape it, for example x.reshape((1,))");
@@ -372,8 +321,8 @@ NDArray permutation(nb::handle x, nb::handle axis, nb::handle independent, nb::h
     std::int64_t item = a.itemsize();
     NDArray out = NDArray::allocate(a.dtype(), moved.shape());
     out.share_strings(moved);
-    Draws draws = rng_arg(rng, name).reserve();
-    run(a.size(), [&] {
+    Draws draws = generator_arg(rng, name).reserve();
+    maybe_without_gil(a.size(), [&] {
         if (!each) {
             std::vector<std::int64_t> idx(static_cast<std::size_t>(n));
             random::random_order(draws, 0, n, idx.data());
@@ -403,7 +352,7 @@ NDArray permutation(nb::handle x, nb::handle axis, nb::handle independent, nb::h
 
 /** Checked and normalized probabilities for `n` outcomes. */
 std::vector<double> probabilities(nb::handle p, std::int64_t n, const char* name) {
-    NDArray a = array_arg(p, name, "p");
+    const NDArray& a = array_arg(p, name, "p");
     if (a.dtype() != DType::Float64 && a.dtype() != DType::Float32) {
         throw TypeError(std::string(name) + ": 'p' must be a float array, got dtype " +
                         std::string(info(a.dtype()).name) +
@@ -443,12 +392,12 @@ nb::object choice(nb::handle a, nb::handle shape, nb::handle replace, nb::handle
                   nb::handle rng) {
     const char* name = "choice";
     bool with_replacement = bool_arg(replace, name, "replace");
-    if (!nb::isinstance<NDArray>(a)) {
+    const NDArray* given = array_ptr(a);
+    if (given == nullptr) {
         throw TypeError(std::string(name) + ": expected a pystat.ndarray for 'x', got " +
-                        nb::type_name(a.type()).c_str() +
-                        "; to draw from 0 .. n-1 write choice(pyst.arange(n))");
+                        type_of(a) + "; to draw from 0 .. n-1 write choice(pyst.arange(0, n))");
     }
-    NDArray source = nb::cast<NDArray>(a);
+    const NDArray& source = *given;
     if (source.ndim() == 0) {
         throw ValueError(std::string(name) + ": 'x' must have at least one dimension; "
                                              "reshape it, for example x.reshape((1,))");
@@ -476,10 +425,10 @@ nb::object choice(nb::handle a, nb::handle shape, nb::handle replace, nb::handle
                          "; pass replace=True or draw at most " + std::to_string(possible) +
                          " samples");
     }
-    Draws draws = rng_arg(rng, name).reserve();
-    NDArray idx = NDArray::allocate(DType::Int64, s.value_or(Shape{1}));
+    Draws draws = generator_arg(rng, name).reserve();
+    NDArray idx = NDArray::allocate(DType::Int64, s.value_or(Shape{1}), false, false, name);
     auto* out = reinterpret_cast<std::int64_t*>(idx.data());
-    run(count, [&] {
+    maybe_without_gil(count, [&] {
         if (with_replacement && q.empty()) {
             std::int64_t zero = 0;
             random::fill_integers(draws, count, &zero, 0, &n, 0, out);
@@ -492,11 +441,11 @@ nb::object choice(nb::handle a, nb::handle shape, nb::handle replace, nb::handle
             random::weighted_order_prefix(draws, q.data(), n, count, out);
         }
     });
-    NDArray rows = take_rows(source, out, count, s.value_or(Shape{}));
+    NDArray rows = take_rows(source, out, count, s.value_or(Shape{}), name);
     if (!s && rows.ndim() == 0) {
         return element_to_python(rows.data(), rows.dtype(), rows.strings().get());
     }
-    return nb::cast(rows);
+    return to_python(std::move(rows));
 }
 
 nb::list spawn(nb::handle n, nb::handle rng) {
@@ -505,7 +454,7 @@ nb::list spawn(nb::handle n, nb::handle rng) {
         throw ValueError("spawn: 'n' must not be negative; pass n=0 or more");
     }
     nb::list out;
-    for (Generator& g : rng_arg(rng, "spawn").spawn(static_cast<std::uint64_t>(count))) {
+    for (Generator& g : generator_arg(rng, "spawn").spawn(static_cast<std::uint64_t>(count))) {
         out.append(nb::cast(std::move(g)));
     }
     return out;
@@ -515,10 +464,10 @@ nb::list spawn(nb::handle n, nb::handle rng) {
 NDArray internal_sample(int kind, double shape_parameter, nb::handle shape, nb::handle rng,
                         const char* name) {
     Shape s = shape_arg(shape, name);
-    Draws draws = rng_arg(rng, name).reserve();
-    NDArray out = NDArray::allocate(DType::Float64, s);
+    Draws draws = generator_arg(rng, name).reserve();
+    NDArray out = NDArray::allocate(DType::Float64, s, false, false, name);
     auto* o = reinterpret_cast<double*>(out.data());
-    run(out.size(), [&] {
+    maybe_without_gil(out.size(), [&] {
         if (kind == 0) {
             random::fill_normal(draws, out.size(), o);
         } else if (kind == 1) {
@@ -562,10 +511,10 @@ NDArray halton(nb::handle n, nb::handle dim, nb::handle scramble, nb::handle sta
     }
     std::optional<Draws> draws;
     if (scrambled) {
-        draws = rng_arg(rng, name).reserve();
+        draws = generator_arg(rng, name).reserve();
     }
-    NDArray out = NDArray::allocate(DType::Float64, {rows, cols});
-    run(out.size(), [&] {
+    NDArray out = NDArray::allocate(DType::Float64, {rows, cols}, false, false, name);
+    maybe_without_gil(out.size(), [&] {
         random::halton(rows, cols, first, draws ? &*draws : nullptr,
                        reinterpret_cast<double*>(out.data()));
     });
@@ -594,10 +543,10 @@ NDArray sobol(nb::handle n, nb::handle dim, nb::handle scramble, nb::handle star
     }
     std::optional<Draws> draws;
     if (scrambled) {
-        draws = rng_arg(rng, name).reserve();
+        draws = generator_arg(rng, name).reserve();
     }
-    NDArray out = NDArray::allocate(DType::Float64, {rows, cols});
-    run(out.size(), [&] {
+    NDArray out = NDArray::allocate(DType::Float64, {rows, cols}, false, false, name);
+    maybe_without_gil(out.size(), [&] {
         random::sobol(rows, cols, first, draws ? &*draws : nullptr,
                       reinterpret_cast<double*>(out.data()));
     });
@@ -608,9 +557,9 @@ NDArray latin_hypercube(nb::handle n, nb::handle dim, nb::handle centered, nb::h
     const char* name = "latin_hypercube";
     auto [rows, cols] = points_shape(n, dim, name);
     bool center = bool_arg(centered, name, "centered");
-    Draws draws = rng_arg(rng, name).reserve();
-    NDArray out = NDArray::allocate(DType::Float64, {rows, cols});
-    run(out.size(), [&] {
+    Draws draws = generator_arg(rng, name).reserve();
+    NDArray out = NDArray::allocate(DType::Float64, {rows, cols}, false, false, name);
+    maybe_without_gil(out.size(), [&] {
         random::latin_hypercube(rows, cols, center, draws, reinterpret_cast<double*>(out.data()));
     });
     return out;
@@ -618,13 +567,9 @@ NDArray latin_hypercube(nb::handle n, nb::handle dim, nb::handle centered, nb::h
 
 double discrepancy(nb::handle x, nb::handle method_value) {
     const char* name = "discrepancy";
-    NDArray a = array_arg(x, name, "x");
-    if (scalar_kind(method_value) != PyScalar::Str) {
-        throw TypeError(std::string(name) + ": 'method' must be a str, got " +
-                        nb::type_name(method_value.type()).c_str() +
-                        "; pass a str, for example method=\"centered\"");
-    }
-    std::string method = nb::cast<std::string>(method_value);
+    const NDArray& a = array_arg(x, name, "x");
+    std::string method =
+        choice_arg(method_value, name, "method", {"centered", "wrap_around", "mixture", "l2_star"});
     if (a.dtype() != DType::Float64 && a.dtype() != DType::Float32) {
         throw TypeError(std::string(name) + ": 'x' must be a float array, got dtype " +
                         std::string(info(a.dtype()).name) +
@@ -642,11 +587,8 @@ double discrepancy(nb::handle x, nb::handle method_value) {
         m = random::Discrepancy::WrapAround;
     } else if (method == "mixture") {
         m = random::Discrepancy::Mixture;
-    } else if (method == "l2_star") {
-        m = random::Discrepancy::L2Star;
     } else {
-        throw ValueError(std::string(name) + ": unknown method '" + method +
-                         "'; use 'centered', 'wrap_around', 'mixture' or 'l2_star'");
+        m = random::Discrepancy::L2Star;
     }
     WarningFlags widening; // float32 to float64 is exact.
     NDArray c = cast(a, DType::Float64, widening);
@@ -658,15 +600,22 @@ double discrepancy(nb::handle x, nb::handle method_value) {
         }
     }
     double result = 0;
-    run(c.size() * a.shape()[0],
-        [&] { result = random::discrepancy(v, a.shape()[0], a.shape()[1], m); });
+    maybe_without_gil(c.size() * a.shape()[0],
+                      [&] { result = random::discrepancy(v, a.shape()[0], a.shape()[1], m); });
     return result;
 }
 
 } // namespace
 
 random::Generator& generator_arg(nb::handle rng, const char* function) {
-    return rng_arg(rng, function);
+    if (rng.is_none()) {
+        return random::default_generator();
+    }
+    if (!nb::isinstance<Generator>(rng)) {
+        throw TypeError(std::string(function) + ": 'rng' must be a pystat.random.Generator, got " +
+                        type_of(rng) + "; create one with pyst.random.Generator(seed)");
+    }
+    return nb::cast<Generator&>(rng);
 }
 
 void bind_random(nb::module_& parent) {
@@ -708,83 +657,87 @@ void bind_random(nb::module_& parent) {
             return "<pyst.random.Generator position=" + std::to_string(g.position()) + ">";
         });
 
-    m.def(
-        "seed",
+    def(
+        m, "seed",
         [](nb::handle value) {
             random::default_generator() = Generator(seed_key(value, "seed"), 0);
         },
-        nb::arg("value").none(),
+        nb::arg("value"),
         "Replace the process-wide default generator with `Generator(value)`; `None` returns to "
         "fresh operating-system entropy.");
-    m.def("spawn", &spawn, nb::arg("n"), nb::kw_only(), nb::arg("rng").none() = nb::none(),
-          "Return `n` statistically independent generators derived from `rng`.");
-    m.def("uniform", &uniform, nb::kw_only(), nb::arg("shape").none() = nb::none(),
-          nb::arg("dtype").none() = nb::none(), nb::arg("rng").none() = nb::none(),
-          "Return uniform floats on [0, 1): exact multiples of 2**-53 (2**-24 for float32). "
-          "`shape=None` gives a Python float.");
-    m.def("integers", &integers, nb::arg("low"), nb::arg("high"), nb::kw_only(),
-          nb::arg("shape").none() = nb::none(), nb::arg("dtype").none() = nb::none(),
-          nb::arg("rng").none() = nb::none(),
-          "Return unbiased integers in [low, high). `low` and `high` may be integer arrays that "
-          "broadcast to `shape`.");
-    m.def("permutation", &permutation, nb::arg("x"), nb::kw_only(), nb::arg("axis") = nb::int_(0),
-          nb::arg("independent") = false, nb::arg("rng").none() = nb::none(),
-          "Return a shuffled copy of an array along `axis`; `independent=True` shuffles every "
-          "slice along `axis` separately.");
-    m.def("choice", &choice, nb::arg("x"), nb::kw_only(), nb::arg("shape").none() = nb::none(),
-          nb::arg("replace") = true, nb::arg("p").none() = nb::none(),
-          nb::arg("rng").none() = nb::none(),
-          "Draw from the rows of an array, with or without replacement, optionally with "
-          "probabilities `p`.");
-    m.def("sobol", &sobol, nb::arg("n"), nb::arg("dimensions"), nb::kw_only(),
-          nb::arg("scramble") = true, nb::arg("start") = nb::int_(0),
-          nb::arg("rng").none() = nb::none(),
-          "Return n Sobol points in [0, 1)^dimensions (Joe-Kuo direction numbers, up to 21201 "
-          "dimensions), starting at index `start`; `scramble=True` applies nested scrambling "
-          "drawn from `rng`.");
-    m.def("halton", &halton, nb::arg("n"), nb::arg("dimensions"), nb::kw_only(),
-          nb::arg("scramble") = true, nb::arg("start") = nb::int_(0),
-          nb::arg("rng").none() = nb::none(),
-          "Return n Halton points in [0, 1)^dimensions, starting at index `start`; `scramble=True` "
-          "applies random digit permutations drawn from `rng`.");
-    m.def(
-        "latin_hypercube", &latin_hypercube, nb::arg("n"), nb::arg("dimensions"), nb::kw_only(),
-        nb::arg("centered") = false, nb::arg("rng").none() = nb::none(),
+    def(m, "spawn", &spawn, nb::arg("n"), nb::kw_only(), nb::arg("rng") = nb::none(),
+        "Return `n` statistically independent generators derived from `rng`.");
+    def(m, "uniform", &uniform, nb::kw_only(), nb::arg("shape") = nb::none(),
+        nb::arg("dtype") = nb::none(), nb::arg("rng") = nb::none(),
+        "Return uniform floats on [0, 1): exact multiples of 2**-53 (2**-24 for float32). "
+        "`shape=None` gives a Python float.");
+    def(m, "integers", &integers, nb::arg("low"), nb::arg("high"), nb::kw_only(),
+        nb::arg("shape") = nb::none(), nb::arg("dtype") = nb::none(), nb::arg("rng") = nb::none(),
+        "Return unbiased integers in [low, high). `low` and `high` may be integer arrays that "
+        "broadcast to `shape`.");
+    def(m, "permutation", &permutation, nb::arg("x"), nb::kw_only(), nb::arg("axis") = nb::int_(0),
+        nb::arg("independent") = false, nb::arg("rng") = nb::none(),
+        "Return a shuffled copy of an array along `axis`; `independent=True` shuffles every "
+        "slice along `axis` separately.");
+    def(m, "choice", &choice, nb::arg("x"), nb::kw_only(), nb::arg("shape") = nb::none(),
+        nb::arg("replace") = true, nb::arg("p") = nb::none(), nb::arg("rng") = nb::none(),
+        "Draw from the rows of an array, with or without replacement, optionally with "
+        "probabilities `p`.");
+    def(m, "sobol", &sobol, nb::arg("n"), nb::arg("dimensions"), nb::kw_only(),
+        nb::arg("scramble") = true, nb::arg("start") = nb::int_(0), nb::arg("rng") = nb::none(),
+        "Return n Sobol points in [0, 1)^dimensions (Joe-Kuo direction numbers, up to 21201 "
+        "dimensions), starting at index `start`; `scramble=True` applies nested scrambling "
+        "drawn from `rng`.");
+    def(m, "halton", &halton, nb::arg("n"), nb::arg("dimensions"), nb::kw_only(),
+        nb::arg("scramble") = true, nb::arg("start") = nb::int_(0), nb::arg("rng") = nb::none(),
+        "Return n Halton points in [0, 1)^dimensions, starting at index `start`; `scramble=True` "
+        "applies random digit permutations drawn from `rng`.");
+    def(m, "latin_hypercube", &latin_hypercube, nb::arg("n"), nb::arg("dimensions"), nb::kw_only(),
+        nb::arg("centered") = false, nb::arg("rng") = nb::none(),
         "Return a Latin hypercube sample of n points in [0, 1)^dimensions: one point in each of n "
         "strata per coordinate.");
-    m.def("discrepancy", &discrepancy, nb::arg("x"), nb::kw_only(),
-          nb::arg("method").none() = "centered",
-          "Return the L2 discrepancy of the points `x` (shape (n, d)) in the unit cube: "
-          "'centered', 'wrap_around', 'mixture' or 'l2_star'.");
+    def(m, "discrepancy", &discrepancy, nb::arg("x"), nb::kw_only(), nb::arg("method") = "centered",
+        "Return the L2 discrepancy of the points `x` (shape (n, d)) in the unit cube: "
+        "'centered', 'wrap_around', 'mixture' or 'l2_star'.");
 
-    m.def(
-        "_standard_normal",
+    def(
+        m, "_standard_normal",
         [](nb::handle shape, nb::handle rng) {
             return internal_sample(0, 0, shape, rng, "_standard_normal");
         },
-        nb::arg("shape"), nb::kw_only(), nb::arg("rng").none() = nb::none(),
+        nb::arg("shape"), nb::kw_only(), nb::arg("rng") = nb::none(),
         "Internal: standard normal values from the ziggurat kernel.");
-    m.def(
-        "_standard_exponential",
+    def(
+        m, "_standard_exponential",
         [](nb::handle shape, nb::handle rng) {
             return internal_sample(1, 0, shape, rng, "_standard_exponential");
         },
-        nb::arg("shape"), nb::kw_only(), nb::arg("rng").none() = nb::none(),
+        nb::arg("shape"), nb::kw_only(), nb::arg("rng") = nb::none(),
         "Internal: standard exponential values from the ziggurat kernel.");
-    m.def(
-        "_standard_gamma",
-        [](double a, nb::handle shape, nb::handle rng) {
+    def(
+        m, "_standard_gamma",
+        [](nb::handle a_value, nb::handle shape, nb::handle rng) {
+            double a = float_arg(a_value, "_standard_gamma", "a");
             if (!(a > 0) || !std::isfinite(a)) {
                 throw ValueError("_standard_gamma: the shape parameter must be positive and "
                                  "finite; pass a > 0");
             }
             return internal_sample(2, a, shape, rng, "_standard_gamma");
         },
-        nb::arg("a"), nb::arg("shape"), nb::kw_only(), nb::arg("rng").none() = nb::none(),
+        nb::arg("a"), nb::arg("shape"), nb::kw_only(), nb::arg("rng") = nb::none(),
         "Internal: gamma values with shape `a` and scale 1.");
-    m.def(
-        "_philox",
-        [](std::vector<std::uint64_t> counter, std::vector<std::uint64_t> key) {
+    def(
+        m, "_philox",
+        [](nb::handle counter_value, nb::handle key_value) {
+            auto words = [](nb::handle value, const char* parameter) {
+                std::vector<std::uint64_t> out;
+                for (nb::handle h : sequence_arg(value, "_philox", parameter)) {
+                    out.push_back(nb::cast<std::uint64_t>(h));
+                }
+                return out;
+            };
+            std::vector<std::uint64_t> counter = words(counter_value, "counter");
+            std::vector<std::uint64_t> key = words(key_value, "key");
             if (counter.size() != 4 || key.size() != 2) {
                 throw ValueError("_philox: expected four counter words and two key words; "
                                  "pass lists of four and two ints");

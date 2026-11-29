@@ -5,6 +5,7 @@
  * emission.
  */
 
+#include <algorithm>
 #include <cmath>
 #include <exception>
 #include <limits>
@@ -18,6 +19,8 @@
 #include "base/error.hpp"
 #include "base/thread_pool.hpp"
 #include "bind/bindings.hpp"
+#include "bind/call.hpp"
+#include "bind/convert.hpp"
 
 namespace pyst::bind {
 
@@ -225,10 +228,20 @@ void bind_base(nb::module_& m) {
         g_dtypes[static_cast<std::size_t>(i)] = object.ptr();
     }
 
-    m.def("set_num_threads", &set_num_threads, nb::arg("n"),
-          "Set how many threads parallel kernels use, between 1 and the number of performance "
-          "cores.");
-    m.def("get_num_threads", &num_threads, "Return how many threads parallel kernels use.");
+    def(
+        m, "set_num_threads",
+        [](nb::handle n) {
+            // An int beyond the range of int is out of range like any other.
+            std::int64_t v = index_arg(n, "set_num_threads", "n");
+            set_num_threads(static_cast<int>(std::clamp<std::int64_t>(
+                v, std::numeric_limits<int>::min(), std::numeric_limits<int>::max())));
+        },
+        nb::arg("n"),
+        "Set how many threads parallel kernels use, between 1 and the number of performance "
+        "cores.");
+    def(
+        m, "get_num_threads", [] { return num_threads(); },
+        "Return how many threads parallel kernels use.");
 }
 
 } // namespace pyst::bind

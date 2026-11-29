@@ -6,9 +6,11 @@
 
 #include "bind/convert.hpp"
 
+#include <algorithm>
 #include <complex>
 #include <cstring>
 #include <string>
+#include <string_view>
 
 #include "array/cast.hpp"
 #include "base/error.hpp"
@@ -54,11 +56,11 @@ DType natural_dtype(PyScalar kind) {
     return DType::Float64;
 }
 
-namespace {
-
-std::string python_type_name(nb::handle value) {
+std::string type_of(nb::handle value) {
     return nb::type_name(value.type()).c_str();
 }
+
+namespace {
 
 /** One element of the scalar's natural dtype (float64 for integers beyond int64 that enter a
  * real or complex target). */
@@ -67,7 +69,7 @@ void natural_element(nb::handle value, DType target, WarningFlags& flags, const 
     PyScalar kind = scalar_kind(value);
     if (kind == PyScalar::None || kind == PyScalar::Str) {
         throw TypeError(std::string(function) + ": expected a Python number, got " +
-                        python_type_name(value) + "; pass a Python bool, int, float or complex");
+                        type_of(value) + "; pass a Python bool, int, float or complex");
     }
     out.dtype = natural_dtype(kind);
     char* p = out.bytes;
@@ -89,6 +91,7 @@ void natural_element(nb::handle value, DType target, WarningFlags& flags, const 
                     PyErr_Clear();
                     x = overflow > 0 ? HUGE_VAL : -HUGE_VAL;
                     flags.add(Warning::Cast);
+                    note_cast_loss(flags, CastLoss::Range);
                 }
                 out.dtype = DType::Float64;
                 std::memcpy(p, &x, sizeof(x));
@@ -98,6 +101,7 @@ void natural_element(nb::handle value, DType target, WarningFlags& flags, const 
             unsigned long long bits = PyLong_AsUnsignedLongLongMask(o);
             std::memcpy(&v, &bits, sizeof(v));
             flags.add(Warning::Cast);
+            note_cast_loss(flags, CastLoss::Wrap);
         }
         std::int64_t w = v;
         std::memcpy(p, &w, sizeof(w));
@@ -139,7 +143,10 @@ void scalar_element(nb::handle value, DType d, WarningFlags& flags, const char* 
     // The conversion of a one-element array (cast), applied to the element in place.
     alignas(16) char converted[16];
     std::int64_t changed = cast_loop(out.dtype, d)(converted, 0, out.bytes, 0, 1);
-    flags.add(Warning::Cast, changed);
+    if (changed != 0) {
+        flags.add(Warning::Cast, changed);
+        note_cast_loss(flags, out.dtype, d);
+    }
     std::memcpy(out.bytes, converted, sizeof(converted));
     out.dtype = d;
 }
@@ -228,37 +235,17 @@ nb::object element_to_python(const char* p, DType d, const StringHeap* heap) {
     return nb::none();
 }
 
-std::int64_t index_arg(nb::handle value, const char* function, const char* parameter) {
-    if (PyBool_Check(value.ptr()) || !PyIndex_Check(value.ptr())) {
-        throw TypeError(std::string(function) + ": expected an int for '" + parameter + "', got " +
-                        python_type_name(value) + "; pass a Python int, for example int(" +
-                        parameter + ")");
-    }
-    PyObject* number = PyNumber_Index(value.ptr());
-    if (number == nullptr) {
-        throw nb::python_error();
-    }
-    int overflow = 0;
-    long long v = PyLong_AsLongLongAndOverflow(number, &overflow);
-    Py_DECREF(number);
-    if (overflow != 0) {
-        throw ValueError(std::string(function) + ": '" + parameter +
-                         "' is out of range; pass a value between -2**63 and 2**63 - 1");
-    }
-    return v;
-}
-
 NDArray elementwise_arg(nb::handle value, const char* function, const char* parameter,
                         bool& scalar) {
-    if (nb::isinstance<NDArray>(value)) {
+    if (const NDArray* a = array_ptr(value)) {
         scalar = false;
-        return nb::cast<NDArray>(value);
+        return *a;
     }
     PyScalar kind = scalar_kind(value);
     if (kind == PyScalar::None || kind == PyScalar::Str) {
         throw TypeError(std::string(function) +
                         ": expected a pystat.ndarray or a Python number for '" + parameter +
-                        "', got " + python_type_name(value) + array_hint(value, parameter));
+                        "', got " + type_of(value) + array_hint(value, parameter));
     }
     scalar = true;
     WarningFlags ignored;
@@ -273,24 +260,10 @@ nb::object elementwise_result(const NDArray& r, bool all_scalar) {
 nb::tuple sequence_arg(nb::handle value, const char* function, const char* parameter) {
     if (!PyTuple_Check(value.ptr()) && !PyList_Check(value.ptr())) {
         throw TypeError(std::string(function) + ": expected a list or tuple for '" + parameter +
-                        "', got " + python_type_name(value) +
+                        "', got " + type_of(value) +
                         "; pass several values as one list or tuple, e.g. (a, b)");
     }
     return nb::steal<nb::tuple>(PySequence_Tuple(value.ptr()));
-}
-
-double float_arg(nb::handle value, const char* function, const char* parameter) {
-    PyObject* o = value.ptr();
-    if (PyBool_Check(o) || !(PyFloat_Check(o) || PyLong_Check(o))) {
-        throw TypeError(std::string(function) + ": expected a number for '" + parameter +
-                        "', got " + python_type_name(value) +
-                        "; give a Python int or float (several values go in a pystat.array)");
-    }
-    double v = PyFloat_AsDouble(o);
-    if (v == -1.0 && PyErr_Occurred()) {
-        throw nb::python_error();
-    }
-    return v;
 }
 
 Shape shape_arg(nb::handle value, const char* function) {
@@ -306,8 +279,197 @@ Shape shape_arg(nb::handle value, const char* function) {
         return shape;
     }
     throw TypeError(std::string(function) +
-                    ": expected an int or a tuple of ints for 'shape', got " +
-                    python_type_name(value) + "; pass a tuple such as (3, 4)");
+                    ": expected an int or a tuple of ints for 'shape', got " + type_of(value) +
+                    "; pass a tuple such as (3, 4)");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Argument readers
+
+const NDArray& array_arg(nb::handle value, const char* function, const char* parameter) {
+    const NDArray* a = array_ptr(value);
+    if (a == nullptr) {
+        throw TypeError(std::string(function) + ": expected a pystat.ndarray for '" + parameter +
+                        "', got " + type_of(value) + array_hint(value, parameter));
+    }
+    return *a;
+}
+
+bool bool_arg(nb::handle value, const char* function, const char* parameter) {
+    if (!PyBool_Check(value.ptr())) {
+        throw TypeError(std::string(function) + ": '" + parameter +
+                        "' must be True or False, got " + type_of(value) + "; pass " + parameter +
+                        "=True or " + parameter + "=False");
+    }
+    return value.ptr() == Py_True;
+}
+
+double float_arg(nb::handle value, const char* function, const char* parameter) {
+    PyObject* o = value.ptr();
+    if (PyBool_Check(o) || !(PyFloat_Check(o) || PyLong_Check(o))) {
+        throw TypeError(std::string(function) + ": expected a number for '" + parameter +
+                        "', got " + type_of(value) +
+                        "; give a Python int or float (several values go in a pystat.array)");
+    }
+    double v = PyFloat_AsDouble(o);
+    if (v == -1.0 && PyErr_Occurred()) {
+        throw nb::python_error();
+    }
+    return v;
+}
+
+double non_negative_arg(nb::handle value, const char* function, const char* parameter) {
+    double v = float_arg(value, function, parameter);
+    if (!(v >= 0)) {
+        throw ValueError(std::string(function) + ": " + parameter + " must be a number >= 0, got " +
+                         std::string(nb::repr(value).c_str()) + "; pass " + parameter +
+                         "=0 or a positive value");
+    }
+    return v;
+}
+
+std::optional<double> tolerance_arg(nb::handle value, const char* function, const char* parameter) {
+    if (value.is_none()) {
+        return std::nullopt;
+    }
+    return non_negative_arg(value, function, parameter);
+}
+
+std::int64_t index_arg(nb::handle value, const char* function, const char* parameter) {
+    if (PyBool_Check(value.ptr()) || !PyIndex_Check(value.ptr())) {
+        throw TypeError(std::string(function) + ": expected an int for '" + parameter + "', got " +
+                        type_of(value) + "; pass a Python int, for example int(" + parameter + ")");
+    }
+    PyObject* number = PyNumber_Index(value.ptr());
+    if (number == nullptr) {
+        throw nb::python_error();
+    }
+    int overflow = 0;
+    long long v = PyLong_AsLongLongAndOverflow(number, &overflow);
+    Py_DECREF(number);
+    if (overflow != 0) {
+        throw ValueError(std::string(function) + ": '" + parameter +
+                         "' is out of range; pass a value between -2**63 and 2**63 - 1");
+    }
+    return v;
+}
+
+std::optional<std::int64_t> count_arg(nb::handle value, const char* function, const char* parameter,
+                                      std::int64_t minimum) {
+    if (value.is_none()) {
+        return std::nullopt;
+    }
+    std::int64_t v = index_arg(value, function, parameter);
+    if (v < minimum) {
+        throw ValueError(std::string(function) + ": " + parameter + " must be at least " +
+                         std::to_string(minimum) + ", got " + std::to_string(v) + "; pass " +
+                         parameter + "=" + std::to_string(minimum) +
+                         " or more, or None for the default");
+    }
+    return v;
+}
+
+namespace {
+
+/** "a", "b" or "c" for the values of a choice. */
+std::string choice_list(std::initializer_list<const char*> values) {
+    std::string text;
+    std::size_t i = 0;
+    for (const char* v : values) {
+        text +=
+            std::string(i == 0 ? "" : (i + 1 == values.size() ? " or " : ", ")) + "\"" + v + "\"";
+        ++i;
+    }
+    return text;
+}
+
+} // namespace
+
+namespace {
+
+/** The position of the str `value` among `values`; choice_arg's checks and messages. */
+std::size_t choice_index(nb::handle value, const char* function, const char* parameter,
+                         std::initializer_list<const char*> values) {
+    if (!PyUnicode_Check(value.ptr())) {
+        throw TypeError(std::string(function) + ": expected a str for '" + parameter + "', got " +
+                        type_of(value) + "; pass one of " + choice_list(values));
+    }
+    Py_ssize_t size = 0;
+    const char* text = PyUnicode_AsUTF8AndSize(value.ptr(), &size);
+    if (text == nullptr) {
+        throw nb::python_error();
+    }
+    std::string_view s(text, static_cast<std::size_t>(size));
+    std::size_t i = 0;
+    for (const char* v : values) {
+        if (s == v) {
+            return i;
+        }
+        ++i;
+    }
+    throw ValueError(std::string(function) + ": " + parameter + " must be " + choice_list(values) +
+                     ", got \"" + std::string(s) + "\"; pass one of these");
+}
+
+} // namespace
+
+std::string choice_arg(nb::handle value, const char* function, const char* parameter,
+                       std::initializer_list<const char*> values) {
+    return values.begin()[choice_index(value, function, parameter, values)];
+}
+
+NanPolicy nan_arg(nb::handle value, const char* function) {
+    constexpr NanPolicy kPolicies[] = {NanPolicy::Propagate, NanPolicy::Omit, NanPolicy::Raise};
+    return kPolicies[choice_index(value, function, "nan", {"propagate", "omit", "raise"})];
+}
+
+int axis_arg(nb::handle value, int ndim, const char* function, const char* parameter) {
+    std::int64_t a = index_arg(value, function, parameter);
+    std::int64_t b = a < 0 ? a + ndim : a;
+    if (b < 0 || b >= ndim) {
+        throw ValueError(std::string(function) + ": " + parameter + " " + std::to_string(a) +
+                         " is out of range for " + std::to_string(ndim) +
+                         " dimensions; pass an axis from " + std::to_string(-ndim) + " to " +
+                         std::to_string(ndim - 1));
+    }
+    return static_cast<int>(b);
+}
+
+std::vector<int> axes_arg(nb::handle value, int ndim, const char* function, const char* parameter) {
+    PyObject* o = value.ptr();
+    if (!PyTuple_Check(o) && !PyList_Check(o)) {
+        if (PyBool_Check(o) || !PyIndex_Check(o)) {
+            throw TypeError(std::string(function) + ": expected an int or a tuple of ints for '" +
+                            parameter + "', got " + type_of(value) +
+                            "; pass one axis, or a tuple such as " + parameter + "=(0, 1)");
+        }
+        return {axis_arg(value, ndim, function, parameter)};
+    }
+    std::vector<int> axes;
+    const Py_ssize_t n = PySequence_Fast_GET_SIZE(o);
+    PyObject** items = PySequence_Fast_ITEMS(o);
+    for (Py_ssize_t i = 0; i < n; ++i) {
+        int a = axis_arg(items[i], ndim, function, parameter);
+        if (std::find(axes.begin(), axes.end(), a) != axes.end()) {
+            throw ValueError(std::string(function) + ": " + parameter + " " + std::to_string(a) +
+                             " appears more than once; list each axis once");
+        }
+        axes.push_back(a);
+    }
+    return axes;
+}
+
+const NDArray* out_arg(nb::handle value, const char* function) {
+    if (value.is_none()) {
+        return nullptr;
+    }
+    const NDArray* o = array_ptr(value);
+    if (o == nullptr) {
+        throw TypeError(std::string(function) + ": out must be a pystat.ndarray, got " +
+                        type_of(value) +
+                        "; pass an array of the result's shape and dtype, or None");
+    }
+    return o;
 }
 
 void emit_cast_warning(const char* function, const WarningFlags& flags) {

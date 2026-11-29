@@ -1,13 +1,21 @@
 // SPDX-License-Identifier: MIT
 /**
  * @file
- * Conversion between Python values and array elements, shared by the array bindings.
+ * Conversion between Python values and array elements, and the argument readers of every
+ * binding file.
  */
 
 #pragma once
 
+#include <cstdint>
+#include <initializer_list>
+#include <optional>
+#include <string>
+#include <vector>
+
 #include <nanobind/nanobind.h>
 
+#include "array/elementwise.hpp"
 #include "array/ndarray.hpp"
 #include "array/string_heap.hpp"
 #include "base/warnings.hpp"
@@ -81,11 +89,68 @@ nb::object elementwise_result(const NDArray& r, bool all_scalar);
 /** A data argument that holds several values: a list or a tuple (conventions section 7). */
 nb::tuple sequence_arg(nb::handle value, const char* function, const char* parameter);
 
-/** Read a real number argument (a Python int or float; booleans are rejected). */
+// Argument readers. Every public function reads its arguments, which reach it as nb::handle,
+// with these: a wrong type is a TypeError and a value outside an option's set or range a
+// ValueError, in the format `<function>: <what is wrong>; <how to fix it>` (conventions
+// section 7). Booleans are never numbers here.
+
+/** The name of the Python type of `value`, for messages. */
+std::string type_of(nb::handle value);
+
+/**
+ * A data argument that must be a pystat.ndarray, borrowed from its object (valid while the
+ * object is alive).
+ *
+ * @throws TypeError otherwise, with the conversion hint of array_hint.
+ */
+const NDArray& array_arg(nb::handle value, const char* function, const char* parameter);
+
+/** True or False. */
+bool bool_arg(nb::handle value, const char* function, const char* parameter);
+
+/** A real number (a Python int or float). */
 double float_arg(nb::handle value, const char* function, const char* parameter);
 
-/** Read an integer argument with Python's index rules; booleans are rejected. */
+/** A real number of at least 0. */
+double non_negative_arg(nb::handle value, const char* function, const char* parameter);
+
+/** A tolerance: None for the default, or a real number of at least 0. */
+std::optional<double> tolerance_arg(nb::handle value, const char* function, const char* parameter);
+
+/** An integer, with Python's index rules. */
 std::int64_t index_arg(nb::handle value, const char* function, const char* parameter);
+
+/** An integer of at least `minimum`, or None for the default. */
+std::optional<std::int64_t> count_arg(nb::handle value, const char* function, const char* parameter,
+                                      std::int64_t minimum);
+
+/**
+ * A str option with a fixed set of values: the value given. Another type is a TypeError, a str
+ * outside the set a ValueError; both name the accepted values.
+ */
+std::string choice_arg(nb::handle value, const char* function, const char* parameter,
+                       std::initializer_list<const char*> values);
+
+/** The `nan=` option of statistical functions: "propagate", "omit" or "raise". */
+NanPolicy nan_arg(nb::handle value, const char* function);
+
+/** One axis of an array of `ndim` dimensions: an int, negative from the end, in range. */
+int axis_arg(nb::handle value, int ndim, const char* function, const char* parameter = "axis");
+
+/**
+ * Axes of an array of `ndim` dimensions: an int, or a tuple or list of ints, each read as by
+ * axis_arg and named once, in the order given.
+ */
+std::vector<int> axes_arg(nb::handle value, int ndim, const char* function,
+                          const char* parameter = "axis");
+
+/**
+ * The `out=` argument: null for None, otherwise the array, borrowed. Its shape, dtype and
+ * writeability are checked by prepare_out (array/ndarray.hpp) once the result is known.
+ *
+ * @throws TypeError for anything but None or a pystat.ndarray.
+ */
+const NDArray* out_arg(nb::handle value, const char* function);
 
 /** Emit CastWarning for `flags` under the name `function`. */
 void emit_cast_warning(const char* function, const WarningFlags& flags);

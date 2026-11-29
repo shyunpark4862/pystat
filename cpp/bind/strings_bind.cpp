@@ -6,6 +6,7 @@
  */
 
 #include <algorithm>
+#include <cassert>
 #include <cstring>
 #include <optional>
 #include <string>
@@ -20,6 +21,7 @@
 #include "array/string_heap.hpp"
 #include "base/error.hpp"
 #include "bind/bindings.hpp"
+#include "bind/call.hpp"
 #include "bind/convert.hpp"
 #include "strings/functions.hpp"
 
@@ -29,13 +31,13 @@ namespace {
 
 /** A string array argument, or a Python str as a broadcastable one-element array. */
 NDArray text_arg(nb::handle value, const char* name, const char* parameter) {
-    if (nb::isinstance<NDArray>(value)) {
-        NDArray a = nb::cast<NDArray>(value);
-        if (a.dtype() != DType::String) {
-            throw TypeError(std::string(name) + ": '" + parameter +
-                            "' must be a string array; convert with astype(pyst.string)");
+    if (const NDArray* a = array_ptr(value)) {
+        if (a->dtype() != DType::String) {
+            throw TypeError(
+                std::string(name) + ": '" + parameter + "' must be a string array, got dtype " +
+                std::string(info(a->dtype()).name) + "; convert with astype(pyst.string)");
         }
-        return a;
+        return *a;
     }
     if (scalar_kind(value) == PyScalar::Str) {
         WarningFlags ignored;
@@ -43,8 +45,8 @@ NDArray text_arg(nb::handle value, const char* name, const char* parameter) {
         return one.with_geometry(one.offset(), {}, {});
     }
     throw TypeError(std::string(name) + ": '" + parameter +
-                    "' must be a str or a string array, got " +
-                    nb::type_name(value.type()).c_str() + array_hint(value, parameter));
+                    "' must be a str or a string array, got " + type_of(value) +
+                    array_hint(value, parameter));
 }
 
 /** A str option, or TypeError naming the function `name` and the option. */
@@ -52,8 +54,7 @@ std::string str_option(nb::handle value, const char* name, const char* parameter
                        const char* example) {
     if (scalar_kind(value) != PyScalar::Str) {
         throw TypeError(std::string(name) + ": '" + parameter + "' must be a str, got " +
-                        nb::type_name(value.type()).c_str() + "; pass a str, for example " +
-                        parameter + "=" + example);
+                        type_of(value) + "; pass a str, for example " + parameter + "=" + example);
     }
     return nb::cast<std::string>(value);
 }
@@ -65,9 +66,8 @@ std::vector<utf8proc_int32_t> code_points(std::string_view s) {
     while (left > 0) {
         utf8proc_int32_t c = 0;
         utf8proc_ssize_t n = utf8proc_iterate(p, left, &c);
-        if (n <= 0) {
-            throw ValueError("strings: invalid UTF-8");
-        }
+        // The text comes from a Python str, whose UTF-8 is always valid.
+        assert(n > 0);
         out.push_back(c);
         p += n;
         left -= n;
@@ -75,17 +75,10 @@ std::vector<utf8proc_int32_t> code_points(std::string_view s) {
     return out;
 }
 
-nb::object finish(const NDArray& r) {
-    if (r.ndim() == 0) {
-        return first_to_python(r);
-    }
-    return nb::cast(r);
-}
-
 /** Run a kernel on `elements` elements, without the GIL when there are many. */
 template <class F>
 nb::object run(std::int64_t elements, F&& kernel) {
-    return finish(maybe_without_gil(elements, std::forward<F>(kernel)));
+    return result_object(maybe_without_gil(elements, std::forward<F>(kernel)));
 }
 
 std::int64_t joint_size(const std::vector<NDArray>& args) {
@@ -107,47 +100,40 @@ nb::object search_of(nb::handle x, nb::handle pattern, strings::Search kind, con
 void bind_strings(nb::module_& parent) {
     nb::module_ m = parent.def_submodule("strings", "Element-wise functions on string arrays.");
 
-    m.def(
-        "length",
+    def(
+        m, "length",
         [](nb::handle x, nb::handle unit_value) {
-            std::string unit = str_option(unit_value, "length", "unit", "\"bytes\"");
-            if (unit != "code_points" && unit != "bytes") {
-                throw ValueError("length: unit must be \"code_points\" or \"bytes\", got \"" +
-                                 unit + "\"; pass unit=\"code_points\" or unit=\"bytes\"");
-            }
+            std::string unit = choice_arg(unit_value, "length", "unit", {"code_points", "bytes"});
             NDArray a = text_arg(x, "length", "x");
             return run(a.size(), [&] { return strings::length(a, unit == "bytes"); });
         },
-        nb::arg("x"), nb::kw_only(), nb::arg("unit").none() = "code_points",
+        nb::arg("x"), nb::kw_only(), nb::arg("unit") = "code_points",
         "Length of each string in code points (or bytes of UTF-8).");
 
-    m.def(
-        "lower",
+    def(
+        m, "lower",
         [](nb::handle x, nb::handle fold) {
-            if (!PyBool_Check(fold.ptr())) {
-                throw TypeError("lower: 'fold' must be True or False; pass fold=True or "
-                                "fold=False");
-            }
-            NDArray a = text_arg(x, "lower", "x");
             strings::CaseMap map =
-                fold.ptr() == Py_True ? strings::CaseMap::Fold : strings::CaseMap::Lower;
+                bool_arg(fold, "lower", "fold") ? strings::CaseMap::Fold : strings::CaseMap::Lower;
+            NDArray a = text_arg(x, "lower", "x");
             return run(a.size(), [&] { return strings::change_case(a, map); });
         },
         nb::arg("x"), nb::kw_only(), nb::arg("fold") = false,
         "Lower case; fold=True applies full Unicode case folding for caseless comparison.");
 
-    m.def(
-        "upper",
+    def(
+        m, "upper",
         [](nb::handle x) {
             NDArray a = text_arg(x, "upper", "x");
             return run(a.size(), [&] { return strings::change_case(a, strings::CaseMap::Upper); });
         },
         nb::arg("x"), "Upper case by the simple Unicode case mappings.");
 
-    m.def(
-        "normalize",
+    def(
+        m, "normalize",
         [](nb::handle x, nb::handle form_value) {
-            std::string form = str_option(form_value, "normalize", "form", "\"NFC\"");
+            std::string form =
+                choice_arg(form_value, "normalize", "form", {"NFC", "NFD", "NFKC", "NFKD"});
             int options = UTF8PROC_STABLE;
             if (form == "NFC") {
                 options |= UTF8PROC_COMPOSE;
@@ -155,51 +141,35 @@ void bind_strings(nb::module_& parent) {
                 options |= UTF8PROC_DECOMPOSE;
             } else if (form == "NFKC") {
                 options |= UTF8PROC_COMPOSE | UTF8PROC_COMPAT;
-            } else if (form == "NFKD") {
-                options |= UTF8PROC_DECOMPOSE | UTF8PROC_COMPAT;
             } else {
-                throw ValueError("normalize: form must be \"NFC\", \"NFD\", \"NFKC\" or \"NFKD\", "
-                                 "got \"" +
-                                 form + "\"; pass one of these, for example form=\"NFC\"");
+                options |= UTF8PROC_DECOMPOSE | UTF8PROC_COMPAT;
             }
             NDArray a = text_arg(x, "normalize", "x");
             return run(a.size(), [&] { return strings::normalize(a, options); });
         },
-        nb::arg("x"), nb::kw_only(), nb::arg("form").none() = "NFC", "Unicode normalization form.");
+        nb::arg("x"), nb::kw_only(), nb::arg("form") = "NFC", "Unicode normalization form.");
 
-    m.def(
-        "strip",
+    def(
+        m, "strip",
         [](nb::handle x, nb::handle chars, nb::handle side_value) {
-            std::string side = str_option(side_value, "strip", "side", "\"left\"");
-            if (side != "both" && side != "left" && side != "right") {
-                throw ValueError("strip: side must be \"both\", \"left\" or \"right\", got \"" +
-                                 side + "\"; pass one of these, for example side=\"left\"");
-            }
+            std::string side = choice_arg(side_value, "strip", "side", {"both", "left", "right"});
             std::optional<std::string> set;
             if (!chars.is_none()) {
-                if (scalar_kind(chars) != PyScalar::Str) {
-                    throw TypeError("strip: 'chars' must be a str; pass the characters to "
-                                    "remove as one str, for example chars=\" .\"");
-                }
-                set = nb::cast<std::string>(chars);
+                set = str_option(chars, "strip", "chars", "\" .\"");
             }
             NDArray a = text_arg(x, "strip", "x");
             bool left = side != "right", right = side != "left";
             return run(a.size(), [&] { return strings::strip(a, set, left, right); });
         },
-        nb::arg("x"), nb::kw_only(), nb::arg("chars") = nb::none(), nb::arg("side").none() = "both",
+        nb::arg("x"), nb::kw_only(), nb::arg("chars") = nb::none(), nb::arg("side") = "both",
         "Remove white space (or the given characters) from one or both ends.");
 
-    m.def(
-        "pad",
+    def(
+        m, "pad",
         [](nb::handle x, nb::handle length_value, nb::handle side_value, nb::handle fill_value) {
             std::int64_t width = index_arg(length_value, "pad", "length");
-            std::string side = str_option(side_value, "pad", "side", "\"right\"");
+            std::string side = choice_arg(side_value, "pad", "side", {"left", "right", "both"});
             std::string fill = str_option(fill_value, "pad", "value", "\"0\"");
-            if (side != "both" && side != "left" && side != "right") {
-                throw ValueError("pad: side must be \"left\", \"right\" or \"both\", got \"" +
-                                 side + "\"; pass one of these, for example side=\"right\"");
-            }
             if (code_points(fill).size() != 1) {
                 throw ValueError("pad: value must be one character; pass a str of length 1, "
                                  "for example value=\" \"");
@@ -210,55 +180,51 @@ void bind_strings(nb::module_& parent) {
                                                     : strings::Side::Both;
             return run(a.size(), [&] { return strings::pad(a, width, where, fill); });
         },
-        nb::arg("x"), nb::arg("length"), nb::kw_only(), nb::arg("side").none() = "left",
-        nb::arg("value").none() = " ",
+        nb::arg("x"), nb::arg("length"), nb::kw_only(), nb::arg("side") = "left",
+        nb::arg("value") = " ",
         "Pad to at least `length` code points; side=\"left\" pads before the text.");
 
-    m.def(
-        "contains",
+    def(
+        m, "contains",
         [](nb::handle x, nb::handle pattern) {
             return search_of(x, pattern, strings::Search::Contains, "contains", "pattern");
         },
         nb::arg("x"), nb::arg("pattern"), "True where the text contains the pattern.");
 
-    m.def(
-        "starts_with",
+    def(
+        m, "starts_with",
         [](nb::handle x, nb::handle prefix) {
             return search_of(x, prefix, strings::Search::StartsWith, "starts_with", "prefix");
         },
         nb::arg("x"), nb::arg("prefix"), "True where the text starts with the prefix.");
 
-    m.def(
-        "ends_with",
+    def(
+        m, "ends_with",
         [](nb::handle x, nb::handle suffix) {
             return search_of(x, suffix, strings::Search::EndsWith, "ends_with", "suffix");
         },
         nb::arg("x"), nb::arg("suffix"), "True where the text ends with the suffix.");
 
-    m.def(
-        "count",
+    def(
+        m, "count",
         [](nb::handle x, nb::handle pattern) {
             return search_of(x, pattern, strings::Search::Count, "count", "pattern");
         },
         nb::arg("x"), nb::arg("pattern"), "Number of non-overlapping occurrences of the pattern.");
 
-    m.def(
-        "find",
+    def(
+        m, "find",
         [](nb::handle x, nb::handle pattern, nb::handle from_end) {
-            if (!PyBool_Check(from_end.ptr())) {
-                throw TypeError("find: 'from_end' must be True or False; pass from_end=True or "
-                                "from_end=False");
-            }
             return search_of(x, pattern,
-                             from_end.ptr() == Py_True ? strings::Search::FindLast
-                                                       : strings::Search::Find,
+                             bool_arg(from_end, "find", "from_end") ? strings::Search::FindLast
+                                                                    : strings::Search::Find,
                              "find", "pattern");
         },
         nb::arg("x"), nb::arg("pattern"), nb::kw_only(), nb::arg("from_end") = false,
         "Code-point position of the first (or last) occurrence, or -1.");
 
-    m.def(
-        "replace",
+    def(
+        m, "replace",
         [](nb::handle x, nb::handle old_value, nb::handle new_value, nb::handle count_value) {
             std::int64_t limit =
                 count_value.is_none() ? -1 : index_arg(count_value, "replace", "max_replacements");
@@ -271,8 +237,8 @@ void bind_strings(nb::module_& parent) {
         nb::arg("max_replacements") = nb::none(),
         "Replace occurrences of `old` with `new`, at most `max_replacements` times when given.");
 
-    m.def(
-        "slice",
+    def(
+        m, "slice",
         [](nb::handle x, nb::handle start, nb::handle stop) {
             std::optional<std::int64_t> a, b;
             if (!start.is_none()) {
@@ -287,8 +253,8 @@ void bind_strings(nb::module_& parent) {
         nb::arg("x"), nb::kw_only(), nb::arg("start") = nb::none(), nb::arg("stop") = nb::none(),
         "Code points [start, stop) of each string; negative positions count from the end.");
 
-    m.def(
-        "concat",
+    def(
+        m, "concat",
         [](nb::handle arrays_value, nb::handle separator_value) {
             nb::tuple xs = sequence_arg(arrays_value, "concat", "arrays");
             std::string sep = str_option(separator_value, "concat", "separator", "\", \"");
@@ -302,12 +268,12 @@ void bind_strings(nb::module_& parent) {
             }
             return run(joint_size(args), [&] { return strings::concat(args, sep); });
         },
-        nb::arg("arrays"), nb::kw_only(), nb::arg("separator").none() = "",
+        nb::arg("arrays"), nb::kw_only(), nb::arg("separator") = "",
         "Element-wise concatenation of the strings of several arrays (a list or tuple), with "
         "`separator` between the parts.");
 
-    m.def(
-        "split",
+    def(
+        m, "split",
         [](nb::handle x, nb::handle sep_value, nb::handle max_value) {
             NDArray a = text_arg(x, "split", "x");
             if (a.ndim() != 1) {
@@ -326,7 +292,7 @@ void bind_strings(nb::module_& parent) {
                 max_value.is_none() ? -1 : index_arg(max_value, "split", "max_splits");
             auto [values, offsets] =
                 maybe_without_gil(a.size(), [&] { return strings::split(a, sep, limit); });
-            return nb::make_tuple(values, offsets);
+            return nb::make_tuple(to_python(std::move(values)), to_python(std::move(offsets)));
         },
         nb::arg("x"), nb::kw_only(), nb::arg("separator") = nb::none(),
         nb::arg("max_splits") = nb::none(),
@@ -334,15 +300,11 @@ void bind_strings(nb::module_& parent) {
         "values[offsets[i]:offsets[i + 1]]. Without `separator`, runs of white space separate "
         "parts.");
 
-    m.def(
-        "join",
+    def(
+        m, "join",
         [](nb::handle values_value, nb::handle offsets_value, nb::handle separator_value) {
             NDArray values = text_arg(values_value, "join", "values");
-            if (!nb::isinstance<NDArray>(offsets_value)) {
-                throw TypeError("join: offsets must be an int64 array; pass the offsets "
-                                "returned by pyst.strings.split");
-            }
-            NDArray offsets = nb::cast<NDArray>(offsets_value);
+            const NDArray& offsets = array_arg(offsets_value, "join", "offsets");
             if (offsets.dtype() != DType::Int64) {
                 throw TypeError("join: offsets must be an int64 array, got dtype " +
                                 std::string(info(offsets.dtype()).name) +
@@ -356,13 +318,14 @@ void bind_strings(nb::module_& parent) {
             return maybe_without_gil(values.size(),
                                      [&] { return strings::join(values, offsets, sep); });
         },
-        nb::arg("values"), nb::arg("offsets"), nb::kw_only(), nb::arg("separator").none() = "",
+        nb::arg("values"), nb::arg("offsets"), nb::kw_only(), nb::arg("separator") = "",
         "Join segments values[offsets[i]:offsets[i + 1]] into one string each, the inverse of "
         "split.");
 
-    m.def(
-        "_layout",
-        [](const NDArray& x) {
+    def(
+        m, "_layout",
+        [](nb::handle value) {
+            const NDArray& x = array_arg(value, "_layout", "x");
             if (x.dtype() != DType::String) {
                 throw TypeError("_layout: x must be a string array; pass an array of dtype "
                                 "string");

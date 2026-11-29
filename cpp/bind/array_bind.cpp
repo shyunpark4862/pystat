@@ -7,6 +7,7 @@
  */
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <complex>
 #include <cstdint>
@@ -29,6 +30,7 @@
 #include "array/string_heap.hpp"
 #include "base/error.hpp"
 #include "bind/bindings.hpp"
+#include "bind/call.hpp"
 #include "bind/convert.hpp"
 #include "bind/indexing.hpp"
 
@@ -46,10 +48,6 @@ nb::object result_object(NDArray&& a) {
 }
 
 namespace {
-
-std::string python_type_name(nb::handle value) {
-    return nb::type_name(value.type()).c_str();
-}
 
 nb::tuple shape_tuple(const Shape& shape) {
     PyObject* t = PyTuple_New(static_cast<Py_ssize_t>(shape.size()));
@@ -163,7 +161,7 @@ NDArray basic_index(const NDArray& a, nb::handle key, const char* function) {
             throw TypeError(std::string(function) +
                             ": expected int, slice, None, ..., an integer array or a bool "
                             "mask, got " +
-                            python_type_name(h) + "; convert lists with pyst.array");
+                            type_of(h) + "; convert lists with pyst.array");
         }
     }
     for (; axis < static_cast<std::size_t>(a.ndim()); ++axis) {
@@ -204,7 +202,7 @@ void assign(const NDArray& target, nb::handle value) {
         }
     } else {
         throw TypeError("assignment: expected a pystat.ndarray or a Python number, got " +
-                        python_type_name(value) + "; convert with pyst.array(value)");
+                        type_of(value) + "; convert with pyst.array(value)");
     }
     emit_cast_warning("assignment", flags);
 }
@@ -303,10 +301,9 @@ int get_buffer(PyObject* self, Py_buffer* view, int flags) {
 
 /** The array of `self`, which CPython passes to the slots of the ndarray type. */
 const NDArray& self_array(PyObject* self) {
+    // CPython passes these slots and methods an instance of the type only.
     const NDArray* a = array_ptr(self);
-    if (a == nullptr) {
-        throw nb::type_error("expected a pystat.ndarray");
-    }
+    assert(a != nullptr);
     return *a;
 }
 
@@ -678,7 +675,7 @@ void discover(nb::handle obj, std::size_t depth, Discovery& d) {
         break;
     case PyScalar::None:
         throw TypeError("array: elements must be Python bool, int, float, complex or str, got " +
-                        python_type_name(obj) + "; convert the elements to one of these first");
+                        type_of(obj) + "; convert the elements to one of these first");
     }
 }
 
@@ -735,8 +732,8 @@ void fill_strings(nb::handle obj, char*& p, WarningFlags& flags, StringHeap& hea
 }
 
 NDArray array_from_python(nb::handle obj, nb::handle dtype_value) {
-    if (nb::isinstance<NDArray>(obj)) {
-        NDArray a = nb::cast<NDArray>(obj);
+    if (const NDArray* given = array_ptr(obj)) {
+        const NDArray& a = *given;
         if (dtype_value.is_none()) {
             return maybe_without_gil(a.size(), [&] { return a.copy(); });
         }
@@ -752,7 +749,7 @@ NDArray array_from_python(nb::handle obj, nb::handle dtype_value) {
             throw ValueError("array: a scalar would give a zero-dimensional array, which pystat "
                              "does not have; use pyst.full((1,), value)");
         }
-        throw TypeError("array: expected a list or tuple, got " + python_type_name(obj) +
+        throw TypeError("array: expected a list or tuple, got " + type_of(obj) +
                         "; use pyst.asarray for objects with the buffer protocol");
     }
     Discovery d;
@@ -802,14 +799,14 @@ NDArray array_from_python(nb::handle obj, nb::handle dtype_value) {
 
 NDArray asarray(nb::handle obj, nb::handle dtype_value) {
     NDArray a;
-    if (nb::isinstance<NDArray>(obj)) {
-        a = nb::cast<NDArray>(obj);
+    if (const NDArray* given = array_ptr(obj)) {
+        a = *given;
     } else if (PyObject_CheckBuffer(obj.ptr())) {
         a = from_buffer(obj);
     } else {
         // TODO: DLPack import follows with the interoperability tests.
         throw TypeError("asarray: expected an object with the buffer protocol, got " +
-                        python_type_name(obj) + "; use pyst.array for lists and tuples");
+                        type_of(obj) + "; use pyst.array for lists and tuples");
     }
     if (dtype_value.is_none()) {
         return a;
@@ -850,7 +847,7 @@ NDArray arange(nb::handle start, nb::handle stop, nb::handle step, nb::handle dt
         PyScalar k = scalar_kind(h);
         if (k != PyScalar::Int && k != PyScalar::Float) {
             throw TypeError("arange: expected int or float for start, stop and step, got " +
-                            python_type_name(h) + "; pass Python int or float values");
+                            type_of(h) + "; pass Python int or float values");
         }
     }
     NDArray out;
@@ -909,8 +906,9 @@ NDArray arange(nb::handle start, nb::handle stop, nb::handle step, nb::handle dt
     return converted;
 }
 
-NDArray linspace(nb::handle start_value, nb::handle stop_value, nb::handle num_value, bool endpoint,
-                 nb::handle dtype_value) {
+NDArray linspace(nb::handle start_value, nb::handle stop_value, nb::handle num_value,
+                 nb::handle endpoint_value, nb::handle dtype_value) {
+    bool endpoint = bool_arg(endpoint_value, "linspace", "endpoint");
     double start = float_arg(start_value, "linspace", "start");
     double stop = float_arg(stop_value, "linspace", "stop");
     std::int64_t num = index_arg(num_value, "linspace", "count");
@@ -959,53 +957,56 @@ void bind_array(nb::module_& m) {
     nb::class_<NDArray> cls(m, "ndarray", nb::type_slots(slots.data()), nb::pooled(),
                             "An n-dimensional array of one dtype.");
     g_ndarray_type = reinterpret_cast<PyTypeObject*>(cls.ptr());
-    cls.def(
-           "astype",
-           [](const NDArray& a, nb::handle dtype_value) {
-               DType dtype = dtype_arg(dtype_value, "astype", "dtype");
-               WarningFlags flags;
-               NDArray out = maybe_without_gil(a.size(), [&] { return cast(a, dtype, flags); });
-               emit_cast_warning("astype", flags);
-               return to_python(std::move(out));
-           },
-           nb::arg("dtype"),
-           "Return a copy converted to `dtype` by the casting rules; lossy conversions emit "
-           "CastWarning.")
-        .def(
-            "copy",
-            [](const NDArray& a) {
-                return to_python(maybe_without_gil(a.size(), [&] { return a.copy(); }));
-            },
-            "Return a C-contiguous copy.")
-        .def(
-            "reshape",
-            [](const NDArray& a, nb::handle shape) {
-                return to_python(a.reshaped(shape_arg(shape, "reshape")));
-            },
-            nb::arg("shape"),
-            "Return the elements with a new shape: a view when the layout allows it, otherwise a "
-            "copy. One extent may be -1.")
-        .def(
-            "item",
-            [](const NDArray& a) {
-                if (a.size() != 1) {
-                    throw ValueError("item: the array has " + std::to_string(a.size()) +
-                                     " elements; item() needs exactly one");
-                }
-                return first_to_python(a);
-            },
-            "Return the only element as a Python scalar.")
-        .def(
-            "to_numpy",
-            [](nb::handle self) {
-                // numpy.asarray is looked up once and kept for the life of the process; a later
-                // import of the module returns the same object.
-                static PyObject* asarray =
-                    nb::object(nb::module_::import_("numpy").attr("asarray")).release().ptr();
-                return nb::handle(asarray)(self);
-            },
-            "Return a NumPy array that shares this array's memory (NumPy must be installed).")
-        .def("__repr__", &format_array)
+    def_method(
+        cls, "astype",
+        [](nb::handle self, nb::handle dtype_value) {
+            const NDArray& a = self_array(self.ptr());
+            DType dtype = dtype_arg(dtype_value, "astype", "dtype");
+            WarningFlags flags;
+            NDArray out = maybe_without_gil(a.size(), [&] { return cast(a, dtype, flags); });
+            emit_cast_warning("astype", flags);
+            return to_python(std::move(out));
+        },
+        nb::arg("dtype"),
+        "Return a copy converted to `dtype` by the casting rules; lossy conversions emit "
+        "CastWarning.");
+    def_method(
+        cls, "copy",
+        [](nb::handle self) {
+            const NDArray& a = self_array(self.ptr());
+            return to_python(maybe_without_gil(a.size(), [&] { return a.copy(); }));
+        },
+        "Return a C-contiguous copy.");
+    def_method(
+        cls, "reshape",
+        [](nb::handle self, nb::handle shape) {
+            return to_python(self_array(self.ptr()).reshaped(shape_arg(shape, "reshape")));
+        },
+        nb::arg("shape"),
+        "Return the elements with a new shape: a view when the layout allows it, otherwise a "
+        "copy. One extent may be -1.");
+    def_method(
+        cls, "item",
+        [](nb::handle self) {
+            const NDArray& a = self_array(self.ptr());
+            if (a.size() != 1) {
+                throw ValueError("item: the array has " + std::to_string(a.size()) +
+                                 " elements; item() needs exactly one");
+            }
+            return first_to_python(a);
+        },
+        "Return the only element as a Python scalar.");
+    def_method(
+        cls, "to_numpy",
+        [](nb::handle self) {
+            // numpy.asarray is looked up once and kept for the life of the process; a later
+            // import of the module returns the same object.
+            static PyObject* asarray =
+                nb::object(nb::module_::import_("numpy").attr("asarray")).release().ptr();
+            return nb::handle(asarray)(self);
+        },
+        "Return a NumPy array that shares this array's memory (NumPy must be installed).");
+    cls.def("__repr__", &format_array)
         .def("__str__", &format_array_values)
         .def("__bool__",
              [](const NDArray&) -> bool {
@@ -1027,9 +1028,11 @@ void bind_array(nb::module_& m) {
 
     // State protocol: dtype name, shape and the C-order bytes; protocol 5 passes the bytes as an
     // out-of-band PickleBuffer. String arrays travel as a list of str.
-    cls.def(
-        "__reduce_ex__",
-        [](const NDArray& a, int protocol) {
+    def_method(
+        cls, "__reduce_ex__",
+        [](nb::handle self, nb::handle protocol_value) {
+            const NDArray& a = self_array(self.ptr());
+            std::int64_t protocol = index_arg(protocol_value, "__reduce_ex__", "protocol");
             nb::object core = nb::module_::import_("pystat._state");
             nb::tuple shape = shape_tuple(a.shape());
             if (a.dtype() == DType::String) {
@@ -1054,12 +1057,19 @@ void bind_array(nb::module_& m) {
                 core.attr("array_from_bytes"),
                 nb::make_tuple(payload, std::string(info(a.dtype()).name), shape));
         },
-        nb::arg("protocol"));
-    cls.def("__copy__", &NDArray::copy);
-    cls.def("__deepcopy__", [](const NDArray& a, nb::handle) { return a.copy(); }, nb::arg("memo"));
-    m.def(
-        "_array_from_bytes",
-        [](nb::handle payload, const std::string& dtype_name, nb::handle shape_value) {
+        nb::arg("protocol"), "Return the state of the array for pickle.");
+    def_method(
+        cls, "__copy__", [](nb::handle self) { return self_array(self.ptr()).copy(); },
+        "Return a copy.");
+    def_method(
+        cls, "__deepcopy__",
+        [](nb::handle self, nb::handle) { return self_array(self.ptr()).copy(); }, nb::arg("memo"),
+        "Return a copy.");
+    def(
+        m, "_array_from_bytes",
+        [](nb::handle payload, nb::handle dtype_value, nb::handle shape_value) {
+            std::string dtype_name =
+                PyUnicode_Check(dtype_value.ptr()) ? nb::cast<std::string>(dtype_value) : "";
             auto d = dtype_from_name(dtype_name);
             if (!d || *d == DType::String) {
                 throw ValueError("ndarray: unrecognized saved dtype \"" + dtype_name +
@@ -1082,25 +1092,28 @@ void bind_array(nb::module_& m) {
             PyBuffer_Release(&view);
             return out;
         },
+        nb::arg("payload"), nb::arg("dtype"), nb::arg("shape"),
         "Rebuild an array from its saved state (internal).");
-    m.def(
-        "_array_from_strings",
+    def(
+        m, "_array_from_strings",
         [](nb::handle items, nb::handle shape_value) {
             nb::object array = nb::module_::import_("pystat").attr("array");
-            NDArray flat = nb::cast<NDArray>(array(items, "dtype"_a = "string"));
-            return flat.reshaped(shape_arg(shape_value, "ndarray"));
+            nb::object flat = array(items, "dtype"_a = "string");
+            return array_ptr(flat)->reshaped(shape_arg(shape_value, "ndarray"));
         },
+        nb::arg("items"), nb::arg("shape"),
         "Rebuild a string array from its saved state (internal).");
     cls.attr("__array_ufunc__") = nb::none();
 
-    m.def("array", &array_from_python, nb::arg("obj"), nb::kw_only(), nb::arg("dtype") = nb::none(),
-          "Return a new array from nested lists or tuples of Python numbers, or a copy of an "
-          "array; `dtype` converts by the casting rules.");
-    m.def("asarray", &asarray, nb::arg("obj"), nb::kw_only(), nb::arg("dtype") = nb::none(),
-          "Return an array that shares the memory of an object with the buffer protocol, copying "
-          "only when a dtype conversion is needed.");
-    m.def(
-        "zeros",
+    def(m, "array", &array_from_python, nb::arg("obj"), nb::kw_only(),
+        nb::arg("dtype") = nb::none(),
+        "Return a new array from nested lists or tuples of Python numbers, or a copy of an "
+        "array; `dtype` converts by the casting rules.");
+    def(m, "asarray", &asarray, nb::arg("obj"), nb::kw_only(), nb::arg("dtype") = nb::none(),
+        "Return an array that shares the memory of an object with the buffer protocol, copying "
+        "only when a dtype conversion is needed.");
+    def(
+        m, "zeros",
         [](nb::handle shape, nb::handle dtype_value) {
             DType dtype =
                 dtype_value.is_none() ? DType::Float64 : dtype_arg(dtype_value, "zeros", "dtype");
@@ -1109,8 +1122,8 @@ void bind_array(nb::module_& m) {
         },
         nb::arg("shape"), nb::kw_only(), nb::arg("dtype") = nb::none(),
         "Return an array of zeros.");
-    m.def(
-        "full",
+    def(
+        m, "full",
         [](nb::handle shape, nb::handle value, nb::handle dtype_value) {
             DType dtype = dtype_value.is_none() ? natural_dtype(scalar_kind(value))
                                                 : dtype_arg(dtype_value, "full", "dtype");
@@ -1119,18 +1132,18 @@ void bind_array(nb::module_& m) {
         nb::arg("shape"), nb::arg("value"), nb::kw_only(), nb::arg("dtype") = nb::none(),
         "Return an array filled with `value`; without `dtype` the value's Python type decides "
         "(bool, int64, float64 or complex128).");
-    m.def("arange", &arange, nb::arg("start"), nb::arg("stop"), nb::kw_only(),
-          nb::arg("step") = nb::int_(1), nb::arg("dtype") = nb::none(),
-          "Return evenly spaced values in [start, stop): int64 when all bounds are ints, "
-          "otherwise float64.");
-    m.def("linspace", &linspace, nb::arg("start"), nb::arg("stop"), nb::arg("count"), nb::kw_only(),
-          nb::arg("endpoint") = true, nb::arg("dtype") = nb::none(),
-          "Return `count` evenly spaced values from `start` to `stop`.");
-    m.def("eye", &eye, nb::arg("n"), nb::kw_only(), nb::arg("m") = nb::none(),
-          nb::arg("k") = nb::int_(0), nb::arg("dtype") = nb::none(),
-          "Return an n x m array with ones on diagonal k and zeros elsewhere.");
-    m.def(
-        "set_print_options",
+    def(m, "arange", &arange, nb::arg("start"), nb::arg("stop"), nb::kw_only(),
+        nb::arg("step") = nb::int_(1), nb::arg("dtype") = nb::none(),
+        "Return evenly spaced values in [start, stop): int64 when all bounds are ints, "
+        "otherwise float64.");
+    def(m, "linspace", &linspace, nb::arg("start"), nb::arg("stop"), nb::arg("count"),
+        nb::kw_only(), nb::arg("endpoint") = true, nb::arg("dtype") = nb::none(),
+        "Return `count` evenly spaced values from `start` to `stop`.");
+    def(m, "eye", &eye, nb::arg("n"), nb::kw_only(), nb::arg("m") = nb::none(),
+        nb::arg("k") = nb::int_(0), nb::arg("dtype") = nb::none(),
+        "Return an n x m array with ones on diagonal k and zeros elsewhere.");
+    def(
+        m, "set_print_options",
         [](nb::handle threshold, nb::handle edge_items, nb::handle width) {
             // Every value is read and checked before any option changes.
             auto read = [](nb::handle value, const char* parameter, std::int64_t least,

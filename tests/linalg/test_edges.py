@@ -322,7 +322,7 @@ def test_keyword_only_options():
         L.block_diag(i, i)
     with pytest.raises(TypeError, match="list or tuple"):
         L.block_diag(i)
-    with pytest.raises(TypeError, match="each element of 'arrays'"):
+    with pytest.raises(TypeError, match="expected a pystat.ndarray for 'arrays'"):
         L.block_diag([i, [[1.0]]])
     with pytest.raises(ValueError, match="at least one"):
         L.block_diag([])

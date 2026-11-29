@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
  * @file
- * Argument readers and the ConvergenceWarning shared by the bindings of pystat.linalg and
- * pystat.sparse (linalg_bind.cpp and sparse_bind.cpp). A wrong type is a TypeError and a value
- * outside an option's set or range a ValueError (conventions section 7), in the message format
- * `<function>: <what is wrong>; <how to fix it>`.
+ * The eigenvalue range options and the ConvergenceWarning shared by the bindings of
+ * pystat.linalg and pystat.sparse (linalg_bind.cpp and sparse_bind.cpp); the general argument
+ * readers are those of bind/convert.hpp.
  */
 
 #pragma once
@@ -28,92 +27,13 @@
 
 namespace pyst::bind::linalg_args {
 
-/** A data argument that must be a pystat.ndarray. */
-inline NDArray array_arg(nb::handle value, const char* function, const char* name) {
-    if (!nb::isinstance<NDArray>(value)) {
-        throw TypeError(std::string(function) + ": expected pystat.ndarray for '" + name +
-                        "', got " + nb::type_name(value.type()).c_str() + array_hint(value, name));
-    }
-    return nb::cast<NDArray>(value);
-}
-
-/** "a", "b" or "c" for the values of a choice. */
-inline std::string choice_list(std::initializer_list<const char*> values) {
-    std::string text;
-    std::size_t i = 0;
-    for (const char* v : values) {
-        text +=
-            (i == 0 ? "" : (i + 1 == values.size() ? " or " : ", ")) + std::string("\"") + v + "\"";
-        ++i;
-    }
-    return text;
-}
-
-/**
- * A string option with a fixed set of values: the value given. Another type is a TypeError, a
- * string outside the set a ValueError; both name the accepted values.
- */
-inline std::string choice_arg(nb::handle value, const char* function, const char* name,
-                              std::initializer_list<const char*> values) {
-    if (!nb::isinstance<nb::str>(value)) {
-        throw TypeError(std::string(function) + ": expected a str for '" + name + "', got " +
-                        nb::type_name(value.type()).c_str() + "; pass " + name + "=" +
-                        choice_list(values));
-    }
-    std::string s = nb::cast<std::string>(value);
-    for (const char* v : values) {
-        if (s == v) {
-            return s;
-        }
-    }
-    throw ValueError(std::string(function) + ": " + name + " must be " + choice_list(values) +
-                     ", got \"" + s + "\"; pass one of these");
-}
-
-/** A real number option (an int or a float, not a bool), at least 0. */
-inline double non_negative_arg(nb::handle value, const char* function, const char* name) {
-    double v = float_arg(value, function, name);
-    if (!(v >= 0)) {
-        throw ValueError(std::string(function) + ": " + name + " must be a number >= 0, got " +
-                         nb::cast<std::string>(nb::repr(value)) + "; pass " + name +
-                         "=0 or a positive value");
-    }
-    return v;
-}
-
-/** A tolerance option: None for the default, or a real number >= 0. */
-inline std::optional<double> tolerance_arg(nb::handle value, const char* function,
-                                           const char* name) {
-    if (value.is_none()) {
-        return std::nullopt;
-    }
-    return non_negative_arg(value, function, name);
-}
-
-/** An integer option of at least `minimum`, or None for the default. */
-inline std::optional<std::int64_t> count_arg(nb::handle value, const char* function,
-                                             const char* name, std::int64_t minimum) {
-    if (value.is_none()) {
-        return std::nullopt;
-    }
-    std::int64_t v = index_arg(value, function, name);
-    if (v < minimum) {
-        throw ValueError(std::string(function) + ": " + name + " must be at least " +
-                         std::to_string(minimum) + ", got " + std::to_string(v) + "; pass " + name +
-                         "=" + std::to_string(minimum) +
-                         " or more, or None for the "
-                         "default");
-    }
-    return v;
-}
-
 /** A pair option (a tuple of two values), or None; false for None. */
 inline bool pair_arg(nb::handle value, const char* function, const char* name, nb::handle& first,
                      nb::handle& second, const char* example) {
     if (value.is_none()) {
         return false;
     }
-    if (!nb::isinstance<nb::tuple>(value) || nb::len(value) != 2) {
+    if (!PyTuple_Check(value.ptr()) || PyTuple_GET_SIZE(value.ptr()) != 2) {
         throw TypeError(std::string(function) + ": '" + name +
                         "' must be a tuple of two values or None; pass for example " + name + "=" +
                         example);

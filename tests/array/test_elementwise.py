@@ -222,7 +222,8 @@ def test_element_wise_keyword_messages():
     ):
         pyst.exp(1.5, ot=None)
     with pytest.raises(
-        TypeError, match=r"^atan2: unknown keyword argument 'c'; the keyword arguments are 'a', 'b'"
+        TypeError,
+        match=r"^atan2: unknown keyword argument 'c'; the arguments are 'a', 'b' and 'out'",
     ):
         pyst.atan2(1.0, 2.0, c=3)
     with pytest.raises(TypeError, match=r"^exp: takes 1 positional argument, got 2"):

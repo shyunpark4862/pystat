@@ -88,24 +88,7 @@ std::vector<PyType_Slot> elementwise_slots();
 /** Register the element-wise functions and the remaining ndarray operator methods. */
 void bind_elementwise(nb::module_& m);
 
-/**
- * A float64 kernel of one Python float for add_scalar_path: sets `y` and returns true when the
- * value needs nothing more (no warning, no error); false sends the call to the full function.
- */
-using ScalarKernel = bool (*)(double x, double& y);
-
-/**
- * Give the function `name` of `m` a path for one exact Python float without keywords: the
- * function object is replaced by a built-in with CPython's fast-call convention that computes
- * such a call with `kernel` and passes every other call, unchanged, to the original function
- * (which also handles the calls the kernel declines). `signature` is the text signature, such
- * as "(x, *, out=None)"; the docstring is that of the original function. The kernel must give
- * the bits that the original function gives for the same float. At most 32
- * functions can have one.
- */
-void add_scalar_path(nb::module_& m, const char* name, const char* signature, ScalarKernel kernel);
-
-/** Register reductions, scans, diff, the softmax family and concat. */
+/** Register reductions, scans, diff and the softmax family. */
 void bind_reduce(nb::module_& m);
 
 /** Register the shape and selection functions. */
@@ -155,13 +138,20 @@ linalg::LinearMap dense_map(const NDArray& a, DType d);
 template <class F>
 decltype(auto) without_gil(F&& body);
 
-/** Inputs of at least this many elements run without the GIL (foundation section 5). */
+/**
+ * Work of at least this many element passes runs without the GIL (foundation section 5): below
+ * it, releasing and taking the GIL back costs more than another thread could gain.
+ */
 inline constexpr std::int64_t kGilReleaseElements = std::int64_t{1} << 14;
 
-/** `body()` without the GIL when the input has `elements` or more elements, else with it. */
+/**
+ * `body()` without the GIL when its work, in passes over one element, reaches
+ * kGilReleaseElements, else with it. Most kernels pass their element count; kernels that do more
+ * work per element pass an estimate of it.
+ */
 template <class F>
-decltype(auto) maybe_without_gil(std::int64_t elements, F&& body) {
-    if (elements >= kGilReleaseElements) {
+decltype(auto) maybe_without_gil(std::int64_t work, F&& body) {
+    if (work >= kGilReleaseElements) {
         return without_gil(std::forward<F>(body));
     }
     return body();

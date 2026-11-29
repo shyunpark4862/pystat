@@ -23,39 +23,12 @@
 #include "array/reduce.hpp"
 #include "base/error.hpp"
 #include "bind/bindings.hpp"
+#include "bind/call.hpp"
 #include "bind/convert.hpp"
 
 namespace pyst::bind {
 
 namespace {
-
-NDArray array_arg(nb::handle x, const char* name, const char* parameter = "x") {
-    if (!nb::isinstance<NDArray>(x)) {
-        throw TypeError(std::string(name) + ": expected a pystat.ndarray for '" + parameter +
-                        "', got " + nb::type_name(x.type()).c_str() + array_hint(x, parameter));
-    }
-    return nb::cast<NDArray>(x);
-}
-
-int axis_of(nb::handle axis, int ndim, const char* name) {
-    std::int64_t a = index_arg(axis, name, "axis");
-    std::int64_t b = a < 0 ? a + ndim : a;
-    if (b < 0 || b >= ndim) {
-        throw ValueError(std::string(name) + ": axis " + std::to_string(a) +
-                         " is out of range for " + std::to_string(ndim) +
-                         " dimensions; pass an axis from " + std::to_string(-ndim) + " to " +
-                         std::to_string(ndim - 1));
-    }
-    return static_cast<int>(b);
-}
-
-bool bool_arg(nb::handle value, const char* name, const char* parameter) {
-    if (!PyBool_Check(value.ptr())) {
-        throw TypeError(std::string(name) + ": '" + parameter + "' must be True or False; pass " +
-                        parameter + "=True or " + parameter + "=False");
-    }
-    return value.ptr() == Py_True;
-}
 
 NDArray int64_vector(const std::vector<std::int64_t>& v) {
     NDArray a = NDArray::allocate(DType::Int64, {static_cast<std::int64_t>(v.size())});
@@ -64,8 +37,8 @@ NDArray int64_vector(const std::vector<std::int64_t>& v) {
 }
 
 /** A real array argument of the statistics here: complex and string arrays are rejected. */
-NDArray real_arg(nb::handle x, const char* name) {
-    NDArray a = array_arg(x, name);
+const NDArray& real_arg(nb::handle x, const char* name) {
+    const NDArray& a = array_arg(x, name, "x");
     if (info(a.dtype()).kind == 'c' || a.dtype() == DType::String) {
         throw TypeError(std::string(name) + ": x must be real, got dtype " +
                         std::string(info(a.dtype()).name) +
@@ -84,17 +57,20 @@ std::vector<double> float64_values(const NDArray& a) {
 }
 
 /** quantile under the name `name` (median calls it with q = 0.5). */
-nb::object quantile_impl(nb::handle x, nb::handle q, nb::handle axis, const std::string& method,
-                         nb::handle weights, nb::handle keepdims, const std::string& nan,
+nb::object quantile_impl(nb::handle x, nb::handle q, nb::handle axis, nb::handle method_value,
+                         nb::handle weights, nb::handle keepdims, nb::handle nan,
                          const char* name) {
-    NDArray a = real_arg(x, name);
-    int type = quantile_method(method, name);
+    const NDArray& a = real_arg(x, name);
+    if (!PyUnicode_Check(method_value.ptr())) {
+        throw TypeError(std::string(name) + ": expected a str for 'method', got " +
+                        type_of(method_value) + "; pass a method name such as method=\"linear\"");
+    }
+    int type = quantile_method(nb::cast<std::string>(method_value), name);
     std::vector<double> ps;
     Shape q_shape;
-    if (nb::isinstance<NDArray>(q)) {
-        NDArray qa = nb::cast<NDArray>(q);
-        ps = float64_values(qa);
-        q_shape = qa.shape();
+    if (const NDArray* qa = array_ptr(q)) {
+        ps = float64_values(*qa);
+        q_shape = qa->shape();
     } else {
         ps.push_back(float_arg(q, name, "q"));
     }
@@ -107,31 +83,14 @@ nb::object quantile_impl(nb::handle x, nb::handle q, nb::handle axis, const std:
     bool keep = bool_arg(keepdims, name, "keepdims");
     std::vector<int> axes;
     if (!axis.is_none()) {
-        std::vector<std::int64_t> raw;
-        if (PyTuple_Check(axis.ptr()) || PyList_Check(axis.ptr())) {
-            for (nb::handle h : nb::borrow<nb::sequence>(axis)) {
-                raw.push_back(index_arg(h, name, "axis"));
-            }
-        } else {
-            raw.push_back(index_arg(axis, name, "axis"));
-        }
-        axes = normalize_axes(raw, a.ndim(), name);
+        axes = axes_arg(axis, a.ndim(), name);
+        std::sort(axes.begin(), axes.end());
     } else {
         for (int d = 0; d < a.ndim(); ++d) {
             axes.push_back(d);
         }
     }
-    NanPolicy policy;
-    if (nan == "propagate") {
-        policy = NanPolicy::Propagate;
-    } else if (nan == "omit") {
-        policy = NanPolicy::Omit;
-    } else if (nan == "raise") {
-        policy = NanPolicy::Raise;
-    } else {
-        throw ValueError(std::string(name) + ": unknown nan \"" + nan +
-                         "\"; use nan=\"propagate\", \"omit\" or \"raise\"");
-    }
+    NanPolicy policy = nan_arg(nan, name);
     NDArray wa;
     if (!weights.is_none()) {
         if (type != 1) {
@@ -149,10 +108,7 @@ nb::object quantile_impl(nb::handle x, nb::handle q, nb::handle axis, const std:
         return quantile(a, ps, q_shape, axes, type, weights.is_none() ? nullptr : &wa, keep, policy,
                         name);
     });
-    if (out.ndim() == 0) {
-        return nb::float_(*reinterpret_cast<const double*>(out.data()));
-    }
-    return nb::cast(out);
+    return result_object(std::move(out));
 }
 
 /**
@@ -165,11 +121,17 @@ std::vector<std::vector<double>> histogram_bins(const std::vector<NDArray>& data
     std::vector<std::vector<double>> edges(dims);
     for (std::size_t d = 0; d < dims; ++d) {
         nb::handle b = bins;
+        nb::tuple per_column;
         if ((PyTuple_Check(bins.ptr()) || PyList_Check(bins.ptr())) && dims > 1) {
-            b = nb::borrow<nb::sequence>(bins)[d];
+            per_column = sequence_arg(bins, "histogram", "bins");
+            if (per_column.size() != dims) {
+                throw ValueError("histogram: bins needs one entry per coordinate (" +
+                                 std::to_string(dims) + "); pass a count or edges per column");
+            }
+            b = per_column[d];
         }
-        if (nb::isinstance<NDArray>(b)) {
-            edges[d] = float64_values(nb::cast<NDArray>(b));
+        if (const NDArray* given = array_ptr(b)) {
+            edges[d] = float64_values(*given);
             bool finite = std::all_of(edges[d].begin(), edges[d].end(),
                                       [](double v) { return std::isfinite(v); });
             if (edges[d].size() < 2 || !finite ||
@@ -189,10 +151,21 @@ std::vector<std::vector<double>> histogram_bins(const std::vector<NDArray>& data
         }
         double bounds[2] = {0.0, 0.0};
         if (!range.is_none()) {
-            nb::sequence r = nb::borrow<nb::sequence>(range);
-            nb::sequence rr = dims > 1 ? nb::borrow<nb::sequence>(r[d]) : r;
-            bounds[0] = float_arg(rr[0], "histogram", "range");
-            bounds[1] = float_arg(rr[1], "histogram", "range");
+            nb::tuple r = sequence_arg(range, "histogram", "range");
+            if (dims > 1) {
+                if (r.size() != dims) {
+                    throw ValueError("histogram: range needs one (low, high) pair per "
+                                     "coordinate; pass " +
+                                     std::to_string(dims) + " pairs");
+                }
+                r = sequence_arg(r[d], "histogram", "range");
+            }
+            if (r.size() != 2) {
+                throw ValueError("histogram: range must be two numbers (low, high); pass for "
+                                 "example range=(0, 1)");
+            }
+            bounds[0] = float_arg(r[0], "histogram", "range");
+            bounds[1] = float_arg(r[1], "histogram", "range");
             if (!std::isfinite(bounds[0]) || !std::isfinite(bounds[1]) ||
                 !(bounds[0] < bounds[1])) {
                 throw ValueError("histogram: range must be two finite numbers with low < "
@@ -215,18 +188,18 @@ struct Pair {
     NDArray a, b;
 };
 
-Pair pair_arg(nb::handle a, nb::handle b, const char* name) {
+Pair set_operands(nb::handle a, nb::handle b, const char* name) {
     return {array_arg(a, name, "a"), array_arg(b, name, "b")};
 }
 
 } // namespace
 
 void bind_sort(nb::module_& m) {
-    m.def(
-        "sort",
+    def(
+        m, "sort",
         [](nb::handle x, nb::handle axis, nb::handle descending) {
-            NDArray a = array_arg(x, "sort");
-            int ax = axis_of(axis, a.ndim(), "sort");
+            const NDArray& a = array_arg(x, "sort", "x");
+            int ax = axis_arg(axis, a.ndim(), "sort");
             bool desc = bool_arg(descending, "sort", "descending");
             return maybe_without_gil(a.size(), [&] { return sort(a, ax, desc); });
         },
@@ -236,8 +209,8 @@ void bind_sort(nb::module_& m) {
     // argsort of one array, lexical_argsort of several keys (a list or tuple).
     for (bool lexical : {false, true}) {
         const char* name = lexical ? "lexical_argsort" : "argsort";
-        m.def(
-            name,
+        def(
+            m, name,
             [lexical, name](nb::handle data, nb::handle axis, nb::handle descending,
                             nb::handle stable) {
                 std::vector<NDArray> keys;
@@ -258,7 +231,7 @@ void bind_sort(nb::module_& m) {
                                          ": every key needs the same shape; broadcast them first");
                     }
                 }
-                int ax = axis_of(axis, keys.front().ndim(), name);
+                int ax = axis_arg(axis, keys.front().ndim(), name);
                 bool desc = bool_arg(descending, name, "descending");
                 bool keep = bool_arg(stable, name, "stable");
                 return maybe_without_gil(keys.front().size(),
@@ -274,11 +247,11 @@ void bind_sort(nb::module_& m) {
 
     for (bool indices : {false, true}) {
         const char* name = indices ? "argpartition" : "partition";
-        m.def(
-            name,
+        def(
+            m, name,
             [indices, name](nb::handle x, nb::handle k, nb::handle axis) {
-                NDArray a = array_arg(x, name);
-                int ax = axis_of(axis, a.ndim(), name);
+                const NDArray& a = array_arg(x, name, "x");
+                int ax = axis_arg(axis, a.ndim(), name);
                 std::int64_t kk = index_arg(k, name, "k");
                 return maybe_without_gil(a.size(),
                                          [&] { return partition(a, kk, ax, indices, name); });
@@ -290,52 +263,47 @@ void bind_sort(nb::module_& m) {
                       "and larger ones after.");
     }
 
-    m.def(
-        "searchsorted",
-        [](nb::handle sorted, nb::handle values, const std::string& side) {
-            if (side != "left" && side != "right") {
-                throw ValueError("searchsorted: unknown side \"" + side +
-                                 "\"; use side=\"left\" or \"right\"");
-            }
-            NDArray sa = array_arg(sorted, "searchsorted", "x");
-            NDArray va = array_arg(values, "searchsorted", "values");
+    def(
+        m, "searchsorted",
+        [](nb::handle sorted, nb::handle values, nb::handle side_value) {
+            std::string side = choice_arg(side_value, "searchsorted", "side", {"left", "right"});
+            const NDArray& sa = array_arg(sorted, "searchsorted", "x");
+            const NDArray& va = array_arg(values, "searchsorted", "values");
             return maybe_without_gil(va.size(),
                                      [&] { return searchsorted(sa, va, side == "right"); });
         },
         nb::arg("x"), nb::arg("values"), nb::kw_only(), nb::arg("side") = "left",
         "Insertion positions of values in a sorted one-dimensional array.");
 
-    m.def(
-        "unique",
-        [](nb::handle x, nb::handle axis, const std::string& order, nb::handle return_index,
+    def(
+        m, "unique",
+        [](nb::handle x, nb::handle axis, nb::handle order_value, nb::handle return_index,
            nb::handle return_inverse, nb::handle return_counts) -> nb::object {
-            NDArray a = array_arg(x, "unique");
+            const NDArray& a = array_arg(x, "unique", "x");
             if (!axis.is_none()) {
                 // TODO: unique subarrays along an axis follow with the row hashing kernels.
+                index_arg(axis, "unique", "axis");
                 throw ValueError("unique: axis is not available yet; use axis=None");
             }
-            if (order != "sorted" && order != "first") {
-                throw ValueError("unique: unknown order \"" + order +
-                                 "\"; use order=\"sorted\" or \"first\"");
-            }
+            std::string order = choice_arg(order_value, "unique", "order", {"sorted", "first"});
             bool ri = bool_arg(return_index, "unique", "return_indices");
             bool rv = bool_arg(return_inverse, "unique", "return_inverse");
             bool rc = bool_arg(return_counts, "unique", "return_counts");
             bool first = order == "first";
             Unique u = maybe_without_gil(a.size(), [&] { return unique(a, first, ri, rv, rc); });
             if (!ri && !rv && !rc) {
-                return nb::cast(u.values);
+                return to_python(std::move(u.values));
             }
             nb::list out;
-            out.append(nb::cast(u.values));
+            out.append(to_python(std::move(u.values)));
             if (ri) {
-                out.append(nb::cast(int64_vector(u.first_index)));
+                out.append(to_python(int64_vector(u.first_index)));
             }
             if (rv) {
-                out.append(nb::cast(int64_vector(u.inverse).reshaped(a.shape())));
+                out.append(to_python(int64_vector(u.inverse).reshaped(a.shape())));
             }
             if (rc) {
-                out.append(nb::cast(int64_vector(u.counts)));
+                out.append(to_python(int64_vector(u.counts)));
             }
             return nb::tuple(out);
         },
@@ -345,56 +313,58 @@ void bind_sort(nb::module_& m) {
         "Distinct values, sorted or in order of first appearance; optionally the first index of "
         "each, the code of every input element (factorization) and the counts.");
 
-    m.def(
-        "isin",
+    def(
+        m, "isin",
         [](nb::handle x, nb::handle values) {
-            NDArray a = array_arg(x, "isin");
-            NDArray vals = array_arg(values, "isin", "values");
+            const NDArray& a = array_arg(x, "isin", "x");
+            const NDArray& vals = array_arg(values, "isin", "values");
             return maybe_without_gil(a.size(), [&] { return isin(a, vals); });
         },
         nb::arg("x"), nb::arg("values"), "True where an element of x occurs in values.");
 
-    m.def(
-        "set_union",
+    def(
+        m, "set_union",
         [](nb::handle a, nb::handle b) {
-            Pair p = pair_arg(a, b, "set_union");
+            Pair p = set_operands(a, b, "set_union");
             return maybe_without_gil(p.a.size() + p.b.size(), [&] { return set_union(p.a, p.b); });
         },
         nb::arg("a"), nb::arg("b"), "Sorted distinct values that occur in a or b.");
 
-    m.def(
-        "set_intersection",
+    def(
+        m, "set_intersection",
         [](nb::handle a, nb::handle b, nb::handle return_indices) -> nb::object {
-            Pair p = pair_arg(a, b, "set_intersection");
+            Pair p = set_operands(a, b, "set_intersection");
             bool indices = bool_arg(return_indices, "set_intersection", "return_indices");
             Intersection r = maybe_without_gil(p.a.size() + p.b.size(),
                                                [&] { return set_intersection(p.a, p.b); });
             if (!indices) {
-                return nb::cast(r.values);
+                return to_python(std::move(r.values));
             }
-            return nb::make_tuple(r.values, int64_vector(r.a_index), int64_vector(r.b_index));
+            return nb::make_tuple(to_python(std::move(r.values)),
+                                  to_python(int64_vector(r.a_index)),
+                                  to_python(int64_vector(r.b_index)));
         },
         nb::arg("a"), nb::arg("b"), nb::kw_only(), nb::arg("return_indices") = false,
         "Sorted distinct values that occur in both a and b; optionally their first indices in "
         "each.");
 
-    m.def(
-        "set_difference",
+    def(
+        m, "set_difference",
         [](nb::handle a, nb::handle b) {
-            Pair p = pair_arg(a, b, "set_difference");
+            Pair p = set_operands(a, b, "set_difference");
             return maybe_without_gil(p.a.size() + p.b.size(),
                                      [&] { return set_difference(p.a, p.b); });
         },
         nb::arg("a"), nb::arg("b"), "Sorted distinct values of a that do not occur in b.");
 
-    m.def(
-        "hash_values",
+    def(
+        m, "hash_values",
         [](nb::handle arrays_value, nb::handle seed_value) {
             nb::tuple arrays = sequence_arg(arrays_value, "hash_values", "arrays");
             std::int64_t seed = index_arg(seed_value, "hash_values", "seed");
             std::vector<NDArray> columns;
             for (nb::handle h : arrays) {
-                NDArray a = array_arg(h, "hash_values", "arrays");
+                const NDArray& a = array_arg(h, "hash_values", "arrays");
                 if (a.ndim() != 1) {
                     throw ValueError("hash_values: every array must be one-dimensional; "
                                      "pass the columns as separate one-dimensional arrays");
@@ -416,10 +386,10 @@ void bind_sort(nb::module_& m) {
         "A 64-bit hash per row of the given columns (as int64); equal rows hash equally, with "
         "-0.0 equal to 0.0 and every nan equal. The hash is stable across versions.");
 
-    m.def(
-        "bincount",
+    def(
+        m, "bincount",
         [](nb::handle x, nb::handle weights, nb::handle length) {
-            NDArray a = array_arg(x, "bincount");
+            const NDArray& a = array_arg(x, "bincount", "x");
             if (a.ndim() != 1 || (info(a.dtype()).kind != 'i' && info(a.dtype()).kind != 'u')) {
                 throw TypeError("bincount: x must be a one-dimensional integer array; "
                                 "convert with x.astype(pyst.int64) or x.reshape(-1)");
@@ -442,13 +412,13 @@ void bind_sort(nb::module_& m) {
         "Count occurrences of each non-negative integer, or sum weights (also rows of an (n, k) "
         "weight array) per value.");
 
-    m.def(
-        "histogram",
+    def(
+        m, "histogram",
         [](nb::handle x, nb::handle bins, nb::handle range, nb::handle weights,
            nb::handle density_value) {
             // One sample (shape (n,)) or the coordinates of n points (shape (n, d), a joint
             // histogram over the d columns).
-            NDArray a = real_arg(x, "histogram");
+            const NDArray& a = real_arg(x, "histogram");
             if (a.ndim() != 1 && a.ndim() != 2) {
                 throw ValueError("histogram: x must have shape (n,) or (n, d) for d coordinates, "
                                  "got " +
@@ -486,13 +456,13 @@ void bind_sort(nb::module_& m) {
                 return histogram(data, edges, weights.is_none() ? nullptr : w.data(), density);
             });
             if (edges.size() == 1) {
-                return nb::make_tuple(hist, edge_array(edges[0]));
+                return nb::make_tuple(to_python(std::move(hist)), to_python(edge_array(edges[0])));
             }
             nb::list edge_list;
             for (const auto& e : edges) {
-                edge_list.append(nb::cast(edge_array(e)));
+                edge_list.append(to_python(edge_array(e)));
             }
-            return nb::make_tuple(hist, nb::tuple(edge_list));
+            return nb::make_tuple(to_python(std::move(hist)), nb::tuple(edge_list));
         },
         nb::arg("x"), nb::kw_only(), nb::arg("bins") = 10, nb::arg("range") = nb::none(),
         nb::arg("weights") = nb::none(), nb::arg("density") = false,
@@ -500,10 +470,10 @@ void bind_sort(nb::module_& m) {
         "histogram of n points in d coordinates. Bins are [a, b) except the last, which includes "
         "its right edge.");
 
-    m.def(
-        "quantile",
-        [](nb::handle x, nb::handle q, nb::handle axis, const std::string& method,
-           nb::handle weights, nb::handle keepdims, const std::string& nan) -> nb::object {
+    def(
+        m, "quantile",
+        [](nb::handle x, nb::handle q, nb::handle axis, nb::handle method, nb::handle weights,
+           nb::handle keepdims, nb::handle nan) -> nb::object {
             return quantile_impl(x, q, axis, method, weights, keepdims, nan, "quantile");
         },
         nb::arg("x"), nb::arg("q"), nb::kw_only(), nb::arg("axis") = nb::none(),
@@ -512,13 +482,12 @@ void bind_sort(nb::module_& m) {
         "Sample quantiles at probabilities q by one of the nine standard definitions; the "
         "result's leading axes follow q.");
 
-    m.def(
-        "median",
-        [](nb::handle x, nb::handle axis, nb::handle weights, nb::handle keepdims,
-           const std::string& nan) {
+    def(
+        m, "median",
+        [](nb::handle x, nb::handle axis, nb::handle weights, nb::handle keepdims, nb::handle nan) {
             return quantile_impl(x, nb::float_(0.5), axis,
-                                 weights.is_none() ? "linear" : "inverted_cdf", weights, keepdims,
-                                 nan, "median");
+                                 nb::str(weights.is_none() ? "linear" : "inverted_cdf"), weights,
+                                 keepdims, nan, "median");
         },
         nb::arg("x"), nb::kw_only(), nb::arg("axis") = nb::none(), nb::arg("weights") = nb::none(),
         nb::arg("keepdims") = false, nb::arg("nan") = "propagate",
@@ -527,8 +496,8 @@ void bind_sort(nb::module_& m) {
 
     for (bool all : {false, true}) {
         const char* name = all ? "allclose" : "isclose";
-        m.def(
-            name,
+        def(
+            m, name,
             [all, name](nb::handle a, nb::handle b, nb::handle rtol_value, nb::handle atol_value,
                         nb::handle equal_nan) -> nb::object {
                 double rtol = float_arg(rtol_value, name, "rtol");

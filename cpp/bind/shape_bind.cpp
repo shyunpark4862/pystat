@@ -28,6 +28,7 @@
 #include "array/ndarray.hpp"
 #include "base/error.hpp"
 #include "bind/bindings.hpp"
+#include "bind/call.hpp"
 #include "bind/convert.hpp"
 #include "bind/indexing.hpp"
 #include "sparse/structure.hpp"
@@ -36,59 +37,34 @@ namespace pyst::bind {
 
 namespace {
 
-NDArray array_arg(nb::handle x, const char* name, const char* parameter = "x") {
-    if (!nb::isinstance<NDArray>(x)) {
-        throw TypeError(std::string(name) + ": expected a pystat.ndarray for '" + parameter +
-                        "', got " + nb::type_name(x.type()).c_str() + "; convert with pyst.array");
-    }
-    return nb::cast<NDArray>(x);
-}
-
 std::vector<NDArray> array_list(nb::handle arrays, const char* name) {
-    if (!PyTuple_Check(arrays.ptr()) && !PyList_Check(arrays.ptr())) {
-        throw TypeError(std::string(name) + ": expected a list or tuple of arrays, got " +
-                        nb::type_name(arrays.type()).c_str() +
-                        "; pass the arrays as one list or tuple, e.g. (a, b)");
-    }
     std::vector<NDArray> out;
-    for (nb::handle h : nb::borrow<nb::sequence>(arrays)) {
+    for (nb::handle h : sequence_arg(arrays, name, "arrays")) {
         out.push_back(array_arg(h, name, "arrays"));
     }
     return out;
 }
 
-int axis_of(nb::handle axis, int ndim, const char* name) {
-    std::int64_t a = index_arg(axis, name, "axis");
-    std::int64_t b = a < 0 ? a + ndim : a;
-    if (b < 0 || b >= ndim) {
-        throw ValueError(std::string(name) + ": axis " + std::to_string(a) +
-                         " is out of range for " + std::to_string(ndim) +
-                         " dimensions; use an axis from " + std::to_string(-ndim) + " to " +
-                         std::to_string(ndim - 1));
-    }
-    return static_cast<int>(b);
-}
-
+/** The axes of `axis`: every axis for None. */
 std::vector<int> axis_list(nb::handle axis, int ndim, const char* name) {
-    std::vector<int> axes;
     if (axis.is_none()) {
+        std::vector<int> axes;
         for (int d = 0; d < ndim; ++d) {
             axes.push_back(d);
         }
         return axes;
     }
-    if (PyTuple_Check(axis.ptr()) || PyList_Check(axis.ptr())) {
-        for (nb::handle h : nb::borrow<nb::sequence>(axis)) {
-            int a = axis_of(h, ndim, name);
-            if (std::find(axes.begin(), axes.end(), a) != axes.end()) {
-                throw ValueError(std::string(name) + ": an axis appears more than once; name "
-                                                     "each axis once");
-            }
-            axes.push_back(a);
-        }
-        return axes;
+    return axes_arg(axis, ndim, name);
+}
+
+/** Two distinct axes, as axis=(a, b). */
+std::pair<int, int> axis_pair(nb::handle axis, int ndim, const char* name) {
+    std::vector<int> axes = axes_arg(axis, ndim, name);
+    if (axes.size() != 2) {
+        throw ValueError(std::string(name) + ": axis must name two axes, got " +
+                         std::to_string(axes.size()) + "; pass two axes, for example axis=(0, 1)");
     }
-    return {axis_of(axis, ndim, name)};
+    return {axes[0], axes[1]};
 }
 
 /** A view of `x` restricted to [begin, end) along `axis`. */
@@ -278,10 +254,10 @@ NDArray where(const NDArray& condition, const NDArray& a, const NDArray& b) {
     return out;
 }
 
-nb::tuple to_tuple(const std::vector<NDArray>& arrays) {
+nb::tuple to_tuple(std::vector<NDArray> arrays) {
     nb::list items;
-    for (const NDArray& a : arrays) {
-        items.append(nb::cast(a));
+    for (NDArray& a : arrays) {
+        items.append(to_python(std::move(a)));
     }
     return nb::tuple(items);
 }
@@ -300,8 +276,8 @@ std::vector<std::int64_t> int_values(const NDArray& a, const char* name) {
 } // namespace
 
 void bind_shape(nb::module_& m) {
-    m.def(
-        "concat",
+    def(
+        m, "concat",
         [](nb::handle arrays, nb::handle axis) {
             if (!PyTuple_Check(arrays.ptr()) && !PyList_Check(arrays.ptr())) {
                 throw TypeError("concat: expected a list or tuple of arrays, got " +
@@ -372,15 +348,15 @@ void bind_shape(nb::module_& m) {
         nb::arg("arrays"), nb::kw_only(), nb::arg("axis") = 0,
         "Join arrays along an existing axis; the dtype is the promotion of the inputs.");
 
-    m.def(
-        "stack",
+    def(
+        m, "stack",
         [](nb::handle arrays, nb::handle axis) {
             std::vector<NDArray> parts = array_list(arrays, "stack");
             if (parts.empty()) {
                 throw ValueError("stack: needs at least one array; pass a non-empty list of "
                                  "arrays");
             }
-            int ax = axis_of(axis, parts.front().ndim() + 1, "stack");
+            int ax = axis_arg(axis, parts.front().ndim() + 1, "stack");
             for (const NDArray& p : parts) {
                 if (p.shape() != parts.front().shape()) {
                     throw ValueError("stack: every array needs the same shape; reshape or "
@@ -396,11 +372,11 @@ void bind_shape(nb::module_& m) {
         nb::arg("arrays"), nb::kw_only(), nb::arg("axis") = 0,
         "Join arrays of equal shape along a new axis.");
 
-    m.def(
-        "split",
+    def(
+        m, "split",
         [](nb::handle x, nb::handle sections, nb::handle indices, nb::handle axis) {
-            NDArray a = array_arg(x, "split");
-            int ax = axis_of(axis, a.ndim(), "split");
+            const NDArray& a = array_arg(x, "split", "x");
+            int ax = axis_arg(axis, a.ndim(), "split");
             std::int64_t n = a.shape()[static_cast<std::size_t>(ax)];
             std::vector<std::int64_t> cuts;
             if (sections.is_none() == indices.is_none()) {
@@ -419,7 +395,7 @@ void bind_shape(nb::module_& m) {
                     cuts.push_back(k * (n / s));
                 }
             } else {
-                for (nb::handle h : nb::borrow<nb::sequence>(indices)) {
+                for (nb::handle h : sequence_arg(indices, "split", "indices")) {
                     std::int64_t c = index_arg(h, "split", "indices");
                     if (c < 0 || c > n || (!cuts.empty() && c < cuts.back())) {
                         throw ValueError("split: indices must be increasing and within the "
@@ -437,8 +413,8 @@ void bind_shape(nb::module_& m) {
             }
             parts.push_back(slice_axis(a, ax, begin, n));
             nb::list out;
-            for (const NDArray& p : parts) {
-                out.append(nb::cast(p));
+            for (NDArray& p : parts) {
+                out.append(to_python(std::move(p)));
             }
             return out;
         },
@@ -446,10 +422,10 @@ void bind_shape(nb::module_& m) {
         nb::arg("indices") = nb::none(), nb::arg("axis") = 0,
         "Split into equal sections or at the given indices along an axis; the parts are views.");
 
-    m.def(
-        "flip",
+    def(
+        m, "flip",
         [](nb::handle x, nb::handle axis) {
-            NDArray a = array_arg(x, "flip");
+            NDArray a = array_arg(x, "flip", "x");
             for (int ax : axis_list(axis, a.ndim(), "flip")) {
                 a = reverse_axis(a, ax);
             }
@@ -459,12 +435,12 @@ void bind_shape(nb::module_& m) {
         "Reverse the order of elements along the given axes (the last by default); returns a "
         "view.");
 
-    m.def(
-        "roll",
+    def(
+        m, "roll",
         [](nb::handle x, nb::handle shift, nb::handle axis) {
-            NDArray a = array_arg(x, "roll");
+            const NDArray& a = array_arg(x, "roll", "x");
             NDArray base = a;
-            int ax = axis_of(axis, a.ndim(), "roll");
+            int ax = axis_arg(axis, a.ndim(), "roll");
             std::int64_t n = base.shape()[static_cast<std::size_t>(ax)];
             if (n == 0) {
                 return a.copy();
@@ -480,10 +456,10 @@ void bind_shape(nb::module_& m) {
         nb::arg("x"), nb::arg("shift"), nb::kw_only(), nb::arg("axis") = -1,
         "Shift elements cyclically along an axis (the last by default).");
 
-    m.def(
-        "tile",
+    def(
+        m, "tile",
         [](nb::handle x, nb::handle reps_value) {
-            NDArray a = array_arg(x, "tile");
+            const NDArray& a = array_arg(x, "tile", "x");
             Shape reps = shape_arg(reps_value, "tile");
             if (reps.size() != static_cast<std::size_t>(a.ndim())) {
                 throw ValueError("tile: repetitions needs one count per axis of x (" +
@@ -524,16 +500,16 @@ void bind_shape(nb::module_& m) {
         nb::arg("x"), nb::arg("repetitions"),
         "Repeat the whole array the given number of times per axis.");
 
-    m.def(
-        "repeat",
+    def(
+        m, "repeat",
         [](nb::handle x, nb::handle repeats, nb::handle axis) {
-            NDArray a = array_arg(x, "repeat");
+            const NDArray& a = array_arg(x, "repeat", "x");
             NDArray base = a;
-            int ax = axis_of(axis, a.ndim(), "repeat");
+            int ax = axis_arg(axis, a.ndim(), "repeat");
             std::int64_t n = base.shape()[static_cast<std::size_t>(ax)];
             std::vector<std::int64_t> counts;
-            if (nb::isinstance<NDArray>(repeats)) {
-                counts = int_values(nb::cast<NDArray>(repeats), "repeat");
+            if (const NDArray* r = array_ptr(repeats)) {
+                counts = int_values(*r, "repeat");
                 if (static_cast<std::int64_t>(counts.size()) != n) {
                     throw ValueError("repeat: repeats needs one count per element along the "
                                      "axis; pass " +
@@ -575,17 +551,23 @@ void bind_shape(nb::module_& m) {
         nb::arg("x"), nb::arg("repeats"), nb::kw_only(), nb::arg("axis") = -1,
         "Repeat each element along an axis (the last by default).");
 
-    m.def(
-        "pad",
-        [](nb::handle x, nb::handle width, const std::string& mode, nb::handle value) {
-            NDArray a = array_arg(x, "pad");
+    def(
+        m, "pad",
+        [](nb::handle x, nb::handle width, nb::handle mode_value, nb::handle value) {
+            const NDArray& a = array_arg(x, "pad", "x");
+            std::string mode = choice_arg(mode_value, "pad", "mode",
+                                          {"constant", "edge", "reflect", "symmetric", "wrap"});
             std::vector<std::pair<std::int64_t, std::int64_t>> w;
             if (PyIndex_Check(width.ptr()) && !PyBool_Check(width.ptr())) {
                 std::int64_t v = index_arg(width, "pad", "width");
                 w.assign(static_cast<std::size_t>(a.ndim()), {v, v});
             } else {
-                for (nb::handle h : nb::borrow<nb::sequence>(width)) {
-                    nb::sequence pair = nb::borrow<nb::sequence>(h);
+                for (nb::handle h : sequence_arg(width, "pad", "width")) {
+                    nb::tuple pair = sequence_arg(h, "pad", "width");
+                    if (pair.size() != 2) {
+                        throw ValueError("pad: width needs (before, after) pairs; pass a pair of "
+                                         "ints for each axis, or a single int");
+                    }
                     w.push_back(
                         {index_arg(pair[0], "pad", "width"), index_arg(pair[1], "pad", "width")});
                 }
@@ -593,12 +575,6 @@ void bind_shape(nb::module_& m) {
                     throw ValueError("pad: width needs one (before, after) pair per axis; pass " +
                                      std::to_string(a.ndim()) + " pairs or a single int");
                 }
-            }
-            if (mode != "constant" && mode != "edge" && mode != "reflect" && mode != "symmetric" &&
-                mode != "wrap") {
-                throw ValueError("pad: mode must be \"constant\", \"edge\", \"reflect\", "
-                                 "\"symmetric\" or \"wrap\", got \"" +
-                                 mode + "\"; pass one of these, for example mode=\"edge\"");
             }
             if (!value.is_none() && mode != "constant") {
                 throw ValueError("pad: value applies to mode=\"constant\" only; leave it out "
@@ -687,27 +663,26 @@ void bind_shape(nb::module_& m) {
         "values, a reflection without (\"reflect\") or with (\"symmetric\") the edge, or a "
         "cyclic continuation (\"wrap\").");
 
-    m.def(
-        "where",
+    def(
+        m, "where",
         [](nb::handle condition, nb::handle a, nb::handle b) -> nb::object {
             bool scalar_c = false;
             NDArray c = elementwise_arg(condition, "where", "condition", scalar_c);
-            DType partner = nb::isinstance<NDArray>(a)   ? nb::cast<NDArray>(a).dtype()
-                            : nb::isinstance<NDArray>(b) ? nb::cast<NDArray>(b).dtype()
-                                                         : DType::Bool;
+            const NDArray* a_array = array_ptr(a);
+            const NDArray* b_array = array_ptr(b);
+            DType partner = a_array ? a_array->dtype() : b_array ? b_array->dtype() : DType::Bool;
             NDArray x = as_operand(a, partner, "where", "a");
             NDArray y = as_operand(b, partner, "where", "b");
             NDArray r = maybe_without_gil(std::max({c.size(), x.size(), y.size()}),
                                           [&] { return where(c, x, y); });
-            bool all_scalar =
-                scalar_c && !nb::isinstance<NDArray>(a) && !nb::isinstance<NDArray>(b);
+            bool all_scalar = scalar_c && a_array == nullptr && b_array == nullptr;
             return elementwise_result(r, all_scalar);
         },
         nb::arg("condition"), nb::arg("a"), nb::arg("b"),
         "Elements of a where the condition is True, of b elsewhere, with broadcasting.");
 
-    m.def(
-        "clip",
+    def(
+        m, "clip",
         [](nb::handle x, nb::handle low, nb::handle high) -> nb::object {
             bool scalar = false;
             NDArray a = elementwise_arg(x, "clip", "x", scalar);
@@ -729,26 +704,26 @@ void bind_shape(nb::module_& m) {
         nb::arg("x"), nb::kw_only(), nb::arg("low") = nb::none(), nb::arg("high") = nb::none(),
         "Limit values to [low, high]; nan stays nan.");
 
-    m.def(
-        "nonzero", [](nb::handle x) { return to_tuple(nonzero(array_arg(x, "nonzero"))); },
+    def(
+        m, "nonzero", [](nb::handle x) { return to_tuple(nonzero(array_arg(x, "nonzero", "x"))); },
         nb::arg("x"), "Indices of the nonzero elements, one int64 array per axis.");
 
-    m.def(
-        "take_along_axis",
+    def(
+        m, "take_along_axis",
         [](nb::handle x, nb::handle indices, nb::handle axis) {
-            NDArray a = array_arg(x, "take_along_axis");
-            NDArray idx = array_arg(indices, "take_along_axis", "indices");
-            return take_along_axis(a, idx, axis_of(axis, a.ndim(), "take_along_axis"),
+            const NDArray& a = array_arg(x, "take_along_axis", "x");
+            const NDArray& idx = array_arg(indices, "take_along_axis", "indices");
+            return take_along_axis(a, idx, axis_arg(axis, a.ndim(), "take_along_axis"),
                                    "take_along_axis");
         },
         nb::arg("x"), nb::arg("indices"), nb::kw_only(), nb::arg("axis"),
         "Pick elements along an axis with an index array of the same dimensions (for example "
         "the result of argsort).");
 
-    m.def(
-        "transpose",
+    def(
+        m, "transpose",
         [](nb::handle x, nb::handle order_value) {
-            NDArray a = array_arg(x, "transpose");
+            const NDArray& a = array_arg(x, "transpose", "x");
             if (!PyTuple_Check(order_value.ptr()) && !PyList_Check(order_value.ptr())) {
                 throw TypeError(
                     std::string("transpose: expected a tuple of axes for 'order', got ") +
@@ -756,19 +731,19 @@ void bind_shape(nb::module_& m) {
                     "; give every axis once, e.g. (1, 0)");
             }
             std::vector<int> order;
-            for (nb::handle h : nb::borrow<nb::sequence>(order_value)) {
+            for (nb::handle h : sequence_arg(order_value, "transpose", "order")) {
                 order.push_back(static_cast<int>(index_arg(h, "transpose", "order")));
             }
             return a.transposed(order);
         },
         nb::arg("x"), nb::arg("order"), "A view with the axes in the given order.");
 
-    m.def(
-        "move_axis",
+    def(
+        m, "move_axis",
         [](nb::handle x, nb::handle source, nb::handle destination) {
-            NDArray a = array_arg(x, "move_axis");
-            int s = axis_of(source, a.ndim(), "move_axis");
-            int d = axis_of(destination, a.ndim(), "move_axis");
+            const NDArray& a = array_arg(x, "move_axis", "x");
+            int s = axis_arg(source, a.ndim(), "move_axis", "source");
+            int d = axis_arg(destination, a.ndim(), "move_axis", "destination");
             std::vector<int> order;
             for (int k = 0; k < a.ndim(); ++k) {
                 if (k != s) {
@@ -781,10 +756,10 @@ void bind_shape(nb::module_& m) {
         nb::arg("x"), nb::arg("source"), nb::arg("destination"),
         "A view with one axis moved to a new position.");
 
-    m.def(
-        "broadcast_to",
+    def(
+        m, "broadcast_to",
         [](nb::handle x, nb::handle shape_value) {
-            NDArray a = array_arg(x, "broadcast_to");
+            const NDArray& a = array_arg(x, "broadcast_to", "x");
             Shape shape = shape_arg(shape_value, "broadcast_to");
             if (broadcast_shapes(a.shape(), shape, "broadcast_to") != shape) {
                 throw ValueError("broadcast_to: x does not broadcast to the requested shape; "
@@ -795,8 +770,8 @@ void bind_shape(nb::module_& m) {
         nb::arg("x"), nb::arg("shape"),
         "A read-only view of x with the given shape (axes of extent 1 repeat).");
 
-    m.def(
-        "broadcast_shapes",
+    def(
+        m, "broadcast_shapes",
         [](nb::handle shapes_value) {
             nb::tuple shapes = sequence_arg(shapes_value, "broadcast_shapes", "shapes");
             Shape out;
@@ -811,10 +786,10 @@ void bind_shape(nb::module_& m) {
         },
         nb::arg("shapes"), "The shape that the given shapes (a list or tuple) broadcast to.");
 
-    m.def(
-        "diag",
+    def(
+        m, "diag",
         [](nb::handle v, nb::handle k_value) {
-            NDArray a = array_arg(v, "diag", "x");
+            const NDArray& a = array_arg(v, "diag", "x");
             if (a.ndim() != 1) {
                 throw ValueError("diag: x must be one-dimensional; use pyst.diagonal to read a "
                                  "diagonal");
@@ -834,33 +809,22 @@ void bind_shape(nb::module_& m) {
         nb::arg("x"), nb::kw_only(), nb::arg("k") = 0,
         "A square matrix with v on diagonal k and zeros elsewhere.");
 
-    m.def(
-        "diagonal",
+    def(
+        m, "diagonal",
         [](nb::handle x, nb::handle k_value, nb::handle axis) -> nb::object {
             if (is_sparse(x)) {
                 const auto& m = nb::cast<const sparse::SparseMatrix&>(x);
-                nb::sequence pair = nb::borrow<nb::sequence>(axis);
-                int a1 = axis_of(pair[0], 2, "diagonal"), a2 = axis_of(pair[1], 2, "diagonal");
-                if (a1 == a2) {
-                    throw ValueError("diagonal: the two axes must differ; pass two different "
-                                     "axes, for example axis=(0, 1)");
-                }
+                auto [a1, a2] = axis_pair(axis, 2, "diagonal");
                 std::int64_t k = index_arg(k_value, "diagonal", "k");
                 return nb::cast(a1 == 0 ? sparse::diagonal(m, k)
                                         : sparse::diagonal(m.transposed(), k));
             }
-            NDArray a = array_arg(x, "diagonal");
+            const NDArray& a = array_arg(x, "diagonal", "x");
             if (a.ndim() < 2) {
                 throw ValueError("diagonal: x needs at least two dimensions; pass a matrix or "
                                  "a stack of matrices");
             }
-            nb::sequence pair = nb::borrow<nb::sequence>(axis);
-            int a1 = axis_of(pair[0], a.ndim(), "diagonal"),
-                a2 = axis_of(pair[1], a.ndim(), "diagonal");
-            if (a1 == a2) {
-                throw ValueError("diagonal: the two axes must differ; pass two different axes, "
-                                 "for example axis=(0, 1)");
-            }
+            auto [a1, a2] = axis_pair(axis, a.ndim(), "diagonal");
             std::int64_t k = index_arg(k_value, "diagonal", "k");
             std::int64_t n1 = a.shape()[static_cast<std::size_t>(a1)],
                          n2 = a.shape()[static_cast<std::size_t>(a2)];
@@ -890,14 +854,14 @@ void bind_shape(nb::module_& m) {
 
     for (bool lower : {true, false}) {
         const char* name = lower ? "tril" : "triu";
-        m.def(
-            name,
+        def(
+            m, name,
             [lower, name](nb::handle x, nb::handle k_value) -> nb::object {
                 if (is_sparse(x)) {
                     return nb::cast(sparse::triangle(nb::cast<const sparse::SparseMatrix&>(x),
                                                      index_arg(k_value, name, "k"), lower));
                 }
-                NDArray a = array_arg(x, name);
+                const NDArray& a = array_arg(x, name, "x");
                 if (a.ndim() < 2) {
                     throw ValueError(std::string(name) + ": x needs at least two dimensions; "
                                                          "pass a matrix or a stack of matrices");
@@ -926,8 +890,8 @@ void bind_shape(nb::module_& m) {
                   : "A copy with the elements below diagonal k set to zero.");
     }
 
-    m.def(
-        "triu_indices",
+    def(
+        m, "triu_indices",
         [](nb::handle n_value, nb::handle k_value, nb::handle m_value) {
             std::int64_t n = index_arg(n_value, "triu_indices", "n");
             std::int64_t k = index_arg(k_value, "triu_indices", "k");
@@ -950,17 +914,14 @@ void bind_shape(nb::module_& m) {
         "Row and column indices of the upper triangle from diagonal k of an n x m matrix; use the "
         "pair with k and the transpose for the lower triangle.");
 
-    m.def(
-        "meshgrid",
-        [](nb::handle arrays_value, const std::string& indexing) {
+    def(
+        m, "meshgrid",
+        [](nb::handle arrays_value, nb::handle indexing_value) {
             nb::tuple xs = sequence_arg(arrays_value, "meshgrid", "arrays");
-            if (indexing != "ij" && indexing != "xy") {
-                throw ValueError("meshgrid: indexing must be \"ij\" or \"xy\", got \"" + indexing +
-                                 "\"; pass indexing=\"ij\" or indexing=\"xy\"");
-            }
+            std::string indexing = choice_arg(indexing_value, "meshgrid", "indexing", {"ij", "xy"});
             std::vector<NDArray> axes;
             for (nb::handle h : xs) {
-                NDArray a = array_arg(h, "meshgrid", "xs");
+                const NDArray& a = array_arg(h, "meshgrid", "arrays");
                 if (a.ndim() != 1) {
                     throw ValueError("meshgrid: every input must be one-dimensional; flatten "
                                      "the inputs with reshape(-1)");
@@ -992,10 +953,10 @@ void bind_shape(nb::module_& m) {
         "Coordinate arrays of a grid; \"ij\" indexes by input order, \"xy\" swaps the first two "
         "axes.");
 
-    m.def(
-        "unravel_index",
+    def(
+        m, "unravel_index",
         [](nb::handle indices, nb::handle shape_value) {
-            NDArray idx = array_arg(indices, "unravel_index", "indices");
+            const NDArray& idx = array_arg(indices, "unravel_index", "indices");
             Shape shape = shape_arg(shape_value, "unravel_index");
             std::int64_t total = shape_size(shape, "unravel_index");
             std::vector<std::int64_t> flat = int_values(idx, "unravel_index");
@@ -1020,13 +981,13 @@ void bind_shape(nb::module_& m) {
         nb::arg("indices"), nb::arg("shape"),
         "Convert flat indices into one coordinate array per axis of `shape`.");
 
-    m.def(
-        "ravel_index",
+    def(
+        m, "ravel_index",
         [](nb::handle indices, nb::handle shape_value) {
             Shape shape = shape_arg(shape_value, "ravel_index");
             shape_size(shape, "ravel_index"); // flat indices must fit in int64
             std::vector<NDArray> coords;
-            for (nb::handle h : nb::borrow<nb::sequence>(indices)) {
+            for (nb::handle h : sequence_arg(indices, "ravel_index", "indices")) {
                 coords.push_back(array_arg(h, "ravel_index", "indices"));
             }
             if (coords.size() != shape.size()) {
@@ -1058,26 +1019,26 @@ void bind_shape(nb::module_& m) {
         nb::arg("indices"), nb::arg("shape"),
         "Convert one coordinate array per axis into flat indices of `shape`.");
 
-    m.def(
-        "shares_memory",
+    def(
+        m, "shares_memory",
         [](nb::handle a, nb::handle b) {
-            NDArray x = array_arg(a, "shares_memory", "a"), y = array_arg(b, "shares_memory", "b");
-            return may_share_memory(x, y);
+            return may_share_memory(array_arg(a, "shares_memory", "a"),
+                                    array_arg(b, "shares_memory", "b"));
         },
         nb::arg("a"), nb::arg("b"),
         "True when the bytes the elements of two arrays occupy overlap, whichever objects own "
         "the memory.");
 
-    m.def(
-        "result_dtype",
+    def(
+        m, "result_dtype",
         [](nb::handle values_value) {
             nb::tuple items = sequence_arg(values_value, "result_dtype", "values");
             std::optional<DType> array_type;
             std::optional<DType> scalar;
             for (nb::handle h : items) {
                 std::optional<DType> d;
-                if (nb::isinstance<NDArray>(h)) {
-                    d = nb::cast<NDArray>(h).dtype();
+                if (const NDArray* given = array_ptr(h)) {
+                    d = given->dtype();
                 } else if (PyUnicode_Check(h.ptr())) {
                     d = dtype_arg(h, "result_dtype", "arrays_or_dtypes");
                 } else if (scalar_kind(h) != PyScalar::None) {

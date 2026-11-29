@@ -25,6 +25,7 @@
 #include "array/ndarray.hpp"
 #include "base/error.hpp"
 #include "bind/bindings.hpp"
+#include "bind/call.hpp"
 #include "bind/convert.hpp"
 #include "special/driver.hpp"
 #include "special/special.hpp"
@@ -36,9 +37,6 @@ namespace {
 namespace sp = pyst::special;
 using sp::Complex;
 using sp::DomainCount;
-
-/** Above this many elements a kernel runs without the GIL. */
-constexpr std::int64_t kReleaseElements = 1 << 14;
 
 const std::array<WarningText, kNumWarnings>& special_warning_text() {
     static const std::array<WarningText, kNumWarnings> text = [] {
@@ -70,13 +68,14 @@ bool integer_dtype(DType d) {
                                Accepts accepts) {
     std::string head = std::string(function) + ": ";
     std::string p = parameter;
-    bool array = nb::isinstance<NDArray>(value);
+    const NDArray* a = array_ptr(value);
+    bool array = a != nullptr;
     PyScalar kind = array ? PyScalar::None : scalar_kind(value);
     if (!array && (kind == PyScalar::None || kind == PyScalar::Str)) {
         throw TypeError(head + "expected a pystat.ndarray or a Python number for '" + p +
                         "', got " + nb::type_name(value.type()).c_str() + array_hint(value, p));
     }
-    DType d = array ? nb::cast<NDArray>(value).dtype() : DType::Float64;
+    DType d = array ? a->dtype() : DType::Float64;
     std::string got = array ? "an array of dtype " + std::string(info(d).name)
                             : nb::type_name(value.type()).c_str();
     if (accepts == Accepts::Integer) {
@@ -103,63 +102,33 @@ bool is_complex_argument(nb::handle v) {
     return PyComplex_Check(v.ptr());
 }
 
-std::string shape_text(const Shape& shape) {
-    std::string s = "(";
-    for (std::size_t i = 0; i < shape.size(); ++i) {
-        s += (i > 0 ? ", " : "") + std::to_string(shape[i]);
-    }
-    return s + (shape.size() == 1 ? ",)" : ")");
-}
-
-/** One output array: `out` checked against the result's shape and dtype. */
-NDArray out_array(nb::handle out, DType d, const Shape& shape, const char* function) {
-    std::string head = std::string(function) + ": ";
-    if (!nb::isinstance<NDArray>(out)) {
-        throw TypeError(head + "out must be a pystat.ndarray, got " +
-                        nb::type_name(out.type()).c_str() +
-                        "; pass an array of the result's shape and dtype, or None");
-    }
-    NDArray a = nb::cast<NDArray>(out);
-    if (!a.writeable()) {
-        throw ValueError(head + "out is read-only; pass a writeable array");
-    }
-    if (a.shape() != shape || a.dtype() != d) {
-        throw ValueError(head + "out has shape " + shape_text(a.shape()) + " and dtype " +
-                         std::string(info(a.dtype()).name) + ", but the result has shape " +
-                         shape_text(shape) + " and dtype " + std::string(info(d).name) +
-                         "; pass an array of exactly the result's shape and dtype");
-    }
-    return a;
-}
-
 /**
  * The K result arrays: new ones, or the arrays of `out` (one array for K = 1, a tuple of K arrays
- * otherwise), checked.
+ * otherwise), checked by prepare_out.
  */
 template <std::size_t K>
 std::array<NDArray, K> result_arrays(nb::handle out, DType d, const Shape& shape,
                                      const char* function) {
     std::array<NDArray, K> r;
-    if (out.is_none()) {
-        for (NDArray& a : r) {
-            a = NDArray::allocate(d, shape);
-        }
-        return r;
-    }
     if constexpr (K == 1) {
-        r[0] = out_array(out, d, shape, function);
+        r[0] = prepare_out(shape, d, out_arg(out, function), function);
     } else {
-        if (!nb::isinstance<nb::tuple>(out) || nb::len(out) != K) {
+        if (out.is_none()) {
+            for (NDArray& a : r) {
+                a = NDArray::allocate(d, shape);
+            }
+            return r;
+        }
+        if (!PyTuple_Check(out.ptr()) || PyTuple_GET_SIZE(out.ptr()) != K) {
             throw TypeError(std::string(function) + ": out must be a tuple of " +
-                            std::to_string(K) + " arrays, one per result, got " +
-                            nb::type_name(out.type()).c_str() +
+                            std::to_string(K) + " arrays, one per result, got " + type_of(out) +
                             "; pass a tuple of arrays of the result's shape and dtype, or None");
         }
         for (std::size_t k = 0; k < K; ++k) {
-            r[k] = out_array(nb::handle(PyTuple_GET_ITEM(out.ptr(), static_cast<Py_ssize_t>(k))), d,
-                             shape, function);
+            nb::handle item(PyTuple_GET_ITEM(out.ptr(), static_cast<Py_ssize_t>(k)));
+            r[k] = prepare_out(shape, d, out_arg(item, function), function);
             for (std::size_t j = 0; j < k; ++j) {
-                if (r[j].buffer() == r[k].buffer()) {
+                if (may_share_memory(r[j], r[k])) {
                     throw ValueError(std::string(function) +
                                      ": the arrays of out share memory; pass separate arrays");
                 }
@@ -184,15 +153,6 @@ nb::object as_result(std::array<NDArray, K>& r, nb::handle out) {
             }
         },
         r);
-}
-
-/** Run a driver, without the GIL for large inputs (foundation section 5). */
-template <class F>
-WarningFlags run(std::int64_t size, F&& body) {
-    if (size >= kReleaseElements) {
-        return without_gil(body);
-    }
-    return body();
 }
 
 /**
@@ -282,7 +242,7 @@ nb::object real_call(const char* name, const std::array<nb::handle, N>& args,
     }
     std::array<NDArray, K> r = result_arrays<K>(out, result, *shape, name);
     sp::RealBatch kernel = f;
-    flags.merge(run(r[0].size(), [&] { return sp::evaluate(kernel, ops, r, cost); }));
+    flags.merge(maybe_without_gil(r[0].size(), [&] { return sp::evaluate(kernel, ops, r, cost); }));
     emit_warnings(name, flags, special_warning_text());
     return as_result<K>(r, out);
 }
@@ -317,7 +277,8 @@ nb::object complex_call(const char* name, nb::handle z, nb::handle out, std::int
     }
     std::array<NDArray, 1> r = result_arrays<1>(out, a.dtype(), a.shape(), name);
     sp::ComplexBatch kernel = f;
-    flags.merge(run(r[0].size(), [&] { return sp::evaluate(kernel, a, r[0], cost); }));
+    flags.merge(
+        maybe_without_gil(r[0].size(), [&] { return sp::evaluate(kernel, a, r[0], cost); }));
     emit_warnings(name, flags, special_warning_text());
     return as_result<1>(r, out);
 }
@@ -385,7 +346,7 @@ nb::object integer_call(const char* name, nb::handle a, nb::handle b, nb::handle
         broadcast = broadcast_shapes(s0, s1, name);
     }
     std::array<NDArray, 1> r = result_arrays<1>(out, promoted, s0 != s1 ? broadcast : s0, name);
-    run(r[0].size(), [&] {
+    maybe_without_gil(r[0].size(), [&] {
         sp::evaluate(f, *ops[0], *ops[1], r[0]);
         return WarningFlags{};
     });
@@ -403,202 +364,36 @@ bool number_in(nb::handle value, std::initializer_list<double> values) {
     return std::find(values.begin(), values.end(), v) != values.end();
 }
 
-bool flag_arg(nb::handle value, const char* name, const char* parameter) {
-    if (!PyBool_Check(value.ptr())) {
-        throw TypeError(std::string(name) + ": '" + parameter + "' must be True or False, got " +
-                        nb::type_name(value.type()).c_str() + "; pass a bool");
-    }
-    return value.ptr() == Py_True;
-}
-
 /** A named tuple of pystat.special.results. */
 template <class... Args>
 nb::object named(const char* cls, Args&&... args) {
     return nb::module_::import_("pystat.special.results").attr(cls)(std::forward<Args>(args)...);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Call entries.
-//
-// Every function is a CPython built-in with the fast-call convention in front of its nanobind
-// function: a call with exactly the positional arguments, and keywords only among the
-// keyword-only parameters, goes to the binding's C++ function directly, with the defaults of the
-// parameters it leaves out, so nanobind's dispatch is skipped; every other call (other keywords,
-// wrong counts) goes to the nanobind function, which parses it and raises the usual errors.
-
-/** The nanobind function that the fast entry of Fn passes other calls to. */
-template <auto Fn>
-PyObject*& fallback() {
-    static PyObject* function = nullptr;
-    return function;
-}
-
 /**
- * The keyword-only parameters of Fn, in the order of its C++ parameters: their interned names and
- * their defaults, the values a call that leaves them out passes.
+ * The fast path of erf: a Python float inside the guaranteed domain is the kernel on one element,
+ * as real_call runs it; a float outside it is left to real_call, which warns.
  */
-template <auto Fn, std::size_t K>
-struct KeywordParameters {
-    std::array<PyObject*, K> names{};
-    std::array<PyObject*, K> defaults{};
-};
-
-template <auto Fn, std::size_t K>
-KeywordParameters<Fn, K>& keyword_parameters() {
-    static KeywordParameters<Fn, K> parameters;
-    return parameters;
-}
-
-/** The number of parameters of a binding function. */
-template <class F>
-struct Arity;
-
-template <class R, class... A>
-struct Arity<R (*)(A...)> {
-    static constexpr std::size_t value = sizeof...(A);
-};
-
-/** True for nb::arg and nb::arg_v annotations. */
-template <class E>
-constexpr bool kIsArgument = requires(const E& e) { e.name_; };
-
-/** The parameters named before nb::kw_only in the annotations. */
-template <class... Extra>
-constexpr std::size_t positional_count() {
-    std::size_t n = 0;
-    bool keyword = false;
-    (
-        [&] {
-            if constexpr (std::is_same_v<Extra, nb::kw_only>) {
-                keyword = true;
-            } else if constexpr (kIsArgument<Extra>) {
-                n += keyword ? 0 : 1;
-            }
-        }(),
-        ...);
-    return n;
-}
-
-template <auto Fn, std::size_t P, std::size_t... I, std::size_t... J>
-nb::object call_fast(PyObject* const* args, const std::array<PyObject*, sizeof...(J)>& options,
-                     std::index_sequence<I...>, std::index_sequence<J...>) {
-    return Fn(nb::handle(args[I])..., nb::handle(options[J])...);
-}
-
-template <auto Fn, std::size_t P, std::size_t K>
-PyObject* fast_entry(PyObject*, PyObject* const* args, Py_ssize_t nargs,
-                     PyObject* kwnames) noexcept {
-    if (nargs == static_cast<Py_ssize_t>(P)) [[likely]] {
-        const auto& parameters = keyword_parameters<Fn, K>();
-        std::array<PyObject*, K> options = parameters.defaults;
-        // Keywords given by their interned names (as in every call written in Python code) fill
-        // their parameters; any other keyword, and None for a parameter whose default is not None
-        // (which nanobind rejects), leaves the call to nanobind.
-        bool known = true;
-        if (kwnames != nullptr) {
-            Py_ssize_t count = PyTuple_GET_SIZE(kwnames);
-            for (Py_ssize_t i = 0; i < count && known; ++i) {
-                PyObject* name = PyTuple_GET_ITEM(kwnames, i);
-                PyObject* value = args[P + static_cast<std::size_t>(i)];
-                known = false;
-                for (std::size_t j = 0; j < K; ++j) {
-                    if (parameters.names[j] == name &&
-                        (value != Py_None || parameters.defaults[j] == Py_None)) {
-                        options[j] = value;
-                        known = true;
-                    }
-                }
-            }
-        }
-        if (known) {
-            try {
-                return call_fast<Fn, P>(args, options, std::make_index_sequence<P>{},
-                                        std::make_index_sequence<K>{})
-                    .release()
-                    .ptr();
-            } catch (...) {
-                set_python_error();
-                return nullptr;
-            }
-        }
+bool erf_fast(const void*, PyObject* const* args, PyObject*& result) {
+    if (!PyFloat_CheckExact(args[0])) {
+        return false;
     }
-    return PyObject_Vectorcall(fallback<Fn>(), args, static_cast<std::size_t>(nargs), kwnames);
-}
-
-/**
- * Define `name` as the nanobind function Fn with the annotations `extra` (nb::arg for each
- * parameter, nb::kw_only, the defaults and the docstring), and put the fast entry of Fn in front
- * of it. The text signature, such as "(s, *, q=1.0, out=None)", and the defaults of the fast entry
- * come from the same annotations.
- */
-template <auto Fn, class... Extra>
-void def(nb::module_& m, const char* name, const Extra&... extra) {
-    constexpr std::size_t P = positional_count<Extra...>();
-    constexpr std::size_t K = Arity<decltype(Fn)>::value - P;
-    auto& parameters = keyword_parameters<Fn, K>();
-    std::string signature = "(";
-    std::size_t keywords = 0;
-    bool keyword = false;
-    auto add = [&]<class E>(const E& e) {
-        if constexpr (std::is_same_v<E, nb::kw_only>) {
-            keyword = true;
-            signature += signature.size() > 1 ? ", *" : "*";
-        } else if constexpr (kIsArgument<E>) {
-            signature += signature.size() > 1 ? ", " : "";
-            signature += e.name_;
-            if (!keyword) {
-                return;
-            }
-            if constexpr (requires { e.value; }) {
-                if (keywords < K) {
-                    signature += "=" + nb::cast<std::string>(nb::repr(e.value));
-                    // Interned and kept once; the names and defaults live as long as the process.
-                    parameters.names[keywords] = PyUnicode_InternFromString(e.name_);
-                    parameters.defaults[keywords] = nb::object(e.value).release().ptr();
-                }
-            }
-            ++keywords;
-        }
-    };
-    (add(extra), ...);
-    signature += ")";
-    if (keywords != K) {
-        throw std::logic_error(std::string(name) +
-                               ": the annotations do not match the options of the binding; give "
-                               "one keyword-only nb::arg with a default per option");
+    const double x = PyFloat_AS_DOUBLE(args[0]);
+    double y;
+    DomainCount count;
+    sp::erf(&x, &y, 1, count);
+    if (count.outside != 0) {
+        return false;
     }
-    m.def(name, Fn, extra...);
-    nb::object original = m.attr(name);
-    std::string doc = nb::cast<std::string>(original.attr("__doc__"));
-    // nanobind's docstring starts with its own signature line; the text follows a blank line.
-    std::size_t text = doc.find("\n\n");
-    doc = std::string(name) + signature + "\n--\n\n" +
-          (text == std::string::npos ? doc : doc.substr(text + 2));
-    // The method table, the docstring and the original live as long as the process.
-    static std::vector<std::unique_ptr<PyMethodDef>> defs;
-    static std::vector<std::unique_ptr<std::string>> docs;
-    docs.push_back(std::make_unique<std::string>(std::move(doc)));
-    auto method = std::make_unique<PyMethodDef>();
-    method->ml_name = name;
-    method->ml_meth =
-        reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(&fast_entry<Fn, P, K>));
-    method->ml_flags = METH_FASTCALL | METH_KEYWORDS;
-    method->ml_doc = docs.back()->c_str();
-    nb::object module_name = m.attr("__name__");
-    nb::object f = nb::steal(PyCFunction_NewEx(method.get(), nullptr, module_name.ptr()));
-    if (!f.is_valid()) {
-        throw nb::python_error();
-    }
-    defs.push_back(std::move(method));
-    fallback<Fn>() = original.release().ptr();
-    m.attr(name) = f;
+    result = PyFloat_FromDouble(y);
+    return true;
 }
 
 } // namespace
 
 void bind_special(nb::module_& parent) {
     nb::module_ m = parent.def_submodule("special", "Special functions.");
-    auto out = nb::arg("out").none() = nb::none();
+    auto out = nb::arg("out") = nb::none();
 
     // The cost of each function is its measured time per element on the arguments of its
     // benchmark, in units of 0.2 ns (one addition), so that the driver goes parallel where the
@@ -612,7 +407,7 @@ void bind_special(nb::module_& parent) {
                                    [](const double* const* a, double* const* y, std::int64_t n,    \
                                       DomainCount& c) { sp::fn(a[0], y[0], n, c); });              \
         };                                                                                         \
-        def<f>(m, #fn, nb::arg(p), nb::kw_only(), out, doc);                                       \
+        def(m, #fn, f, nb::arg(p), nb::kw_only(), out, doc);                                       \
     }
 #define PYST_BINARY(fn, p, q, cost, doc)                                                           \
     {                                                                                              \
@@ -621,7 +416,7 @@ void bind_special(nb::module_& parent) {
                                    [](const double* const* a, double* const* r, std::int64_t n,    \
                                       DomainCount& c) { sp::fn(a[0], a[1], r[0], n, c); });        \
         };                                                                                         \
-        def<f>(m, #fn, nb::arg(p), nb::arg(q), nb::kw_only(), out, doc);                           \
+        def(m, #fn, f, nb::arg(p), nb::arg(q), nb::kw_only(), out, doc);                           \
     }
 #define PYST_TERNARY(fn, p, q, s, cost, doc)                                                       \
     {                                                                                              \
@@ -630,7 +425,7 @@ void bind_special(nb::module_& parent) {
                                    [](const double* const* a, double* const* r, std::int64_t n,    \
                                       DomainCount& c) { sp::fn(a[0], a[1], a[2], r[0], n, c); });  \
         };                                                                                         \
-        def<f>(m, #fn, nb::arg(p), nb::arg(q), nb::arg(s), nb::kw_only(), out, doc);               \
+        def(m, #fn, f, nb::arg(p), nb::arg(q), nb::arg(s), nb::kw_only(), out, doc);               \
     }
 
     PYST_UNARY(logistic, "x", 30, "Return the logistic function 1 / (1 + exp(-x)).");
@@ -641,7 +436,7 @@ void bind_special(nb::module_& parent) {
     PYST_BINARY(x_log_y, "x", "y", 15, "Return x * log(y), with 0 where x is 0.");
     PYST_BINARY(x_log1p_y, "x", "y", 20, "Return x * log(1 + y), with 0 where x is 0.");
     // Functions of real or complex x.
-#define PYST_REAL_COMPLEX(fn, real_cost, complex_cost, doc)                                        \
+#define PYST_REAL_COMPLEX(fn, real_cost, complex_cost, doc, ...)                                   \
     {                                                                                              \
         static constexpr auto f = +[](nb::handle x, nb::handle o) {                                \
             return real_or_complex_call(                                                           \
@@ -654,9 +449,10 @@ void bind_special(nb::module_& parent) {
                     sp::fn(z, w, n, c);                                                            \
                 });                                                                                \
         };                                                                                         \
-        def<f>(m, #fn, nb::arg("x"), nb::kw_only(), out, doc);                                     \
+        def(m, #fn, f, nb::arg("x"), nb::kw_only(), out __VA_OPT__(, ) __VA_ARGS__, doc);          \
     }
-    PYST_REAL_COMPLEX(erf, 60, 150, "Return the error function, of real or complex x.");
+    PYST_REAL_COMPLEX(erf, 60, 150, "Return the error function, of real or complex x.",
+                      fast_path<&erf_fast>{});
     PYST_UNARY(dawson, "x", 45,
                "Return Dawson's integral exp(-x**2) * integral of exp(t**2) from 0 to x.");
     PYST_UNARY(erf_inv, "y", 55, "Return the inverse of erf; nan outside [-1, 1].");
@@ -675,9 +471,9 @@ void bind_special(nb::module_& parent) {
                                [](const double* const* a, double* const* r, std::int64_t n,
                                   DomainCount& c) { sp::polygamma(a[0], a[1], r[0], n, c); });
     };
-    def<polygamma>(m, "polygamma", nb::arg("n"), nb::arg("x"), nb::kw_only(), out,
-                   "Return the n-th derivative of the digamma function (n = 0 is "
-                   "digamma itself); n must be a non-negative integer.");
+    def(m, "polygamma", polygamma, nb::arg("n"), nb::arg("x"), nb::kw_only(), out,
+        "Return the n-th derivative of the digamma function (n = 0 is "
+        "digamma itself); n must be a non-negative integer.");
     PYST_BINARY(pochhammer, "x", "m", 100, "Return the rising factorial gamma(x + m) / gamma(x).");
     PYST_BINARY(beta, "a", "b", 130, "Return the beta function gamma(a) gamma(b) / gamma(a + b).");
     PYST_BINARY(log_beta, "a", "b", 150, "Return log |beta(a, b)|.");
@@ -686,7 +482,7 @@ void bind_special(nb::module_& parent) {
                 "below 2**53.");
     static constexpr auto log_gamma =
         +[](nb::handle x, nb::handle return_sign, nb::handle o) -> nb::object {
-        bool with_sign = flag_arg(return_sign, "log_gamma", "return_sign");
+        bool with_sign = bool_arg(return_sign, "log_gamma", "return_sign");
         if (!with_sign) {
             return real_or_complex_call(
                 "log_gamma", x, o, 60,
@@ -710,8 +506,7 @@ void bind_special(nb::module_& parent) {
         nb::tuple parts = nb::borrow<nb::tuple>(pair);
         return named("LogGamma", parts[0], parts[1]);
     };
-    def<log_gamma>(
-        m, "log_gamma", nb::arg("x"), nb::kw_only(), nb::arg("return_sign") = false, out,
+    def(m, "log_gamma", log_gamma, nb::arg("x"), nb::kw_only(), nb::arg("return_sign") = false, out,
         "Return log |gamma(x)| for real x, the continuous principal branch of log gamma for "
         "complex x; `return_sign=True` gives LogGamma(sign, log_abs_gamma) with "
         "gamma(x) = sign * exp(log_abs_gamma).");
@@ -722,22 +517,22 @@ void bind_special(nb::module_& parent) {
                                [](const double* const* a, double* const* y, std::int64_t n,
                                   DomainCount& c) { sp::zeta(a[0], a[1], y[0], n, c); });
     };
-    def<zeta>(m, "zeta", nb::arg("s"), nb::kw_only(), nb::arg("q") = 1.0, out,
-              "Return the Riemann zeta function (q = 1, s != 1) or the Hurwitz "
-              "zeta function (s > 1, q > 0).");
+    def(m, "zeta", zeta, nb::arg("s"), nb::kw_only(), nb::arg("q") = 1.0, out,
+        "Return the Riemann zeta function (q = 1, s != 1) or the Hurwitz "
+        "zeta function (s > 1, q > 0).");
 
     // Functions with an `upper` flag.
 #define PYST_UPPER(fn, arity, p, cost, doc, ...)                                                   \
     {                                                                                              \
         static constexpr auto f = +[](PYST_HANDLES_##arity, nb::handle upper, nb::handle o) {      \
-            bool u = flag_arg(upper, #fn, "upper");                                                \
+            bool u = bool_arg(upper, #fn, "upper");                                                \
             return real_call<arity, 1>(                                                            \
                 #fn, {PYST_NAMES_##arity}, p, o, cost,                                             \
                 [u](const double* const* a, double* const* y, std::int64_t n, DomainCount& c) {    \
                     sp::fn(PYST_ARGS_##arity, y[0], n, u, c);                                      \
                 });                                                                                \
         };                                                                                         \
-        def<f>(m, #fn, __VA_ARGS__, nb::kw_only(), nb::arg("upper") = false, out, doc);            \
+        def(m, #fn, f, __VA_ARGS__, nb::kw_only(), nb::arg("upper") = false, out, doc);            \
     }
 #define PYST_HANDLES_2 nb::handle h0, nb::handle h1
 #define PYST_HANDLES_3 nb::handle h0, nb::handle h1, nb::handle h2
@@ -778,15 +573,15 @@ void bind_special(nb::module_& parent) {
     {                                                                                              \
         static constexpr auto f =                                                                  \
             +[](nb::handle nu, nb::handle x, nb::handle scaled, nb::handle log, nb::handle o) {    \
-                bool s = flag_arg(scaled, #fn, "scaled");                                          \
-                bool l = flag_arg(log, #fn, "log");                                                \
+                bool s = bool_arg(scaled, #fn, "scaled");                                          \
+                bool l = bool_arg(log, #fn, "log");                                                \
                 return real_call<2, 1>(                                                            \
                     #fn, {nu, x}, {"nu", "x"}, o, 650,                                             \
                     [s, l](const double* const* a, double* const* y, std::int64_t n,               \
                            DomainCount& c) { sp::fn(a[0], a[1], y[0], n, s, l, c); });             \
             };                                                                                     \
-        def<f>(m, #fn, nb::arg("nu"), nb::arg("x"), nb::kw_only(), nb::arg("scaled") = false,      \
-               nb::arg("log") = false, out, doc);                                                  \
+        def(m, #fn, f, nb::arg("nu"), nb::arg("x"), nb::kw_only(), nb::arg("scaled") = false,      \
+            nb::arg("log") = false, out, doc);                                                     \
     }
     PYST_BESSEL_IK(bessel_i,
                    "Return the modified Bessel function of the first kind I_nu(x) of real order; "
@@ -802,8 +597,8 @@ void bind_special(nb::module_& parent) {
                                [](const double* const* a, double* const* r, std::int64_t n,
                                   DomainCount& c) { sp::bessel_j(a[0], a[1], r[0], n, c); });
     };
-    def<bessel_j>(m, "bessel_j", nb::arg("nu"), nb::arg("x"), nb::kw_only(), out,
-                  "Return the Bessel function of the first kind J_nu(x) of real order.");
+    def(m, "bessel_j", bessel_j, nb::arg("nu"), nb::arg("x"), nb::kw_only(), out,
+        "Return the Bessel function of the first kind J_nu(x) of real order.");
     PYST_BINARY(bessel_y, "nu", "x", 4700,
                 "Return the Bessel function of the second kind Y_nu(x) of real order, x > 0.");
 
@@ -811,12 +606,12 @@ void bind_special(nb::module_& parent) {
 #define PYST_AIRY(fn, doc)                                                                         \
     {                                                                                              \
         static constexpr auto f = +[](nb::handle x, nb::handle derivative, nb::handle o) {         \
-            bool d = flag_arg(derivative, #fn, "derivative");                                      \
+            bool d = bool_arg(derivative, #fn, "derivative");                                      \
             return real_call<1, 1>(#fn, {x}, {"x"}, o, 5000,                                       \
                                    [d](const double* const* a, double* const* y, std::int64_t n,   \
                                        DomainCount& c) { sp::fn(a[0], y[0], n, d, c); });          \
         };                                                                                         \
-        def<f>(m, #fn, nb::arg("x"), nb::kw_only(), nb::arg("derivative") = false, out, doc);      \
+        def(m, #fn, f, nb::arg("x"), nb::kw_only(), nb::arg("derivative") = false, out, doc);      \
     }
     PYST_AIRY(airy_ai, "Return the Airy function Ai(x); `derivative=True` gives Ai'(x).");
     PYST_AIRY(airy_bi, "Return the Airy function Bi(x); `derivative=True` gives Bi'(x).");
@@ -832,8 +627,8 @@ void bind_special(nb::module_& parent) {
                     sp::hyp2f1(v[0], v[1], v[2], v[3], y[0], n, k);
                 });
         };
-    def<hyp2f1>(m, "hyp2f1", nb::arg("a"), nb::arg("b"), nb::arg("c"), nb::arg("x"), nb::kw_only(),
-                out, "Return the Gauss hypergeometric function 2F1(a, b; c; x) for x < 1.");
+    def(m, "hyp2f1", hyp2f1, nb::arg("a"), nb::arg("b"), nb::arg("c"), nb::arg("x"), nb::kw_only(),
+        out, "Return the Gauss hypergeometric function 2F1(a, b; c; x) for x < 1.");
     PYST_UNARY(ei, "x", 55, "Return the exponential integral Ei(x).");
     PYST_BINARY(en, "n", "x", 160,
                 "Return the generalized exponential integral E_n(x) for integer n >= 0 and "
@@ -845,9 +640,9 @@ void bind_special(nb::module_& parent) {
                                [](const double* const* a, double* const* y, std::int64_t n,
                                   DomainCount& c) { sp::fresnel(a[0], y[0], y[1], n, c); });
     };
-    def<fresnel>(m, "fresnel", nb::arg("x"), nb::kw_only(), out,
-                 "Return the Fresnel integrals (S(x), C(x)) of sin(pi t**2 / 2) and "
-                 "cos(pi t**2 / 2); `out` is a pair of arrays.");
+    def(m, "fresnel", fresnel, nb::arg("x"), nb::kw_only(), out,
+        "Return the Fresnel integrals (S(x), C(x)) of sin(pi t**2 / 2) and "
+        "cos(pi t**2 / 2); `out` is a pair of arrays.");
     static constexpr auto lambert_w = +[](nb::handle x, nb::handle branch, nb::handle o) {
         std::int64_t k = index_arg(branch, "lambert_w", "branch");
         if (k != 0 && k != -1) {
@@ -859,9 +654,9 @@ void bind_special(nb::module_& parent) {
                                [b](const double* const* a, double* const* y, std::int64_t n,
                                    DomainCount& c) { sp::lambert_w(a[0], y[0], n, b, c); });
     };
-    def<lambert_w>(m, "lambert_w", nb::arg("x"), nb::kw_only(), nb::arg("branch") = 0, out,
-                   "Return Lambert W on branch 0 (x >= -1/e) or -1 "
-                   "(-1/e <= x < 0).");
+    def(m, "lambert_w", lambert_w, nb::arg("x"), nb::kw_only(), nb::arg("branch") = 0, out,
+        "Return Lambert W on branch 0 (x >= -1/e) or -1 "
+        "(-1/e <= x < 0).");
     PYST_TERNARY(carlson_rf, "x", "y", "z", 170,
                  "Return Carlson's symmetric elliptic integral of the first kind R_F(x, y, z).");
     PYST_TERNARY(carlson_rd, "x", "y", "z", 230,
@@ -876,10 +671,10 @@ void bind_special(nb::module_& parent) {
                     sp::carlson_rj(a[0], a[1], a[2], a[3], r[0], n, c);
                 });
         };
-    def<carlson_rj>(m, "carlson_rj", nb::arg("x"), nb::arg("y"), nb::arg("z"), nb::arg("p"),
-                    nb::kw_only(), out,
-                    "Return Carlson's symmetric elliptic integral of the third kind "
-                    "R_J(x, y, z, p); the Cauchy principal value for p < 0.");
+    def(m, "carlson_rj", carlson_rj, nb::arg("x"), nb::arg("y"), nb::arg("z"), nb::arg("p"),
+        nb::kw_only(), out,
+        "Return Carlson's symmetric elliptic integral of the third kind "
+        "R_J(x, y, z, p); the Cauchy principal value for p < 0.");
 
     // Complete elliptic integrals, incomplete when the option `phi` is given.
 #define PYST_ELLIPTIC(fn, doc)                                                                     \
@@ -895,7 +690,7 @@ void bind_special(nb::module_& parent) {
                                    [](const double* const* a, double* const* y, std::int64_t n,    \
                                       DomainCount& c) { sp::fn(a[0], a[1], y[0], n, c); });        \
         };                                                                                         \
-        def<f>(m, #fn, nb::arg("m"), nb::kw_only(), nb::arg("phi").none() = nb::none(), out, doc); \
+        def(m, #fn, f, nb::arg("m"), nb::kw_only(), nb::arg("phi") = nb::none(), out, doc);        \
     }
     PYST_ELLIPTIC(elliptic_k,
                   "Return the complete elliptic integral of the first kind K(m), or the "
@@ -917,9 +712,8 @@ void bind_special(nb::module_& parent) {
                 sp::elliptic_pi(a[0], a[1], a[2], y[0], k, c);
             });
     };
-    def<elliptic_pi>(
-        m, "elliptic_pi", nb::arg("n"), nb::arg("m"), nb::kw_only(),
-        nb::arg("phi").none() = nb::none(), out,
+    def(m, "elliptic_pi", elliptic_pi, nb::arg("n"), nb::arg("m"), nb::kw_only(),
+        nb::arg("phi") = nb::none(), out,
         "Return the complete elliptic integral of the third kind Pi(n | m), or the incomplete "
         "Pi(n; phi | m) when `phi` is given; the Cauchy principal value for n > 1.");
     static constexpr auto jacobi_elliptic = +[](nb::handle u, nb::handle mm, nb::handle o) {
@@ -929,11 +723,11 @@ void bind_special(nb::module_& parent) {
                 sp::jacobi_elliptic(a[0], a[1], y[0], y[1], y[2], n, c);
             });
     };
-    def<jacobi_elliptic>(m, "jacobi_elliptic", nb::arg("u"), nb::arg("m"), nb::kw_only(), out,
-                         "Return Jacobi's elliptic functions (sn, cn, dn) of u with "
-                         "parameter m; `out` is a triple of arrays.");
+    def(m, "jacobi_elliptic", jacobi_elliptic, nb::arg("u"), nb::arg("m"), nb::kw_only(), out,
+        "Return Jacobi's elliptic functions (sn, cn, dn) of u with "
+        "parameter m; `out` is a triple of arrays.");
     static constexpr auto erfc = +[](nb::handle x, nb::handle scaled, nb::handle o) {
-        bool s = flag_arg(scaled, "erfc", "scaled");
+        bool s = bool_arg(scaled, "erfc", "scaled");
         return real_or_complex_call(
             "erfc", x, o, 70,
             [s](const double* const* a, double* const* y, std::int64_t n, DomainCount& c) {
@@ -944,24 +738,23 @@ void bind_special(nb::module_& parent) {
                 sp::erfc(z, w, n, s, c);
             });
     };
-    def<erfc>(m, "erfc", nb::arg("x"), nb::kw_only(), nb::arg("scaled") = false, out,
-              "Return the complementary error function 1 - erf(x); "
-              "`scaled=True` gives exp(x**2) * erfc(x).");
+    def(m, "erfc", erfc, nb::arg("x"), nb::kw_only(), nb::arg("scaled") = false, out,
+        "Return the complementary error function 1 - erf(x); "
+        "`scaled=True` gives exp(x**2) * erfc(x).");
     static constexpr auto gcd = +[](nb::handle a, nb::handle b, nb::handle o) {
         return integer_call("gcd", a, b, o,
                             [](const std::int64_t* x, const std::int64_t* y, std::int64_t* r,
                                std::int64_t n) { sp::gcd(x, y, r, n); });
     };
-    def<gcd>(m, "gcd", nb::arg("a"), nb::arg("b"), nb::kw_only(), out,
-             "Return the greatest common divisor of the absolute values of integers; results wrap "
-             "like integer arithmetic, so gcd(-2**63, 0) is -2**63.");
+    def(m, "gcd", gcd, nb::arg("a"), nb::arg("b"), nb::kw_only(), out,
+        "Return the greatest common divisor of the absolute values of integers; results wrap "
+        "like integer arithmetic, so gcd(-2**63, 0) is -2**63.");
     static constexpr auto lcm = +[](nb::handle a, nb::handle b, nb::handle o) {
         return integer_call("lcm", a, b, o,
                             [](const std::int64_t* x, const std::int64_t* y, std::int64_t* r,
                                std::int64_t n) { sp::lcm(x, y, r, n); });
     };
-    def<lcm>(
-        m, "lcm", nb::arg("a"), nb::arg("b"), nb::kw_only(), out,
+    def(m, "lcm", lcm, nb::arg("a"), nb::arg("b"), nb::kw_only(), out,
         "Return the least common multiple of the absolute values of integers, 0 when either is "
         "0; results wrap like integer arithmetic.");
 #undef PYST_UNARY

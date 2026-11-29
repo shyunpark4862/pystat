@@ -102,7 +102,9 @@ def test_too_long_results_are_rejected_before_writing():
     ],
 )
 def test_option_of_the_wrong_type_is_a_type_error(call):
-    with pytest.raises(TypeError, match=r"^\w+: '\w+' must be a str, got \w+; pass a str"):
+    with pytest.raises(
+        TypeError, match=r"^\w+: ('\w+' must be a str|expected a str for '\w+'), got \w+; pass "
+    ):
         call(pyst.array(["a b"]))
 
 

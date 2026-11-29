@@ -25,6 +25,7 @@
 #include "array/matmul.hpp"
 #include "base/error.hpp"
 #include "bind/bindings.hpp"
+#include "bind/call.hpp"
 #include "bind/convert.hpp"
 
 namespace pyst::bind {
@@ -69,23 +70,6 @@ const NDArray* operand(nb::handle value, DType partner, ScalarOperand& scalar, W
     return &scalar.array;
 }
 
-nb::object to_result(NDArray&& r) {
-    return result_object(std::move(r));
-}
-
-const NDArray* out_arg(nb::handle out, const char* name) {
-    if (out.is_none()) {
-        return nullptr;
-    }
-    const NDArray* o = array_ptr(out);
-    if (o == nullptr) {
-        throw TypeError(std::string(name) + ": out must be a pystat.ndarray, got " +
-                        nb::type_name(out.type()).c_str() +
-                        "; pass an array of the result's shape and dtype, or None");
-    }
-    return o;
-}
-
 /** Emit CastWarning for `flags` when some value changed (the common case costs one test). */
 void warn_cast(const char* name, const WarningFlags& flags) {
     if (flags.any()) {
@@ -108,8 +92,8 @@ nb::object binary_operator(Binary op, const NDArray& a, nb::handle other, bool r
         return nb::borrow(Py_NotImplemented);
     }
     warn_cast(name, flags);
-    return to_result(reflected ? binary(op, *b, a, nullptr, name)
-                               : binary(op, a, *b, nullptr, name));
+    return result_object(reflected ? binary(op, *b, a, nullptr, name)
+                                   : binary(op, a, *b, nullptr, name));
 }
 
 /** An augmented assignment: compute, then store into self by the casting rules. */
@@ -162,7 +146,7 @@ nb::object unary_function(Unary op, nb::handle x, nb::handle out, const char* na
     WarningFlags flags;
     if (kind == PyScalar::Str) {
         NDArray one = scalar_array(x, natural_dtype(kind), flags, name);
-        return to_result(unary(op, one.with_geometry(one.offset(), {}, {}), nullptr, name));
+        return result_object(unary(op, one.with_geometry(one.offset(), {}, {}), nullptr, name));
     }
     // A Python number is computed directly, as one element of a zero-dimensional array would be.
     ScalarElement e, r;
@@ -229,22 +213,7 @@ nb::object binary_function(Binary op, nb::handle a, nb::handle b, nb::handle out
     const NDArray* o = out_arg(out, name);
     NDArray r = maybe_without_gil(std::max(x->size(), y->size()),
                                   [&] { return binary(op, *x, *y, o, name, nan); });
-    return o != nullptr ? nb::borrow(out) : to_result(std::move(r));
-}
-
-NanPolicy nan_arg(const std::string& value, const char* name) {
-    if (value == "propagate") {
-        return NanPolicy::Propagate;
-    }
-    if (value == "omit") {
-        return NanPolicy::Omit;
-    }
-    if (value == "raise") {
-        return NanPolicy::Raise;
-    }
-    throw ValueError(std::string(name) +
-                     ": nan must be \"propagate\", \"omit\" or \"raise\", got \"" + value +
-                     "\"; pass one of these, for example nan=\"omit\"");
+    return o != nullptr ? nb::borrow(out) : result_object(std::move(r));
 }
 
 struct UnaryEntry {
@@ -442,7 +411,7 @@ PyObject* matmul_slot(PyObject* a, PyObject* b) noexcept {
         if (x == nullptr || y == nullptr) {
             Py_RETURN_NOTIMPLEMENTED;
         }
-        return to_result(matmul(*x, *y)).release().ptr();
+        return result_object(matmul(*x, *y)).release().ptr();
     } catch (...) {
         set_python_error();
         return nullptr;
@@ -456,180 +425,58 @@ void add_operator(std::vector<PyType_Slot>& slots, int forward, int inplace) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Call entries of the element-wise functions.
-//
-// The element-wise functions are CPython built-in functions with the fast-call convention instead
-// of nanobind functions: the interpreter calls them directly, and a call with one Python float
-// (or two) computes it with the float64 loop and returns without parsing anything. Keyword
-// arguments are read only when the call has some, so their checks and the messages for unknown
-// or misspelled keywords cost nothing on calls without keywords.
+// Fast paths of the element-wise functions: a call with one Python float (or complex, or two
+// floats) runs the float64 (complex128) loop on one element, as unary_element and
+// binary_element would, and returns without reading any argument.
 
-/** The float64 loop of a unary function whose float64 input gives float64, or null. */
-std::array<const UnaryLoop*, std::size(kUnaryFunctions)> g_unary_float{};
+/** The loops of a unary function whose float64 (complex128) input keeps its dtype, or null. */
+struct UnaryLoops {
+    const UnaryLoop* real = nullptr;
+    const UnaryLoop* complex = nullptr;
+};
 
-/** The complex128 loop of a unary function whose complex128 input gives complex128, or null. */
-std::array<const UnaryLoop*, std::size(kUnaryFunctions)> g_unary_complex{};
+std::array<UnaryLoops, std::size(kUnaryFunctions)> g_unary_loops{};
 
 /** The float64 loop of a binary function whose float64 inputs give float64, or null. */
-std::array<const BinaryLoop*, std::size(kBinaryFunctions)> g_binary_float{};
+std::array<const BinaryLoop*, std::size(kBinaryFunctions)> g_binary_loops{};
 
-/** Edit distance, for suggesting the keyword that was probably meant. */
-std::size_t edit_distance(std::string_view a, std::string_view b) {
-    std::vector<std::size_t> row(b.size() + 1);
-    for (std::size_t j = 0; j <= b.size(); ++j) {
-        row[j] = j;
-    }
-    for (std::size_t i = 1; i <= a.size(); ++i) {
-        std::size_t diagonal = row[0];
-        row[0] = i;
-        for (std::size_t j = 1; j <= b.size(); ++j) {
-            std::size_t above = row[j];
-            row[j] =
-                std::min({row[j] + 1, row[j - 1] + 1, diagonal + (a[i - 1] == b[j - 1] ? 0 : 1)});
-            diagonal = above;
+bool unary_fast(const void* data, PyObject* const* args, PyObject*& result) {
+    const auto& loops = *static_cast<const UnaryLoops*>(data);
+    PyObject* x = args[0];
+    if (PyFloat_CheckExact(x)) [[likely]] {
+        if (loops.real == nullptr) {
+            return false;
         }
+        const double v = PyFloat_AS_DOUBLE(x);
+        double r;
+        loops.real->strided(reinterpret_cast<const char*>(&v), 0, reinterpret_cast<char*>(&r), 0,
+                            1);
+        result = PyFloat_FromDouble(r);
+        return true;
     }
-    return row[b.size()];
+    if (PyComplex_CheckExact(x) && loops.complex != nullptr) {
+        const Py_complex v = reinterpret_cast<PyComplexObject*>(x)->cval;
+        const double z[2] = {v.real, v.imag};
+        double r[2];
+        loops.complex->strided(reinterpret_cast<const char*>(z), 0, reinterpret_cast<char*>(r), 0,
+                               1);
+        result = PyComplex_FromDoubles(r[0], r[1]);
+        return true;
+    }
+    return false;
 }
 
-/**
- * Read the arguments of a call of `name(<positional names>, *, out=None)` into `values` (one per
- * name in `names`, the last being out); throws the project's TypeError for a call that does not
- * match.
- */
-void read_arguments(const char* name, PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames,
-                    const std::vector<std::string_view>& names, std::size_t positional,
-                    std::vector<PyObject*>& values) {
-    values.assign(names.size(), nullptr);
-    if (nargs > static_cast<Py_ssize_t>(positional)) {
-        throw TypeError(std::string(name) + ": takes " + std::to_string(positional) +
-                        " positional argument" + (positional == 1 ? "" : "s") + ", got " +
-                        std::to_string(nargs) + "; out is keyword-only, for example out=None");
+bool binary_fast(const void* data, PyObject* const* args, PyObject*& result) {
+    const BinaryLoop* loop = *static_cast<const BinaryLoop* const*>(data);
+    if (loop == nullptr || !PyFloat_CheckExact(args[0]) || !PyFloat_CheckExact(args[1])) {
+        return false;
     }
-    for (Py_ssize_t i = 0; i < nargs; ++i) {
-        values[static_cast<std::size_t>(i)] = args[i];
-    }
-    const Py_ssize_t n_kw = kwnames != nullptr ? PyTuple_GET_SIZE(kwnames) : 0;
-    for (Py_ssize_t k = 0; k < n_kw; ++k) {
-        const char* key = PyUnicode_AsUTF8(PyTuple_GET_ITEM(kwnames, k));
-        if (key == nullptr) {
-            throw nb::python_error();
-        }
-        auto found = std::find(names.begin(), names.end(), std::string_view(key));
-        if (found == names.end()) {
-            std::string_view best;
-            std::size_t best_distance = std::min<std::size_t>(3, std::strlen(key));
-            for (std::string_view candidate : names) {
-                std::size_t d = edit_distance(key, candidate);
-                if (d < best_distance) {
-                    best = candidate;
-                    best_distance = d;
-                }
-            }
-            if (!best.empty()) {
-                throw TypeError(std::string(name) + ": unknown keyword argument '" + key +
-                                "'; did you mean '" + std::string(best) + "'?");
-            }
-            std::string listed;
-            for (std::size_t i = 0; i < names.size(); ++i) {
-                listed += std::string(i == 0                  ? ""
-                                      : i + 1 == names.size() ? " and "
-                                                              : ", ") +
-                          "'" + std::string(names[i]) + "'";
-            }
-            throw TypeError(std::string(name) + ": unknown keyword argument '" + key +
-                            "'; the keyword arguments are " + listed);
-        }
-        auto at = static_cast<std::size_t>(found - names.begin());
-        if (values[at] != nullptr) {
-            throw TypeError(std::string(name) + ": got two values for '" + std::string(names[at]) +
-                            "'; pass it either by position or by keyword");
-        }
-        values[at] = args[nargs + k];
-    }
-    for (std::size_t i = 0; i < positional; ++i) {
-        if (values[i] == nullptr) {
-            throw TypeError(std::string(name) + ": missing argument '" + std::string(names[i]) +
-                            "'; pass a value for '" + std::string(names[i]) + "'");
-        }
-    }
-}
-
-/** The general call of unary function I: arrays, other numbers, out, keywords. */
-template <std::size_t I>
-PyObject* unary_general(PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) noexcept {
-    const UnaryEntry& e = kUnaryFunctions[I];
-    try {
-        if (kwnames == nullptr && nargs == 1) {
-            return unary_function(e.op, args[0], nb::none(), e.name).release().ptr();
-        }
-        static const std::vector<std::string_view> names{"x", "out"};
-        std::vector<PyObject*> values;
-        read_arguments(e.name, args, nargs, kwnames, names, 1, values);
-        nb::handle out = values[1] != nullptr ? nb::handle(values[1]) : nb::none();
-        return unary_function(e.op, values[0], out, e.name).release().ptr();
-    } catch (...) {
-        set_python_error();
-        return nullptr;
-    }
-}
-
-template <std::size_t I>
-PyObject* unary_entry(PyObject*, PyObject* const* args, Py_ssize_t nargs,
-                      PyObject* kwnames) noexcept {
-    if (kwnames == nullptr && nargs == 1 && PyFloat_CheckExact(args[0])) [[likely]] {
-        // A Python float: the float64 loop on one element, as unary_element would run it.
-        if (const UnaryLoop* loop = g_unary_float[I]) {
-            const double x = PyFloat_AS_DOUBLE(args[0]);
-            double r;
-            loop->strided(reinterpret_cast<const char*>(&x), 0, reinterpret_cast<char*>(&r), 0, 1);
-            return PyFloat_FromDouble(r);
-        }
-    } else if (kwnames == nullptr && nargs == 1 && PyComplex_CheckExact(args[0])) {
-        // A Python complex: the complex128 loop on one element.
-        if (const UnaryLoop* loop = g_unary_complex[I]) {
-            const Py_complex v = reinterpret_cast<PyComplexObject*>(args[0])->cval;
-            const double x[2] = {v.real, v.imag};
-            double r[2];
-            loop->strided(reinterpret_cast<const char*>(x), 0, reinterpret_cast<char*>(r), 0, 1);
-            return PyComplex_FromDoubles(r[0], r[1]);
-        }
-    }
-    return unary_general<I>(args, nargs, kwnames);
-}
-
-template <std::size_t I>
-PyObject* binary_general(PyObject* const* args, Py_ssize_t nargs, PyObject* kwnames) noexcept {
-    const BinaryEntry& e = kBinaryFunctions[I];
-    try {
-        if (kwnames == nullptr && nargs == 2) {
-            return binary_function(e.op, args[0], args[1], nb::none(), e.name).release().ptr();
-        }
-        static const std::vector<std::string_view> names{"a", "b", "out"};
-        std::vector<PyObject*> values;
-        read_arguments(e.name, args, nargs, kwnames, names, 2, values);
-        nb::handle out = values[2] != nullptr ? nb::handle(values[2]) : nb::none();
-        return binary_function(e.op, values[0], values[1], out, e.name).release().ptr();
-    } catch (...) {
-        set_python_error();
-        return nullptr;
-    }
-}
-
-template <std::size_t I>
-PyObject* binary_entry(PyObject*, PyObject* const* args, Py_ssize_t nargs,
-                       PyObject* kwnames) noexcept {
-    if (kwnames == nullptr && nargs == 2 && PyFloat_CheckExact(args[0]) &&
-        PyFloat_CheckExact(args[1])) [[likely]] {
-        if (const BinaryLoop* loop = g_binary_float[I]) {
-            const double a = PyFloat_AS_DOUBLE(args[0]), b = PyFloat_AS_DOUBLE(args[1]);
-            double r;
-            loop->strided(reinterpret_cast<const char*>(&a), 0, reinterpret_cast<const char*>(&b),
-                          0, reinterpret_cast<char*>(&r), 0, 1);
-            return PyFloat_FromDouble(r);
-        }
-    }
-    return binary_general<I>(args, nargs, kwnames);
+    const double a = PyFloat_AS_DOUBLE(args[0]), b = PyFloat_AS_DOUBLE(args[1]);
+    double r;
+    loop->strided(reinterpret_cast<const char*>(&a), 0, reinterpret_cast<const char*>(&b), 0,
+                  reinterpret_cast<char*>(&r), 0, 1);
+    result = PyFloat_FromDouble(r);
+    return true;
 }
 
 /** The binary functions with a nan policy (maximum, minimum). */
@@ -648,142 +495,41 @@ constexpr NanEntry kNanFunctions[] = {
      "nan."},
 };
 
-template <std::size_t I>
-PyObject* nan_entry(PyObject*, PyObject* const* args, Py_ssize_t nargs,
-                    PyObject* kwnames) noexcept {
-    const NanEntry& e = kNanFunctions[I];
-    try {
-        if (kwnames == nullptr && nargs == 2) [[likely]] {
-            return binary_function(e.op, args[0], args[1], nb::none(), e.name).release().ptr();
-        }
-        static const std::vector<std::string_view> names{"a", "b", "nan", "out"};
-        std::vector<PyObject*> values;
-        read_arguments(e.name, args, nargs, kwnames, names, 2, values);
-        NanPolicy nan = NanPolicy::Propagate;
-        if (values[2] != nullptr) {
-            if (!PyUnicode_Check(values[2])) {
-                throw TypeError(std::string(e.name) + ": nan must be a str, got " +
-                                nb::type_name(nb::handle(values[2]).type()).c_str() +
-                                "; pass \"propagate\", \"omit\" or \"raise\"");
-            }
-            nan = nan_arg(nb::cast<std::string>(nb::handle(values[2])), e.name);
-        }
-        nb::handle out = values[3] != nullptr ? nb::handle(values[3]) : nb::none();
-        return binary_function(e.op, values[0], values[1], out, e.name, nan).release().ptr();
-    } catch (...) {
-        set_python_error();
-        return nullptr;
-    }
-}
-
-using FastCall = PyObject* (*)(PyObject*, PyObject* const*, Py_ssize_t, PyObject*);
-
-template <std::size_t... I>
-constexpr std::array<FastCall, sizeof...(I)> unary_entries(std::index_sequence<I...>) {
-    return {&unary_entry<I>...};
-}
-
-template <std::size_t... I>
-constexpr std::array<FastCall, sizeof...(I)> binary_entries(std::index_sequence<I...>) {
-    return {&binary_entry<I>...};
-}
-
-template <std::size_t... I>
-constexpr std::array<FastCall, sizeof...(I)> nan_entries(std::index_sequence<I...>) {
-    return {&nan_entry<I>...};
-}
-
-/**
- * Add `name` to `m` as a built-in function with the fast-call convention. The method table and
- * the docstring (with the text signature CPython's inspect reads) live as long as the process.
- */
-void add_fast_function(nb::module_& m, const char* name, FastCall entry, const std::string& doc) {
-    static std::vector<std::unique_ptr<PyMethodDef>> defs;
-    static std::vector<std::unique_ptr<std::string>> docs;
-    docs.push_back(std::make_unique<std::string>(doc));
-    auto def = std::make_unique<PyMethodDef>();
-    def->ml_name = name;
-    def->ml_meth = reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(entry));
-    def->ml_flags = METH_FASTCALL | METH_KEYWORDS;
-    def->ml_doc = docs.back()->c_str();
-    nb::object module_name = m.attr("__name__");
-    nb::object f = nb::steal(PyCFunction_NewEx(def.get(), nullptr, module_name.ptr()));
-    if (!f.is_valid()) {
-        throw nb::python_error();
-    }
-    defs.push_back(std::move(def));
-    m.attr(name) = f;
-}
-
-void bind_fast_functions(nb::module_& m) {
-    constexpr auto kUnary = unary_entries(std::make_index_sequence<std::size(kUnaryFunctions)>{});
+void bind_functions(nb::module_& m) {
     for (std::size_t i = 0; i < std::size(kUnaryFunctions); ++i) {
         const UnaryEntry& e = kUnaryFunctions[i];
-        g_unary_float[i] = unary_loop(e.op, DType::Float64);
-        g_unary_complex[i] = unary_loop(e.op, DType::Complex128);
-        add_fast_function(m, e.name, kUnary[i],
-                          std::string(e.name) + "(x, *, out=None)\n--\n\n" + e.doc);
+        g_unary_loops[i] = {unary_loop(e.op, DType::Float64), unary_loop(e.op, DType::Complex128)};
+        def(
+            m, e.name,
+            [op = e.op, name = e.name](nb::handle x, nb::handle out) {
+                return unary_function(op, x, out, name);
+            },
+            nb::arg("x"), nb::kw_only(), nb::arg("out") = nb::none(),
+            fast_path<&unary_fast>{&g_unary_loops[i]}, e.doc);
     }
-    constexpr auto kBinary =
-        binary_entries(std::make_index_sequence<std::size(kBinaryFunctions)>{});
     for (std::size_t i = 0; i < std::size(kBinaryFunctions); ++i) {
         const BinaryEntry& e = kBinaryFunctions[i];
-        g_binary_float[i] = float64_binary_loop(e.op);
-        add_fast_function(m, e.name, kBinary[i],
-                          std::string(e.name) + "(a, b, *, out=None)\n--\n\n" + e.doc);
+        g_binary_loops[i] = float64_binary_loop(e.op);
+        def(
+            m, e.name,
+            [op = e.op, name = e.name](nb::handle a, nb::handle b, nb::handle out) {
+                return binary_function(op, a, b, out, name);
+            },
+            nb::arg("a"), nb::arg("b"), nb::kw_only(), nb::arg("out") = nb::none(),
+            fast_path<&binary_fast>{&g_binary_loops[i]}, e.doc);
     }
-    constexpr auto kNan = nan_entries(std::make_index_sequence<std::size(kNanFunctions)>{});
-    for (std::size_t i = 0; i < std::size(kNanFunctions); ++i) {
-        const NanEntry& e = kNanFunctions[i];
-        add_fast_function(m, e.name, kNan[i],
-                          std::string(e.name) + "(a, b, *, nan='propagate', out=None)\n--\n\n" +
-                              e.doc);
+    for (const NanEntry& e : kNanFunctions) {
+        def(
+            m, e.name,
+            [op = e.op, name = e.name](nb::handle a, nb::handle b, nb::handle nan, nb::handle out) {
+                return binary_function(op, a, b, out, name, nan_arg(nan, name));
+            },
+            nb::arg("a"), nb::arg("b"), nb::kw_only(), nb::arg("nan") = "propagate",
+            nb::arg("out") = nb::none(), e.doc);
     }
-}
-
-/** Functions with a scalar path: the replaced function object and the kernel, per slot. */
-constexpr std::size_t kMaxScalarPaths = 32;
-std::array<PyObject*, kMaxScalarPaths> g_scalar_original{};
-std::array<ScalarKernel, kMaxScalarPaths> g_scalar_kernel{};
-
-template <std::size_t I>
-PyObject* scalar_path_entry(PyObject*, PyObject* const* args, Py_ssize_t nargs,
-                            PyObject* kwnames) noexcept {
-    if (kwnames == nullptr && nargs == 1 && PyFloat_CheckExact(args[0])) [[likely]] {
-        double y;
-        if (g_scalar_kernel[I](PyFloat_AS_DOUBLE(args[0]), y)) [[likely]] {
-            return PyFloat_FromDouble(y);
-        }
-    }
-    return PyObject_Vectorcall(g_scalar_original[I], args, static_cast<std::size_t>(nargs),
-                               kwnames);
-}
-
-template <std::size_t... I>
-constexpr std::array<FastCall, sizeof...(I)> scalar_path_entries(std::index_sequence<I...>) {
-    return {&scalar_path_entry<I>...};
 }
 
 } // namespace
-
-void add_scalar_path(nb::module_& m, const char* name, const char* signature, ScalarKernel kernel) {
-    static std::size_t used = 0;
-    constexpr auto kEntries = scalar_path_entries(std::make_index_sequence<kMaxScalarPaths>{});
-    if (used == kMaxScalarPaths) {
-        throw std::logic_error("add_scalar_path: every slot is taken; raise kMaxScalarPaths");
-    }
-    nb::object original = m.attr(name);
-    std::string doc = nb::cast<std::string>(original.attr("__doc__"));
-    // nanobind's docstring starts with its own signature line; the text follows a blank line.
-    std::size_t text = doc.find("\n\n");
-    doc = std::string(name) + signature + "\n--\n\n" +
-          (text == std::string::npos ? doc : doc.substr(text + 2));
-    // The original lives as long as the process, as the module that held it.
-    g_scalar_original[used] = original.release().ptr();
-    g_scalar_kernel[used] = kernel;
-    add_fast_function(m, name, kEntries[used], doc);
-    ++used;
-}
 
 std::vector<PyType_Slot> elementwise_slots() {
     std::vector<PyType_Slot> slots;
@@ -826,19 +572,20 @@ bool elementwise_operand(nb::handle value, DType partner, NDArray& out, WarningF
 
 void bind_elementwise(nb::module_& m) {
     nb::object cls = m.attr("ndarray");
-    m.def(
-        "einsum",
-        [](const std::string& subscripts, nb::handle operands_value, nb::handle) {
+    def(
+        m, "einsum",
+        [](nb::handle subscripts, nb::handle operands_value, nb::handle optimize) {
+            if (!PyUnicode_Check(subscripts.ptr())) {
+                throw TypeError("einsum: expected a str for 'subscripts', got " +
+                                type_of(subscripts) + "; pass subscripts such as \"ij,jk->ik\"");
+            }
+            bool_arg(optimize, "einsum", "optimize");
             nb::tuple operands = sequence_arg(operands_value, "einsum", "operands");
             std::vector<NDArray> ops;
             for (nb::handle h : operands) {
-                if (!nb::isinstance<NDArray>(h)) {
-                    throw TypeError(
-                        "einsum: operands must be pystat.ndarray; convert with pyst.array");
-                }
-                ops.push_back(nb::cast<NDArray>(h));
+                ops.push_back(array_arg(h, "einsum", "operands"));
             }
-            return to_result(einsum(subscripts, ops));
+            return einsum(nb::cast<std::string>(subscripts), ops);
         },
         nb::arg("subscripts"), nb::arg("operands"), nb::kw_only(), nb::arg("optimize") = true,
         "Sum of products over contracted indices, written as subscripts such as \"ij,jk->ik\".");
@@ -890,8 +637,10 @@ void bind_elementwise(nb::module_& m) {
         std::from_chars(back.data(), back.data() + back.size(), v);
         return sign * v;
     };
-    cls.attr("__round__") = nb::cpp_function(
-        [round_to_tens](const NDArray& a, nb::handle ndigits) -> NDArray {
+    def_method(
+        cls, "__round__",
+        [round_to_tens](nb::handle self, nb::handle ndigits) -> NDArray {
+            const NDArray& a = *array_ptr(self);
             if (ndigits.is_none()) {
                 return unary(Unary::Rint, a, nullptr, "round");
             }
@@ -932,9 +681,9 @@ void bind_elementwise(nb::module_& m) {
             }
             return out;
         },
-        nb::is_method(), nb::arg("ndigits") = nb::none());
+        nb::arg("ndigits") = nb::none(), "Round to `ndigits` decimals, ties to even.");
 
-    bind_fast_functions(m);
+    bind_functions(m);
 }
 
 } // namespace pyst::bind

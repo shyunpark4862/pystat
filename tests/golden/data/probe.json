@@ -1,7 +1,7 @@
 {
  "erf('a')": {
   "error": "TypeError",
-  "message": "_probe_erf(): incompatible function arguments. The following argument types are supported:\n    1. _probe_erf(x: float) -> float\n\nInvoked with types: str"
+  "message": "_probe_erf: expected a number for 'x', got str; give a Python int or float (several values go in a pystat.array)"
  },
  "erf(-0.0)": {
   "float": "-0x0.0p+0"

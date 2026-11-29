@@ -301,11 +301,11 @@ def test_errors():
         F.fft(np.ones(3))
     with pytest.raises(TypeError, match="must be real"):
         F.rfft(a.astype(pyst.complex128))
-    with pytest.raises(ValueError, match="out of range for an array of 2 dimensions; give"):
+    with pytest.raises(ValueError, match="out of range for 2 dimensions; pass"):
         F.fft(a, axis=2)
     with pytest.raises(ValueError, match="more than once"):
         F.fft(a, axis=(0, -2))
-    with pytest.raises(TypeError, match="'axis', got None; give"):
+    with pytest.raises(TypeError, match="'axis', got NoneType; pass"):
         F.fft_shift(a, axis=None)
     with pytest.raises(TypeError, match="'axis', got float"):
         F.fft(a, axis=1.0)
@@ -317,7 +317,9 @@ def test_errors():
         F.fft(a, axis=(0, 1), n=(3,))
     with pytest.raises(ValueError, match="one length per axis"):
         F.dct(a, axis=(0, 1), n=3)
-    with pytest.raises(ValueError, match="unknown norm 'none'; use"):
+    with pytest.raises(
+        ValueError, match='norm must be "backward", "ortho" or "forward", got "none"; pass'
+    ):
         F.fft(a, norm="none")
     with pytest.raises(TypeError, match="'norm', got int"):
         F.ifft(a, norm=1)
@@ -344,7 +346,7 @@ def test_errors():
         F.rfft_frequencies(4, dtype=pyst.complex128)
     with pytest.raises(TypeError, match="dtype"):
         F.fft_frequencies(4, dtype=3)
-    with pytest.raises(TypeError, match="'n', got float; give"):
+    with pytest.raises(TypeError, match="'n', got float; pass"):
         F.next_fast_len(5.0)
     with pytest.raises(TypeError, match="'real'"):
         F.next_fast_len(5, real=1)

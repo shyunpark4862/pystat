@@ -51,7 +51,7 @@ def test_maximum_keywords():
     out = pyst.asarray(np.zeros(3))
     assert pyst.minimum(x, 2.0, nan="omit", out=out) is out
     assert out.to_numpy().tolist() == [1.0, 2.0, 2.0]
-    with pytest.raises(TypeError, match="nan must be a str"):
+    with pytest.raises(TypeError, match="expected a str for 'nan'"):
         pyst.maximum(x, x, nan=1)
     with pytest.raises(ValueError, match="nan must be"):
         pyst.maximum(x, x, nan="skip")
