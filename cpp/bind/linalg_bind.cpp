@@ -4,9 +4,12 @@
  * The `pystat.linalg` submodule: argument checking, ConditioningWarning, named-tuple results.
  */
 
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <limits>
 #include <string>
 #include <utility>
@@ -45,10 +48,19 @@ nb::object result(NDArray a) {
     return result_object(std::move(a));
 }
 
-/** Build a named tuple of pystat.linalg.results. */
-template <class... Args>
-nb::object named(const char* cls, Args&&... args) {
-    return nb::module_::import_("pystat.linalg.results").attr(cls)(std::forward<Args>(args)...);
+/** The name of a result class as a template argument, so that each class has its own lookup. */
+template <std::size_t N>
+struct ResultName {
+    char text[N];
+
+    constexpr ResultName(const char (&name)[N]) { std::copy_n(name, N, text); }
+};
+
+/** The named tuple `Name` of pystat.linalg.results holding `items`; the class is looked up once. */
+template <ResultName Name>
+nb::object named(std::initializer_list<nb::handle> items) {
+    static const nb::handle cls = result_class("pystat.linalg.results", Name.text);
+    return named_tuple(cls, items);
 }
 
 void warn_conditioning(
@@ -462,11 +474,11 @@ void bind_linalg(nb::module_& parent) {
             if (is_sparse(a)) {
                 const auto& sa = nb::cast<const sparse::SparseMatrix&>(a);
                 without_gil([&] { sparse::logdet(sa, sign, value); });
-                return named("LogDet", result(sign), result(value));
+                return named<"LogDet">({result(sign), result(value)});
             }
             const NDArray& x = array_arg(a, "logdet", "a");
             compute(x.size(), [&] { la::logdet(x, sign, value); });
-            return named("LogDet", result(sign), result(value));
+            return named<"LogDet">({result(sign), result(value)});
         },
         nb::arg("a"), "Return (sign, log_abs_det) of the determinant of square a.");
     def(
@@ -479,9 +491,9 @@ void bind_linalg(nb::module_& parent) {
             NDArray perm;
             compute(x.size(), [&] { la::lu(x, p, l, u, perm); });
             if (p) {
-                return named("LUPacked", result(l), result(perm));
+                return named<"LUPacked">({result(l), result(perm)});
             }
-            return named("LU", result(l), result(u), result(perm));
+            return named<"LU">({result(l), result(u), result(perm)});
         },
         nb::arg("a"), nb::kw_only(), nb::arg("packed") = false,
         "LU factorization with partial pivoting: a[permutation] = l @ u.");
@@ -507,7 +519,7 @@ void bind_linalg(nb::module_& parent) {
                 NDArray perm;
                 NDArray rank;
                 compute(x.size(), [&] { la::cholesky_pivoted(x, u, c, perm, rank); });
-                return named("CholeskyPivoted", result(c), result(perm), result(rank));
+                return named<"CholeskyPivoted">({result(c), result(perm), result(rank)});
             }
             return result(compute(x.size(), [&] { return la::cholesky(x, u); }));
         },
@@ -558,10 +570,10 @@ void bind_linalg(nb::module_& parent) {
             NDArray perm;
             compute(x.size(), [&] { la::qr(x, md, piv, q, r, perm); });
             if (md == la::QrMode::R) {
-                return piv ? named("RPivoted", result(r), result(perm)) : result(r);
+                return piv ? named<"RPivoted">({result(r), result(perm)}) : result(r);
             }
-            return piv ? named("QRPivoted", result(q), result(r), result(perm))
-                       : named("QR", result(q), result(r));
+            return piv ? named<"QRPivoted">({result(q), result(r), result(perm)})
+                       : named<"QR">({result(q), result(r)});
         },
         nb::arg("a"), nb::kw_only(), nb::arg("mode") = "reduced", nb::arg("pivoting") = false,
         "Householder QR: a = q @ r, or a[:, permutation] = q @ r with column pivoting.");
@@ -575,7 +587,7 @@ void bind_linalg(nb::module_& parent) {
             NDArray s;
             NDArray vh;
             compute(x.size(), [&] { la::svd(x, f, v, u, s, vh); });
-            return v ? named("SVD", result(u), result(s), result(vh)) : result(s);
+            return v ? named<"SVD">({result(u), result(s), result(vh)}) : result(s);
         },
         nb::arg("a"), nb::kw_only(), nb::arg("full") = nb::none(), nb::arg("vectors") = true,
         "Singular value decomposition a = u @ diag(s) @ vh, singular values descending.");
@@ -597,7 +609,7 @@ void bind_linalg(nb::module_& parent) {
             NDArray vec;
             compute(aa.size() + (b.is_none() ? 0 : bb.size()),
                     [&] { la::eig(aa, b.is_none() ? nullptr : &bb, hermitian, v, range, w, vec); });
-            return v ? named("Eig", result(w), result(vec)) : result(w);
+            return v ? named<"Eig">({result(w), result(vec)}) : result(w);
         },
         nb::arg("a"), nb::kw_only(), nb::arg("b") = nb::none(), nb::arg("structure") = "general",
         nb::arg("vectors") = true, nb::arg("index_range") = nb::none(),
@@ -624,14 +636,14 @@ void bind_linalg(nb::module_& parent) {
                 }
                 const NDArray& rhs = array_arg(b, "least_squares", "b");
                 x = without_gil([&] { return sparse::least_squares(sm, rhs); });
-                return named("LeastSquares", result(x), nb::cast(std::min(sm.rows, sm.cols)));
+                return named<"LeastSquares">({result(x), nb::cast(std::min(sm.rows, sm.cols))});
             }
             const NDArray& aa = array_arg(a, "least_squares", "a");
             const NDArray& bb = array_arg(b, "least_squares", "b");
             double tol = rtol_arg(rtol, "least_squares");
             compute(aa.size() + bb.size(),
                     [&] { la::least_squares(aa, bb, tol, method == "svd", x, rank); });
-            return named("LeastSquares", result(x), result(rank));
+            return named<"LeastSquares">({result(x), result(rank)});
         },
         nb::arg("a"), nb::arg("b"), nb::kw_only(), nb::arg("rtol") = nb::none(),
         nb::arg("method") = "qr",
@@ -877,7 +889,7 @@ void bind_linalg(nb::module_& parent) {
                 layout);
             nb::tuple t = nb::borrow<nb::tuple>(out);
             nb::list arrays = nb::borrow<nb::list>(t[0]);
-            return named("PartialEig", arrays[0], arrays[1], t[1]);
+            return named<"PartialEig">({arrays[0], arrays[1], t[1]});
         },
         nb::arg("a"), nb::arg("k"), nb::kw_only(), nb::arg("structure") = "general",
         nb::arg("which") = nb::none(), nb::arg("sigma") = nb::none(), nb::arg("v0") = nb::none(),
@@ -941,7 +953,7 @@ void bind_linalg(nb::module_& parent) {
                 layout);
             nb::tuple t = nb::borrow<nb::tuple>(out);
             nb::list arrays = nb::borrow<nb::list>(t[0]);
-            return named("PartialSVD", arrays[0], arrays[1], arrays[2], t[1]);
+            return named<"PartialSVD">({arrays[0], arrays[1], arrays[2], t[1]});
         },
         nb::arg("a"), nb::arg("k"), nb::kw_only(), nb::arg("method") = "lanczos",
         nb::arg("v0") = nb::none(), nb::arg("rtol") = nb::none(), nb::arg("max_iter") = nb::none(),
@@ -1000,7 +1012,7 @@ void bind_linalg(nb::module_& parent) {
             NDArray d;
             NDArray perm;
             compute(x.size(), [&] { la::ldl(x, s == la::Structure::Hermitian, l, d, perm); });
-            return named("LDL", result(l), result(d), result(perm));
+            return named<"LDL">({result(l), result(d), result(perm)});
         },
         nb::arg("a"), nb::kw_only(), nb::arg("structure") = "hermitian",
         "Bunch-Kaufman factorization a[permutation][:, permutation] = l @ d @ l^H (l^T for a "
@@ -1084,7 +1096,7 @@ void bind_linalg(nb::module_& parent) {
             NDArray qo;
             NDArray ro;
             compute(qq.size() + rr.size(), [&] { la::qr_update(qq, rr, uu, vv, qo, ro); });
-            return named("QR", result(qo), result(ro));
+            return named<"QR">({result(qo), result(ro)});
         },
         nb::arg("q"), nb::arg("r"), nb::arg("u"), nb::arg("v"),
         "QR factors of a + u v^H from the factors (complete or thin) of a, in O(n^2).");
@@ -1099,7 +1111,7 @@ void bind_linalg(nb::module_& parent) {
             NDArray qo;
             NDArray ro;
             compute(qq.size() + rr.size(), [&] { la::qr_insert(qq, rr, xx, k, axis, qo, ro); });
-            return named("QR", result(qo), result(ro));
+            return named<"QR">({result(qo), result(ro)});
         },
         nb::arg("q"), nb::arg("r"), nb::arg("x"), nb::arg("k"), nb::kw_only(), nb::arg("axis"),
         "QR factors after inserting rows (axis=0) or columns (axis=1) x before index k.");
@@ -1115,7 +1127,7 @@ void bind_linalg(nb::module_& parent) {
             NDArray qo;
             NDArray ro;
             compute(qq.size() + rr.size(), [&] { la::qr_delete(qq, rr, k, count, axis, qo, ro); });
-            return named("QR", result(qo), result(ro));
+            return named<"QR">({result(qo), result(ro)});
         },
         nb::arg("q"), nb::arg("r"), nb::arg("k"), nb::kw_only(), nb::arg("count") = 1,
         nb::arg("axis"),
@@ -1154,7 +1166,7 @@ void bind_linalg(nb::module_& parent) {
             NDArray h;
             NDArray q;
             compute(x.size(), [&] { la::hessenberg(x, h, q); });
-            return named("Hessenberg", result(h), result(q));
+            return named<"Hessenberg">({result(h), result(q)});
         },
         nb::arg("a"), "Hessenberg form a = q @ h @ q^H.");
     def(
@@ -1167,7 +1179,7 @@ void bind_linalg(nb::module_& parent) {
             NDArray z;
             NDArray c;
             compute(x.size(), [&] { la::schur(x, cx, srt, t, z, c); });
-            return named("Schur", result(t), result(z), result(c));
+            return named<"Schur">({result(t), result(z), result(c)});
         },
         nb::arg("a"), nb::kw_only(), nb::arg("output") = nb::none(), nb::arg("sort") = nb::none(),
         "Schur form a = z @ t @ z^H; with `sort` the `count` selected eigenvalues come first, so "
@@ -1185,7 +1197,7 @@ void bind_linalg(nb::module_& parent) {
             NDArray z;
             NDArray c;
             compute(x.size() + y.size(), [&] { la::qz(x, y, cx, srt, aa, bb, q, z, c); });
-            return named("QZ", result(aa), result(bb), result(q), result(z), result(c));
+            return named<"QZ">({result(aa), result(bb), result(q), result(z), result(c)});
         },
         nb::arg("a"), nb::arg("b"), nb::kw_only(), nb::arg("output") = nb::none(),
         nb::arg("sort") = nb::none(),
@@ -1199,7 +1211,7 @@ void bind_linalg(nb::module_& parent) {
             NDArray u;
             NDArray p;
             compute(x.size(), [&] { la::polar(x, side == "left", u, p); });
-            return named("Polar", result(u), result(p));
+            return named<"Polar">({result(u), result(p)});
         },
         nb::arg("a"), nb::kw_only(), nb::arg("side") = "right",
         "Polar decomposition a = u @ p (side=\"right\") or p @ u (\"left\").");
@@ -1245,7 +1257,7 @@ void bind_linalg(nb::module_& parent) {
             // The work grows with the square of the order when vectors are wanted.
             compute(dd.size() * (v ? std::max<std::int64_t>(dd.size(), 1) : 1),
                     [&] { la::eig_tridiagonal(dd, ee, v, range, w, vec); });
-            return v ? named("Eig", result(w), result(vec)) : result(w);
+            return v ? named<"Eig">({result(w), result(vec)}) : result(w);
         },
         nb::arg("d"), nb::arg("e"), nb::kw_only(), nb::arg("vectors") = true,
         nb::arg("index_range") = nb::none(), nb::arg("value_range") = nb::none(),
