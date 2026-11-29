@@ -34,6 +34,11 @@ double factorial_series(double u, bool alternating) {
     return r;
 }
 
+/** The power series of E_n serves x up to kSeriesX for orders up to kSeriesN (and every order for
+ * x <= 1). */
+constexpr double kSeriesX = 8.0;
+constexpr double kSeriesN = 64.0;
+
 /** E1(x) for x > 0. */
 double e1(double x) {
     if (x < 0.5) {
@@ -49,28 +54,34 @@ double e1(double x) {
     return std::exp(-x) / x * factorial_series(1.0 / x, true);
 }
 
-/** E_n(x) for integer n >= 2 and 0 < x <= 1: the power series, in double-double. */
+/**
+ * E_n(x) for integer n >= 2 and 0 < x <= kSeriesX: the power series, in double-double. Its terms
+ * reach about e^x while E_n is about e^-x / (x + n), so it cancels by at most e^(2x) (x + n),
+ * 2^29 at x = 8 and n = 64, far inside double-double. The factors -x / i do not depend on the
+ * terms, so one product and one compensated addition lie on the dependency chain.
+ */
 double en_series(double n, double x) {
-    DD sum = DD{1.0, 0.0} / (n - 1.0);
+    DD first = DD{1.0, 0.0} / (n - 1.0);
+    DDAccumulator sum{first.hi, first.lo};
     DD factor{1.0, 0.0};
     for (double i = 1; i < 1000; ++i) {
-        factor = factor * (-x) / i;
+        factor = factor * (DD{-x, 0.0} / i);
         DD term{0.0, 0.0};
         if (i != n - 1.0) {
             term = -(factor / (i - n + 1.0));
         } else {
-            DD psi{-kEuler, 0.0};
+            DD psi = -kEulerDd;
             for (double k = 1; k < n; ++k) {
                 psi = psi + DD{1.0, 0.0} / k;
             }
             term = factor * (psi - log_dd(x));
         }
-        sum = sum + term;
+        sum.add(term);
         if (std::fabs(term.hi) <= 1e-20 * std::fabs(sum.hi)) {
             break;
         }
     }
-    return to_double(sum);
+    return to_double(sum.value());
 }
 
 /** E_n(x) for integer n >= 1 and x > 1: the continued fraction (modified Lentz, double-double). */
@@ -94,7 +105,8 @@ double en_fraction(double n, double x) {
             break;
         }
     }
-    return to_double(exp_dd(log_dd(h) - x));
+    // e^-x h with one rounding; near the bottom of the range e^-x alone would be subnormal.
+    return x < 700.0 ? to_double(exp_dd(DD{-x, 0.0}) * h) : to_double(exp_dd(log_dd(h) - x));
 }
 
 /** The auxiliary functions f, g of Si and Ci for x >= 2. */
@@ -215,7 +227,9 @@ double en(double n, double x) {
     if (x == 0) {
         return 1.0 / (n - 1.0);
     }
-    if (x <= 1.0) {
+    // The fraction needs about 130 / x steps of double-double divisions, the series a few dozen
+    // cheaper terms.
+    if (x <= 1.0 || (x <= kSeriesX && n <= kSeriesN)) {
         return en_series(n, x);
     }
     return en_fraction(n, x);

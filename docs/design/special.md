@@ -250,8 +250,10 @@ function. Functions are added in dependency order; each section is written when 
   double-double), `eˣ/x · P(x)` up to 64 and the asymptotic series `eˣ/x Σ n!/xⁿ` (22 terms)
   beyond, with `eˣ/x` in double-double above 700. For x < 0, `−E₁(−x)`.
 - `en(n, x)`: `E₀ = e⁻ˣ/x`; E₁ by `−γ − log x + x P(x)` below 1/2, `e⁻ˣ/x · P(x)` up to 64 and
-  its asymptotic series; for n ≥ 2 the power series in double-double for x ≤ 1 and the
-  continued fraction (modified Lentz, double-double) above.
+  its asymptotic series; for n ≥ 2 the power series in double-double for x ≤ 1, and for x ≤ 8
+  when n ≤ 64 (it cancels by at most `e^(2x) (x + n)`, 2²⁹, where the fraction would need about
+  130/x double-double steps), and the continued fraction (modified Lentz, double-double) above,
+  times `e⁻ˣ` with one rounding.
 - `si`, `ci`: `x P(x²)` and `γ + log x + x² P(x²)` below 2; from 2 on the auxiliary functions,
   `Si = π/2 − f cos x − g sin x` and `Ci = f sin x − g cos x`, with `x f` and `x² g` fitted up to
   64 and their asymptotic series beyond. Starting at 2 keeps the zero of Ci at 3.38 out of the
