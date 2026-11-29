@@ -2619,32 +2619,32 @@
  "logm": {
   "head": [
    {
-    "float": "0x1.8a7d9a108730ap+1"
+    "float": "0x1.8a7d9a1087301p+1"
    },
    {
-    "float": "0x1.624324038d7e6p-8"
+    "float": "0x1.624324038e4e6p-8"
    },
    {
-    "float": "-0x1.1cc4649ca0b9cp-5"
+    "float": "-0x1.1cc4649ca0bf2p-5"
    },
    {
-    "float": "-0x1.74b0092917390p-7"
+    "float": "-0x1.74b0092917564p-7"
    },
    {
-    "float": "0x1.b25a0602f38f0p-11"
+    "float": "0x1.b25a0602fbed0p-11"
    },
    {
-    "float": "0x1.7a91abbd74800p-11"
+    "float": "0x1.7a91abbd731bbp-11"
    },
    {
-    "float": "0x1.323c0ff231960p-8"
+    "float": "0x1.323c0ff2311e0p-8"
    },
    {
-    "float": "-0x1.6b80db73a5a4bp-5"
+    "float": "-0x1.6b80db73a5b72p-5"
    }
   ],
   "ndarray": "float64",
-  "sha256": "6641620cf88a5973014cd6341f006b7bdfa0951e80938105a2f495fc186f2af5",
+  "sha256": "28bccbcb7abd11717811744a8ff8d3f9f4a655477db9a2a513aa7fde27f94b37",
   "shape": [
    20,
    20

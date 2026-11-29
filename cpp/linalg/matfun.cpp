@@ -866,6 +866,84 @@ void sqrt_quasi_triangular(std::int64_t n, const Mat<T>& t, Mat<T>& r, std::int6
                             n, r.data() + lo + mid * n, n);
 }
 
+/**
+ * log(t) of a real upper quasi-triangular t whose eigenvalues are off the closed negative real
+ * axis, in real arithmetic: the inverse scaling and squaring of log_triangular with the square
+ * roots of sqrt_quasi_triangular. The partial fractions solve (I + β x) y = x with x = t - I
+ * quasi-triangular: m = I + β x is L U, L unit lower with one entry m_(k+1,k) / m_kk under each
+ * 2 x 2 block (no pivoting is needed: ||x|| <= 0.288 keeps the diagonal of m near 1), so y is
+ * row operations and one triangular solve, by column blocks over the rows that can be nonzero.
+ */
+template <class T>
+Mat<T> log_quasi_triangular(std::int64_t n, Mat<T> t) {
+    auto idx = [n](std::int64_t i, std::int64_t j) {
+        return static_cast<std::size_t>(i + j * n);
+    };
+    int s = 0;
+    for (; s < 60; ++s) {
+        double dist = 0;
+        for (std::int64_t j = 0; j < n; ++j) {
+            double col = 0;
+            for (std::int64_t i = 0; i <= std::min(j + 1, n - 1); ++i) {
+                col += static_cast<double>(std::abs(t[idx(i, j)] - (i == j ? T(1) : T(0))));
+            }
+            dist = std::max(dist, col);
+        }
+        if (dist <= 0.288) {
+            break;
+        }
+        Mat<T> r(static_cast<std::size_t>(n * n), T(0));
+        sqrt_quasi_triangular(n, t, r, 0, n);
+        t.swap(r);
+    }
+    Mat<T> x = t;
+    std::vector<std::int64_t> pairs;
+    for (std::int64_t i = 0; i < n; ++i) {
+        x[idx(i, i)] -= T(1);
+        if (i + 1 < n && t[idx(i + 1, i)] != T(0)) {
+            pairs.push_back(i);
+        }
+    }
+    constexpr std::int64_t kBlock = 64;
+    Mat<T> out(static_cast<std::size_t>(n * n), T(0));
+    Mat<T> m(static_cast<std::size_t>(n * n));
+    Mat<T> y(static_cast<std::size_t>(n * n));
+    for (std::size_t k = 0; k < special::kGaussLegendre7Nodes.size(); ++k) {
+        auto node = static_cast<T>((1.0 + special::kGaussLegendre7Nodes[k]) / 2);
+        auto weight = static_cast<T>(special::kGaussLegendre7Weights[k] / 2);
+        for (std::size_t i = 0; i < m.size(); ++i) {
+            m[i] = node * x[i];
+        }
+        for (std::int64_t i = 0; i < n; ++i) {
+            m[idx(i, i)] += T(1);
+        }
+        y = x;
+        for (std::int64_t i : pairs) {
+            T l = m[idx(i + 1, i)] / m[idx(i, i)];
+            m[idx(i + 1, i)] = T(0);
+            for (std::int64_t j = i + 1; j < n; ++j) {
+                m[idx(i + 1, j)] -= l * m[idx(i, j)];
+            }
+            for (std::int64_t j = i; j < n; ++j) {
+                y[idx(i + 1, j)] -= l * y[idx(i, j)];
+            }
+        }
+        for (std::int64_t j0 = 0; j0 < n; j0 += kBlock) {
+            std::int64_t cols = std::min(kBlock, n - j0);
+            std::int64_t r = std::min(n, j0 + cols + 1);
+            lapack::trtrs<T>('U', 'N', 'N', r, cols, m.data(), n, y.data() + j0 * n, n);
+        }
+        for (std::size_t i = 0; i < out.size(); ++i) {
+            out[i] += weight * y[i];
+        }
+    }
+    auto factor = static_cast<T>(std::ldexp(1.0, s));
+    for (T& v : out) {
+        v *= factor;
+    }
+    return out;
+}
+
 /** z f zᵀ for real column-major matrices. */
 template <class T>
 Mat<T> back_transform_real(std::int64_t n, const Mat<T>& z, const Mat<T>& f) {
@@ -957,6 +1035,40 @@ NDArray matrix_function(const NDArray& a_in, Function fn, bool hermitian) {
                     mul(n, fv.data(), vh.data(), result.data());
                 } else if (fn == Function::Exp) {
                     expm_one<T>(n, w, result, work);
+                } else if (fn == Function::Log && !kComplex<T>) {
+                    if constexpr (!kComplex<T>) {
+                        // Real Schur form and the logarithm in real arithmetic. An eigenvalue on
+                        // the negative real axis (a negative 1 x 1 block, or a 2 x 2 block whose
+                        // pair is real to 64 ulp) leaves no real logarithm.
+                        Mat<T> z;
+                        real_schur(n, w, z, name, t, count);
+                        bool no_real_result = false;
+                        double tiny =
+                            64 * static_cast<double>(std::numeric_limits<Real<T>>::epsilon());
+                        for (std::int64_t k = 0; k < n; ++k) {
+                            auto at = [&](std::int64_t i, std::int64_t j) {
+                                return static_cast<double>(w[static_cast<std::size_t>(i + j * n)]);
+                            };
+                            if (k + 1 < n && at(k + 1, k) != 0) {
+                                double re = (at(k, k) + at(k + 1, k + 1)) / 2;
+                                double half = (at(k, k) - at(k + 1, k + 1)) / 2;
+                                double im = std::sqrt(
+                                    std::max(0.0, -(half * half + at(k, k + 1) * at(k + 1, k))));
+                                if (re < 0 && im <= tiny * std::hypot(re, im)) {
+                                    no_real_result = true;
+                                }
+                                ++k;
+                            } else if (at(k, k) < 0) {
+                                no_real_result = true;
+                            }
+                        }
+                        if (no_real_result) {
+                            result.assign(static_cast<std::size_t>(n * n),
+                                          std::numeric_limits<T>::quiet_NaN());
+                        } else {
+                            result = back_transform_real(n, z, log_quasi_triangular(n, w));
+                        }
+                    }
                 } else if (fn == Function::Sqrt && !kComplex<T>) {
                     if constexpr (!kComplex<T>) {
                         // Real Schur method: real arithmetic throughout. A negative 1 x 1 block is

@@ -255,10 +255,17 @@ lands.
   columns the triangle is halved (at a 2 × 2 block boundary) and the halves coupled by one
   `trsyl3`, the blocked level-3 solver (2.5 times faster than `trsyl` at 128 columns, 4.4 times
   at 256). A negative real eigenvalue of a real matrix has no real root: the result is `nan`.
-- `logm(a, *, structure="general")`: inverse scaling and squaring on the complex Schur form: square roots
+- `logm(a, *, structure="general")`: inverse scaling and squaring on the Schur form: square roots
   until `‖T − I‖₁ ≤ 0.288`, the θ₇ of Al-Mohy and Higham, then the [7/7] Padé approximant of
-  `log(1 + x)` as 7-point Gauss–Legendre partial fractions, each a triangular solve, times 2^s.
-  A real input keeps the real part and gives `nan` with an eigenvalue on the negative real axis.
+  `log(1 + x)` as 7-point Gauss–Legendre partial fractions, times 2^s. Complex input uses the
+  complex Schur form, each fraction a triangular solve. Real input stays real (the complex
+  Schur form took three quarters of the time, 30 of 41 ms at 256): the real Schur form, the
+  square roots of sqrtm's real Schur method, and for each fraction `(I + βx) y = x` with x
+  quasi-triangular, solved as `I + βx = LU`, L unit lower with one entry under each 2 × 2 block
+  (no pivoting: `‖x‖ ≤ 0.288` keeps the diagonal near 1), by row operations and one triangular
+  solve per block of 64 columns over the rows that can be nonzero. An eigenvalue on the negative
+  real axis (a negative 1 × 1 block, or a 2 × 2 block whose pair is real to 64 ulp) leaves no
+  real logarithm: the result is `nan`.
 - `structure="symmetric"` or `"hermitian"`: `v f(w) vᴴ` from `syevd` of the lower triangle.
 - Contracts: expm against ball arithmetic, normalized by `max(1, ‖a‖)`, and for non-normal
   and defective matrices by the condition number of the exponential; sqrtm by the residual
