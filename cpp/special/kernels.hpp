@@ -141,16 +141,23 @@ inline DD log_ext(double x) {
  * 3e-20), and 2^(j / 64) as the double-double of exp_dd's table. Overflow gives inf; results below
  * the normal range are rounded twice.
  */
+inline DD exp_ext_dd(DD a);
+
 inline double exp_ext(DD a) {
+    return to_double(exp_ext_dd(a));
+}
+
+/** exp_ext as the double-double before its rounding (about 70 bits), for sums such as 1 - P. */
+inline DD exp_ext_dd(DD a) {
     constexpr double kInvLn2x64 = 0x1.71547652b82fep0 * 64.0;
     constexpr double kLn2a = 0x1.62e42fefap-7;
     constexpr double kLn2b = (kLn2.hi - 0x1.62e42fefap-1) * 0x1p-6;
     constexpr double kLn2c = kLn2.lo * 0x1p-6;
     if (!(a.hi < 709.79)) {
-        return a.hi > 0 ? std::numeric_limits<double>::infinity() : a.hi;
+        return {a.hi > 0 ? std::numeric_limits<double>::infinity() : a.hi, 0.0};
     }
     if (a.hi < -745.2) {
-        return 0.0;
+        return {0.0, 0.0};
     }
     double kd = std::nearbyint(a.hi * kInvLn2x64);
     double rh = a.hi - kd * kLn2a;
@@ -169,11 +176,12 @@ inline double exp_ext(DD a) {
     auto j = static_cast<std::size_t>(k & 63);
     auto n = (k - static_cast<std::int64_t>(j)) / 64;
     double th = kExp2CoarseHi[j];
-    double y = th + std::fma(th, p, kExp2CoarseLo[j] * (1.0 + p));
-    if (n > -1022 && n < 1024) {
-        return y * std::bit_cast<double>(static_cast<std::uint64_t>(n + 1023) << 52U);
+    DD y = quick_two_sum(th, std::fma(th, p, kExp2CoarseLo[j] * (1.0 + p)));
+    if (n > -1000 && n < 1024) {
+        double scale = std::bit_cast<double>(static_cast<std::uint64_t>(n + 1023) << 52U);
+        return {y.hi * scale, y.lo * scale};
     }
-    return std::ldexp(y, static_cast<int>(n));
+    return {std::ldexp(to_double(y), static_cast<int>(n)), 0.0};
 }
 
 } // namespace pyst::special::detail

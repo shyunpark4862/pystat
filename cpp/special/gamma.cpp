@@ -80,11 +80,10 @@ DD log_ext(DD a) {
     return detail::log_ext(a.hi) + a.lo / a.hi;
 }
 
-/**
- * log Gamma(z) for 0 < z < 2^52 within lgamma_ext_error(z) absolute: for z >= 8 the Stirling sum
- * with z a double-double; below, the shift log Gamma(z + k) - log(z (z + 1) ... (z + k - 1)) with
- * the product in double-double.
- */
+} // namespace
+
+// For z >= 8 the Stirling sum with z a double-double; below, the shift
+// log Gamma(z + k) - log(z (z + 1) ... (z + k - 1)) with the product in double-double.
 DD lgamma_ext(DD z) {
     if (z.hi >= 8.0) {
         // mu = 1/(12 z) + T(1/z^2) / z^3 with 1/z and the leading term in double-double: the
@@ -105,6 +104,8 @@ DD lgamma_ext(DD z) {
     }
     return lgamma_ext(z + static_cast<double>(k)) - log_ext(product);
 }
+
+namespace {
 
 /** Gamma(x) for 0 < x, without the double-double path where a polynomial suffices. */
 double gamma_positive(double x) {

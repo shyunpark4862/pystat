@@ -70,6 +70,13 @@ double cospi_dd(DD z);
 /** log Gamma(z) for z > 0 in double-double. */
 DD lgamma_dd(DD z);
 
+/**
+ * log Gamma(z) for 0 < z < 2^52 with about 70 bits: the absolute error is below
+ * 2e-21 (z + 8) + 1e-20, enough for float64 results within 0.51 ULP where the double-double of
+ * lgamma_dd is not needed.
+ */
+DD lgamma_ext(DD z);
+
 double gamma(double x);
 
 /** log |Gamma(x)|. */

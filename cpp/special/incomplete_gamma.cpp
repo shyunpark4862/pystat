@@ -11,6 +11,7 @@
 #include "special/approx.hpp"
 #include "special/batch.hpp"
 #include "special/double_double.hpp"
+#include "special/kernels.hpp"
 #include "special/special.hpp"
 
 namespace pyst::special {
@@ -18,13 +19,28 @@ namespace pyst::special {
 namespace {
 
 constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
-constexpr double kTiny = 1e-300;
 /** Iteration limit of the series and the continued fraction (about 9 sqrt(a) steps are needed). */
 constexpr int kMaxTerms = 2'000'000;
+constexpr double kTiny = 1e-300;
 
 /** log(x^a e^-x / Gamma(a + 1)) in double-double. */
 DD log_prefix_dd(double a, double x) {
     return log_dd(x) * a - x - lgamma_dd(two_sum(a, 1.0));
+}
+
+/** Below this a, the 70-bit prefix is within 1e-17 absolute (log_ext and lgamma_ext). */
+constexpr double kExtA = 1000.0;
+
+/**
+ * x^a e^-x / Gamma(a + 1) times s as a double-double: with about 70 bits for the evaluation of P
+ * and Q (`ext`, a < kExtA), in double-double for the residuals of the inverse.
+ */
+DD prefix_times(double a, double x, DD s, bool ext) {
+    if (ext) {
+        DD l = detail::log_ext(x) * a - x - lgamma_ext(two_sum(a, 1.0));
+        return detail::exp_ext_dd(l + (detail::log_ext(s.hi) + s.lo / s.hi));
+    }
+    return exp_dd(log_prefix_dd(a, x) + log_dd(s));
 }
 
 /**
@@ -32,28 +48,33 @@ DD log_prefix_dd(double a, double x) {
  * their sum are kept in double-double: with about 9 sqrt(a) terms for x near a, a float64 product
  * recurrence would accumulate an error of that many ULP.
  */
-DD lower_series(double a, double x) {
+DD lower_series(double a, double x, bool ext) {
     DD sum{1.0, 0.0};
     DD term{1.0, 0.0};
     for (int n = 1; n < kMaxTerms; ++n) {
-        term = (term * x) / (DD{a, 0.0} + static_cast<double>(n));
+        // The ratio x / (a + n) as a double-double from one division: a + n = s exactly, and the
+        // residual of the quotient q divided by s (1 / s is q / x to float64 accuracy).
+        DD d = two_sum(a, static_cast<double>(n));
+        double q = x / d.hi;
+        double q_low = q > 0 ? (std::fma(-q, d.hi, x) - q * d.lo) * (q / x) : 0.0;
+        term = term * DD{q, q_low};
         sum = sum + term;
-        // The rest of the series is below term * r / (1 - r), r = x / (a + n + 1), which is
-        // much more than the last term when x is close to a.
-        double r = x / (a + n + 1);
-        // Summed to double-double accuracy, since 1 - P serves as Q.
-        if (r < 1 && term.hi * r <= 1e-32 * (1 - r) * sum.hi) {
+        // The rest of the series is below term * r / (1 - r) for any r above the later ratios,
+        // such as q; it is much more than the last term when x is close to a. Summed to the
+        // accuracy of the prefix, since 1 - P serves as Q.
+        if (q < 1 && term.hi * q <= (ext ? 1e-22 : 1e-32) * (1 - q) * sum.hi) {
             break;
         }
     }
-    return exp_dd(log_prefix_dd(a, x) + log_dd(sum));
+    return prefix_times(a, x, sum, ext);
 }
 
 /**
  * Q by Legendre's continued fraction (modified Lentz) in double-double: in float64 the rounding of
- * every step would compound into the product.
+ * every step would compound into the product. (Wallis's recurrences, which need no division, lose
+ * most digits here: their two solutions grow at nearly the same rate.)
  */
-DD upper_fraction(double a, double x) {
+DD upper_fraction(double a, double x, bool ext) {
     DD b = DD{x, 0.0} + 1.0 - a;
     DD c{1.0 / kTiny, 0.0};
     DD d = DD{1.0, 0.0} / b;
@@ -78,7 +99,7 @@ DD upper_fraction(double a, double x) {
         }
     }
     // Q = x^a e^-x / Gamma(a) * h = a * prefix * h.
-    return exp_dd(log_prefix_dd(a, x) + log_dd(h * a));
+    return prefix_times(a, x, h * a, ext);
 }
 
 /**
@@ -154,18 +175,19 @@ struct LowerUpper {
  * double-double residuals; `exact` (the inverse) takes Gautschi's form in double-double too.
  */
 LowerUpper gamma_pq(double a, double x, bool exact = false) {
+    bool ext = !exact && a < kExtA;
     if (a < 1.0 && x < 0.5) {
-        DD p = lower_series(a, x);
+        DD p = lower_series(a, x, ext);
         DD q = p.hi <= 0.99 ? DD{1.0, 0.0} - p
                : exact      ? upper_small_a_dd(a, x)
                             : DD{upper_small_a(a, x), 0.0};
         return {p, q};
     }
     if (x < a) {
-        DD p = lower_series(a, x);
+        DD p = lower_series(a, x, ext);
         return {p, DD{1.0, 0.0} - p};
     }
-    DD q = upper_fraction(a, x);
+    DD q = upper_fraction(a, x, ext);
     return {DD{1.0, 0.0} - q, q};
 }
 
@@ -217,11 +239,14 @@ double gamma_inc_inv(double a, double p, bool upper) {
             }
         }
     }
-    // Newton's method on log F against log x, with a bracket kept in x.
+    // Newton's method on log F against log x, with a bracket kept in x. The steps far from the
+    // root evaluate F with 70 bits; from a residual of 1e-12 on, and for the bracket near the
+    // root, F has double-double residuals.
     double low = 0;
     double high = kInf;
+    bool exact = false;
     for (int iteration = 0; iteration < 100; ++iteration) {
-        LowerUpper r = gamma_pq(a, x, true);
+        LowerUpper r = gamma_pq(a, x, exact);
         DD f_dd = solve_lower ? r.p : r.q;
         double f = to_double(f_dd);
         if (f == 0 || !std::isfinite(f)) {
@@ -238,8 +263,15 @@ double gamma_inc_inv(double a, double p, bool upper) {
         double ratio = f / t;
         double g = ratio > 0.5 && ratio < 2.0 ? std::log1p(to_double((f_dd - t) / t))
                                               : std::log(f) - std::log(t);
-        // x F'(x) / F(x), with F'(x) = +-x^(a - 1) e^-x / Gamma(a).
-        double derivative = a * to_double(exp_dd(log_prefix_dd(a, x))) / f;
+        if (!exact && std::fabs(g) < 1e-12) {
+            exact = true;
+            continue;
+        }
+        // x F'(x) / F(x), with F'(x) = +-x^(a - 1) e^-x / Gamma(a); 70 bits are plenty for it.
+        double prefix =
+            a < 0x1p50 ? detail::exp_ext(detail::log_ext(x) * a - x - lgamma_ext(two_sum(a, 1.0)))
+                       : to_double(exp_dd(log_prefix_dd(a, x)));
+        double derivative = a * prefix / f;
         double slope = solve_lower ? derivative : -derivative;
         if (g > 0) {
             (solve_lower ? high : low) = x;
@@ -254,7 +286,14 @@ double gamma_inc_inv(double a, double p, bool upper) {
         // Converged steps are accepted before the bracket test: x itself has just become one
         // end of the bracket.
         if (std::fabs(next - x) <= 4e-16 * x) {
-            return next;
+            if (exact) {
+                return next;
+            }
+            // Confirm with double-double residuals; the bracket test would reject next, since x
+            // has just become one of its ends.
+            exact = true;
+            x = next;
+            continue;
         }
         if (!(next > low && next < high)) {
             next =
