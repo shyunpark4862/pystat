@@ -62,7 +62,9 @@ function. Functions are added in dependency order; each section is written when 
   and select (erf, erfc, logistic); kernels with expensive forms sort the elements of a block by
   their branch first and run each group in a loop of its own (`batch_grouped`, erfc_inv); and a
   kernel built around one library call evaluates its polynomials for a block first and the calls
-  afterwards (`batch_around`), since the call clobbers the registers that hold their constants.
+  afterwards (`batch_two_pass`), since the call clobbers the registers that hold their constants;
+  the same two passes let the long dependency chains of the gamma ratios and of the beta_inc plans
+  overlap across elements.
 - **`out=`** (exact shape and dtype, writeable) receives the result; for several results it is a
   tuple of arrays, one per result, that do not share memory.
 - **Outside the mathematical domain** a kernel returns `nan`, with no warning.
@@ -334,8 +336,8 @@ function. Functions are added in dependency order; each section is written when 
   keep the values in range), with the number of terms from a table in half octaves of x: the most
   any order up to 1000 needs for a truncation error below 5·10⁻¹⁸ (119 terms just above x = 1,
   11 from 64 on). Orders above 64 with x ≤ 1 take the power series in double-double (it cancels by
-  at most `e^(2x) (x + n)`), and x ≥ 700 the continued fraction by the modified Lentz method in
-  double-double, times `e⁻ˣ` with one rounding.
+  at most `e^(2x) (x + n)`), and x ≥ 700 Legendre's continued fraction of `Γ(1 − n, x)` (the one
+  of Q(a, x)) by the modified Lentz method in double-double, times `e⁻ˣ` with one rounding.
 - `si`, `ci`: `x P(x²)` and `γ + log x + x² P(x²)` below 2; from 2 on the auxiliary functions,
   `Si = π/2 − f cos x − g sin x` and `Ci = f sin x − g cos x`, with `x f` and `x² g` fitted up to
   64 and their asymptotic series beyond. Starting at 2 keeps the zero of Ci at 3.38 out of the
@@ -527,7 +529,12 @@ function. Functions are added in dependency order; each section is written when 
 - x < −2: J and Y of orders 1/3 and 2/3 at the leading part of ζ, combined into Ai, Ai′, Bi and
   Bi′ in double-double, then a first-order correction for the low part of ζ through
   `d/dt Ai(−t) = −Ai′(−t)` and `d/dt Ai′(−t) = t Ai(−t)`: the phase error ζ·ε would otherwise
-  grow with |x|^(3/2).
+  grow with |x|^(3/2). Once the low part of ζ exceeds 2⁻³⁰ (t above about 10⁵) the first-order
+  correction no longer holds, and `J + iY` is rotated by `e^(i ζ.lo)` instead (exact up to a
+  relative ζ.lo/ζ). From ζ = 2⁵⁰ (t near 1.4·10¹⁰) the double-double ζ itself leaves the phase
+  uncertain by more than about one ULP of the envelope, and the result is `nan`.
+- Far right the factors `e^(∓ζ)` over- and underflow through `m · 2ᵉ` with e clamped at ±2²⁰, so
+  Ai is 0 and Bi is ∞ without an `inf · 0`.
 - At −∞ Ai and Bi are 0 and their derivatives `nan`; at +∞ Ai, Ai′ are 0 and Bi, Bi′ are ∞.
 - Contracts: relative for x ≥ 0; for x < 0 against `√(Ai² + Bi²)`, and `√(Ai′² + Bi′²)` for the
   derivatives.
