@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <stdexcept>
 #include <string>
 
@@ -40,5 +41,8 @@ class MemoryError : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
 };
+
+/** Throw the MemoryError of an allocation of `bytes` bytes that failed. */
+[[noreturn]] void allocation_failed(std::size_t bytes);
 
 } // namespace pyst

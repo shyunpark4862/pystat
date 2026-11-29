@@ -30,19 +30,13 @@ namespace {
 // cheaper to touch (eye of 3162 x 3162 writes one element per page: 0.33 ms against 1.7 ms), at
 // a fixed cost of about 0.3 ms per 80 MB that untouched mapped pages do not have. Large calloc
 // blocks are page-aligned; one that is not aligned to kAlignment is replaced by mapped pages.
-// Other buffers of any size come from the system allocator,
-// which reuses released pages: fresh mapped pages cost a fault on first touch (an 8 MB copy takes
-// 3 times as long into them).
+// Other buffers of any size come from the system allocator, which reuses released pages: fresh
+// mapped pages cost a fault on first touch (an 8 MB copy takes 3 times as long into them).
 constexpr std::size_t kMappedThreshold = std::size_t{1} << 20;
 
 // The header of a buffer occupies the first kAlignment bytes of its block, so the data that
 // follows keeps the block's alignment.
 constexpr std::size_t kHeaderBytes = kAlignment;
-
-[[noreturn]] void fail(std::size_t bytes) {
-    throw MemoryError("pystat: could not allocate " + std::to_string(bytes) +
-                      " bytes; free memory or work on smaller arrays");
-}
 
 /** A block of at least `bytes` bytes aligned to kAlignment, or null. */
 void* aligned_block(std::size_t bytes) {
@@ -118,12 +112,17 @@ void release_block(void* block, std::size_t units) {
 
 } // namespace
 
+void allocation_failed(std::size_t bytes) {
+    throw MemoryError("pystat: could not allocate " + std::to_string(bytes) +
+                      " bytes; free memory or work on smaller arrays");
+}
+
 BufferRef Buffer::allocate(std::size_t bytes, bool zeroed, bool written) {
     static_assert(sizeof(Buffer) <= kHeaderBytes);
     if (zeroed && bytes >= kMappedThreshold) {
         void* header = aligned_block(kHeaderBytes);
         if (header == nullptr) {
-            fail(bytes);
+            allocation_failed(bytes);
         }
         if (void* c = written ? std::calloc(1, bytes) : nullptr) {
             if (reinterpret_cast<std::uintptr_t>(c) % kAlignment == 0) {
@@ -134,12 +133,12 @@ BufferRef Buffer::allocate(std::size_t bytes, bool zeroed, bool written) {
         void* p = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
         if (p == MAP_FAILED) {
             std::free(header);
-            fail(bytes);
+            allocation_failed(bytes);
         }
         return BufferRef(::new (header) Buffer(p, bytes, true, Kind::Mapped));
     }
     if (bytes > std::numeric_limits<std::size_t>::max() - 2 * kHeaderBytes) {
-        fail(bytes);
+        allocation_failed(bytes);
     }
     // One block holds the header and the data; an empty buffer still gets a valid data address.
     auto* block = static_cast<char*>(take_cached(data_units(bytes)));
@@ -147,7 +146,7 @@ BufferRef Buffer::allocate(std::size_t bytes, bool zeroed, bool written) {
         block = static_cast<char*>(aligned_block(kHeaderBytes + std::max<std::size_t>(bytes, 1)));
     }
     if (block == nullptr) {
-        fail(bytes);
+        allocation_failed(bytes);
     }
     char* data = block + kHeaderBytes;
     if (zeroed) {
@@ -161,7 +160,7 @@ BufferRef Buffer::wrap(void* data, std::size_t bytes, bool writeable,
     auto owned = std::make_unique<std::function<void()>>(std::move(release));
     void* header = aligned_block(kHeaderBytes);
     if (header == nullptr) {
-        throw std::bad_alloc();
+        allocation_failed(kHeaderBytes);
     }
     auto* b = ::new (header) Buffer(data, bytes, writeable, Kind::External);
     b->release_ = owned.release();
@@ -171,7 +170,7 @@ BufferRef Buffer::wrap(void* data, std::size_t bytes, bool writeable,
 void* Buffer::header_with_storage(std::size_t storage_bytes) {
     void* block = aligned_block(kHeaderBytes + std::max<std::size_t>(storage_bytes, 1));
     if (block == nullptr) {
-        fail(kHeaderBytes + storage_bytes);
+        allocation_failed(kHeaderBytes + storage_bytes);
     }
     return block;
 }

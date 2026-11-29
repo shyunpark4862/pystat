@@ -17,6 +17,8 @@
 #include <type_traits>
 #include <utility>
 
+#include "base/error.hpp"
+
 namespace pyst {
 
 /**
@@ -268,7 +270,7 @@ private:
         n = std::max<size_type>(n, N + 1);
         auto* p = static_cast<T*>(std::malloc(n * sizeof(T)));
         if (p == nullptr) {
-            throw std::bad_alloc();
+            allocation_failed(n * sizeof(T));
         }
         if (size_ > 0) {
             std::memcpy(p, data_, size_ * sizeof(T));
