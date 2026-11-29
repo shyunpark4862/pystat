@@ -856,7 +856,7 @@
     "count": 1900,
     "key": "fc4486b8de46ab36"
   },
-  "power_complex64": {
+  "power_complex": {
     "columns": [
       "x",
       "y",
@@ -865,10 +865,10 @@
       "reference",
       "envelope"
     ],
-    "count": 1300,
-    "key": "a77acc799f816daa"
+    "count": 2300,
+    "key": "d48ae1ffd5ca7a35"
   },
-  "power_complex64_imag": {
+  "power_complex_complex64": {
     "columns": [
       "x",
       "y",
@@ -878,7 +878,31 @@
       "envelope"
     ],
     "count": 1300,
-    "key": "a825db5a0dcc579a"
+    "key": "6eaf69347bd60354"
+  },
+  "power_complex_imag": {
+    "columns": [
+      "x",
+      "y",
+      "u",
+      "v",
+      "reference",
+      "envelope"
+    ],
+    "count": 2300,
+    "key": "3c8e76dd19950285"
+  },
+  "power_complex_imag_complex64": {
+    "columns": [
+      "x",
+      "y",
+      "u",
+      "v",
+      "reference",
+      "envelope"
+    ],
+    "count": 1300,
+    "key": "9474c0e84c231335"
   },
   "power_float32": {
     "columns": [

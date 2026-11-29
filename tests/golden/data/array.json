@@ -2868,6 +2868,1586 @@
    }
   ]
  },
+ "power complex128": {
+  "head": [
+   {
+    "complex": [
+     {
+      "float": "0x1.8000000000000p-3"
+     },
+     {
+      "float": "0x1.0000000000000p-2"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0624dd2f1a9fcp+0"
+     },
+     {
+      "float": "-0x1.6872b020c49bap+2"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.749199c6dc181p-1"
+     },
+     {
+      "float": "0x1.5fce63a0fd5edp-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.3804c0a14b888p-2"
+     },
+     {
+      "float": "0x1.0b4a71f4b23d5p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.1c6db7e2094edp+0"
+     },
+     {
+      "float": "0x1.4d2f36950200cp-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.af43756c01fe0p-57"
+     },
+     {
+      "float": "-0x1.36e7c96f93224p-54"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.ceb72c8f16c7ep-589"
+     },
+     {
+      "float": "-0x1.50a8bc94b5ecap-588"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "-0x0.0p+0"
+     }
+    ]
+   }
+  ],
+  "ndarray": "complex128",
+  "sha256": "88dcb287183e3ea112b0053bad0b37b1f22630df8b77b6663bf3fa7179590e44",
+  "shape": [
+   90
+  ]
+ },
+ "power complex128 large": {
+  "head": [
+   {
+    "complex": [
+     {
+      "float": "0x1.f064c458d3fcbp-5"
+     },
+     {
+      "float": "-0x1.89a02a43cfabdp-7"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.f069a54123ebcp-5"
+     },
+     {
+      "float": "-0x1.89d2ebf2eabaap-7"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.f06e85f20f6c6p-5"
+     },
+     {
+      "float": "-0x1.8a05ae9116fc1p-7"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.f073666b95092p-5"
+     },
+     {
+      "float": "-0x1.8a38721e5128ap-7"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.f07846adb34e6p-5"
+     },
+     {
+      "float": "-0x1.8a6b369a9603cp-7"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.f07d26b868c83p-5"
+     },
+     {
+      "float": "-0x1.8a9dfc05e2508p-7"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.f082068bb401ep-5"
+     },
+     {
+      "float": "-0x1.8ad0c26032c75p-7"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.f086e62793884p-5"
+     },
+     {
+      "float": "-0x1.8b0389a9842f6p-7"
+     }
+    ]
+   }
+  ],
+  "ndarray": "complex128",
+  "sha256": "92b10031b1f3bf11ec68bcb9744bfd9f33d3e39058c3b394801fb0c9079e0ce8",
+  "shape": [
+   200003
+  ]
+ },
+ "power complex128 scalar exponent": {
+  "head": [
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p-5"
+     },
+     {
+      "float": "0x1.6000000000000p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p-5"
+     },
+     {
+      "float": "0x1.6000000000000p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p-5"
+     },
+     {
+      "float": "0x1.6000000000000p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p-5"
+     },
+     {
+      "float": "0x1.6000000000000p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p-5"
+     },
+     {
+      "float": "0x1.6000000000000p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p-5"
+     },
+     {
+      "float": "0x1.6000000000000p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p-5"
+     },
+     {
+      "float": "0x1.6000000000000p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p-5"
+     },
+     {
+      "float": "0x1.6000000000000p-3"
+     }
+    ]
+   }
+  ],
+  "ndarray": "complex128",
+  "sha256": "9cff805b26523f10bcd8ae723da4503b7ae83847119fa86191bfb6aa43967d31",
+  "shape": [
+   90
+  ]
+ },
+ "power complex64": {
+  "ndarray": "complex64",
+  "shape": [
+   63
+  ],
+  "values": [
+   {
+    "complex": [
+     {
+      "float": "0x1.8000000000000p-3"
+     },
+     {
+      "float": "0x1.0000000000000p-2"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0624de0000000p+0"
+     },
+     {
+      "float": "-0x1.6872b00000000p+2"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.74919a0000000p-1"
+     },
+     {
+      "float": "0x1.5fce640000000p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.3804c00000000p-2"
+     },
+     {
+      "float": "0x1.0b4a720000000p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.1c6db80000000p+0"
+     },
+     {
+      "float": "0x1.4d2f360000000p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.af43760000000p-57"
+     },
+     {
+      "float": "-0x1.36e7ca0000000p-54"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x0.0p+0"
+     },
+     {
+      "float": "-0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "-0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+0"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.2000000000000p+3"
+     },
+     {
+      "float": "-0x1.1b578c0000000p-64"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.2f684c0000000p-5"
+     },
+     {
+      "float": "-0x1.bfc0120000000p-72"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.b43bc80000000p-69"
+     },
+     {
+      "float": "0x1.bb67ae0000000p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.20be960000000p-1"
+     },
+     {
+      "float": "-0x1.d7b0380000000p-1"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0e37b00000000p+1"
+     },
+     {
+      "float": "-0x1.308fac0000000p-1"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.5ab6a60000000p+101"
+     },
+     {
+      "float": "-0x1.551b180000000p+39"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "inf"
+     },
+     {
+      "float": "inf"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "inf"
+     },
+     {
+      "float": "-inf"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+0"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+2"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p-3"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.6a09e60000000p+0"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.54833a0000000p+1"
+     },
+     {
+      "float": "0x1.ebe7b00000000p-1"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.f854fc0000000p-1"
+     },
+     {
+      "float": "-0x1.611e2e0000000p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+64"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "inf"
+     },
+     {
+      "float": "inf"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "inf"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+0"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.2000000000000p+1"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "0x1.2f684c0000000p-2"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.bb67ae0000000p-1"
+     },
+     {
+      "float": "0x1.bb67ae0000000p-1"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.6618660000000p-1"
+     },
+     {
+      "float": "0x1.d7f5760000000p-2"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.792ed00000000p+0"
+     },
+     {
+      "float": "-0x1.32ebc20000000p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.5ab6a60000000p+37"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "inf"
+     },
+     {
+      "float": "inf"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "inf"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+0"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+0"
+     },
+     {
+      "float": "0x1.12e0be0000000p-29"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+0"
+     },
+     {
+      "float": "-0x1.9c511c0000000p-29"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+0"
+     },
+     {
+      "float": "0x1.12e0be0000000p-31"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+0"
+     },
+     {
+      "float": "0x1.9c511c0000000p-30"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+0"
+     },
+     {
+      "float": "-0x1.2725dc0000000p-63"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+0"
+     },
+     {
+      "float": "0x1.12e0be0000000p-24"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+0"
+     },
+     {
+      "float": "0x1.77cf440000000p-21"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.fd71300000000p-1"
+     },
+     {
+      "float": "0x1.98eaec0000000p-4"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+0"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "inf"
+     },
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f87f"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f87f"
+     },
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f87f"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+0"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f8ff"
+     },
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f8ff"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f8ff"
+     },
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f87f"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f87f"
+     },
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f87f"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f87f"
+     },
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f87f"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f87f"
+     },
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f87f"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f8ff"
+     },
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f8ff"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f87f"
+     },
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f87f"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f87f"
+     },
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f87f"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+0"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   }
+  ]
+ },
+ "power complex64 scalar exponent": {
+  "ndarray": "complex64",
+  "shape": [
+   63
+  ],
+  "values": [
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p-5"
+     },
+     {
+      "float": "0x1.6000000000000p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p-5"
+     },
+     {
+      "float": "0x1.6000000000000p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p-5"
+     },
+     {
+      "float": "0x1.6000000000000p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p-5"
+     },
+     {
+      "float": "0x1.6000000000000p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p-5"
+     },
+     {
+      "float": "0x1.6000000000000p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p-5"
+     },
+     {
+      "float": "0x1.6000000000000p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p-5"
+     },
+     {
+      "float": "0x1.6000000000000p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p-5"
+     },
+     {
+      "float": "0x1.6000000000000p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p-5"
+     },
+     {
+      "float": "0x1.6000000000000p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.b000000000000p+4"
+     },
+     {
+      "float": "0x1.3ec27e0000000p-62"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.b000000000000p+4"
+     },
+     {
+      "float": "0x1.3ec27e0000000p-62"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.b000000000000p+4"
+     },
+     {
+      "float": "0x1.3ec27e0000000p-62"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.b000000000000p+4"
+     },
+     {
+      "float": "0x1.3ec27e0000000p-62"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.b000000000000p+4"
+     },
+     {
+      "float": "0x1.3ec27e0000000p-62"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.b000000000000p+4"
+     },
+     {
+      "float": "0x1.3ec27e0000000p-62"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.b000000000000p+4"
+     },
+     {
+      "float": "0x1.3ec27e0000000p-62"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.b000000000000p+4"
+     },
+     {
+      "float": "0x1.3ec27e0000000p-62"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.b000000000000p+4"
+     },
+     {
+      "float": "0x1.3ec27e0000000p-62"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+3"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+3"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+3"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+3"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+3"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+3"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+3"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+3"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+3"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "-0x1.b000000000000p+1"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "-0x1.b000000000000p+1"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "-0x1.b000000000000p+1"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "-0x1.b000000000000p+1"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "-0x1.b000000000000p+1"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "-0x1.b000000000000p+1"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "-0x1.b000000000000p+1"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "-0x1.b000000000000p+1"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "-0x1.b000000000000p+1"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+0"
+     },
+     {
+      "float": "0x1.9c511c0000000p-29"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+0"
+     },
+     {
+      "float": "0x1.9c511c0000000p-29"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+0"
+     },
+     {
+      "float": "0x1.9c511c0000000p-29"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+0"
+     },
+     {
+      "float": "0x1.9c511c0000000p-29"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+0"
+     },
+     {
+      "float": "0x1.9c511c0000000p-29"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+0"
+     },
+     {
+      "float": "0x1.9c511c0000000p-29"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+0"
+     },
+     {
+      "float": "0x1.9c511c0000000p-29"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+0"
+     },
+     {
+      "float": "0x1.9c511c0000000p-29"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0000000000000p+0"
+     },
+     {
+      "float": "0x1.9c511c0000000p-29"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x0.0p+0"
+     },
+     {
+      "float": "0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f8ff"
+     },
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f87f"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f8ff"
+     },
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f87f"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f8ff"
+     },
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f87f"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f8ff"
+     },
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f87f"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f8ff"
+     },
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f87f"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f8ff"
+     },
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f87f"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f8ff"
+     },
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f87f"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f8ff"
+     },
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f87f"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f8ff"
+     },
+     {
+      "float": "nan",
+      "nan_bits": "000000000000f87f"
+     }
+    ]
+   }
+  ]
+ },
  "prod wrap": {
   "int": "2293070008301402073"
  },

@@ -17,52 +17,6 @@ namespace pyst::detail {
 
 namespace {
 
-/**
- * Principal square root of a complex number without cancellation (Kahan, Branch Cuts for Complex
- * Elementary Functions, 1987): the larger component comes from sqrt((|x| + |z|) / 2) and the
- * smaller one from a division, so purely imaginary and negative real inputs give exact zeros.
- */
-template <class P>
-std::complex<P> complex_sqrt(std::complex<P> z) {
-    P x = z.real(), y = z.imag();
-    if (std::isinf(y)) {
-        return {std::numeric_limits<P>::infinity(), y};
-    }
-    // C99 G.6.4.2: sqrt(+inf + i nan) = +inf + i nan and sqrt(-inf + i nan) = nan +- i inf.
-    if (std::isinf(x) && std::isnan(y)) {
-        return x > P(0) ? std::complex<P>{x, y} : std::complex<P>{y, -x};
-    }
-    if (std::isnan(x) || std::isnan(y)) {
-        return {std::numeric_limits<P>::quiet_NaN(), std::numeric_limits<P>::quiet_NaN()};
-    }
-    if (x == P(0) && y == P(0)) {
-        return {P(0), y};
-    }
-    if (std::isinf(x)) {
-        return x > P(0) ? std::complex<P>{x, std::copysign(P(0), y)}
-                        : std::complex<P>{P(0), std::copysign(-x, y)};
-    }
-    // Tiny arguments are scaled up and huge ones down by an even power of two, so that |x| / 2
-    // and hypot(x, y) / 2 neither underflow nor overflow (sqrt(z 4^k) = sqrt(z) 2^k).
-    constexpr int kScale = std::numeric_limits<P>::max_exponent - 24;
-    P m = std::fmax(std::fabs(x), std::fabs(y));
-    if (m < std::ldexp(P(1), std::numeric_limits<P>::min_exponent + 4)) {
-        std::complex<P> r = complex_sqrt(
-            std::complex<P>{std::ldexp(x, 2 * (kScale / 2)), std::ldexp(y, 2 * (kScale / 2))});
-        return {std::ldexp(r.real(), -(kScale / 2)), std::ldexp(r.imag(), -(kScale / 2))};
-    }
-    if (m > std::ldexp(P(1), std::numeric_limits<P>::max_exponent - 4)) {
-        std::complex<P> r = complex_sqrt(std::complex<P>{std::ldexp(x, -4), std::ldexp(y, -4)});
-        return {std::ldexp(r.real(), 2), std::ldexp(r.imag(), 2)};
-    }
-    // Halves keep |x| + hypot(x, y) from overflowing.
-    P t = std::sqrt((std::fabs(x) / P(2)) + std::hypot(x, y) / P(2));
-    if (x >= P(0)) {
-        return {t, y / (P(2) * t)};
-    }
-    return {std::fabs(y) / (P(2) * t), std::copysign(t, y)};
-}
-
 struct Negative {
     template <class C>
     C operator()(C v) const {

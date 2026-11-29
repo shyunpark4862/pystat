@@ -12,6 +12,7 @@
 #include <type_traits>
 
 #include "array/complex_elementary.hpp"
+#include "array/complex_power.hpp"
 #include "array/elementwise_ops.hpp"
 
 namespace pyst::detail {
@@ -177,10 +178,20 @@ struct Power {
         if constexpr (is_int_v<T>) {
             return int_pow(x, y);
         } else if constexpr (std::is_same_v<T, std::complex<float>>) {
-            return complex_power_float(x, y);
+            return complex_power::power_float(x, y);
+        } else if constexpr (std::is_same_v<T, std::complex<double>>) {
+            return complex_power::power(x, y);
         } else {
             return std::pow(x, y);
         }
+    }
+
+    /** The complex dtypes evaluate two elements at a time (complex_power::power_block). */
+    template <class T>
+        requires is_complex_v<T>
+    void block(const T* a, std::int64_t a_step, const T* b, std::int64_t b_step, T* out,
+               std::int64_t n) const {
+        complex_power::power_block(a, a_step, b, b_step, out, n);
     }
 };
 

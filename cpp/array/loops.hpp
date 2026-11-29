@@ -106,9 +106,24 @@ namespace loops {
 // per-element operation is the same in every variant and in the vector body and its scalar tail,
 // so results do not depend on the layout, on run boundaries or on threads.
 
+/**
+ * A binary operation that evaluates several elements at once with vector intrinsics provides
+ * `block(a, a_step, b, b_step, out, n)`, out[i] = op(a[i a_step], b[i b_step]) for steps 0 or 1,
+ * with the same values as `operator()` element by element and with out allowed to be the very
+ * same elements as a or b. The dense loops then hand it their whole run.
+ */
+template <class Op, class C, class R>
+concept HasBlock = requires(const Op op, const C* a, const C* b, R* out, std::int64_t n) {
+    op.block(a, n, b, n, out, n);
+};
+
 template <class C, class R, class Op>
 void binary_contiguous(const C* a, const C* b, R* out, std::int64_t n) {
     const Op op{};
+    if constexpr (HasBlock<Op, C, R>) {
+        op.block(a, 1, b, 1, out, n);
+        return;
+    }
     for (std::int64_t i = 0; i < n; ++i) {
         out[i] = op(a[i], b[i]);
     }
@@ -117,6 +132,10 @@ void binary_contiguous(const C* a, const C* b, R* out, std::int64_t n) {
 template <class C, class Op>
 void binary_into_a(C* a, const C* b, std::int64_t n) {
     const Op op{};
+    if constexpr (HasBlock<Op, C, C>) {
+        op.block(a, 1, b, 1, a, n);
+        return;
+    }
     for (std::int64_t i = 0; i < n; ++i) {
         a[i] = op(a[i], b[i]);
     }
@@ -125,6 +144,10 @@ void binary_into_a(C* a, const C* b, std::int64_t n) {
 template <class C, class Op>
 void binary_into_b(const C* a, C* b, std::int64_t n) {
     const Op op{};
+    if constexpr (HasBlock<Op, C, C>) {
+        op.block(a, 1, b, 1, b, n);
+        return;
+    }
     for (std::int64_t i = 0; i < n; ++i) {
         b[i] = op(a[i], b[i]);
     }
@@ -133,6 +156,10 @@ void binary_into_b(const C* a, C* b, std::int64_t n) {
 template <class C, class R, class Op>
 void binary_scalar_a(C a, const C* b, R* out, std::int64_t n) {
     const Op op{};
+    if constexpr (HasBlock<Op, C, R>) {
+        op.block(&a, 0, b, 1, out, n);
+        return;
+    }
     for (std::int64_t i = 0; i < n; ++i) {
         out[i] = op(a, b[i]);
     }
@@ -141,6 +168,10 @@ void binary_scalar_a(C a, const C* b, R* out, std::int64_t n) {
 template <class C, class Op>
 void binary_scalar_a_into_b(C a, C* b, std::int64_t n) {
     const Op op{};
+    if constexpr (HasBlock<Op, C, C>) {
+        op.block(&a, 0, b, 1, b, n);
+        return;
+    }
     for (std::int64_t i = 0; i < n; ++i) {
         b[i] = op(a, b[i]);
     }
@@ -149,6 +180,10 @@ void binary_scalar_a_into_b(C a, C* b, std::int64_t n) {
 template <class C, class R, class Op>
 void binary_scalar_b(const C* a, C b, R* out, std::int64_t n) {
     const Op op{};
+    if constexpr (HasBlock<Op, C, R>) {
+        op.block(a, 1, &b, 0, out, n);
+        return;
+    }
     for (std::int64_t i = 0; i < n; ++i) {
         out[i] = op(a[i], b);
     }
@@ -157,6 +192,10 @@ void binary_scalar_b(const C* a, C b, R* out, std::int64_t n) {
 template <class C, class Op>
 void binary_scalar_b_into_a(C* a, C b, std::int64_t n) {
     const Op op{};
+    if constexpr (HasBlock<Op, C, C>) {
+        op.block(a, 1, &b, 0, a, n);
+        return;
+    }
     for (std::int64_t i = 0; i < n; ++i) {
         a[i] = op(a[i], b);
     }

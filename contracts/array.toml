@@ -1841,12 +1841,20 @@ sweep_points = 20000
 # sqrt. multiply and divide are the operators * and /, abs is abs(z) (measured in ULP of |z|),
 # angle is pyst.angle, and power is z ** w.
 #
-# log, log10, sqrt, tan, tanh, division and the complex64 power have their own kernels
-# (cpp/array/complex_elementary.hpp and the square root in elementwise_unary_complex.cpp); exp,
-# sin, cos, sinh, cosh, multiplication and abs are those of the C++ standard library. The
-# complex128 power has no entry: the standard library evaluates exp(w log z) in float64, whose
-# relative error grows with |w log z| (2e4 ULP at |w| = 1e4 near |z| = 1), and an accurate kernel
-# needs double-double log and arg.
+# log, log10, sqrt, tan, tanh and division have their own kernels (cpp/array/complex_elementary.hpp),
+# and so has the power (cpp/array/complex_power.hpp); exp, sin, cos, sinh, cosh, multiplication
+# and abs are those of the C++ standard library.
+#
+# The power evaluates exp(w log z) with log|z|, arg z, w log z and the final exp, cos and sin in
+# double-double arithmetic, real exponents of positive real bases as exp(w log z) without the
+# angle, and integer exponents up to 64 in magnitude by a compensated binary power; complex64 is
+# evaluated in float64 and rounded once. Its guaranteed domain is that of the boxes: |w log z| up
+# to about 10^4 (where the reduction of Im(w log z) keeps its absolute accuracy far beyond), |z|
+# from 10^-300 to 10^300 with |w| <= 1, z within 10^-8 of 1 with |w| up to 10^8, integer exponents
+# up to 64 in magnitude, positive real bases, and results up to the overflow threshold and down
+# into the subnormal range. Beyond |w log z| = 2^40 the phase loses its accuracy. Points on the
+# real axis are measured in complex128 only (the complex64 sweep leaves the axes out; see
+# tools/refs.py), and tests/array/test_complex_power.py covers them for complex64.
 
 [exp_complex]
 function = "pystat.exp"
@@ -3416,7 +3424,7 @@ sampling = "uniform"
 points = 10
 sweep_points = 1000
 
-[power_complex64]
+[power_complex]
 function = "operator.pow"
 argument = "complex"
 output = "real"
@@ -3424,10 +3432,10 @@ reference = "arb"
 expression = "re(cx(x, y) ** cx(u, v))"
 envelope = "abs(cx(x, y) ** cx(u, v))"
 inputs = ["x", "y", "u", "v"]
-dtype = "complex64"
 tolerance_ulp = 1
+tolerance_ulp_complex64 = 1
 
-[[power_complex64.domain]]
+[[power_complex.domain]]
 x = [-3.0, 3.0]
 y = [-3.0, 3.0]
 u = [-3.0, 3.0]
@@ -3436,7 +3444,7 @@ sampling = "uniform"
 points = 400
 sweep_points = 100000
 
-[[power_complex64.domain]]
+[[power_complex.domain]]
 x = [-1000.0, 1000.0]
 y = [-1000.0, 1000.0]
 u = [-10.0, 10.0]
@@ -3445,7 +3453,7 @@ sampling = "log-symmetric"
 points = 300
 sweep_points = 50000
 
-[[power_complex64.domain]]
+[[power_complex.domain]]
 x = [0.999, 1.001]
 y = [-0.001, 0.001]
 u = [-10000.0, 10000.0]
@@ -3454,17 +3462,17 @@ sampling = "uniform"
 points = 200
 sweep_points = 30000
 
-[[power_complex64.domain]]
+[[power_complex.domain]]
 x = [-3.0, 3.0]
 y = [-3.0, 3.0]
-u = [-8.0, 8.0]
+u = [-64.0, 64.0]
 v = [0.0, 0.0]
 integers = ["u"]
 sampling = "uniform"
 points = 200
 sweep_points = 30000
 
-[[power_complex64.domain]]
+[[power_complex.domain]]
 x = [-10000000000.0, 10000000000.0]
 y = [-10000000000.0, 10000000000.0]
 u = [-2.0, 2.0]
@@ -3473,19 +3481,70 @@ sampling = "log-symmetric"
 points = 200
 sweep_points = 30000
 
-[power_complex64_imag]
+[[power_complex.domain]]
+x = [-1e+300, 1e+300]
+y = [-1e+300, 1e+300]
+u = [-1.0, 1.0]
+v = [-1.0, 1.0]
+dtypes = ["complex128"]
+sampling = "log-symmetric"
+points = 300
+sweep_points = 50000
+
+[[power_complex.domain]]
+x = [0.99999999, 1.00000001]
+y = [-1e-08, 1e-08]
+u = [-100000000.0, 100000000.0]
+v = [-100000000.0, 100000000.0]
+dtypes = ["complex128"]
+sampling = "log-symmetric"
+points = 200
+sweep_points = 30000
+
+[[power_complex.domain]]
+x = [-1000.0, 1000.0]
+y = [-1000.0, 1000.0]
+u = [-300.0, 300.0]
+v = [-1.0, 1.0]
+dtypes = ["complex128"]
+sampling = "log-symmetric"
+points = 200
+sweep_points = 30000
+
+[[power_complex.domain]]
+x = [-10.0, 10.0]
+y = [-10.0, 10.0]
+u = [-64.0, 64.0]
+v = [0.0, 0.0]
+integers = ["u"]
+dtypes = ["complex128"]
+sampling = "log-symmetric"
+points = 200
+sweep_points = 30000
+
+[[power_complex.domain]]
+x = [1e-300, 1e+300]
+y = [0.0, 0.0]
+u = [-2.0, 2.0]
+v = [0.0, 0.0]
+dtypes = ["complex128"]
+sampling = "log-symmetric"
+points = 100
+sweep_points = 30000
+
+[power_complex_imag]
 function = "operator.pow"
-extends = "power_complex64"
+extends = "power_complex"
 argument = "complex"
 output = "imag"
 reference = "arb"
 expression = "im(cx(x, y) ** cx(u, v))"
 envelope = "abs(cx(x, y) ** cx(u, v))"
 inputs = ["x", "y", "u", "v"]
-dtype = "complex64"
 tolerance_ulp = 1
+tolerance_ulp_complex64 = 1
 
-[[power_complex64_imag.domain]]
+[[power_complex_imag.domain]]
 x = [-3.0, 3.0]
 y = [-3.0, 3.0]
 u = [-3.0, 3.0]
@@ -3494,7 +3553,7 @@ sampling = "uniform"
 points = 400
 sweep_points = 100000
 
-[[power_complex64_imag.domain]]
+[[power_complex_imag.domain]]
 x = [-1000.0, 1000.0]
 y = [-1000.0, 1000.0]
 u = [-10.0, 10.0]
@@ -3503,7 +3562,7 @@ sampling = "log-symmetric"
 points = 300
 sweep_points = 50000
 
-[[power_complex64_imag.domain]]
+[[power_complex_imag.domain]]
 x = [0.999, 1.001]
 y = [-0.001, 0.001]
 u = [-10000.0, 10000.0]
@@ -3512,23 +3571,74 @@ sampling = "uniform"
 points = 200
 sweep_points = 30000
 
-[[power_complex64_imag.domain]]
+[[power_complex_imag.domain]]
 x = [-3.0, 3.0]
 y = [-3.0, 3.0]
-u = [-8.0, 8.0]
+u = [-64.0, 64.0]
 v = [0.0, 0.0]
 integers = ["u"]
 sampling = "uniform"
 points = 200
 sweep_points = 30000
 
-[[power_complex64_imag.domain]]
+[[power_complex_imag.domain]]
 x = [-10000000000.0, 10000000000.0]
 y = [-10000000000.0, 10000000000.0]
 u = [-2.0, 2.0]
 v = [0.0, 0.0]
 sampling = "log-symmetric"
 points = 200
+sweep_points = 30000
+
+[[power_complex_imag.domain]]
+x = [-1e+300, 1e+300]
+y = [-1e+300, 1e+300]
+u = [-1.0, 1.0]
+v = [-1.0, 1.0]
+dtypes = ["complex128"]
+sampling = "log-symmetric"
+points = 300
+sweep_points = 50000
+
+[[power_complex_imag.domain]]
+x = [0.99999999, 1.00000001]
+y = [-1e-08, 1e-08]
+u = [-100000000.0, 100000000.0]
+v = [-100000000.0, 100000000.0]
+dtypes = ["complex128"]
+sampling = "log-symmetric"
+points = 200
+sweep_points = 30000
+
+[[power_complex_imag.domain]]
+x = [-1000.0, 1000.0]
+y = [-1000.0, 1000.0]
+u = [-300.0, 300.0]
+v = [-1.0, 1.0]
+dtypes = ["complex128"]
+sampling = "log-symmetric"
+points = 200
+sweep_points = 30000
+
+[[power_complex_imag.domain]]
+x = [-10.0, 10.0]
+y = [-10.0, 10.0]
+u = [-64.0, 64.0]
+v = [0.0, 0.0]
+integers = ["u"]
+dtypes = ["complex128"]
+sampling = "log-symmetric"
+points = 200
+sweep_points = 30000
+
+[[power_complex_imag.domain]]
+x = [1e-300, 1e+300]
+y = [0.0, 0.0]
+u = [-2.0, 2.0]
+v = [0.0, 0.0]
+dtypes = ["complex128"]
+sampling = "log-symmetric"
+points = 100
 sweep_points = 30000
 
 [multiply_complex]

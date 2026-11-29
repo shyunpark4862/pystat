@@ -41,6 +41,7 @@ def elementwise_cases():
     yield "mod floats", lambda: x % -1.5
     yield "true divide ints", lambda: i / 3
     yield "power", lambda: pyst.array([2.0, -1.5]) ** pyst.array([0.5, 3.0])
+    yield from complex_power_cases()
     yield "compare", lambda: x < 1.0
     yield "exp", lambda: pyst.exp(x)
     yield "log", lambda: pyst.log(x)
@@ -51,6 +52,26 @@ def elementwise_cases():
     yield "bit_count", lambda: pyst.bit_count(i)
     yield "zero division", lambda: i // 0
     yield from complex_inverse_cases()
+
+
+def complex_power_cases():
+    inf, nan = math.inf, math.nan
+    bases = [0.5 + 0.25j, -3.0 + 1e-20j, 2.0 + 0j, -0.0 + 1.5j, 1e-300 + 1e-300j, 1e300 - 1e299j]
+    bases += [1.0 + 1e-9j, 0j, complex(inf, nan), complex(nan, 1.0)]
+    exponents = [2.0, -3.0, 0.5, 1.5 + 0.5j, -0.25j, 64.0, 700.0 + 1e-3j, 1e8 + 0j, 0j]
+    for dtype in (pyst.complex128, pyst.complex64):
+        # complex64 keeps to its range, where the conversion does not warn.
+        kept = bases if dtype == pyst.complex128 else [b for b in bases if not 0 < abs(b) < 1e-30]
+        kept = [b for b in kept if dtype == pyst.complex128 or not abs(b) > 1e30]
+        z = pyst.array([b for b in kept for _ in exponents], dtype=dtype)
+        w = pyst.array([e for _ in kept for e in exponents], dtype=dtype)
+        yield f"power {dtype.name}", lambda z=z, w=w: z**w
+        yield f"power {dtype.name} scalar exponent", lambda z=z: z**3
+    # A sweep long enough to run on several threads.
+    n = 200_003
+    t = pyst.linspace(-3.0, 3.0, n)
+    z = pyst.exp(t * 1j) * (t + 0.5)
+    yield "power complex128 large", lambda: z ** (t + 0.25j)
 
 
 def complex_inverse_cases():
