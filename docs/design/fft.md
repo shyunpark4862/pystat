@@ -84,7 +84,9 @@ transforms and the algorithm of each kernel.
   time of the stage-by-stage row from 2¹⁸ points on (2.6 against 5.7 ms at 2²⁰, 14 against 24
   ms at 2²²); at ten threads 2²⁰ points take 0.45 ms.
 - **Scale.** The last stage multiplies its outputs by the scale of the norm, the rounding of a
-  pass over the result without the pass (Bluestein's lengths scale after the transform).
+  pass over the result without the pass; this holds for rows, strided lines and the real
+  transforms, whose separation (forward) or packed inverse carries it. Bluestein's lengths
+  multiply by it in their last pass over the chirp, after the division by the inner length.
 - **Bluestein.** A length with a prime factor above 61 becomes a cyclic convolution with the chirp
   w_k = exp(−πi k²/n) (k² reduced modulo 2n exactly): three transforms of a length m ≥ 2n − 1 with
   factors 2, 3 and 5 only, chosen by an estimated cost per radix pass (relative pass times

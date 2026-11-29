@@ -53,30 +53,18 @@ void real_rows(RealKind kind, const NDArray& src, const NDArray& dst, std::int64
         if (kind == RealKind::Inverse) {
             const C* in = reinterpret_cast<const C*>(src.data()) + r * half;
             T* row = reinterpret_cast<T*>(dst.data()) + r * n;
-            p->inverse(in, row, work);
-            if (f != T(1)) {
-                each_range(n, [&](std::int64_t lo, std::int64_t hi) {
-                    for (std::int64_t j = lo; j < hi; ++j) {
-                        row[j] *= f;
-                    }
-                });
-            }
+            p->inverse(in, row, work, 1, f);
             return;
         }
         const T* in = reinterpret_cast<const T*>(src.data()) + r * n;
         C* row = reinterpret_cast<C*>(dst.data()) + r * width;
-        p->forward(in, row, work);
         if (kind == RealKind::Half) {
-            if (f != T(1)) {
-                each_range(half, [&](std::int64_t lo, std::int64_t hi) {
-                    for (std::int64_t k = lo; k < hi; ++k) {
-                        row[k] *= f;
-                    }
-                });
-            }
+            p->forward(in, row, work, 1, f);
             return;
         }
-        // The other half from the first, which is rewritten after it has been read.
+        p->forward(in, row, work);
+        // The other half from the first, which is rewritten after it has been read; the scale
+        // is applied as the values are written.
         each_range(n - half, [&](std::int64_t lo, std::int64_t hi) {
             for (std::int64_t k = half + lo; k < half + hi; ++k) {
                 row[k] = full_value(row, 1, k, n, inverse, f);
@@ -113,18 +101,19 @@ void real_lines(RealKind kind, const NDArray& src, int axis, const NDArray& dst,
         if (kind == RealKind::Inverse) {
             T* y = scratch<T, 2>(n * width);
             gather(reinterpret_cast<const C*>(src.data()), g, have, b, half, spectrum);
-            p->inverse(spectrum, y, work, w);
-            scatter_scaled(y, reinterpret_cast<T*>(dst.data()), g, n, b, f);
+            p->inverse(spectrum, y, work, w, f);
+            scatter(y, reinterpret_cast<T*>(dst.data()), g, n, b);
             return;
         }
         T* x = scratch<T, 2>(n * width);
         gather(reinterpret_cast<const T*>(src.data()), g, have, b, n, x);
-        p->forward(x, spectrum, work, w);
         C* out = reinterpret_cast<C*>(dst.data());
         if (kind == RealKind::Half) {
-            scatter_scaled(spectrum, out, g, half, b, f);
+            p->forward(x, spectrum, work, w, f);
+            scatter(spectrum, out, g, half, b);
             return;
         }
+        p->forward(x, spectrum, work, w);
         // The full spectrum, written line by line from the half spectrum.
         C* base = out + b.start(g, n);
         std::int64_t step = LineBlock::step(g, n);
@@ -144,7 +133,7 @@ NDArray real_axis(RealKind kind, const NDArray& x, int axis, std::int64_t n, boo
     std::int64_t rows_in = kind == RealKind::Inverse ? n / 2 + 1 : n;
     std::int64_t rows_out = kind == RealKind::Half ? (n == 0 ? 0 : n / 2 + 1) : n;
     NDArray dst = NDArray::allocate(out, with_length(x, axis, rows_out));
-    bool single = in == DType::Float32 || in == DType::Complex64;
+    bool single = is_single(in);
     if (axis == x.ndim() - 1) {
         NDArray src = last_rows(x, rows_in, in);
         if (single) {

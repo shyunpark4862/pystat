@@ -236,15 +236,10 @@ void scatter(const E* buf, E* dst, const Lines& g, std::int64_t rows, const Line
     }
 }
 
-/** scatter with every value multiplied by f (of the real type of E) unless f is 1. */
-template <class E, class T>
-void scatter_scaled(const E* buf, E* dst, const Lines& g, std::int64_t rows, const LineBlock& b,
-                    T f) {
-    if (f == T(1)) {
-        scatter(buf, dst, g, rows, b, [](std::int64_t, E v) { return v; });
-    } else {
-        scatter(buf, dst, g, rows, b, [f](std::int64_t, E v) { return v * f; });
-    }
+/** scatter of the values as they are. */
+template <class E>
+void scatter(const E* buf, E* dst, const Lines& g, std::int64_t rows, const LineBlock& b) {
+    scatter(buf, dst, g, rows, b, [](std::int64_t, E v) { return v; });
 }
 
 /** A thread's scratch buffer number `slot` with room for `size` values. */

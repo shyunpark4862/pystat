@@ -533,16 +533,10 @@ NDArray trig(const NDArray& x_in, const AxesSpec& spec, Norm norm, int type, boo
             throw ValueError(std::string(function) + ": type 1 needs a length of at least 2, got " +
                              std::to_string(n) + "; give n of at least 2 or use another type");
         }
-        // N' of the scaling: n - 1 for DCT-I, n + 1 for DST-I, n otherwise.
+        // The norm of a transform of 2 N' points: N' is n - 1 for DCT-I, n + 1 for DST-I, n
+        // otherwise.
         std::int64_t logical = type == 1 ? (sine ? n + 1 : n - 1) : n;
-        double two_n = 2.0 * static_cast<double>(logical);
-        if (norm == Norm::Ortho) {
-            rs.scale = 1.0 / std::sqrt(two_n);
-        } else if ((norm == Norm::Backward) == inverse) {
-            rs.scale = 1.0 / two_n;
-        } else {
-            rs.scale = 1.0;
-        }
+        rs.scale = norm_factor(norm, 2 * logical, inverse);
         // Copies and temporaries of this call are transformed in place when the length stays.
         NDArray src = contiguous_as(x, d);
         bool in_place =

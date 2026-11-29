@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
  * @file
- * One-dimensional complex FFT plans (docs/design/fft.md): Stockham autosort with radices 2, 3, 4
- * and 5 and generic odd radices, Bluestein's algorithm for lengths with a large prime factor.
+ * One-dimensional complex FFT plans (docs/design/fft.md): Stockham autosort with radices 2, 3, 4,
+ * 5, 7, 8, 11 and 13 and a generic odd radix up to 61, Bluestein's algorithm for lengths with a
+ * larger prime factor.
  * Plans are cached per length and precision. A long single row runs in parallel blocks (on the
  * calling thread inside another parallel loop), so batches can run inside parallel loops.
  */
@@ -39,10 +40,11 @@ public:
     /**
      * execute for `count` neighbouring columns of strided arrays: value j of column b is
      * in[j in_stride + b] and out[j out_stride + b] (strides of at least `count`). `in` may be
-     * `out` with the same stride. `work` holds strided_work_size() * count values.
+     * `out` with the same stride. `work` holds strided_work_size() * count values. The result is
+     * multiplied by `scale` as in execute.
      */
     void execute_strided(const C* in, std::int64_t in_stride, C* out, std::int64_t out_stride,
-                         std::int64_t count, bool inverse, C* work) const;
+                         std::int64_t count, bool inverse, C* work, T scale = T(1)) const;
 
     /** The workspace of one column, in complex values. */
     std::int64_t work_size() const { return work_; }
@@ -123,22 +125,23 @@ public:
 
     /**
      * out[k] = sum_j in[j] exp(-2πi jk/n) for k <= n/2, for `count` interleaved columns as in
-     * Plan::execute. `work` holds work_size() * count values.
+     * Plan::execute. `work` holds work_size() * count values. The result is multiplied by
+     * `scale` as in Plan::execute.
      */
-    void forward(const T* in, C* out, C* work, std::int64_t count = 1) const;
+    void forward(const T* in, C* out, C* work, std::int64_t count = 1, T scale = T(1)) const;
 
     /** out[j] = sum_k X_k exp(2πi jk/n) for the Hermitian X with X_k = in[k], k <= n/2, for
-     * `count` interleaved columns; the imaginary parts of in[0] and, for even n, in[n/2] are
-     * ignored. */
-    void inverse(const C* in, T* out, C* work, std::int64_t count = 1) const;
+     * `count` interleaved columns, multiplied by `scale` as in Plan::execute; the imaginary
+     * parts of in[0] and, for even n, in[n/2] are ignored. */
+    void inverse(const C* in, T* out, C* work, std::int64_t count = 1, T scale = T(1)) const;
 
     /** The workspace of one column, in complex values. */
     std::int64_t work_size() const { return work_; }
 
 private:
     /** The separation of the pairs k, h - k for k0 <= k < k1 of the half-length spectrum. */
-    void separate(C* out, std::int64_t k0, std::int64_t k1, std::int64_t h,
-                  std::int64_t count) const;
+    void separate(C* out, std::int64_t k0, std::int64_t k1, std::int64_t h, std::int64_t count,
+                  T scale) const;
 
     std::int64_t n_;
     std::int64_t work_ = 0;

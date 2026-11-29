@@ -121,21 +121,14 @@ void complex_lines(const NDArray& src, int axis, const NDArray& dst, std::int64_
             // The first and last stages read and write the arrays directly.
             C* to = out + b.start(g, n);
             p->execute_strided(in + b.start(g, have), g.inner, to, g.inner, w, inverse,
-                               scratch<C, 0>(p->strided_work_size() * width));
-            if (f != T(1)) {
-                for (std::int64_t k = 0; k < n; ++k) {
-                    for (std::int64_t l = k * g.inner; l < k * g.inner + w; ++l) {
-                        to[l] *= f;
-                    }
-                }
-            }
+                               scratch<C, 0>(p->strided_work_size() * width), f);
             return;
         }
         C* x = scratch<C, 1>(n * width);
         C* y = scratch<C, 2>(n * width);
         gather(in, g, have, b, n, x);
-        p->execute(x, y, inverse, scratch<C, 0>(p->work_size() * width), w);
-        scatter_scaled(y, out, g, n, b, f);
+        p->execute(x, y, inverse, scratch<C, 0>(p->work_size() * width), w, f);
+        scatter(y, out, g, n, b);
     });
 }
 

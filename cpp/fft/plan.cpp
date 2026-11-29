@@ -40,15 +40,8 @@ std::int64_t split_width(std::int64_t groups, std::int64_t cap) {
     return w;
 }
 
-/** A thread's buffer number `slot` of at least `size` values. */
-template <class C, int Slot>
-C* local_buffer(std::int64_t size) {
-    thread_local std::vector<C> buffer;
-    if (static_cast<std::int64_t>(buffer.size()) < size) {
-        buffer.resize(static_cast<std::size_t>(size));
-    }
-    return buffer.data();
-}
+/** Scratch slots of the plans: the callers' workspaces hold slots 0 to 3 (detail::scratch). */
+constexpr int kPlanSlot = 4;
 
 // Prime factors above this go to Bluestein's algorithm, whose cost is three transforms of a
 // length of at least 2n - 1 points with factors 2, 3 and 5.
@@ -877,8 +870,8 @@ void Plan<T>::split_row(const C* in, C* out, bool inverse, C* work, T scale) con
         // Locally, value q + s (g0 + c + M a) of a stage's buffer is at q + s (c + w a).
         C* local[2] = {nullptr, nullptr};
         if (split > 1) {
-            local[0] = local_buffer<C, 0>(big * w);
-            local[1] = local_buffer<C, 1>(big * w);
+            local[0] = detail::scratch<C, kPlanSlot>(big * w);
+            local[1] = detail::scratch<C, kPlanSlot + 1>(big * w);
         }
         const C* src = in;
         for (std::size_t si = 0; si < split; ++si) {
@@ -905,7 +898,7 @@ void Plan<T>::split_row(const C* in, C* out, bool inverse, C* work, T scale) con
     parallel_for(blocks, [&](std::int64_t block) {
         std::int64_t c0 = block * cols;
         std::int64_t w = std::min(cols, big - c0);
-        C* buf = local_buffer<C, 2>(2 * len * w);
+        C* buf = detail::scratch<C, kPlanSlot + 2>(2 * len * w);
         columns(split, stages_.size(), big, mid + c0, big, out + c0, big, w, inverse, buf, scale);
     });
 }
@@ -922,31 +915,29 @@ void Plan<T>::execute(const C* in, C* out, bool inverse, C* work, std::int64_t c
         }
         return;
     }
-    execute_strided(in, count, out, count, count, inverse, work);
-    if (scale != T(1)) {
-        for (std::int64_t i = 0; i < n_ * count; ++i) {
-            out[i] *= scale;
-        }
-    }
+    execute_strided(in, count, out, count, count, inverse, work, scale);
 }
 
 template <class T>
 void Plan<T>::execute_strided(const C* in, std::int64_t in_stride, C* out, std::int64_t out_stride,
-                              std::int64_t count, bool inverse, C* work) const {
+                              std::int64_t count, bool inverse, C* work, T scale) const {
     std::int64_t n = n_;
     if (n == 0 || count == 0) {
         return;
     }
     if (n == 1) {
-        std::copy(in, in + count, out);
+        for (std::int64_t b = 0; b < count; ++b) {
+            out[b] = scale != T(1) ? in[b] * scale : in[b];
+        }
         return;
     }
     if (!bluestein_) {
+        // The scale rides on the last stage.
         if (split_ > 0 && count == 1 && in_stride == 1 && out_stride == 1) {
-            split_row(in, out, inverse, work, T(1));
+            split_row(in, out, inverse, work, scale);
             return;
         }
-        stockham(in, in_stride, out, out_stride, count, inverse, work, T(1));
+        stockham(in, in_stride, out, out_stride, count, inverse, work, scale);
         return;
     }
     // Bluestein: X_j = w_j sum_k (x_k w_k) conj(w_(j-k)), a circular convolution of m points.
@@ -972,13 +963,18 @@ void Plan<T>::execute_strided(const C* in, std::int64_t in_stride, C* out, std::
         }
     }
     inner_->execute(fa, a, true, inner_work, count);
-    T scale = T(1) / static_cast<T>(m);
+    // The inverse of length m divided by m, then the caller's scale: two roundings, as by a
+    // pass over the result.
+    T unscale = T(1) / static_cast<T>(m);
     for (std::int64_t j = 0; j < n; ++j) {
         C w = chirp_[static_cast<std::size_t>(j)];
         const C* from = a + j * count;
         C* y = out + j * out_stride;
         for (std::int64_t b = 0; b < count; ++b) {
-            C v = mul(from[b], w) * scale;
+            C v = mul(from[b], w) * unscale;
+            if (scale != T(1)) {
+                v *= scale;
+            }
             y[b] = inverse ? std::conj(v) : v;
         }
     }
@@ -1023,13 +1019,13 @@ RealPlan<T>::RealPlan(std::int64_t n) : n_(n) {
 }
 
 template <class T>
-void RealPlan<T>::forward(const T* in, C* out, C* work, std::int64_t count) const {
+void RealPlan<T>::forward(const T* in, C* out, C* work, std::int64_t count, T scale) const {
     std::int64_t n = n_;
     if (n % 2 == 1) {
         for (std::int64_t i = 0; i < n * count; ++i) {
             work[i] = C(in[i], T(0));
         }
-        complex_->execute(work, work, false, work + n * count, count);
+        complex_->execute(work, work, false, work + n * count, count, scale);
         std::copy(work, work + (n / 2 + 1) * count, out);
         return;
     }
@@ -1049,23 +1045,26 @@ void RealPlan<T>::forward(const T* in, C* out, C* work, std::int64_t count) cons
         z = work;
     }
     complex_->execute(z, out, false, work + 2 * h * count, count);
+    // The scale is applied as each value is written, after the separation.
     for (std::int64_t c = 0; c < count; ++c) {
         C z0 = out[c];
-        out[c] = C(z0.real() + z0.imag(), T(0));
-        out[h * count + c] = C(z0.real() - z0.imag(), T(0));
+        C first(z0.real() + z0.imag(), T(0));
+        C last(z0.real() - z0.imag(), T(0));
+        out[c] = scale != T(1) ? first * scale : first;
+        out[h * count + c] = scale != T(1) ? last * scale : last;
     }
     // The pairs k, h - k are independent: a long single row separates them in parallel ranges.
     detail::each_range(count == 1 ? h / 2 : 0, [&](std::int64_t lo, std::int64_t hi) {
-        separate(out, lo + 1, hi + 1, h, count);
+        separate(out, lo + 1, hi + 1, h, count, scale);
     });
     if (count > 1) {
-        separate(out, 1, h / 2 + 1, h, count);
+        separate(out, 1, h / 2 + 1, h, count, scale);
     }
 }
 
 template <class T>
 void RealPlan<T>::separate(C* out, std::int64_t k0, std::int64_t k1, std::int64_t h,
-                           std::int64_t count) const {
+                           std::int64_t count, T scale) const {
     for (std::int64_t k = k0; k < k1; ++k) {
         std::int64_t j = h - k;
         C w = twiddle_[static_cast<std::size_t>(k)];
@@ -1079,17 +1078,19 @@ void RealPlan<T>::separate(C* out, std::int64_t k0, std::int64_t k1, std::int64_
             C d = a * T(0.5) - b * T(0.5);
             C o(d.imag(), -d.real()); // d / i
             C wo = mul(o, w);
-            xk[c] = e + wo;
+            C vk = e + wo;
+            xk[c] = scale != T(1) ? vk * scale : vk;
             // E_(h-k) = conj E_k, O_(h-k) = conj O_k and w^(h-k) = -conj w^k.
             if (j != k) {
-                xj[c] = std::conj(e - wo);
+                C vj = std::conj(e - wo);
+                xj[c] = scale != T(1) ? vj * scale : vj;
             }
         }
     }
 }
 
 template <class T>
-void RealPlan<T>::inverse(const C* in, T* out, C* work, std::int64_t count) const {
+void RealPlan<T>::inverse(const C* in, T* out, C* work, std::int64_t count, T scale) const {
     std::int64_t n = n_;
     if (n % 2 == 1) {
         std::int64_t h = n / 2;
@@ -1102,7 +1103,7 @@ void RealPlan<T>::inverse(const C* in, T* out, C* work, std::int64_t count) cons
                 work[(n - k) * count + c] = std::conj(in[k * count + c]);
             }
         }
-        complex_->execute(work, work, true, work + n * count, count);
+        complex_->execute(work, work, true, work + n * count, count, scale);
         for (std::int64_t i = 0; i < n * count; ++i) {
             out[i] = work[i].real();
         }
@@ -1130,11 +1131,11 @@ void RealPlan<T>::inverse(const C* in, T* out, C* work, std::int64_t count) cons
         combine(0, h);
     }
     if (count == 1) {
-        complex_->execute(work, reinterpret_cast<C*>(out), true, work + 2 * h);
+        complex_->execute(work, reinterpret_cast<C*>(out), true, work + 2 * h, 1, scale);
         return;
     }
     C* z = work + h * count;
-    complex_->execute(work, z, true, work + 2 * h * count, count);
+    complex_->execute(work, z, true, work + 2 * h * count, count, scale);
     for (std::int64_t j = 0; j < h; ++j) {
         T* even = out + 2 * j * count;
         T* odd = even + count;
