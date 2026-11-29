@@ -652,25 +652,26 @@ CastLoop cast_loop(DType from, DType to) {
     return kCastTable[static_cast<std::size_t>(to)][static_cast<std::size_t>(from)];
 }
 
-void cast_into(const NDArray& source, const NDArray& target, WarningFlags& flags) {
-    if (source.dtype() == DType::String || target.dtype() == DType::String) {
-        string_cast_into(source, target, flags);
-        return;
-    }
-    CastLoop kernel = cast_loop(source.dtype(), target.dtype());
+namespace {
+
+/**
+ * Convert the elements at `source` with byte strides `source_strides` (shaped like `target`) into
+ * `target` with `kernel`, adding the changed and converted counts to `flags`. `contiguous` says
+ * that the source elements, of `itemsize` bytes, are adjacent in the target's order.
+ */
+void run_cast(CastLoop kernel, const NDArray& target, const char* source, std::int64_t itemsize,
+              const Shape& source_strides, bool contiguous, WarningFlags& flags) {
     const std::int64_t n = target.size();
-    if (n > 0 && n <= block_elements(kCastCost) && source.shape() == target.shape() &&
-        source.c_contiguous() && target.c_contiguous()) {
+    if (n > 0 && n <= block_elements(kCastCost) && contiguous && target.c_contiguous()) {
         // The one run strided_loop would make, without building the iteration.
-        flags.add(Warning::Cast,
-                  kernel(target.data(), target.itemsize(), source.data(), source.itemsize(), n));
+        flags.add(Warning::Cast, kernel(target.data(), target.itemsize(), source, itemsize, n));
         flags.total += n;
         return;
     }
     std::vector<std::int64_t> changed(
         static_cast<std::size_t>(loop_blocks_upper_bound(target.shape(), kCastCost)), 0);
-    std::array<char*, 2> base{target.data(), source.data()};
-    std::array<Shape, 2> strides{target.strides(), broadcast_strides(source, target.shape())};
+    std::array<char*, 2> base{target.data(), const_cast<char*>(source)};
+    std::array<Shape, 2> strides{target.strides(), source_strides};
     strided_loop<2>(
         target.shape(), base, strides,
         [&](std::int64_t block, std::array<char*, 2> p, std::array<std::int64_t, 2> s,
@@ -683,7 +684,91 @@ void cast_into(const NDArray& source, const NDArray& target, WarningFlags& flags
         total_changed += c;
     }
     flags.add(Warning::Cast, total_changed);
-    flags.total += target.size();
+    flags.total += n;
+}
+
+/**
+ * The conversion of a foreign element type From to To: exact, except unsigned values above the
+ * range of a signed To, which wrap and are counted.
+ */
+template <class From, class To>
+std::int64_t foreign_loop(char* dst, std::int64_t dst_step, const char* src, std::int64_t src_step,
+                          std::int64_t n) {
+    std::int64_t changed = 0;
+    for (std::int64_t i = 0; i < n; ++i) {
+        From x;
+        std::memcpy(&x, src + i * src_step, sizeof(From));
+        if constexpr (std::is_unsigned_v<From> && std::is_signed_v<To> &&
+                      sizeof(From) == sizeof(To)) {
+            changed += x > static_cast<From>(std::numeric_limits<To>::max()) ? 1 : 0;
+        }
+        const auto v = static_cast<To>(x);
+        std::memcpy(dst + i * dst_step, &v, sizeof(To));
+    }
+    return changed;
+}
+
+} // namespace
+
+DType foreign_target(ForeignType from) {
+    switch (from) {
+    case ForeignType::Int8:
+    case ForeignType::Int16:
+    case ForeignType::UInt16:
+        return DType::Int32;
+    case ForeignType::UInt32:
+    case ForeignType::UInt64:
+        return DType::Int64;
+    case ForeignType::Float16:
+        break;
+    }
+    return DType::Float32;
+}
+
+NDArray convert_foreign(ForeignType from, const char* data, const Shape& shape,
+                        const Shape& strides, WarningFlags& flags) {
+    CastLoop kernel = nullptr;
+    std::int64_t itemsize = 0;
+    switch (from) {
+    case ForeignType::Int8:
+        kernel = &foreign_loop<std::int8_t, std::int32_t>;
+        itemsize = 1;
+        break;
+    case ForeignType::Int16:
+        kernel = &foreign_loop<std::int16_t, std::int32_t>;
+        itemsize = 2;
+        break;
+    case ForeignType::UInt16:
+        kernel = &foreign_loop<std::uint16_t, std::int32_t>;
+        itemsize = 2;
+        break;
+    case ForeignType::UInt32:
+        kernel = &foreign_loop<std::uint32_t, std::int64_t>;
+        itemsize = 4;
+        break;
+    case ForeignType::UInt64:
+        kernel = &foreign_loop<std::uint64_t, std::int64_t>;
+        itemsize = 8;
+        break;
+    case ForeignType::Float16:
+        kernel = &foreign_loop<_Float16, float>;
+        itemsize = 2;
+        break;
+    }
+    NDArray out = NDArray::allocate(foreign_target(from), shape);
+    run_cast(kernel, out, data, itemsize, strides, strides == contiguous_strides(shape, itemsize),
+             flags);
+    return out;
+}
+
+void cast_into(const NDArray& source, const NDArray& target, WarningFlags& flags) {
+    if (source.dtype() == DType::String || target.dtype() == DType::String) {
+        string_cast_into(source, target, flags);
+        return;
+    }
+    run_cast(cast_loop(source.dtype(), target.dtype()), target, source.data(), source.itemsize(),
+             broadcast_strides(source, target.shape()),
+             source.shape() == target.shape() && source.c_contiguous(), flags);
 }
 
 NDArray cast(const NDArray& source, DType to, WarningFlags& flags) {

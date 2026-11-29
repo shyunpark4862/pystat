@@ -12,7 +12,9 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -496,105 +498,56 @@ std::vector<PyType_Slot> ndarray_slots() {
 // ---------------------------------------------------------------------------------------------
 // Buffer protocol import
 
-/** The pystat dtype of a buffer format, when it maps without conversion. */
-bool exact_format(const Py_buffer& view, DType& out) {
-    std::string f = view.format ? view.format : "B";
-    if (!f.empty() && (f[0] == '@' || f[0] == '=' || f[0] == '<')) {
-        f.erase(0, 1);
-    }
-    std::size_t size = static_cast<std::size_t>(view.itemsize);
-    if (f == "?") {
-        out = DType::Bool;
-    } else if (f == "B") {
-        out = DType::UInt8;
-    } else if ((f == "i" || f == "l" || f == "q") && size == 4) {
-        out = DType::Int32;
-    } else if ((f == "l" || f == "q" || f == "i") && size == 8) {
-        out = DType::Int64;
-    } else if (f == "f") {
-        out = DType::Float32;
-    } else if (f == "d") {
-        out = DType::Float64;
-    } else if (f == "Zf") {
-        out = DType::Complex64;
-    } else if (f == "Zd") {
-        out = DType::Complex128;
-    } else {
-        return false;
-    }
-    return true;
-}
+/** The element type of a buffer: a pystat dtype, or a foreign type that converts to one. */
+struct BufferElement {
+    std::optional<DType> dtype;
+    std::optional<ForeignType> foreign;
+};
 
-/** Convert a buffer of an external element type without a pystat counterpart. */
-NDArray convert_foreign(const Py_buffer& view, const Shape& shape, const Shape& strides,
-                        WarningFlags& flags) {
-    std::string f = view.format ? view.format : "B";
+/** Decode the format of `view` (native byte order only; no format means bytes). */
+BufferElement buffer_element(const Py_buffer& view) {
+    std::string_view f = view.format != nullptr ? view.format : "B";
     if (!f.empty() && (f[0] == '@' || f[0] == '=' || f[0] == '<')) {
-        f.erase(0, 1);
+        f.remove_prefix(1);
     }
-    std::size_t size = static_cast<std::size_t>(view.itemsize);
-    DType target;
-    if ((f == "b" && size == 1) || ((f == "h" || f == "H") && size == 2)) {
-        target = DType::Int32;
-    } else if (((f == "I" || f == "L" || f == "Q") && (size == 4 || size == 8))) {
-        target = DType::Int64;
+    const std::size_t size = static_cast<std::size_t>(view.itemsize);
+    const bool c_int = f == "i" || f == "l" || f == "q";
+    const bool c_unsigned = f == "I" || f == "L" || f == "Q";
+    BufferElement e;
+    if (f == "?") {
+        e.dtype = DType::Bool;
+    } else if (f == "B") {
+        e.dtype = DType::UInt8;
+    } else if (c_int && size == 4) {
+        e.dtype = DType::Int32;
+    } else if (c_int && size == 8) {
+        e.dtype = DType::Int64;
+    } else if (f == "f") {
+        e.dtype = DType::Float32;
+    } else if (f == "d") {
+        e.dtype = DType::Float64;
+    } else if (f == "Zf") {
+        e.dtype = DType::Complex64;
+    } else if (f == "Zd") {
+        e.dtype = DType::Complex128;
+    } else if (f == "b" && size == 1) {
+        e.foreign = ForeignType::Int8;
+    } else if (f == "h" && size == 2) {
+        e.foreign = ForeignType::Int16;
+    } else if (f == "H" && size == 2) {
+        e.foreign = ForeignType::UInt16;
+    } else if (c_unsigned && size == 4) {
+        e.foreign = ForeignType::UInt32;
+    } else if (c_unsigned && size == 8) {
+        e.foreign = ForeignType::UInt64;
     } else if (f == "e" && size == 2) {
-        target = DType::Float32;
+        e.foreign = ForeignType::Float16;
     } else {
-        throw TypeError("asarray: buffer format '" + f +
+        throw TypeError("asarray: buffer format '" + std::string(f) +
                         "' has no pystat dtype; convert the object to bool, uint8, int32, int64, "
                         "float32, float64, complex64 or complex128 first");
     }
-    NDArray out = NDArray::allocate(target, shape);
-    std::int64_t n = out.size();
-    Shape index(shape.size(), 0);
-    char* dst = out.data();
-    std::int64_t changed = 0;
-    for (std::int64_t k = 0; k < n; ++k) {
-        const char* src = static_cast<const char*>(view.buf);
-        for (std::size_t d = 0; d < shape.size(); ++d) {
-            src += index[d] * strides[d];
-        }
-        if (target == DType::Int32) {
-            std::int32_t v;
-            if (f == "b") {
-                std::int8_t x;
-                std::memcpy(&x, src, 1);
-                v = x;
-            } else if (f == "h") {
-                std::int16_t x;
-                std::memcpy(&x, src, 2);
-                v = x;
-            } else {
-                std::uint16_t x;
-                std::memcpy(&x, src, 2);
-                v = x;
-            }
-            std::memcpy(dst + k * 4, &v, 4);
-        } else if (target == DType::Int64) {
-            std::uint64_t x = 0;
-            std::memcpy(&x, src, size);
-            if (x > static_cast<std::uint64_t>(INT64_MAX)) {
-                ++changed;
-            }
-            std::int64_t v = static_cast<std::int64_t>(x);
-            std::memcpy(dst + k * 8, &v, 8);
-        } else {
-            _Float16 x;
-            std::memcpy(&x, src, 2);
-            float v = static_cast<float>(x);
-            std::memcpy(dst + k * 4, &v, 4);
-        }
-        for (std::size_t d = shape.size(); d-- > 0;) {
-            if (++index[d] < shape[d]) {
-                break;
-            }
-            index[d] = 0;
-        }
-    }
-    flags.add(Warning::Cast, changed);
-    flags.total += n;
-    return out;
+    return e;
 }
 
 NDArray from_buffer(nb::handle obj) {
@@ -629,16 +582,19 @@ NDArray from_buffer(nb::handle obj) {
         throw ValueError("asarray: a zero-dimensional buffer gives no array; pystat has no "
                          "zero-dimensional arrays");
     }
-    DType dtype;
-    if (!exact_format(*view, dtype)) {
+    BufferElement element = buffer_element(*view);
+    if (element.foreign) {
         WarningFlags flags;
-        NDArray out = convert_foreign(*view, shape, strides, flags);
+        NDArray out = maybe_without_gil(shape_size(shape, "asarray"), [&] {
+            return convert_foreign(*element.foreign, static_cast<const char*>(view->buf), shape,
+                                   strides, flags);
+        });
         buffer.reset();
         emit_cast_warning("asarray", flags);
         return out;
     }
     const bool writeable = view->readonly == 0;
-    return NDArray::view_of(std::move(buffer), 0, dtype, shape, strides, writeable);
+    return NDArray::view_of(std::move(buffer), 0, *element.dtype, shape, strides, writeable);
 }
 
 // ---------------------------------------------------------------------------------------------

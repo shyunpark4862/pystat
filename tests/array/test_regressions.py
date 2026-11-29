@@ -320,3 +320,18 @@ def test_float32_cast_keeps_the_callers_floating_point_flags():
     with pytest.warns(pyst.warnings.CastWarning):
         pyst.full((5000,), 1e300).astype(pyst.float32)
     assert libc.fetestexcept(flags) == 0
+
+
+@pytest.mark.parametrize("dtype", ["int8", "int16", "uint16", "uint32", "uint64", "float16"])
+@pytest.mark.parametrize("n", [5, 300_000])
+def test_foreign_buffers_convert_in_any_layout(dtype, n):
+    base = (np.arange(2 * n * 3) % 100).astype(dtype).reshape(2 * n, 3)
+    for view in (base, base[::-2, ::-1], base.T):
+        r = pyst.asarray(view).to_numpy()
+        assert r.shape == view.shape and np.array_equal(r, view.astype(r.dtype))
+
+
+def test_foreign_uint64_counts_wrapped_values():
+    with pytest.warns(pyst.warnings.CastWarning, match=r"^asarray: 2 of 6 "):
+        r = pyst.asarray(np.array([1, 2**63, 2**64 - 1, 4, 5, 6], dtype=np.uint64)[::-1])
+    assert r.to_numpy().tolist() == [6, 5, 4, -1, -(2**63), 1]
