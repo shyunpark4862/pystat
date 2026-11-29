@@ -362,26 +362,27 @@ inline void sincos_modulus(double x, int m, double& s, double& c) {
     c = ((q + 1) & 2) != 0 ? -c0 : c0;
 }
 
-/**
- * J_0(x) (n = 0) or J_1(x) (n = 1) for x > 0 in float64, measured against the modulus
- * sqrt(J^2 + Y^2) like every order: the Maclaurin series below 1/8 (relative, within half an ULP
- * plus the rounding of its small part); x^n (x - j) P(x) up to 5, with the first zero j and the
- * factor in double-double so that it keeps its relative accuracy next to the zero; beyond, the
- * modulus and phase parts P and Q of J = sqrt(2 / (pi x)) (P cos chi - Q sin chi),
- * chi = x - (2n + 1) pi / 4, fitted in t = 1 / x on five pieces of width 1/25 that share the
- * piece of t, without a branch on x. The shift of chi is part of the argument reduction
- * (sincos_modulus), so it never rounds.
- */
 // The modulus and phase fits share five pieces of width 1/25 on [0, 1/5].
 static_assert(kBesselJ0P.breaks == kBesselJ0Q.breaks && kBesselJ0P.breaks == kBesselJ1P.breaks &&
               kBesselJ0P.breaks == kBesselJ1Q.breaks);
 static_assert(kBesselJ0P.breaks.size() == 6 && kBesselJ0P.breaks[0] == 0.0 &&
               kBesselJ0P.breaks[5] == 0.2);
 
-double bessel_j01(int n, double x) {
+/**
+ * J_0(x) (N = 0) or J_1(x) (N = 1) for x > 0 in float64, measured against the modulus
+ * sqrt(J^2 + Y^2) like every order: the Maclaurin series below 1/8 (relative, within half an ULP
+ * plus the rounding of its small part); x^N (x - j) P(x) up to 5, with the first zero j and the
+ * factor in double-double so that it keeps its relative accuracy next to the zero; beyond, the
+ * modulus and phase parts P and Q of J = sqrt(2 / (pi x)) (P cos chi - Q sin chi),
+ * chi = x - (2N + 1) pi / 4, fitted in t = 1 / x on five pieces of width 1/25 that share the
+ * piece of t, without a branch on x. The shift of chi is part of the argument reduction
+ * (sincos_modulus), so it never rounds.
+ */
+template <int N>
+double bessel_j01(double x) {
     if (x < 0.125) {
         double q = x * x;
-        if (n == 0) {
+        if (N == 0) {
             double p = std::fma(
                 q,
                 std::fma(q,
@@ -400,11 +401,11 @@ double bessel_j01(int n, double x) {
         return std::fma(h, p, h);
     }
     if (x < 5.0) {
-        DD z = n == 0 ? kBesselJ0Root : kBesselJ1Root;
-        // x^n (x - j) in double-double, so that only P and the last product round.
+        DD z = N == 0 ? kBesselJ0Root : kBesselJ1Root;
+        // x^N (x - j) in double-double, so that only P and the last product round.
         DD factor = two_sum(x, -z.hi) - z.lo;
-        factor = n == 0 ? factor : factor * x;
-        double f = n == 0 ? detail::piecewise_indexed<kBesselJ0Mid>(x)
+        factor = N == 0 ? factor : factor * x;
+        double f = N == 0 ? detail::piecewise_indexed<kBesselJ0Mid>(x)
                           : detail::piecewise_indexed<kBesselJ1Mid>(x);
         return to_double(factor * f);
     }
@@ -412,12 +413,12 @@ double bessel_j01(int n, double x) {
     // The piece of t in (0, 1/5]: a neighbour where t * 25 rounds across a break, whose
     // polynomial holds there as well.
     auto k = static_cast<std::size_t>(std::fmin(t * 25.0, 4.0));
-    double p = n == 0 ? kBesselJ0P.pieces[k](t) : kBesselJ1P.pieces[k](t);
-    double q = t * (n == 0 ? kBesselJ0Q.pieces[k](t) : kBesselJ1Q.pieces[k](t));
-    // chi = x - (2n + 1) pi / 4, reduced together with x.
+    double p = N == 0 ? kBesselJ0P.pieces[k](t) : kBesselJ1P.pieces[k](t);
+    double q = t * (N == 0 ? kBesselJ0Q.pieces[k](t) : kBesselJ1Q.pieces[k](t));
+    // chi = x - (2N + 1) pi / 4, reduced together with x.
     double sin_chi = 0;
     double cos_chi = 0;
-    sincos_modulus(x, 2 * n + 1, sin_chi, cos_chi);
+    sincos_modulus(x, 2 * N + 1, sin_chi, cos_chi);
     return std::sqrt(2.0 * kInvPiDd.hi * t) * std::fma(p, cos_chi, -q * sin_chi);
 }
 
@@ -427,7 +428,7 @@ double bessel_j_integer(double nu, double x) {
         return nu == 0 ? 1.0 : 0.0;
     }
     double ax = std::fabs(x);
-    double j = ax == kInf ? 0.0 : bessel_j01(nu == 0 ? 0 : 1, ax);
+    double j = ax == kInf ? 0.0 : (nu == 0 ? bessel_j01<0>(ax) : bessel_j01<1>(ax));
     if (nu != 0) {
         // J_1(-x) = -J_1(x) and J_(-1) = -J_1.
         j = x < 0 ? -j : j;
