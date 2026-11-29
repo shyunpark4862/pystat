@@ -81,13 +81,28 @@ void require_writeable(const NDArray& a, const char* function, bool out) {
     }
 }
 
+namespace {
+
+/** `shape` as Python writes the tuple: "()", "(3,)", "(2, 3)". */
+std::string shape_text(const Shape& shape) {
+    std::string text = "(";
+    for (std::size_t d = 0; d < shape.size(); ++d) {
+        text += (d > 0 ? ", " : "") + std::to_string(shape[d]);
+    }
+    return text + (shape.size() == 1 ? ",)" : ")");
+}
+
+} // namespace
+
 NDArray prepare_out(const Shape& shape, DType dtype, const NDArray* out, const char* function) {
     if (out == nullptr) {
         return NDArray::allocate(dtype, shape);
     }
     if (out->shape() != shape || out->dtype() != dtype) {
         throw ValueError(std::string(function) + ": out must have the result's shape and dtype " +
-                         std::string(info(dtype).name) +
+                         std::string(info(dtype).name) + " (shape " + shape_text(shape) +
+                         "), got shape " + shape_text(out->shape()) + " and dtype " +
+                         std::string(info(out->dtype()).name) +
                          "; pass an array of exactly that shape and dtype, or out=None");
     }
     require_writeable(*out, function, true);

@@ -155,8 +155,11 @@ def test_out_argument():
     assert values(out) == [3.0, 5.0, 7.0]
     scanned = pyst.zeros((2, 3))
     assert pyst.cumsum(x, out=scanned) is scanned
-    with pytest.raises(ValueError, match="out must have"):
+    # The message names the expected and the given shape and dtype.
+    with pytest.raises(ValueError, match=r"\(shape \(3,\)\), got shape \(2,\) and dtype float64"):
         pyst.sum(x, axis=0, out=pyst.zeros(2))
+    with pytest.raises(ValueError, match=r"\(shape \(\)\), got shape \(1,\) and dtype int64"):
+        pyst.sum(x, out=pyst.zeros(1, dtype=pyst.int64))
 
 
 def bits(r):
