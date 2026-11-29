@@ -77,10 +77,11 @@ transforms and the algorithm of each kernel.
   its stages in buffers of its own (a block of w groups keeps value q + s (g₀ + c + M a) at
   q + s (c + w a)), so the row is read and written twice instead of once per stage. Every value
   goes through the operations of the stage-by-stage transform, so the blocks (up to 256 groups
-  and 32 columns, about four per thread) follow the thread count without changing any bit. The
-  inverse scale is applied by each block of columns. At one thread the two passes take half the
+  and 32 columns, about four per thread) follow the thread count without changing any bit. At one thread the two passes take half the
   time of the stage-by-stage row from 2¹⁸ points on (2.6 against 5.7 ms at 2²⁰, 14 against 24
   ms at 2²²); at ten threads 2²⁰ points take 0.45 ms.
+- **Scale.** The last stage multiplies its outputs by the scale of the norm, the rounding of a
+  pass over the result without the pass (Bluestein's lengths scale after the transform).
 - **Bluestein.** A length with a prime factor above 61 becomes a cyclic convolution with the chirp
   w_k = exp(−πi k²/n) (k² reduced modulo 2n exactly): three transforms of a length m ≥ 2n − 1 with
   factors 2, 3 and 5 only, chosen by an estimated cost per radix pass (relative pass times
