@@ -184,13 +184,19 @@ function. Functions are added in dependency order; each section is written when 
     (−1)ⁿ a xⁿ / (n! (a + n))` with `u = 1 − xᵃ/Γ(1 + a)` built from `expm1(a log x)` and
     `1/Γ(1 + a) − 1 = a (1 − a) P(a)` (a fitted polynomial with both zeros factored out);
   - x < a: P by the power series, Q = 1 − P (P is below about 0.63 there);
+  - x < a + 3√a + 2.5 (up to about Q = 10⁻²): P by the power series and Q = 1 − P where the
+    absolute error of P, divided by Q, stays below 2⁻⁵⁶ (2⁻⁷⁰ for the residuals of the inverse);
+    Legendre's fraction would need hundreds of steps for small x;
   - otherwise: Q by Legendre's continued fraction (modified Lentz), P = 1 − Q.
   The series and the fraction need about 9√a steps when x is near a; Temme's uniform expansion
-  would remove that cost for large a. The Newton steps of the inverse use the 70-bit evaluation
-  until the residual falls below 1e-12, then the double-double residuals described below.
+  would remove that cost for large a. The steps of the inverse use the 70-bit evaluation until the
+  residual falls below 1e-12 (such residuals step but do not move the bracket, whose sign they
+  may get wrong), then the double-double residuals described below; one of them usually confirms
+  the root.
 - `gamma_inc_inv(a, p)` solves for the smaller of P and Q (`1 − p` is exact for p ≥ 1/2), from
   Wilson–Hilferty or the leading term of a tail, by Newton's method on `log F` against `log x`
-  inside a bracket. Near the root the residual is `log1p((F − t) / t)` with F in double-double
+  inside a bracket, with Halley's correction (`h'' = h' (a − x − h')` for `h(u) = log F(eᵘ)`, so
+  it needs no evaluation). Near the root the residual is `log1p((F − t) / t)` with F in double-double
   (the series is summed to double-double accuracy and 1 − P serves as Q), so x is limited neither
   by the condition number (about 1/a) nor by a difference of two logarithms of size 700. Where Q
   comes from Gautschi's form, the inverse evaluates it in double-double (`expm1` by its Taylor
@@ -212,7 +218,9 @@ function. Functions are added in dependency order; each section is written when 
   x below the mean a/(a + b), and 1 − I from it; above, the same fraction for
   `I_(1−x)(b, a) = 1 − I_x(a, b)` with `1 − x` exact, and I = 1 minus it. The fraction stops at
   a relative change of 1e-20; below the mean I lies close to 1 for small a, and when it exceeds
-  0.999 the fraction runs on to 1e-30 so that 1 − I keeps its digits. `log a` in the prefix is a
+  0.999 the fraction runs on to 1e-30 so that 1 − I keeps its digits. For a + b ≤ 256 and a
+  result that is not wanted as 1 − I, the prefix comes from `log_ext`, `lgamma_ext` and
+  `exp_ext_dd` (about 70 bits) and multiplies the fraction. `log a` in the prefix is a
   double-double for a ≥ 10⁵, and for a ≥ 8 when b ≤ 10⁻⁶ (in float64 it costs about
   |log a|/2 ULP, which reaches 4 ULP there).
 - For a ≤ 10⁻⁶, x ≤ 1/2 and b x ≤ 1, 1 − I comes from the series in powers of a (DLMF 8.17.7;
@@ -229,8 +237,9 @@ function. Functions are added in dependency order; each section is written when 
   1/2 (I at 1/2 is at least t) and `w = 1 − z` otherwise, so it is never close to 1. The start is
   the lower-tail term `z^α / (α B)` in double-double when it is small (it is returned as the answer
   below the normal range), else Majumder and Bhattacharjee (AS 109) for α, β > 1; then Newton's
-  method on `log F` against `log u` inside a bracket, bisecting where the derivative underflows,
-  with double-double residuals as for the incomplete gamma.
+  method with Halley's correction on `log F` against `log u` inside a bracket, bisecting where
+  the derivative underflows, with 70-bit and then double-double residuals as for the incomplete
+  gamma.
 - References come from flint's regularized `beta_lower`, evaluated on the smaller side (the
   larger one is 1 minus it): recovering a tiny value as 1 minus something close to 1 would need
   as many bits as it has leading zeros. Inverse references search the bracket [0, 1].

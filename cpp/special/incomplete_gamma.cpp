@@ -187,6 +187,21 @@ LowerUpper gamma_pq(double a, double x, bool exact = false) {
         DD p = lower_series(a, x, ext);
         return {p, DD{1.0, 0.0} - p};
     }
+    if (x < a + 3.0 * std::sqrt(a) + 2.5) {
+        // Up to about the point where Q falls to 1e-2, the series takes a few dozen cheap terms
+        // where Legendre's fraction needs many more expensive steps (hundreds for small x).
+        // Q = 1 - P amplifies the absolute error of P by 1 / Q: with the 70-bit prefix that error
+        // is below 4e-20 + 3e-21 a (1 + |log x|) (lgamma_ext and a log_ext(x)), in double-double
+        // below 1e-30 (1 + a (1 + |log x|)); Q is taken from P where this stays below 2^-56 of
+        // it (0.07 ULP) or 2^-70 for the residuals of the inverse.
+        DD p = lower_series(a, x, ext);
+        DD q = DD{1.0, 0.0} - p;
+        double scale = a * (1.0 + std::fabs(std::log(x)));
+        double error = ext ? 4e-20 + 3e-21 * scale : 1e-30 * (1.0 + scale);
+        if (q.hi * (ext ? 0x1p-56 : 0x1p-70) >= error) {
+            return {p, q};
+        }
+    }
     DD q = upper_fraction(a, x, ext);
     return {DD{1.0, 0.0} - q, q};
 }
@@ -246,6 +261,7 @@ double gamma_inc_inv(double a, double p, bool upper) {
     double high = kInf;
     bool exact = false;
     for (int iteration = 0; iteration < 100; ++iteration) {
+        bool exact_residual = exact;
         LowerUpper r = gamma_pq(a, x, exact);
         DD f_dd = solve_lower ? r.p : r.q;
         double f = to_double(f_dd);
@@ -263,9 +279,12 @@ double gamma_inc_inv(double a, double p, bool upper) {
         double ratio = f / t;
         double g = ratio > 0.5 && ratio < 2.0 ? std::log1p(to_double((f_dd - t) / t))
                                               : std::log(f) - std::log(t);
-        if (!exact && std::fabs(g) < 1e-12) {
+        // From here on the residuals are double-doubles; the step from this 70-bit residual
+        // already lands within about 1e-20 of the root, so one double-double residual confirms it.
+        // The sign of so small a 70-bit residual may be wrong, so it does not move the bracket.
+        bool reliable = exact_residual || std::fabs(g) >= 1e-12;
+        if (!reliable) {
             exact = true;
-            continue;
         }
         // x F'(x) / F(x), with F'(x) = +-x^(a - 1) e^-x / Gamma(a); 70 bits are plenty for it.
         double prefix =
@@ -273,20 +292,32 @@ double gamma_inc_inv(double a, double p, bool upper) {
                        : to_double(exp_dd(log_prefix_dd(a, x)));
         double derivative = a * prefix / f;
         double slope = solve_lower ? derivative : -derivative;
-        if (g > 0) {
-            (solve_lower ? high : low) = x;
-        } else {
-            (solve_lower ? low : high) = x;
+        if (reliable) {
+            if (g > 0) {
+                (solve_lower ? high : low) = x;
+            } else {
+                (solve_lower ? low : high) = x;
+            }
         }
         if (g == 0 || slope == 0) {
-            return x;
+            if (exact_residual) {
+                return x;
+            }
+            continue;
         }
+        // Halley's step on h(u) = log F(e^u) - log t: with F'' / F' = (a - 1) / x - 1,
+        // h'' = h' (a - x - h'), so the third-order correction costs no evaluation. It is taken
+        // only where it changes the Newton step by less than half.
         double step = g / slope;
+        double halley = 1.0 - 0.5 * step * (a - x - slope);
+        if (halley > 0.5 && halley < 2.0) {
+            step /= halley;
+        }
         double next = x * std::exp(-step);
         // Converged steps are accepted before the bracket test: x itself has just become one
         // end of the bracket.
         if (std::fabs(next - x) <= 4e-16 * x) {
-            if (exact) {
+            if (exact_residual) {
                 return next;
             }
             // Confirm with double-double residuals; the bracket test would reject next, since x

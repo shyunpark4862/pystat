@@ -434,29 +434,29 @@
     "float": "0x0.0p+0"
    },
    {
-    "float": "0x1.cd6c937931213p-1"
+    "float": "0x1.cd6c937931214p-1"
    },
    {
-    "float": "0x1.d0041d16e16cep-1"
+    "float": "0x1.d0041d16e16cfp-1"
    },
    {
-    "float": "0x1.d1518ff8ad68bp-1"
+    "float": "0x1.d1518ff8ad68ep-1"
    },
    {
-    "float": "0x1.d219680f5f7d4p-1"
+    "float": "0x1.d219680f5f7d5p-1"
    },
    {
-    "float": "0x1.d298fe9e7fd9bp-1"
+    "float": "0x1.d298fe9e7fd9dp-1"
    },
    {
-    "float": "0x1.d2eb852d1294ep-1"
+    "float": "0x1.d2eb852d1294bp-1"
    },
    {
-    "float": "0x1.d31f68d5a7487p-1"
+    "float": "0x1.d31f68d5a7489p-1"
    }
   ],
   "ndarray": "float64",
-  "sha256": "3dbf63010e11167fe017ddbf9f59b3cba60b077e93a702d18bc539ab25c1a769",
+  "sha256": "ee256b445731009878a39731f2a297988d259da0f17991eac36723a338ad5e12",
   "shape": [
    200000
   ]
@@ -493,7 +493,7 @@
    }
   ],
   "ndarray": "float64",
-  "sha256": "456bfdd2c8c2db8be5366ecaee99963c89fb9f68efae207704c7659b8570c466",
+  "sha256": "e7f196617a573972ffc238d7a9f2764c890e0a15ff1862ab769ae610eb04b57b",
   "shape": [
    200000
   ]
@@ -501,10 +501,10 @@
  "beta_inc_inv": {
   "head": [
    {
-    "float": "0x1.1bba301e13379p-176"
+    "float": "0x1.1bba301e1337ap-176"
    },
    {
-    "float": "0x1.a41b1010356aap-174"
+    "float": "0x1.a41b1010356abp-174"
    },
    {
     "float": "0x1.27521960c79c2p-171"
@@ -526,7 +526,7 @@
    }
   ],
   "ndarray": "float64",
-  "sha256": "40a08fc38cfff3ee97ea58d091f033a3b98280853f7bf083383d30e226e77614",
+  "sha256": "8a672f83f9027ef881edce3bf6c61f581b3753a79aa47b7257c537ce5e38b2c2",
   "shape": [
    200000
   ]
@@ -1557,7 +1557,7 @@
    }
   ],
   "ndarray": "float64",
-  "sha256": "582cbd34b4a6234f63091e47be703855cade0f274fbd281c53e09afcd3e9985c",
+  "sha256": "63d00096434940be85dbee55e8211bfe93011c77b1f6da6036c244ff718cf120",
   "shape": [
    200000
   ]
@@ -1590,7 +1590,7 @@
    }
   ],
   "ndarray": "float64",
-  "sha256": "3a094f3fa6fc7768b41852cff7c5e3d52e0f4ca3374ab81bd6e84177f06da35e",
+  "sha256": "22a7678a532c39d0ebf26ed49b0237d20f52f3c8a50fb82d7b11227332daaaab",
   "shape": [
    200000
   ]
@@ -1623,7 +1623,7 @@
    }
   ],
   "ndarray": "float64",
-  "sha256": "bd75353a5397fc5512c60ce2e753f3e920d1f1f8260ed49b997a8f8bac546aef",
+  "sha256": "e6749e8db4ac16eb43ef97ee180914460648972539975a1094d9193a7347552d",
   "shape": [
    200000
   ]
@@ -1634,7 +1634,7 @@
     "float": "0x1.5e28ff5af7826p+9"
    },
    {
-    "float": "0x1.0f261050a0310p+4"
+    "float": "0x1.0f261050a0311p+4"
    },
    {
     "float": "0x1.03064d465acc2p+4"
@@ -1643,7 +1643,7 @@
     "float": "0x1.f7d179c30be51p+3"
    },
    {
-    "float": "0x1.edb2e8af8703cp+3"
+    "float": "0x1.edb2e8af8703bp+3"
    },
    {
     "float": "0x1.e5d614f358d6ep+3"
@@ -1656,7 +1656,7 @@
    }
   ],
   "ndarray": "float64",
-  "sha256": "9d07fe91457520b9d584e3675d89bc216775cb119392b52e0ad9beb9679c8a5b",
+  "sha256": "d1e4baa054765c70074b0af3ecf0260cfc61af6eaf4a7964110c4b8a8bb97a27",
   "shape": [
    200000
   ]

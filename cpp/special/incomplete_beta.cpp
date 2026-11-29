@@ -13,6 +13,7 @@
 #include "special/approx.hpp"
 #include "special/batch.hpp"
 #include "special/double_double.hpp"
+#include "special/kernels.hpp"
 #include "special/special.hpp"
 
 namespace pyst::special {
@@ -35,11 +36,11 @@ DD log_prefix_dd(double a, double b, DD z, DD one_minus_z, bool full) {
 }
 
 /**
- * The logarithm of the continued fraction of I_z(a, b) = prefix * fraction (modified Lentz, in
- * double-double), which converges fast for z < (a + 1) / (a + b + 2); the iteration stops when a
- * step changes the value by less than `tolerance` relative.
+ * The continued fraction of I_z(a, b) = prefix * fraction (modified Lentz, in double-double),
+ * which converges fast for z < (a + 1) / (a + b + 2); the iteration stops when a step changes the
+ * value by less than `tolerance` relative.
  */
-DD log_fraction(double a, double b, DD z, double tolerance) {
+DD continued_fraction(double a, double b, DD z, double tolerance) {
     DD qab = DD{a, 0.0} + b;
     DD qap = DD{a, 0.0} + 1.0;
     DD qam = DD{a, 0.0} - 1.0;
@@ -69,7 +70,23 @@ DD log_fraction(double a, double b, DD z, double tolerance) {
             break;
         }
     }
-    return log_dd(h);
+    return h;
+}
+
+/** Parameters up to which the prefix may come from the 70-bit kernels (lgamma_ext). */
+constexpr double kExtParameter = 256.0;
+
+/**
+ * z^a (1 - z)^b / (a B(a, b)) with about 70 bits, for a + b <= kExtParameter: log_ext, lgamma_ext
+ * (absolute error below 6e-19 there) and exp_ext_dd. Its exponent is at most about 1e4 in size, so
+ * the prefix is within 1e-17 relative.
+ */
+DD prefix_ext(double a, double b, DD z, DD one_minus_z) {
+    DD log_beta = lgamma_ext(DD{a, 0.0}) + lgamma_ext(DD{b, 0.0}) - lgamma_ext(two_sum(a, b));
+    DD l = (detail::log_ext(z.hi) + z.lo / z.hi) * a +
+           (detail::log_ext(one_minus_z.hi) + one_minus_z.lo / one_minus_z.hi) * b -
+           detail::log_ext(a) - log_beta;
+    return detail::exp_ext_dd(l);
 }
 
 /**
@@ -81,14 +98,24 @@ DD log_fraction(double a, double b, DD z, double tolerance) {
  * 0.999 (small a below the mean) the fraction also runs on to a relative change of 1e-30.
  */
 DD fraction(double a, double b, DD z, DD one_minus_z, bool complement, bool exact) {
-    DD log_h = log_fraction(a, b, z, 1e-20);
-    bool full = exact || a >= 1e5 || (a >= 8.0 && b <= kSmallA);
-    DD i = exp_dd(log_prefix_dd(a, b, z, one_minus_z, full) + log_h);
+    DD h = continued_fraction(a, b, z, 1e-20);
+    DD i{0.0, 0.0};
+    bool ext = !exact && a + b <= kExtParameter;
+    if (ext) {
+        i = prefix_ext(a, b, z, one_minus_z) * h;
+    }
+    // Near the bottom of the range the prefix and the fraction are combined before the one
+    // rounding of the exponential.
+    if (!ext || i.hi < 0x1p-1000) {
+        bool full = exact || a >= 1e5 || (a >= 8.0 && b <= kSmallA);
+        DD log_prefix = log_prefix_dd(a, b, z, one_minus_z, full);
+        i = log_prefix.hi > -700.0 ? exp_dd(log_prefix) * h : exp_dd(log_prefix + log_dd(h));
+    }
     if (complement && i.hi > 0.5) {
         if (i.hi > 0.999) {
-            log_h = log_fraction(a, b, z, 1e-30);
+            h = continued_fraction(a, b, z, 1e-30);
         }
-        i = exp_dd(log_prefix_dd(a, b, z, one_minus_z, true) + log_h);
+        i = exp_dd(log_prefix_dd(a, b, z, one_minus_z, true)) * h;
     }
     return i;
 }
@@ -216,8 +243,9 @@ double beta_inc_inv(double a, double b, double p, bool upper) {
     // (AS 109) for alpha, beta > 1, or the middle of the half interval.
     double u = 0.25;
     double tail = 1.0;
+    DD log_b = log_beta_dd(alpha, beta_);
     if (!flip) {
-        DD log_u = (log_dd(t) + std::log(alpha) + log_beta_dd(alpha, beta_)) / alpha;
+        DD log_u = (log_dd(t) + std::log(alpha) + log_b) / alpha;
         if (log_u.hi < -700.0) {
             // Below the normal range the leading term is exact to first order.
             u = to_double(exp_dd(log_u));
@@ -242,21 +270,25 @@ double beta_inc_inv(double a, double b, double p, bool upper) {
     if (!(u > 0 && u < 0.5)) {
         u = 0.25;
     }
-    // Newton's method on log F against log u inside a bracket, with double-double residuals.
+    // Halley's method on h(s) = log F(e^s) - log t, s = log u, inside a bracket. The residuals
+    // come from the 70-bit evaluation until they fall below 1e-12, then from double-double
+    // evaluations (`exact`), the last of which confirms the root.
     double low = 0;
     double high = 0.5;
+    double other = flip ? alpha : beta_;
+    bool exact = false;
     for (int iteration = 0; iteration < 300; ++iteration) {
-        DD u_dd{u, 0.0};
+        bool exact_residual = exact;
         DD v_dd = two_sum(1.0, -u);
         // F and the derivative of F against log u.
-        Pair r =
-            flip ? beta_pair(beta_, alpha, u, true, true) : beta_pair(alpha, beta_, u, false, true);
+        Pair r = flip ? beta_pair(beta_, alpha, u, true, exact)
+                      : beta_pair(alpha, beta_, u, false, exact);
         DD f_dd = flip ? r.upper : r.lower;
         double f = to_double(f_dd);
-        // u F'(u) = u^first (1 - u)^(other - 1) / B, with sign - when flipped (F decreases).
-        double other = flip ? alpha : beta_;
-        double slope = to_double(exp_dd(log_dd(u_dd) * first + log_dd(v_dd) * (other - 1.0) -
-                                        log_beta_dd(alpha, beta_)));
+        // u F'(u) = u^first (1 - u)^(other - 1) / B, with sign - when flipped (F decreases);
+        // 70 bits are plenty for it.
+        DD log_v = detail::log_ext(v_dd.hi) + v_dd.lo / v_dd.hi;
+        double slope = detail::exp_ext(detail::log_ext(u) * first + log_v * (other - 1.0) - log_b);
         slope = flip ? -slope : slope;
         if (!(f > 0)) {
             // F underflowed: u is too small (not flipped) or too large (flipped).
@@ -267,23 +299,47 @@ double beta_inc_inv(double a, double b, double p, bool upper) {
         double ratio = f / t;
         double g = ratio > 0.5 && ratio < 2.0 ? std::log1p(to_double((f_dd - t) / t))
                                               : std::log(f) - std::log(t);
-        if ((g > 0) != flip) {
-            high = u;
-        } else {
-            low = u;
+        // The sign of a 70-bit residual this close to the root may be wrong, so it does not move
+        // the bracket.
+        bool reliable = exact_residual || std::fabs(g) >= 1e-12;
+        if (!reliable) {
+            exact = true;
+        }
+        if (reliable) {
+            if ((g > 0) != flip) {
+                high = u;
+            } else {
+                low = u;
+            }
         }
         if (g == 0) {
-            break;
+            if (exact_residual) {
+                break;
+            }
+            continue;
         }
         if (slope == 0) {
             // The derivative underflowed far from the root: bisect.
             u = low > 0 ? std::sqrt(low * high) : 0.5 * high;
             continue;
         }
-        double next = u * std::exp(-g * f / slope);
+        // h' = d = u F' / F and, with u F'' / F' = (first - 1) - (other - 1) u / (1 - u),
+        // h'' = d (first - (other - 1) u / (1 - u) - d); the Halley correction is taken only
+        // where it changes the Newton step by less than half.
+        double d = slope / f;
+        double step = g / d;
+        double halley = 1.0 - 0.5 * step * (first - (other - 1.0) * u / v_dd.hi - d);
+        if (halley > 0.5 && halley < 2.0) {
+            step /= halley;
+        }
+        double next = u * std::exp(-step);
         if (std::fabs(next - u) <= 4e-16 * u) {
             u = next;
-            break;
+            if (exact_residual) {
+                break;
+            }
+            exact = true;
+            continue;
         }
         if (!(next > low && next < high)) {
             next = low > 0 ? std::sqrt(low * high) : 0.5 * high;
