@@ -237,16 +237,18 @@ NDArray NDArray::transposed(const std::vector<int>& axes) const {
                          " axes once; give each axis from 0 to " + std::to_string(ndim() - 1) +
                          " exactly once");
     }
-    std::vector<bool> seen(shape_.size(), false);
+    // One bit per axis: an array has at most kMaxDims axes.
+    static_assert(kMaxDims <= 64);
+    std::uint64_t seen = 0;
     Shape shape, strides;
     for (int axis : axes) {
         int a = axis < 0 ? axis + ndim() : axis;
-        if (a < 0 || a >= ndim() || seen[static_cast<std::size_t>(a)]) {
+        if (a < 0 || a >= ndim() || (seen >> a & 1) != 0) {
             throw ValueError("transpose: 'order' must list each of the " + std::to_string(ndim()) +
                              " axes once; give each axis from 0 to " + std::to_string(ndim() - 1) +
                              " exactly once");
         }
-        seen[static_cast<std::size_t>(a)] = true;
+        seen |= std::uint64_t{1} << a;
         shape.push_back(shape_[static_cast<std::size_t>(a)]);
         strides.push_back(strides_[static_cast<std::size_t>(a)]);
     }
