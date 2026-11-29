@@ -89,6 +89,20 @@ nb::object elementwise_result(const NDArray& r, bool all_scalar);
 /** A data argument that holds several values: a list or a tuple (conventions section 7). */
 nb::tuple sequence_arg(nb::handle value, const char* function, const char* parameter);
 
+/**
+ * The class `name` of the Python module `module` (a named tuple of a results module), imported
+ * on the first call. The reference is kept for the life of the process, so a call site keeps the
+ * handle in a function-local static and later calls skip the import.
+ */
+nb::handle result_class(const char* module, const char* name);
+
+/**
+ * An instance of the named-tuple class `cls` holding the items of the tuple `parts`, built by
+ * tuple's own constructor: a named tuple is a plain tuple subclass, and the Python-level __new__
+ * of its class costs some 100 ns more, a large part of a small call.
+ */
+nb::object named_tuple(nb::handle cls, nb::handle parts);
+
 // Argument readers. Every public function reads its arguments, which reach it as nb::handle,
 // with these: a wrong type is a TypeError and a value outside an option's set or range a
 // ValueError, in the format `<function>: <what is wrong>; <how to fix it>` (conventions

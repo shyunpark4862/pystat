@@ -258,6 +258,24 @@ nb::object elementwise_result(const NDArray& r, bool all_scalar) {
     return all_scalar ? first_to_python(r) : nb::cast(r);
 }
 
+nb::handle result_class(const char* module, const char* name) {
+    nb::object cls = nb::module_::import_(module).attr(name);
+    return cls.release();
+}
+
+nb::object named_tuple(nb::handle cls, nb::handle parts) {
+    nb::object args = nb::steal(PyTuple_Pack(1, parts.ptr()));
+    if (!args.is_valid()) {
+        throw nb::python_error();
+    }
+    PyObject* r =
+        PyTuple_Type.tp_new(reinterpret_cast<PyTypeObject*>(cls.ptr()), args.ptr(), nullptr);
+    if (r == nullptr) {
+        throw nb::python_error();
+    }
+    return nb::steal(r);
+}
+
 nb::tuple sequence_arg(nb::handle value, const char* function, const char* parameter) {
     if (!PyTuple_Check(value.ptr()) && !PyList_Check(value.ptr())) {
         throw TypeError(std::string(function) + ": expected a list or tuple for '" + parameter +
