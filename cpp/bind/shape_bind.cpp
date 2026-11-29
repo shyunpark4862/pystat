@@ -17,14 +17,12 @@
 #include <utility>
 #include <vector>
 
-#include <arm_neon.h>
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/string.h>
 
 #include "array/cast.hpp"
 #include "array/elementwise.hpp"
 #include "array/indexing.hpp"
-#include "array/iterate.hpp"
 #include "array/ndarray.hpp"
 #include "base/error.hpp"
 #include "bind/bindings.hpp"
@@ -146,112 +144,6 @@ NDArray bound_operand(nb::handle value, DType partner, const char* name, const c
         return one.with_geometry(one.offset(), {}, {});
     }
     return as_operand(value, partner, name, parameter);
-}
-
-NDArray converted(const NDArray& a, DType d) {
-    if (a.dtype() == d) {
-        return a;
-    }
-    WarningFlags ignored;
-    return cast(a, d, ignored);
-}
-
-/** A 16-byte element (complex128, a string view), moved as one unit. */
-struct Item16 {
-    std::uint64_t low, high;
-};
-
-NDArray where(const NDArray& condition, const NDArray& a, const NDArray& b) {
-    if (condition.dtype() != DType::Bool) {
-        throw TypeError("where: condition must be a bool array; compare explicitly, e.g. x != 0");
-    }
-    auto joint = promote(a.dtype(), b.dtype());
-    if (!joint) {
-        throw TypeError("where: strings and numbers cannot be combined; convert one of a and b "
-                        "with astype first");
-    }
-    Shape shape = broadcast_shapes(broadcast_shapes(condition.shape(), a.shape(), "where"),
-                                   b.shape(), "where");
-    NDArray x = converted(a, *joint), y = converted(b, *joint);
-    if (*joint == DType::String && x.strings() != y.strings()) {
-        // Rebuild y's strings in x's heap so that elements of both can be copied directly.
-        NDArray z = NDArray::allocate(DType::String, y.shape());
-        z.share_strings(x);
-        copy_into(y, z);
-        y = z;
-    }
-    NDArray out = NDArray::allocate(*joint, shape);
-    out.share_strings(x);
-    std::array<char*, 4> base{out.data(), condition.data(), x.data(), y.data()};
-    std::array<Shape, 4> strides{out.strides(), broadcast_strides(condition, shape),
-                                 broadcast_strides(x, shape), broadcast_strides(y, shape)};
-    auto select = [&]<class W>() {
-        constexpr auto w = static_cast<std::int64_t>(sizeof(W));
-        strided_loop<4>(
-            shape, base, strides,
-            [](std::int64_t, std::array<char*, 4> p, std::array<std::int64_t, 4> s,
-               std::int64_t n) {
-                const auto* c = reinterpret_cast<const std::uint8_t*>(p[1]);
-                if (s[0] == w && s[1] == 1 && s[2] == w && s[3] == w) {
-                    W* o = reinterpret_cast<W*>(p[0]);
-                    const W* u = reinterpret_cast<const W*>(p[2]);
-                    const W* v = reinterpret_cast<const W*>(p[3]);
-                    std::int64_t start = 0;
-                    if constexpr (sizeof(W) == 8) {
-                        // Eight flags widen to eight 64-bit masks that pick lanes with NEON
-                        // bit selects.
-                        const auto* uq = reinterpret_cast<const std::uint64_t*>(u);
-                        const auto* vq = reinterpret_cast<const std::uint64_t*>(v);
-                        auto* oq = reinterpret_cast<std::uint64_t*>(o);
-                        for (; start + 8 <= n; start += 8) {
-                            uint16x8_t f16 = vmovl_u8(vld1_u8(c + start));
-                            uint32x4_t f32[2] = {vmovl_u16(vget_low_u16(f16)),
-                                                 vmovl_u16(vget_high_u16(f16))};
-                            for (int h = 0; h < 4; ++h) {
-                                uint32x2_t f = h % 2 == 0 ? vget_low_u32(f32[h / 2])
-                                                          : vget_high_u32(f32[h / 2]);
-                                uint64x2_t m = vreinterpretq_u64_s64(
-                                    vnegq_s64(vreinterpretq_s64_u64(vmovl_u32(f))));
-                                const std::int64_t at = start + 2 * h;
-                                vst1q_u64(oq + at,
-                                          vbslq_u64(m, vld1q_u64(uq + at), vld1q_u64(vq + at)));
-                            }
-                        }
-                    }
-                    if constexpr (std::is_integral_v<W>) {
-                        for (std::int64_t i = start; i < n; ++i) {
-                            const W m = static_cast<W>(W{0} - static_cast<W>(c[i]));
-                            o[i] = static_cast<W>((u[i] & m) | (v[i] & static_cast<W>(~m)));
-                        }
-                    } else {
-                        for (std::int64_t i = 0; i < n; ++i) {
-                            o[i] = c[i] ? u[i] : v[i];
-                        }
-                    }
-                    return;
-                }
-                for (std::int64_t i = 0; i < n; ++i) {
-                    const char* from = c[i * s[1]] ? p[2] + i * s[2] : p[3] + i * s[3];
-                    std::memcpy(p[0] + i * s[0], from, sizeof(W));
-                }
-            },
-            2);
-    };
-    switch (out.itemsize()) {
-    case 1:
-        select.template operator()<std::uint8_t>();
-        break;
-    case 4:
-        select.template operator()<std::uint32_t>();
-        break;
-    case 8:
-        select.template operator()<std::uint64_t>();
-        break;
-    default:
-        select.template operator()<Item16>();
-        break;
-    }
-    return out;
 }
 
 nb::tuple to_tuple(std::vector<NDArray> arrays) {
@@ -665,7 +557,7 @@ void bind_shape(nb::module_& m) {
 
     def(
         m, "where",
-        [](nb::handle condition, nb::handle a, nb::handle b) -> nb::object {
+        [](nb::handle condition, nb::handle a, nb::handle b, nb::handle out) -> nb::object {
             bool scalar_c = false;
             NDArray c = elementwise_arg(condition, "where", "condition", scalar_c);
             const NDArray* a_array = array_ptr(a);
@@ -673,36 +565,47 @@ void bind_shape(nb::module_& m) {
             DType partner = a_array ? a_array->dtype() : b_array ? b_array->dtype() : DType::Bool;
             NDArray x = as_operand(a, partner, "where", "a");
             NDArray y = as_operand(b, partner, "where", "b");
+            const NDArray* o = out_arg(out, "where");
             NDArray r = maybe_without_gil(std::max({c.size(), x.size(), y.size()}),
-                                          [&] { return where(c, x, y); });
+                                          [&] { return where(c, x, y, o); });
+            if (o != nullptr) {
+                return nb::borrow(out);
+            }
             bool all_scalar = scalar_c && a_array == nullptr && b_array == nullptr;
             return elementwise_result(r, all_scalar);
         },
-        nb::arg("condition"), nb::arg("a"), nb::arg("b"),
+        nb::arg("condition"), nb::arg("a"), nb::arg("b"), nb::kw_only(),
+        nb::arg("out") = nb::none(),
         "Elements of a where the condition is True, of b elsewhere, with broadcasting.");
 
     def(
         m, "clip",
-        [](nb::handle x, nb::handle low, nb::handle high) -> nb::object {
+        [](nb::handle x, nb::handle low, nb::handle high, nb::handle out) -> nb::object {
             bool scalar = false;
             NDArray a = elementwise_arg(x, "clip", "x", scalar);
             NDArray lo = low.is_none() ? NDArray() : bound_operand(low, a.dtype(), "clip", "low");
             NDArray hi =
                 high.is_none() ? NDArray() : bound_operand(high, a.dtype(), "clip", "high");
+            const NDArray* o = out_arg(out, "clip");
             NDArray r = maybe_without_gil(a.size(), [&] {
-                NDArray v = a;
-                if (!low.is_none()) {
-                    v = binary(Binary::Maximum, v, lo, nullptr, "clip");
+                if (low.is_none() && high.is_none()) {
+                    // No bound: a copy of x; binary copes with an out that overlaps x, the copy
+                    // does so by reading x into a separate array first.
+                    NDArray source = o != nullptr && may_share_memory(*o, a) ? a.copy() : a;
+                    NDArray target = prepare_out(a.shape(), a.dtype(), o, "clip");
+                    copy_into(source, target);
+                    return target;
                 }
-                if (!high.is_none()) {
-                    v = binary(Binary::Minimum, v, hi, nullptr, "clip");
+                if (high.is_none()) {
+                    return binary(Binary::Maximum, a, lo, o, "clip");
                 }
-                return v;
+                NDArray v = low.is_none() ? a : binary(Binary::Maximum, a, lo, nullptr, "clip");
+                return binary(Binary::Minimum, v, hi, o, "clip");
             });
-            return elementwise_result(r.buffer() == a.buffer() ? r.copy() : r, scalar);
+            return o != nullptr ? nb::borrow(out) : elementwise_result(r, scalar);
         },
         nb::arg("x"), nb::kw_only(), nb::arg("low") = nb::none(), nb::arg("high") = nb::none(),
-        "Limit values to [low, high]; nan stays nan.");
+        nb::arg("out") = nb::none(), "Limit values to [low, high]; nan stays nan.");
 
     def(
         m, "nonzero", [](nb::handle x) { return to_tuple(nonzero(array_arg(x, "nonzero", "x"))); },

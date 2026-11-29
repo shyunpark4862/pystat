@@ -65,6 +65,51 @@ def test_where_and_clip():
     ]
 
 
+def test_where_clip_isclose_take_out():
+    x = pyst.arange(0, 6) * 1.0
+    out = pyst.zeros(6)
+    assert pyst.where(x > 2, x, -1.0, out=out) is out
+    assert values(out) == [-1.0, -1.0, -1.0, 3.0, 4.0, 5.0]
+    # A strided out and outs that overlap an input give the result of a separate array.
+    wide = pyst.zeros(12)
+    assert pyst.where(x > 2, x, -1.0, out=wide[::2]) is not None
+    assert values(wide[::2]) == values(out)
+    y = pyst.arange(0, 6) * 1.0
+    pyst.where(y > 2, y[::-1], y, out=y)
+    assert values(y) == [0.0, 1.0, 2.0, 2.0, 1.0, 0.0]
+    with pytest.raises(ValueError, match="out must have"):
+        pyst.where(x > 2, x, -1.0, out=pyst.zeros(6, dtype=pyst.float32))
+    with pytest.raises(TypeError, match="string results"):
+        pyst.where(x > 2, pyst.array(["a"] * 6), "b", out=pyst.array(["c"] * 6))
+
+    for low, high, want in [
+        (1.0, 4.0, [1.0, 1.0, 2.0, 3.0, 4.0, 4.0]),
+        (1.0, None, [1.0, 1.0, 2.0, 3.0, 4.0, 5.0]),
+        (None, 4.0, [0.0, 1.0, 2.0, 3.0, 4.0, 4.0]),
+        (None, None, [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]),
+    ]:
+        out = pyst.zeros(6)
+        assert pyst.clip(x, low=low, high=high, out=out) is out
+        assert values(out) == want
+        y = pyst.arange(0, 6) * 1.0
+        assert pyst.clip(y, low=low, high=high, out=y) is y and values(y) == want
+        z = pyst.arange(0, 7) * 1.0
+        pyst.clip(z[1:], low=low, high=high, out=z[:6])
+        assert values(z[:6]) == [min(max(v, low or -9), high or 9) for v in range(1, 7)]
+
+    out = pyst.zeros(3, dtype=pyst.bool)
+    a = pyst.array([1.0, 2.0, 3.0])
+    assert pyst.isclose(a, pyst.array([1.0, 2.5, 3.0]), out=out) is out
+    assert values(out) == [True, False, True]
+    flags = pyst.zeros(6, dtype=pyst.bool)
+    pyst.isclose(a, 2.0, out=flags[::2])
+    assert values(flags) == [False, False, True, False, False, False]
+    with pytest.raises(ValueError, match="out must have"):
+        pyst.isclose(a, a, out=pyst.zeros(3))
+    with pytest.raises(TypeError, match="unknown keyword argument .out."):
+        pyst.allclose(a, a, out=out)
+
+
 def test_nonzero_and_take_along_axis():
     rows, cols = pyst.nonzero(pyst.array([[0, 2], [3, 0]]))
     assert values(rows) == [0, 1] and values(cols) == [1, 0]

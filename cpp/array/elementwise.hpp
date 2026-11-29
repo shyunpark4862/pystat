@@ -170,11 +170,21 @@ DType binary_element(Binary op, DType a, const void* pa, DType b, const void* pb
  * Per element pair of `a` and `b` (broadcast), whether |a - b| <= max(rtol max(|a|, |b|), atol),
  * computed in float64 or complex128: a test symmetric in a and b. Equal values are close, nan is
  * close to nan only with `equal_nan`, and infinite differences are not close. `every` receives
- * whether every pair is.
+ * whether every pair is. `out` as for binary (a bool array).
  *
  * @throws TypeError naming `function` when strings meet numbers.
  */
 NDArray isclose(const NDArray& a, const NDArray& b, double rtol, double atol, bool equal_nan,
-                const char* function, bool& every);
+                const NDArray* out, const char* function, bool& every);
+
+/**
+ * Per element of the broadcast of `condition`, `a` and `b`, the element of `a` where the
+ * condition is true and of `b` elsewhere, in the promotion of their dtypes. `out` as for binary;
+ * string results take none.
+ *
+ * @throws TypeError when the condition is not bool, when strings meet numbers, and for `out`
+ *         with string results.
+ */
+NDArray where(const NDArray& condition, const NDArray& a, const NDArray& b, const NDArray* out);
 
 } // namespace pyst

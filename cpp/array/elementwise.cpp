@@ -17,6 +17,8 @@
 #include <type_traits>
 #include <vector>
 
+#include <arm_neon.h>
+
 #include "array/cast.hpp"
 #include "array/elementwise_ops.hpp"
 #include "array/iterate.hpp"
@@ -505,7 +507,7 @@ const BinaryLoop* float64_binary_loop(Binary op) {
 }
 
 NDArray isclose(const NDArray& a, const NDArray& b, double rtol, double atol, bool equal_nan,
-                const char* function, bool& every) {
+                const NDArray* out, const char* function, bool& every) {
     auto joint = promote(a.dtype(), b.dtype());
     if (!joint) {
         throw TypeError(std::string(function) +
@@ -515,16 +517,19 @@ NDArray isclose(const NDArray& a, const NDArray& b, double rtol, double atol, bo
     const DType c = is_complex_dtype(*joint) ? DType::Complex128 : DType::Float64;
     WarningFlags ignored;
     Shape shape = broadcast_shapes(a.shape(), b.shape(), function);
+    // The operands are converted into buffers of their own before anything is written, so an out
+    // that overlaps them is safe.
     NDArray xb = NDArray::allocate(c, shape), yb = NDArray::allocate(c, shape);
     cast_into(a, xb, ignored);
     cast_into(b, yb, ignored);
-    NDArray out = NDArray::allocate(DType::Bool, shape);
-    bool* o = reinterpret_cast<bool*>(out.data());
+    NDArray target = prepare_out(shape, DType::Bool, out, function);
+    NDArray r = target.c_contiguous() ? target : NDArray::allocate(DType::Bool, shape);
+    bool* o = reinterpret_cast<bool*>(r.data());
     every = true;
     auto run = [&]<class T>() {
         const T* p = reinterpret_cast<const T*>(xb.data());
         const T* q = reinterpret_cast<const T*>(yb.data());
-        for (std::int64_t i = 0; i < out.size(); ++i) {
+        for (std::int64_t i = 0; i < r.size(); ++i) {
             bool close;
             if (detail::is_nan(p[i]) || detail::is_nan(q[i])) {
                 close = equal_nan && detail::is_nan(p[i]) && detail::is_nan(q[i]);
@@ -544,7 +549,114 @@ NDArray isclose(const NDArray& a, const NDArray& b, double rtol, double atol, bo
     } else {
         run.template operator()<double>();
     }
-    return out;
+    if (r.data() != target.data()) {
+        copy_into(r, target);
+    }
+    return target;
+}
+
+namespace {
+
+NDArray converted(const NDArray& a, DType d) {
+    if (a.dtype() == d) {
+        return a;
+    }
+    WarningFlags ignored;
+    return cast(a, d, ignored);
+}
+
+/** where of contiguous runs: `o[i] = c[i] ? u[i] : v[i]` over n elements of word type W. */
+template <class W>
+void select_run(W* o, const std::uint8_t* c, const W* u, const W* v, std::int64_t n) {
+    std::int64_t start = 0;
+    if constexpr (sizeof(W) == 8) {
+        // Eight flags widen to eight 64-bit masks that pick lanes with NEON bit selects.
+        const auto* uq = reinterpret_cast<const std::uint64_t*>(u);
+        const auto* vq = reinterpret_cast<const std::uint64_t*>(v);
+        auto* oq = reinterpret_cast<std::uint64_t*>(o);
+        for (; start + 8 <= n; start += 8) {
+            uint16x8_t f16 = vmovl_u8(vld1_u8(c + start));
+            uint32x4_t f32[2] = {vmovl_u16(vget_low_u16(f16)), vmovl_u16(vget_high_u16(f16))};
+            for (int h = 0; h < 4; ++h) {
+                uint32x2_t f = h % 2 == 0 ? vget_low_u32(f32[h / 2]) : vget_high_u32(f32[h / 2]);
+                uint64x2_t m =
+                    vreinterpretq_u64_s64(vnegq_s64(vreinterpretq_s64_u64(vmovl_u32(f))));
+                const std::int64_t at = start + 2 * h;
+                vst1q_u64(oq + at, vbslq_u64(m, vld1q_u64(uq + at), vld1q_u64(vq + at)));
+            }
+        }
+    }
+    if constexpr (std::is_integral_v<W>) {
+        for (std::int64_t i = start; i < n; ++i) {
+            const W m = static_cast<W>(W{0} - static_cast<W>(c[i]));
+            o[i] = static_cast<W>((u[i] & m) | (v[i] & static_cast<W>(~m)));
+        }
+    } else {
+        for (std::int64_t i = 0; i < n; ++i) {
+            o[i] = c[i] ? u[i] : v[i];
+        }
+    }
+}
+
+} // namespace
+
+NDArray where(const NDArray& condition, const NDArray& a, const NDArray& b, const NDArray* out) {
+    if (condition.dtype() != DType::Bool) {
+        throw TypeError("where: condition must be a bool array; compare explicitly, e.g. x != 0");
+    }
+    auto joint = promote(a.dtype(), b.dtype());
+    if (!joint) {
+        throw TypeError("where: strings and numbers cannot be combined; convert one of a and b "
+                        "with astype first");
+    }
+    if (out != nullptr && *joint == DType::String) {
+        throw TypeError("where: out is not available for string results, whose lengths are not "
+                        "known in advance; leave out out");
+    }
+    if (out != nullptr &&
+        (unsafe_overlap(*out, condition) || unsafe_overlap(*out, a) || unsafe_overlap(*out, b))) {
+        NDArray r = where(condition, a, b, nullptr);
+        prepare_out(r.shape(), r.dtype(), out, "where");
+        copy_into(r, *out);
+        return *out;
+    }
+    Shape shape = broadcast_shapes(broadcast_shapes(condition.shape(), a.shape(), "where"),
+                                   b.shape(), "where");
+    NDArray x = converted(a, *joint), y = converted(b, *joint);
+    if (*joint == DType::String && x.strings() != y.strings()) {
+        // Rebuild y's strings in x's heap so that elements of both can be copied directly.
+        NDArray z = NDArray::allocate(DType::String, y.shape());
+        z.share_strings(x);
+        copy_into(y, z);
+        y = z;
+    }
+    NDArray r = prepare_out(shape, *joint, out, "where");
+    if (out == nullptr) {
+        r.share_strings(x);
+    }
+    std::array<char*, 4> base{r.data(), condition.data(), x.data(), y.data()};
+    std::array<Shape, 4> strides{r.strides(), broadcast_strides(condition, shape),
+                                 broadcast_strides(x, shape), broadcast_strides(y, shape)};
+    with_item_word(r.itemsize(), [&]<class W>() {
+        constexpr auto w = static_cast<std::int64_t>(sizeof(W));
+        strided_loop<4>(
+            shape, base, strides,
+            [](std::int64_t, std::array<char*, 4> p, std::array<std::int64_t, 4> s,
+               std::int64_t n) {
+                const auto* c = reinterpret_cast<const std::uint8_t*>(p[1]);
+                if (s[0] == w && s[1] == 1 && s[2] == w && s[3] == w) {
+                    select_run(reinterpret_cast<W*>(p[0]), c, reinterpret_cast<const W*>(p[2]),
+                               reinterpret_cast<const W*>(p[3]), n);
+                    return;
+                }
+                for (std::int64_t i = 0; i < n; ++i) {
+                    const char* from = c[i * s[1]] ? p[2] + i * s[2] : p[3] + i * s[3];
+                    std::memcpy(p[0] + i * s[0], from, sizeof(W));
+                }
+            },
+            2);
+    });
+    return r;
 }
 
 } // namespace pyst
