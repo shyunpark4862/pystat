@@ -18,6 +18,8 @@
 #include <type_traits>
 #include <utility>
 
+#include <arm_neon.h>
+
 #include "array/cast.hpp"
 #include "array/iterate.hpp"
 #include "array/reduce_engine.hpp"
@@ -718,9 +720,110 @@ void reduce_extreme(Reduce op, const Job& job, Outcome& outcome) {
     }
 }
 
+/**
+ * Whether one of the n elements at p (steps of s bytes) decides any (a nonzero element) or all (a
+ * zero element). Elements are tested in chunks without branches, and the scan stops at the first
+ * chunk that decides.
+ */
+template <class T, bool Any>
+bool decides(const char* p, std::int64_t s, std::int64_t n) {
+    constexpr std::int64_t kChunk = 512;
+    std::int64_t start = 0;
+    if constexpr (sizeof(T) == 1) {
+        if (s == 1) {
+            // Bytes (bool, uint8): 128 at a time, folded with NEON and tested once.
+            const auto* q = reinterpret_cast<const std::uint8_t*>(p);
+            for (; start + 128 <= n; start += 128) {
+                uint8x16_t m = vld1q_u8(q + start);
+                for (int k = 1; k < 8; ++k) {
+                    uint8x16_t v = vld1q_u8(q + start + 16 * k);
+                    m = Any ? vorrq_u8(m, v) : vminq_u8(m, v);
+                }
+                if (Any ? vmaxvq_u8(m) != 0 : vminvq_u8(m) == 0) {
+                    return true;
+                }
+            }
+        }
+    }
+    for (std::int64_t i0 = start; i0 < n; i0 += kChunk) {
+        const std::int64_t e = std::min(n, i0 + kChunk);
+        bool hit = false;
+        if (s == static_cast<std::int64_t>(sizeof(T))) {
+            for (std::int64_t i = i0; i < e; ++i) {
+                T v;
+                std::memcpy(&v, p + i * static_cast<std::int64_t>(sizeof(T)), sizeof(T));
+                hit |= (v != T{}) == Any;
+            }
+        } else {
+            for (std::int64_t i = i0; i < e; ++i) {
+                T v;
+                std::memcpy(&v, p + i * s, sizeof(T));
+                hit |= (v != T{}) == Any;
+            }
+        }
+        if (hit) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * any or all over every element. The result does not depend on the order of the elements, so they
+ * are scanned along memory and the scan stops at the first deciding element: the first blocks on
+ * the calling thread, the rest in parallel, each block skipped once some block has decided.
+ */
+template <class T, bool Any>
+bool scan_logical(const Source<1>& x) {
+    const LoopGeometry<1> g = coalesce<1>(x.shape, {x.strides[0]});
+    const auto nd = static_cast<std::size_t>(g.nd);
+    const std::int64_t n = g.shape[nd - 1], step = g.strides[0][nd - 1];
+    std::int64_t rows = 1;
+    for (std::size_t d = 0; d + 1 < nd; ++d) {
+        rows *= g.shape[d];
+    }
+    const BlockPlan plan = plan_blocks(rows, n, 1);
+    std::atomic<bool> decided{false};
+    auto block = [&](std::int64_t b) {
+        if (decided.load(std::memory_order_relaxed)) {
+            return;
+        }
+        const std::int64_t first = b / plan.segments * plan.rows_per_block;
+        const std::int64_t last = std::min(rows, first + plan.rows_per_block);
+        const std::int64_t start = b % plan.segments * plan.per_block;
+        const std::int64_t length = plan.segments == 1 ? n : std::min(plan.per_block, n - start);
+        for (std::int64_t r = first; r < last; ++r) {
+            const char* p = x.base[0] + start * step;
+            std::int64_t rest = r;
+            for (std::size_t d = nd - 1; d-- > 0;) {
+                p += (rest % g.shape[d]) * g.strides[0][d];
+                rest /= g.shape[d];
+            }
+            if (decides<T, Any>(p, step, length)) {
+                decided.store(true, std::memory_order_relaxed);
+                return;
+            }
+        }
+    };
+    constexpr std::int64_t kHead = 2;
+    std::int64_t b = 0;
+    for (; b < std::min(kHead, plan.n_blocks) && !decided.load(std::memory_order_relaxed); ++b) {
+        block(b);
+    }
+    if (!decided.load(std::memory_order_relaxed) && b < plan.n_blocks) {
+        parallel_for(plan.n_blocks - b, [&](std::int64_t i) { block(b + i); });
+    }
+    return decided.load() == Any;
+}
+
 template <class T>
 void reduce_logical(Reduce op, const Job& job) {
     const Target& out = job.target;
+    if (job.outputs == 1) {
+        out.put(0,
+                op == Reduce::Any ? scan_logical<T, true>(job.x) : scan_logical<T, false>(job.x));
+        return;
+    }
     auto finish = [&out](std::int64_t i, std::uint8_t v) {
         out.put(i, v != 0);
     };
