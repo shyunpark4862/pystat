@@ -284,26 +284,41 @@ constexpr double kFastLow = 1e-3;
 constexpr double kFastHigh = 1e5;
 
 /**
- * x^a y^b / (d B(a, b)) with x and y = 1 - x exact, about 70 bits, as a double-double; 0 when it
- * is below about e^-700. -log B(a, b) comes from Stirling's series after the upward shifts of a, b
- * and a + b to at least 8 (the terms -z cancel up to the integer shifts), and the ratio of the
- * shift products multiplies the exponential. `with_y` false leaves out y^b.
+ * The part of the prefix that depends on a and b alone: -log B(a, b) from Stirling's series after
+ * the upward shifts of a, b and a + b to [8, 9) (the terms -z cancel up to the integer shifts),
+ * without the shift products, which multiply the exponential as their ratio.
  */
-DD prefix_fast(double a, double b, DD x, DD y, double d, bool with_y) {
+struct BetaPart {
+    Sum log;
+    Product num;
+    Product den;
+};
+
+BetaPart beta_part(double a, double b) {
     DD s = two_sum(a, b);
     Shift ha = shift_up({a, 0.0});
     Shift hb = shift_up({b, 0.0});
     Shift hs = shift_up(s);
-    Product num = ha.product;
-    num.multiply({hb.product.hi, hb.product.lo});
-    Product den = hs.product;
+    BetaPart r;
+    r.num = ha.product;
+    r.num.multiply({hb.product.hi, hb.product.lo});
+    r.den = hs.product;
+    r.log.add(stirling_part(hs.shifted));
+    r.log.add(-stirling_part(ha.shifted));
+    r.log.add(-stirling_part(hb.shifted));
+    r.log.add({(ha.k + hb.k) - hs.k, 0.0});
+    r.log.add(-kHalfLogTwoPi);
+    return r;
+}
+
+/**
+ * x^a y^b / (d B(a, b)) with x and y = 1 - x exact, about 70 bits, as a double-double; 0 when it
+ * is below about e^-700. `with_y` false leaves out y^b.
+ */
+DD prefix_from(const BetaPart& part, double a, double b, DD x, DD y, double d, bool with_y) {
+    Sum l = part.log;
+    Product den = part.den;
     den.multiply({d, 0.0});
-    Sum l;
-    l.add(stirling_part(hs.shifted));
-    l.add(-stirling_part(ha.shifted));
-    l.add(-stirling_part(hb.shifted));
-    l.add({(ha.k + hb.k) - hs.k, 0.0});
-    l.add(-kHalfLogTwoPi);
     DD lx = log_ext(x);
     l.add(two_prod(lx.hi, a));
     l.lo += lx.lo * a;
@@ -316,14 +331,14 @@ DD prefix_fast(double a, double b, DD x, DD y, double d, bool with_y) {
         return {0.0, 0.0};
     }
     double inv = 1.0 / den.hi;
-    double q = num.hi * inv;
-    double q_lo = (std::fma(-q, den.hi, num.hi) + num.lo - q * den.lo) * inv;
+    double q = part.num.hi * inv;
+    double q_lo = (std::fma(-q, den.hi, part.num.hi) + part.num.lo - q * den.lo) * inv;
     return detail::exp_ext_dd(quick_two_sum(l.hi, l.lo)) * DD{q, q_lo};
 }
 
 /**
- * 1 + a sum_(j >= 1) (1 - b)_j x^j / (j! (a + j)), the power series of DiDonato and Morris's
- * BPSER: I_x(a, b) = x^a / (a B(a, b)) times it.
+ * sum_(j >= 1) (1 - b)_j x^j / (j! (a + j)), the power series of DiDonato and Morris's BPSER:
+ * I_x(a, b) = x^a / (a B(a, b)) (1 + a times it).
  */
 double power_series(double a, double b, double x) {
     double c = 1.0;
@@ -336,11 +351,18 @@ double power_series(double a, double b, double x) {
             break;
         }
     }
-    return std::fma(a, s, 1.0);
+    return s;
 }
 
 /** The most steps of fraction_f64. */
-constexpr int kFractionSteps = 64;
+constexpr int kFractionSteps = 256;
+
+/**
+ * The most steps of beta_inc's fractions: longer ones (a small second parameter near the mean)
+ * reach about 4 ULP and go to the double-double path. The inverse, whose roots are found within a
+ * few ULP from such residuals, takes up to kFractionSteps on the side lambda >= 0.
+ */
+constexpr int kFractionStepsShort = 64;
 
 /**
  * The continued fraction of DiDonato and Morris's BFRAC in float64, I_x(a, b) = x^a y^b / B(a, b)
@@ -408,11 +430,16 @@ double fraction_f64(double a, double b, double x, double y, double lambda, int l
         return 0.0;
     }
     // Backward: g_k = beta_k + alpha_(k+1) / g_(k+1) as the ratio u / v of two recurrences
-    // without divisions, rescaled by powers of two.
-    coefficient(steps + 1);
-    double u = beta_[static_cast<std::size_t>(steps + 1)];
+    // without divisions, rescaled by powers of two. A slowly converging fraction still changes
+    // by about its last step divided by 1 - rho (rho the ratio of the steps) when that step is
+    // small, so long fractions start an eighth further down.
+    int depth = std::min(steps + 1 + steps / 8, kFractionSteps + 1);
+    for (int k = steps + 1; k <= depth; ++k) {
+        coefficient(k);
+    }
+    double u = beta_[static_cast<std::size_t>(depth)];
     double v = 1.0;
-    for (int k = steps; k >= 1; --k) {
+    for (int k = depth - 1; k >= 1; --k) {
         double next = std::fma(beta_[static_cast<std::size_t>(k)], u,
                                alpha[static_cast<std::size_t>(k + 1)] * v);
         v = u;
@@ -427,7 +454,7 @@ double fraction_f64(double a, double b, double x, double y, double lambda, int l
 }
 
 /** How plan_fast leaves an element to finish_fast. */
-enum class Method : unsigned char { kSeries, kFraction, kSlow };
+enum class Method : unsigned char { kSeries, kFraction, kZero, kSlow };
 
 /**
  * The float64 evaluation of one element, split in two: plan_fast chooses the side and the method
@@ -443,35 +470,55 @@ struct Plan {
     DD prefix;
     Method method;
     bool complement;
+    int limit;
 };
 
 /**
- * The prefix of I_x(a, b) for the power series where b x <= 0.7 and x <= 0.7, else for the
+ * The prefix of I_x(a, b) for the power series where b x <= 0.7 and x <= 0.2, else for the
  * continued fraction (lambda = a y - b x).
  */
-void plan_side(Plan& p) {
+void plan_side(const BetaPart& part, Plan& p) {
     double xf = to_double(p.x);
     if (p.b * xf <= 0.7 && xf <= 0.2) {
         p.method = Method::kSeries;
-        p.prefix = prefix_fast(p.a, p.b, p.x, p.y, p.a, false);
+        p.prefix = prefix_from(part, p.a, p.b, p.x, p.y, p.a, false);
     } else {
         p.method = Method::kFraction;
-        p.prefix = prefix_fast(p.a, p.b, p.x, p.y, 1.0, true);
+        p.prefix = prefix_from(part, p.a, p.b, p.x, p.y, 1.0, true);
     }
     if (!(p.prefix.hi > 0)) {
-        p.method = Method::kSlow;
+        p.method = Method::kZero;
     }
 }
 
-/** I_x(a, b) of a planned side, or false where the fraction has not converged. */
-bool finish_side(const Plan& p, double& t) {
-    if (p.method == Method::kSeries) {
-        t = to_double(p.prefix * power_series(p.a, p.b, to_double(p.x)));
+/**
+ * I_x(a, b) of a planned side as a double-double, with a bound `error` on its absolute error, or
+ * false where the fraction has not converged. The series enters as 1 + a s with a s exact, so
+ * that its rounding shrinks with a; the fraction is within about 2 ULP. A prefix below about
+ * e^-700 gives 0.
+ */
+bool finish_side(const Plan& p, DD& t, double& error) {
+    if (p.method == Method::kZero) {
+        t = {0.0, 0.0};
+        error = 0.0;
         return true;
     }
-    double r = fraction_f64(p.a, p.b, to_double(p.x), to_double(p.y), p.lambda, kFractionSteps);
-    t = to_double(p.prefix * r);
+    if (p.method == Method::kSeries) {
+        DD as = two_prod(p.a, power_series(p.a, p.b, to_double(p.x)));
+        t = p.prefix * (DD{1.0, 0.0} + as);
+        error = p.prefix.hi * (std::fabs(as.hi) * 0x1p-51 + 0x1p-62);
+        return true;
+    }
+    int limit = p.lambda >= 0 ? p.limit : kFractionStepsShort;
+    double r = fraction_f64(p.a, p.b, to_double(p.x), to_double(p.y), p.lambda, limit);
+    t = p.prefix * r;
+    error = t.hi * 0x1p-52;
     return r > 0;
+}
+
+/** Whether 1 - T keeps the error of T within one ULP of 1 - T. */
+bool complement_accurate(DD t, double error) {
+    return error <= 0x1p-52 * (1.0 - t.hi);
 }
 
 /**
@@ -479,11 +526,8 @@ bool finish_side(const Plan& p, double& t) {
  * [kFastLow, kFastHigh]; anything else is left to the double-double path. The side with
  * lambda >= 0 (x at most the mean) is evaluated.
  */
-Plan plan_fast(double a, double b, double x, bool upper) {
-    Plan p{a, b, {x, 0.0}, two_sum(1.0, -x), 0.0, {0.0, 0.0}, Method::kSlow, upper};
-    if (!(a >= kFastLow && a <= kFastHigh && b >= kFastLow && b <= kFastHigh && x > 0 && x < 1)) {
-        return p;
-    }
+Plan plan_with(const BetaPart& part, double a, double b, double x, bool upper, int limit) {
+    Plan p{a, b, {x, 0.0}, two_sum(1.0, -x), 0.0, {0.0, 0.0}, Method::kSlow, upper, limit};
     p.lambda = to_double(two_prod(a, p.y.hi) - two_prod(b, x) + a * p.y.lo);
     if (p.lambda < 0) {
         std::swap(p.a, p.b);
@@ -491,32 +535,74 @@ Plan plan_fast(double a, double b, double x, bool upper) {
         p.lambda = -p.lambda;
         p.complement = !upper;
     }
-    plan_side(p);
+    plan_side(part, p);
     return p;
 }
 
+bool fast_parameters(double a, double b) {
+    return a >= kFastLow && a <= kFastHigh && b >= kFastLow && b <= kFastHigh;
+}
+
+Plan plan_fast(double a, double b, double x, bool upper) {
+    if (!(fast_parameters(a, b) && x > 0 && x < 1)) {
+        return {a, b, {x, 0.0}, {0.0, 0.0}, 0.0, {0.0, 0.0}, Method::kSlow, upper, 0};
+    }
+    return plan_with(beta_part(a, b), a, b, x, upper, kFractionStepsShort);
+}
+
+/** The largest tail T taken for 1 - T where the other side has failed (an amplification of 3). */
+constexpr double kComplementLimit = 0.75;
+
 /**
- * The value of a plan, or false for the double-double path. When the wanted value is 1 - T and the
- * tail T exceeds 1/2, the other side (lambda < 0) is evaluated directly instead: the fraction,
- * evaluated backward, keeps its accuracy a little beyond the mean.
+ * The value of a plan as a double-double, or false for the double-double path. When the wanted
+ * value is 1 - T and the tail T exceeds 1/2, the other side (lambda < 0) is evaluated directly
+ * instead: the fraction, evaluated backward, keeps its accuracy a little beyond the mean. Where the
+ * fraction does not converge (a small second parameter near the mean), the other side may still
+ * have the power series. The other side needs B(b, a) = B(a, b) again (`part`, recomputed when
+ * null).
  */
-bool finish_fast(const Plan& p, double& out) {
+bool finish_dd(const Plan& p, const BetaPart* part, DD& out) {
     if (p.method == Method::kSlow) {
         return false;
     }
-    double t = 0.0;
-    if (!finish_side(p, t)) {
+    Plan q{p.b, p.a, p.y, p.x, -p.lambda, {0.0, 0.0}, Method::kSlow, !p.complement, p.limit};
+    DD t{0.0, 0.0};
+    double error = 0.0;
+    if (finish_side(p, t, error)) {
+        if (!p.complement || complement_accurate(t, error)) {
+            out = p.complement ? DD{1.0, 0.0} - t : t;
+            return true;
+        }
+        plan_side(part != nullptr ? *part : beta_part(p.b, p.a), q);
+        double other_error = 0.0;
+        if (q.method != Method::kZero && finish_side(q, out, other_error)) {
+            return true;
+        }
+        if (t.hi <= kComplementLimit) {
+            out = DD{1.0, 0.0} - t;
+            return true;
+        }
         return false;
     }
-    if (p.complement) {
-        if (t > 0.5) {
-            Plan q{p.b, p.a, p.y, p.x, -p.lambda, {0.0, 0.0}, Method::kSlow, false};
-            plan_side(q);
-            return q.method != Method::kSlow && finish_side(q, out);
-        }
-        t = 1.0 - t;
+    plan_side(part != nullptr ? *part : beta_part(p.b, p.a), q);
+    if (q.method != Method::kSeries) {
+        return false;
     }
-    out = t;
+    finish_side(q, t, error);
+    if (q.complement && !complement_accurate(t, error) && t.hi > kComplementLimit) {
+        return false;
+    }
+    out = q.complement ? DD{1.0, 0.0} - t : t;
+    return true;
+}
+
+bool finish_fast(const Plan& p, double& out) {
+    DD v{0.0, 0.0};
+    // Values below the normal range need the double-double path, which rounds them once.
+    if ((p.method == Method::kZero && !p.complement) || !finish_dd(p, nullptr, v)) {
+        return false;
+    }
+    out = to_double(v);
     return true;
 }
 
@@ -540,7 +626,10 @@ double beta_inc(double a, double b, double x, bool upper) {
     return finish_fast(plan_fast(a, b, x, upper), v) ? v : beta_inc_slow(a, b, x, upper);
 }
 
-double beta_inc_inv(double a, double b, double p, bool upper) {
+namespace {
+
+/** The inverse by the double-double evaluations, for everything that inverse_fast leaves. */
+double beta_inc_inv_slow(double a, double b, double p, bool upper) {
     if (std::isnan(a) || std::isnan(b) || std::isnan(p) || !(a > 0) || !(b > 0) || p < 0 || p > 1 ||
         std::isinf(a) || std::isinf(b)) {
         return kNan;
@@ -669,6 +758,154 @@ double beta_inc_inv(double a, double b, double p, bool upper) {
     }
     // x = z or 1 - z, with z = u or 1 - u.
     return complement != flip ? to_double(two_sum(1.0, -u)) : u;
+}
+
+/** Halley steps below this size (in log u) end the inverse without another evaluation. */
+constexpr double kStepLimit = 1e-6;
+
+/**
+ * The inverse in float64 where the float64 evaluation applies (false elsewhere): the same Halley
+ * iteration on h(s) = log F(e^s) - log t as the double-double inverse, with F from finish_dd. Its
+ * residual is accurate to a few ULP of F, so the root is within a few ULP where
+ * d = u F'(u) / F >= 1; where d is small (a small first parameter), the root lies low enough for
+ * the power series, whose rounding enters through a s and so shrinks with d. B(alpha, beta) is
+ * computed once; the derivative needs only float64.
+ */
+bool inverse_fast(double a, double b, double p, bool upper, double& out) {
+    if (!fast_parameters(a, b)) {
+        return false;
+    }
+    bool complement = upper ? p <= 0.5 : p > 0.5;
+    double t = p <= 0.5 ? p : 1.0 - p;
+    double alpha = complement ? b : a;
+    double beta_ = complement ? a : b;
+    BetaPart part = beta_part(alpha, beta_);
+    double log_b = -(part.log.hi + part.log.lo) - std::log(part.num.hi / part.den.hi);
+    auto evaluate = [&](double u, bool flipped, DD& f) {
+        Plan q = flipped ? plan_with(part, beta_, alpha, u, true, kFractionSteps)
+                         : plan_with(part, alpha, beta_, u, false, kFractionSteps);
+        return finish_dd(q, &part, f);
+    };
+    // The start, as for the double-double inverse, also decides the orientation: the unknown is
+    // z while the start is at most 1/2, else 1 - z. A step beyond 1/2 checks it at 1/2 once.
+    double log_u = (std::log(t) + std::log(alpha) + log_b) / alpha;
+    if (log_u < -700.0) {
+        return false;
+    }
+    double tail = std::exp(log_u);
+    double z = 0.25;
+    double one_minus_z = 0.75;
+    if (tail < 1e-3) {
+        z = tail;
+        one_minus_z = 1.0 - tail;
+    } else if (alpha > 1 && beta_ > 1) {
+        double y = std::sqrt(2.0) * erfc_inv(2.0 * t);
+        double r = (y * y - 3.0) / 6.0;
+        double s = 1.0 / (2.0 * alpha - 1.0);
+        double v = 1.0 / (2.0 * beta_ - 1.0);
+        double h = 2.0 / (s + v);
+        double w = y * std::sqrt(h + r) / h - (v - s) * (r + 5.0 / 6.0 - 2.0 / (3.0 * h));
+        double e = beta_ * std::exp(2.0 * w);
+        z = alpha / (alpha + e);
+        one_minus_z = e / (alpha + e);
+    } else {
+        z = tail;
+        one_minus_z = 1.0 - tail;
+    }
+    bool flip = z > 0.5;
+    double u = flip ? one_minus_z : z;
+    if (!(u > 0 && u < 0.5)) {
+        u = 0.25;
+    }
+    double first = flip ? beta_ : alpha;
+    double other = flip ? alpha : beta_;
+    bool checked = false;
+    double low = 0;
+    double high = 0.5;
+    bool done = false;
+    for (int iteration = 0; iteration < 100; ++iteration) {
+        DD f_dd{0.0, 0.0};
+        if (!evaluate(u, flip, f_dd)) {
+            return false;
+        }
+        double f = to_double(f_dd);
+        if (!(f > 0)) {
+            (flip ? high : low) = u;
+            u = flip ? (low > 0 ? std::sqrt(low * u) : 0.5 * u) : 0.5 * (u + high);
+            continue;
+        }
+        double ratio = f / t;
+        double g = ratio > 0.5 && ratio < 2.0 ? std::log1p(to_double((f_dd - t) / t))
+                                              : std::log(f) - std::log(t);
+        if ((g > 0) != flip) {
+            high = u;
+        } else {
+            low = u;
+        }
+        if (g == 0) {
+            done = true;
+            break;
+        }
+        // u F'(u) = u^first (1 - u)^(other - 1) / B, with sign - when flipped.
+        double slope = std::exp(first * std::log(u) + (other - 1.0) * std::log1p(-u) - log_b);
+        slope = flip ? -slope : slope;
+        if (!(slope != 0 && std::isfinite(slope))) {
+            u = low > 0 ? std::sqrt(low * high) : 0.5 * high;
+            continue;
+        }
+        double d = slope / f;
+        double step = g / d;
+        double halley = 1.0 - 0.5 * step * (first - (other - 1.0) * u / (1.0 - u) - d);
+        if (halley > 0.5 && halley < 2.0) {
+            step /= halley;
+        }
+        double next = u * std::exp(-step);
+        if (std::fabs(step) <= kStepLimit) {
+            // Halley's step leaves an error of the order of step^3.
+            u = next;
+            done = true;
+            break;
+        }
+        if (!(next > low && next < high)) {
+            if (next >= high && high == 0.5 && !checked) {
+                checked = true;
+                DD half{0.0, 0.0};
+                if (!evaluate(0.5, flip, half)) {
+                    return false;
+                }
+                if ((half.hi < t) != flip) {
+                    // The root lies beyond 1/2: the other orientation.
+                    flip = !flip;
+                    std::swap(first, other);
+                    low = 0;
+                    high = 0.5;
+                    u = next < 1.0 ? 1.0 - next : 0.25;
+                    continue;
+                }
+            }
+            next = low > 0 ? std::sqrt(low * high) : 0.5 * high;
+        }
+        u = next;
+    }
+    if (!done) {
+        return false;
+    }
+    out = complement != flip ? to_double(two_sum(1.0, -u)) : u;
+    return true;
+}
+
+} // namespace
+
+double beta_inc_inv(double a, double b, double p, bool upper) {
+    if (std::isnan(a) || std::isnan(b) || std::isnan(p) || !(a > 0) || !(b > 0) || p < 0 || p > 1 ||
+        std::isinf(a) || std::isinf(b)) {
+        return kNan;
+    }
+    if (p == 0 || p == 1) {
+        return (p == 1) != upper ? 1.0 : 0.0;
+    }
+    double v = 0.0;
+    return inverse_fast(a, b, p, upper, v) ? v : beta_inc_inv_slow(a, b, p, upper);
 }
 
 namespace {
