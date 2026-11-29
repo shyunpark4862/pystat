@@ -26,13 +26,18 @@ lands.
   each matrix is copied into a column-major buffer and back by one transpose kernel (32 x 32
   tiles of 8 x 8 register blocks, walked by destination panels, parallel above 2¹⁸ elements;
   about 6 times faster than the naive loop at 4096²).
-- **Batches.** Matrices up to order 64 run in parallel blocks of about 2¹⁴ elements (the block
-  size depends on n only); there Accelerate runs on the calling thread, and every matrix is
+- **Batches.** Matrices up to order 64 (and solves whose right-hand sides have at most 64
+  columns) run in parallel blocks of about 2¹⁴ elements (the block size depends on n only);
+  there Accelerate runs on the calling thread, and every matrix is
   computed by the same calls as in a serial loop, so the bits do not depend on the thread count.
   Larger matrices run one after another, with Accelerate's own threads, outside pystat's
   parallel regions (conventions section 8). An error names the lowest failing matrix of the
   batch, as in a serial loop.
 - **GIL.** Every binding releases the GIL when its arrays hold 1024 elements or more.
+- **Options.** A string option of another type than `str` is a `TypeError` and a string outside
+  its set a `ValueError` naming the set; number options reject `bool`, integer options reject
+  floats (conventions section 7). The readers are shared with `pyst.sparse`
+  (`cpp/bind/linalg_args.hpp`).
 - **Empty input** (0 x 0 matrices, empty batches) returns empty results without calling LAPACK
   or BLAS; `det` of an empty matrix is 1, `logdet` (1, 0) and `cond` 0 for every `ord` (both
   norms are 0).
@@ -327,11 +332,14 @@ sparse products run inline. Results are `PartialEig(w, v, converged)` and
   `structure="hermitian"`, `sigma` must be real.
 - Output order: with `structure="hermitian"` eigenvalues come in ascending order, otherwise the most
   wanted first, `partial_svd` singular values in descending order. Every vector has unit norm
-  and its entry of largest magnitude real and positive (`partial_svd`: the left singular
-  vector, with v following).
+  and its entry of largest magnitude (the first on ties) real and positive, the sign rule of
+  section 3 (`partial_svd`: the left singular vector, with v following).
 - Defaults: `rtol` gives residual estimates of eps ||a|| (machine precision of the input),
-  `max_iter = max(1000, 10 n)` restarts. `converged` is one bool per matrix; a `False` comes with
-  a `ConvergenceWarning`.
+  `max_iter = max(1000, 10 n)` restarts. `rtol` is a number >= 0, `max_iter` an int >= 1,
+  `oversamples` and `power_iterations` ints >= 0. `converged` is one bool per matrix; a `False`
+  comes with a `ConvergenceWarning` (`partial_eig: 2 of 5 matrices did not converge in max_iter
+  restarts and hold the last Ritz approximations`). An empty stack gives empty results.
+- Inner products and norms are those of the iterative solvers (`cpp/linalg/krylov.hpp`).
 - Without `v0` or `rng` the start vector draws fresh entropy (conventions section 7); with
   either, results are bit-identical for every thread count.
 
@@ -352,8 +360,9 @@ Algorithms:
   converge slowly and can return k accurate pairs that skip a wanted eigenvalue; `sigma=0` is
   the reliable way to find the eigenvalues nearest a point.
 - Shift-invert: the operator becomes (a - sigma I)^-1 through `pyst.sparse.factorize` for sparse
-  input or a dense LU, and eigenvalues map back as sigma + 1/theta. A `LinearOperator` cannot be
-  shifted and raises `TypeError`.
+  input or a dense LU, and eigenvalues map back as sigma + 1/theta. A singular a - sigma I
+  (sigma an eigenvalue) is a `LinAlgError` for both. A `LinearOperator` cannot be shifted and
+  raises `TypeError`.
 - `partial_svd`, `method="lanczos"` (default): thick-restart Golub-Kahan-Lanczos
   bidiagonalization (Baglama and Reichel 2005) with full reorthogonalization of both bases, the
   subspace and restart sizes of the Hermitian case, and the SVD of the projected matrix by

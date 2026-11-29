@@ -141,7 +141,7 @@ Sections are written when their group lands.
   transpose's), `pyst.linalg.trace(a, k=)` its sum, `drop_zeros(a, *, tol=0.0)` the matrix
   without stored entries of magnitude at most `tol` (nan stays).
 - `pyst.linalg.vector_norm(a, ord=, axis=)` treats the matrix as a vector (axis None) or its rows
-  or columns; unstored zeros take part (an ord below 0 of a line with an unstored entry is 0).
+  or columns, for any `ord > 0` or inf as for dense input; unstored zeros take part.
   `pyst.linalg.matrix_norm(a, ord=)` supports "fro", 1 and inf; 2 and "nuc" need singular
   values and raise `TypeError` naming `pyst.linalg.partial_svd`.
 
@@ -152,6 +152,8 @@ Sections are written when their group lands.
   result dtype is that of the dense product; values are accumulated in double precision (complex
   double for complex dtypes, wrapping 64-bit integers for integer and `bool` results) and
   rounded once. Stored zeros of the operands and cancellations in the result stay stored.
+  The matrix-vector product is one kernel (`cpp/linalg/csr.hpp`), shared with the CSR maps of
+  the iterative methods, so a float32 or complex64 operator also sums in double precision.
 - **Sparse times dense.** Rows of a CSR matrix are independent dot products, one thread each. A
   CSC matrix scatters its columns: the columns are cut into blocks of at least
   max(2¹⁸, 4 × rows × k) stored values,
@@ -171,7 +173,11 @@ Sections are written when their group lands.
   transpose=False)`, `factor_logdet(factor)` (a `LogDet(sign, log_abs_det)`) and
   `refactorize(factor, a)` (new values on the same pattern, the symbolic analysis reused) take it
   first. `ordering` is "default" (AMD for cholesky and ldlt, COLAMD for lu and qr), "amd",
-  "colamd" or "natural"; all are pystat's own. Factors follow the state protocol.
+  "colamd" or "natural"; all are pystat's own. Factors follow the state protocol; a saved
+  state is checked array by array (count, dimension and dtype) when it is restored.
+- **nan and inf.** `factorize`, `refactorize`, `incomplete_factorize` and the triangular path of
+  `solve` raise `LinAlgError` when a stored value is nan or inf (conventions section 7);
+  `logdet` turns only an exactly singular matrix into (0, -inf).
 - **Symbolic analysis** (shared by Cholesky and LDLᵀ): the pattern of P(A + Aᵀ)Pᵀ, its
   elimination tree and postorder, column counts, and fundamental supernodes (relaxed by merging
   small children into parents while the added zeros stay below a fixed share), so that the
@@ -216,7 +222,7 @@ Sections are written when their group lands.
 - `pyst.linalg.least_squares(a, b)` uses sparse QR: the least-squares solution of a tall `a`
   of full column rank, the minimum-norm solution of a wide one of full row rank; `rank` is
   min(m, n). `method="svd"` and `rtol` need a rank-revealing factorization and raise
-  `ValueError`; a rank-deficient matrix is a `LinAlgError`.
+  `TypeError` (conventions section 7, sparse input); a rank-deficient matrix is a `LinAlgError`.
 - `pyst.linalg.logdet(a)` uses sparse LU; a singular matrix gives (0, -inf) as for dense input.
 
 ## 9. Iterative methods and operators
@@ -231,7 +237,8 @@ Sections are written when their group lands.
 - **iterative_solve(a, b, *, method, x0=None, rtol=None, atol=0.0, max_iter=None, restart=None,
   preconditioner=None)**: method "cg" (Hermitian positive definite), "minres" (Hermitian),
   "gmres" (with `restart=`, default min(n, 50)) or "bicgstab". The test is ‖b − a x‖ ≤
-  max(rtol ‖b‖, atol) with rtol = √ε of the dtype and max_iter = max(1000, 10 n) by default;
+  max(rtol ‖b‖, atol) with rtol = √ε of the dtype and max_iter = max(1000, 10 n) by default
+  (`rtol` and `atol` are numbers >= 0, `max_iter` and `restart` ints >= 1);
   the reported residual norm is recomputed from the final x. GMRES and BiCGSTAB precondition on
   the right, so the residual they test is the true one; CG and MINRES take a Hermitian positive
   definite preconditioner. The preconditioner is anything accepted as an operator (applied as
@@ -241,9 +248,13 @@ Sections are written when their group lands.
   normal_rtol ‖a‖ ‖x‖ or ‖aᴴ r‖ ≤ normal_rtol ‖a‖ ‖r‖ (their btol and atol), both √ε by
   default.
 - Both return `IterativeResult(x, converged, iterations, residual_norm)`; a run that does not
-  converge returns its last iterate with converged=False and a ConvergenceWarning.
-- **Reproducibility.** Inner products and norms are pairwise sums over fixed blocks combined in
-  order, so iterates do not depend on the thread count.
+  converge returns its last iterate with converged=False and a ConvergenceWarning
+  (`iterative_solve: 1 of 1 systems did not converge in 37 iterations (residual norm 2.5e-05)
+  ...`).
+- **Reproducibility.** Inner products are sums in eight interleaved partial sums over fixed
+  blocks of 2¹⁴ entries, combined in order, and norms scale against over- and underflow
+  (`cpp/linalg/krylov.hpp`, shared with the partial decompositions), so iterates do not depend
+  on the thread count.
 - **incomplete_factorize(a, *, kind="lu")** gives ILU(0) ("lu") or IC(0) ("cholesky") on a's
   pattern as a `Factor` of kind "incomplete_lu" or "incomplete_cholesky", accepted by
   `factor_solve` and as a preconditioner.
