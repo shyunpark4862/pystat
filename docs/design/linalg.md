@@ -119,9 +119,10 @@ lands.
   `orgqr`/`ungqr` for the thin (`"reduced"`) or square (`"complete"`) Q; `mode="r"` returns r,
   or `RPivoted(r, permutation)` with pivoting. LAPACK's signs of the diagonal of r are kept.
 - `svd(a, *, full=None, vectors=True)`: `full` applies with vectors only; divide and conquer (`gesdd`), QR iteration (`gesvd`) if it does
-  not converge; real square matrices up to order 8 by one-sided Jacobi rotations (Hestenes),
-  whose reconstruction error there is at most 2.7 n ε against 12.7 n ε for `gesdd`, 4.4 times
-  faster on batches of 4 x 4. Accelerate is about 10% faster on tall matrices, so the tall orientation is
+  not converge; real matrices whose sides are at most 8 and 16 by one-sided Jacobi rotations
+  (Hestenes) with the vectors (the values alone when the smaller side is at most 6, beyond which
+  the bidiagonal reduction is faster), whose reconstruction error there is at most 2.8 n ε
+  against 12.7 n ε for `gesdd`: 4.2 times faster on batches of 4 x 4, 1.9 times on 16 x 8. Accelerate is about 10% faster on tall matrices, so the tall orientation is
   factored: a wide matrix through `aᵀ`, which is its C-order data read column-major and whose
   factors read back in C order are vh and u. The workspace size is reused for a batch of equal
   shapes. Non-finite input is a `LinAlgError`.
