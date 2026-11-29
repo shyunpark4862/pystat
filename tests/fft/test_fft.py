@@ -134,6 +134,7 @@ def test_frequencies(n):
     close(F.fft_frequencies(n, spacing=0.25), np.fft.fftfreq(n, 0.25), 1e-15)
     close(F.rfft_frequencies(n, spacing=3.0), np.fft.rfftfreq(n, 3.0), 1e-15)
     assert F.fft_frequencies(n, dtype=pyst.float32).dtype == pyst.float32
+    assert F.fft_frequencies(n, dtype=None).dtype == F.rfft_frequencies(n).dtype == pyst.float64
     assert F.rfft_frequencies(n, dtype="float32").shape == (n // 2 + 1,)
 
 

@@ -177,7 +177,7 @@ void bind_fft(nb::module_& parent) {
                                      ": spacing must be positive and finite; give the sample "
                                      "spacing");
                 }
-                DType d = dtype_arg(dtype, name, "dtype");
+                DType d = dtype.is_none() ? DType::Float64 : dtype_arg(dtype, name, "dtype");
                 if (d != DType::Float32 && d != DType::Float64) {
                     throw ValueError(
                         std::string(name) + ": dtype must be float32 or float64, got " +
@@ -185,9 +185,11 @@ void bind_fft(nb::module_& parent) {
                 }
                 return ff::frequencies(n, spacing, d, real);
             },
-            nb::arg("n"), nb::kw_only(), nb::arg("spacing") = 1.0, nb::arg("dtype") = "float64",
-            real ? "The frequencies of an rfft of length n: k / (n spacing) for k <= n//2."
-                 : "The frequencies of an fft of length n, in its output order.");
+            nb::arg("n"), nb::kw_only(), nb::arg("spacing") = 1.0, nb::arg("dtype") = nb::none(),
+            real ? "The frequencies of an rfft of length n: k / (n spacing) for k <= n//2; "
+                   "dtype=None gives float64."
+                 : "The frequencies of an fft of length n, in its output order; dtype=None gives "
+                   "float64.");
     }
     for (bool inverse : {false, true}) {
         const char* name = inverse ? "ifft_shift" : "fft_shift";

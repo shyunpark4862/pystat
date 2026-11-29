@@ -178,10 +178,12 @@ def test_permutation_of_an_int():
 
 def test_permutation_of_an_array_moves_whole_slices():
     a = pyst.arange(0, 12).reshape((3, 4))
-    p = np.asarray(R.permutation(a, rng=g()))
+    p = np.asarray(R.permutation(a, axis=0, rng=g()))
     assert sorted(p[:, 0].tolist()) == [0, 4, 8] and np.all(p - p[:, :1] == [0, 1, 2, 3])
     q = np.asarray(R.permutation(a, axis=1, rng=g()))
     assert np.all(q - q[:1] == [[0], [4], [8]])
+    # The default is the last axis.
+    assert values(R.permutation(a, rng=g(), axis=-1)) == values(R.permutation(a, rng=g()))
     assert values(a) == np.arange(12).reshape(3, 4).tolist()
 
 
@@ -225,6 +227,13 @@ def test_choice_with_probabilities():
         R.choice(pyst.arange(0, 2), p=pyst.array([1.5, -0.5]))
     with pytest.raises(ValueError, match="one entry per"):
         R.choice(pyst.arange(0, 3), p=pyst.array([0.5, 0.5]))
+    # Integer probabilities widen to float64; complex ones are rejected.
+    for one_hot in (pyst.array([0, 1, 0]), pyst.array([0, 1, 0], dtype=pyst.uint8)):
+        assert (
+            R.choice(pyst.arange(0, 3), shape=5, p=one_hot, rng=g()).to_numpy().tolist() == [1] * 5
+        )
+    with pytest.raises(TypeError, match="choice: 'p' must hold real numbers"):
+        R.choice(pyst.arange(0, 2), p=pyst.array([0.5 + 0j, 0.5]))
 
 
 def test_weighted_choice_without_replacement_has_the_right_first_draw():
@@ -433,6 +442,11 @@ def test_discrepancy_arguments():
         R.discrepancy(pyst.array([0.5]))
     with pytest.raises(TypeError, match="discrepancy: expected a str for 'method'"):
         R.discrepancy(pyst.array([[0.5]]), method=1)
+    with pytest.raises(TypeError, match="discrepancy: 'x' must hold real numbers"):
+        R.discrepancy(pyst.array([["a"]]))
+    # Integer points widen to float64.
+    corners = pyst.array([[0, 1], [1, 0]])
+    assert R.discrepancy(corners) == R.discrepancy(corners.astype(pyst.float64))
 
 
 # --- internal samplers --------------------------------------------------------------------------

@@ -48,8 +48,8 @@ chirp-z and resampling are in `pyst.signal` (L2); FFT-based density estimation i
 | `idct(x, *, type=2, n=None, axis=-1, norm="backward")` | include | Exact inverse of `dct` of the same type; avoids the user having to know the type duality and its scaling | S | dct | no |
 | `dst(x, *, type=2, n=None, axis=-1, norm="backward")` | include | Discrete sine transform, types I–IV: Dirichlet boundary problems (fast Poisson solvers), odd extensions | M | rfft | no |
 | `idst(x, *, type=2, n=None, axis=-1, norm="backward")` | include | Exact inverse of `dst` of the same type | S | dst | no |
-| `fft_frequencies(n, *, spacing=1.0, dtype="float64")` | include | The sample frequencies of an `fft` of length `n` in the transform's output order; needed to label any spectrum and to build frequency-domain filters | S | — | no |
-| `rfft_frequencies(n, *, spacing=1.0, dtype="float64")` | include | The frequencies of an `rfft` output (`n//2 + 1` non-negative values); the even/odd-length rule is easy to get wrong by hand | S | — | no |
+| `fft_frequencies(n, *, spacing=1.0, dtype=None)` | include | The sample frequencies of an `fft` of length `n` in the transform's output order; needed to label any spectrum and to build frequency-domain filters | S | — | no |
+| `rfft_frequencies(n, *, spacing=1.0, dtype=None)` | include | The frequencies of an `rfft` output (`n//2 + 1` non-negative values); the even/odd-length rule is easy to get wrong by hand | S | — | no |
 | `fft_shift(x, *, axis=-1)` | include | Moves the zero frequency to the centre for display and for centred frequency-domain masks; the correct shift differs for odd lengths, which makes it a common source of errors | S | roll | no |
 | `ifft_shift(x, *, axis=-1)` | include | Exact inverse of `fft_shift` (differs from it for odd lengths); needed to put centred data into transform order | S | roll | no |
 | `next_fast_len(n, *, real=False)` | include | The smallest length ≥ `n` that the fast kernels handle well (products of small primes; even for `real=True`); padding to it speeds up convolution and spectral estimation | S | — | no |

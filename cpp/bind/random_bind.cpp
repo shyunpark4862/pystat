@@ -129,47 +129,33 @@ NDArray broadcast_to(const NDArray& a, const Shape& shape) {
 }
 
 /**
- * Copy `count` units of `size` bytes from src[idx[k] * size] to dst[k * size]: typed copies for
- * the common sizes, memcpy otherwise; in parallel blocks when there are many (each unit is
+ * Copy `count` units of `size` bytes from src[idx[k] * size] to dst[k * size]: word copies for the
+ * sizes of an element, memcpy otherwise; in parallel blocks when there are many (each unit is
  * written once, so the blocks do not change the result).
  */
 void gather_units(char* dst, const char* src, const std::int64_t* idx, std::int64_t count,
                   std::int64_t size) {
     auto range = [&](std::int64_t lo, std::int64_t hi) {
-        auto typed = [&]<class U>() {
-            auto* d = reinterpret_cast<U*>(dst);
-            const auto* s = reinterpret_cast<const U*>(src);
-            for (std::int64_t k = lo; k < hi; ++k) {
-                std::memcpy(d + k, s + idx[k], sizeof(U));
-            }
-        };
-        switch (size) {
-        case 1:
-            typed.template operator()<std::uint8_t>();
+        if (size == 1 || size == 4 || size == 8 || size == 16) {
+            with_item_word(size, [&]<class W>() {
+                auto* d = reinterpret_cast<W*>(dst);
+                const auto* s = reinterpret_cast<const W*>(src);
+                for (std::int64_t k = lo; k < hi; ++k) {
+                    std::memcpy(d + k, s + idx[k], sizeof(W));
+                }
+            });
             return;
-        case 4:
-            typed.template operator()<std::uint32_t>();
-            return;
-        case 8:
-            typed.template operator()<std::uint64_t>();
-            return;
-        case 16:
-            typed.template operator()<std::array<std::uint64_t, 2>>();
-            return;
-        default:
-            for (std::int64_t k = lo; k < hi; ++k) {
-                std::memcpy(dst + k * size, src + idx[k] * size, static_cast<std::size_t>(size));
-            }
+        }
+        for (std::int64_t k = lo; k < hi; ++k) {
+            std::memcpy(dst + k * size, src + idx[k] * size, static_cast<std::size_t>(size));
         }
     };
-    std::int64_t per =
-        std::max<std::int64_t>(1, kBlockElements * 8 / std::max<std::int64_t>(size, 1));
-    if (count <= per || count * size < kSerialElements * 8) {
-        range(0, count);
-        return;
-    }
-    parallel_for((count + per - 1) / per,
-                 [&](std::int64_t b) { range(b * per, std::min(count, (b + 1) * per)); });
+    // Blocks and the serial threshold count bytes, in units of 8-byte elements.
+    std::int64_t unit = std::max<std::int64_t>(size, 1);
+    parallel_blocks(
+        count, std::max<std::int64_t>(1, kBlockElements * 8 / unit),
+        [&](std::int64_t, std::int64_t begin, std::int64_t end) { range(begin, end); },
+        (kSerialElements * 8 + unit - 1) / unit);
 }
 
 /** Rows of `a` (along axis 0) at `rows`, giving shape `lead + a.shape[1:]`. */
@@ -329,16 +315,20 @@ NDArray permutation(nb::handle x, nb::handle axis, nb::handle independent, nb::h
             gather_units(out.data(), moved.data(), idx.data(), n, lanes * item);
             return;
         }
+        // Every lane draws from its own place in the stream, so the blocks only split the work.
         std::int64_t per = std::max<std::int64_t>(1, kBlockElements / std::max<std::int64_t>(1, n));
-        parallel_for((lanes + per - 1) / per, [&](std::int64_t blk) {
-            std::vector<std::int64_t> idx(static_cast<std::size_t>(n));
-            std::int64_t last = std::min(lanes, (blk + 1) * per);
-            for (std::int64_t lane = blk * per; lane < last; ++lane) {
-                random::random_order(draws, static_cast<std::uint64_t>(lane * n), n, idx.data());
-                gather_units(out.data() + lane * n * item, moved.data() + lane * n * item,
-                             idx.data(), n, item);
-            }
-        });
+        parallel_blocks(
+            lanes, per,
+            [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+                std::vector<std::int64_t> idx(static_cast<std::size_t>(n));
+                for (std::int64_t lane = begin; lane < end; ++lane) {
+                    random::random_order(draws, static_cast<std::uint64_t>(lane * n), n,
+                                         idx.data());
+                    gather_units(out.data() + lane * n * item, moved.data() + lane * n * item,
+                                 idx.data(), n, item);
+                }
+            },
+            1);
     });
     if (identity) {
         return out;
@@ -353,10 +343,10 @@ NDArray permutation(nb::handle x, nb::handle axis, nb::handle independent, nb::h
 /** Checked and normalized probabilities for `n` outcomes. */
 std::vector<double> probabilities(nb::handle p, std::int64_t n, const char* name) {
     const NDArray& a = array_arg(p, name, "p");
-    if (a.dtype() != DType::Float64 && a.dtype() != DType::Float32) {
-        throw TypeError(std::string(name) + ": 'p' must be a float array, got dtype " +
+    if (info(a.dtype()).kind == 'c' || a.dtype() == DType::String) {
+        throw TypeError(std::string(name) + ": 'p' must hold real numbers, got dtype " +
                         std::string(info(a.dtype()).name) +
-                        "; convert with p.astype(pyst.float64)");
+                        "; pass real probabilities, for example p.astype(pyst.float64)");
     }
     if (a.ndim() != 1 || a.shape()[0] != n) {
         throw ValueError(std::string(name) +
@@ -365,7 +355,9 @@ std::vector<double> probabilities(nb::handle p, std::int64_t n, const char* name
                          std::to_string(n) + "); pass an array of shape (" + std::to_string(n) +
                          ",)");
     }
-    WarningFlags widening; // float32 to float64 is exact.
+    // Integers widen to float64 (conventions section 2); the probabilities they can hold, 0 and
+    // 1, and every float32 value convert exactly.
+    WarningFlags widening;
     NDArray c = cast(a, DType::Float64, widening);
     const auto* values = reinterpret_cast<const double*>(c.data());
     std::vector<double> q(values, values + n);
@@ -570,10 +562,10 @@ double discrepancy(nb::handle x, nb::handle method_value) {
     const NDArray& a = array_arg(x, name, "x");
     std::string method =
         choice_arg(method_value, name, "method", {"centered", "wrap_around", "mixture", "l2_star"});
-    if (a.dtype() != DType::Float64 && a.dtype() != DType::Float32) {
-        throw TypeError(std::string(name) + ": 'x' must be a float array, got dtype " +
+    if (info(a.dtype()).kind == 'c' || a.dtype() == DType::String) {
+        throw TypeError(std::string(name) + ": 'x' must hold real numbers, got dtype " +
                         std::string(info(a.dtype()).name) +
-                        "; convert with x.astype(pyst.float64)");
+                        "; pass real points, for example x.astype(pyst.float64)");
     }
     if (a.ndim() != 2 || a.shape()[0] == 0 || a.shape()[1] == 0) {
         throw ValueError(std::string(name) +
@@ -590,7 +582,9 @@ double discrepancy(nb::handle x, nb::handle method_value) {
     } else {
         m = random::Discrepancy::L2Star;
     }
-    WarningFlags widening; // float32 to float64 is exact.
+    // Integers widen to float64 (conventions section 2); points in the unit cube, and every
+    // float32 value, convert exactly.
+    WarningFlags widening;
     NDArray c = cast(a, DType::Float64, widening);
     const auto* v = reinterpret_cast<const double*>(c.data());
     for (std::int64_t i = 0; i < c.size(); ++i) {
@@ -675,7 +669,7 @@ void bind_random(nb::module_& parent) {
         nb::arg("shape") = nb::none(), nb::arg("dtype") = nb::none(), nb::arg("rng") = nb::none(),
         "Return unbiased integers in [low, high). `low` and `high` may be integer arrays that "
         "broadcast to `shape`.");
-    def(m, "permutation", &permutation, nb::arg("x"), nb::kw_only(), nb::arg("axis") = nb::int_(0),
+    def(m, "permutation", &permutation, nb::arg("x"), nb::kw_only(), nb::arg("axis") = nb::int_(-1),
         nb::arg("independent") = false, nb::arg("rng") = nb::none(),
         "Return a shuffled copy of an array along `axis`; `independent=True` shuffles every "
         "slice along `axis` separately.");
