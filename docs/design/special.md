@@ -399,6 +399,10 @@ function. Functions are added in dependency order; each section is written when 
 - Negative orders: `J_(−ν) = cos(νπ) J_ν − sin(νπ) Y_ν` and `Y_(−ν) = sin(νπ) J_ν + cos(νπ) Y_ν`.
   Negative x for integer ν by parity; Y of negative x and J of negative x with non-integer order
   are `nan`.
+- `bessel_j` alone, for 0 ≤ ν < 64 and 1/100 ≤ x < 25, is the power series in double-double
+  (ratios formed apart from the terms, a compensated sum, the prefix from the 70-bit kernels):
+  its terms rise to about `Γ(ν + 1) (2/x)^ν I_ν(x)` and cancel, but against the modulus the
+  error stays below 2⁻⁶⁸, and it needs no fraction, Y or Wronskian.
 - Contracts: J and Y have zeros, so both are measured against the modulus `√(J² + Y²)`.
 
 ## 13. Airy functions

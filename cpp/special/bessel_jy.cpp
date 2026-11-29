@@ -127,6 +127,42 @@ double j_small(double nu, double x) {
     return to_double(exp_dd(log_dd(0.5 * x) * nu - lgamma_dd(two_sum(nu, 1.0))) * sum);
 }
 
+/** Arguments and orders for which J alone comes from j_series. */
+constexpr double kJSeriesArgument = 25.0;
+constexpr double kJSeriesOrder = 64.0;
+
+/**
+ * J_nu(x) for 0 <= nu < kJSeriesOrder and 1/100 <= x < kJSeriesArgument by its power series in
+ * double-double (ratios -x^2 / (4 k (nu + k)) formed apart from the terms, a compensated sum).
+ * The terms rise to about Gamma(nu + 1) (2/x)^nu I_nu(x) and cancel, but J is measured against the
+ * modulus sqrt(J^2 + Y^2), and I_nu(x) / modulus stays below 2^36 here, so the error is below
+ * 2^-68 of the modulus. The series stops once a term, falling factorially, is below 1e-24 of the
+ * sum or below 2^-110 of the largest term (near a zero of J the sum itself is small). The prefix
+ * (x/2)^nu / Gamma(nu + 1) comes from the 70-bit kernels.
+ */
+double j_series(double nu, double x) {
+    DD q = two_prod(x, x) * -0.25;
+    DD term{1.0, 0.0};
+    DDAccumulator sum{1.0, 0.0};
+    double largest = 1.0;
+    for (double k = 1; k < 200; ++k) {
+        DD nk = two_sum(nu, k);
+        term = term * (q / (nk * k));
+        sum.add(term);
+        double size = std::fabs(term.hi);
+        largest = std::fmax(largest, size);
+        bool falling = -q.hi < k * nk.hi;
+        if (falling && (size <= 1e-24 * std::fabs(sum.hi) || size <= 0x1p-110 * largest)) {
+            break;
+        }
+    }
+    if (nu == 0) {
+        return to_double(sum.value());
+    }
+    DD l = detail::log_ext(0.5 * x) * nu - lgamma_ext(two_sum(nu, 1.0));
+    return to_double(detail::exp_ext_dd(l) * sum.value());
+}
+
 /** Y_nu from Y_mu and Y_(mu+1), nu = n + mu, by the upward recurrence in double-double. */
 double y_upward(double mu, double n, double x, DD ym, DD yp) {
     if (n == 0) {
@@ -445,6 +481,9 @@ void bessel_j(const double* nu, const double* x, double* y, std::int64_t n, Doma
         [](double a, double b) {
             if ((a == 0 || std::fabs(a) == 1.0) && !std::isnan(b)) {
                 return bessel_j_integer(a, b);
+            }
+            if (a >= 0 && a < kJSeriesOrder && b >= 0.01 && b < kJSeriesArgument) {
+                return j_series(a, b);
             }
             double j = 0;
             double v = 0;
