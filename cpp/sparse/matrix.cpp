@@ -443,11 +443,13 @@ void coordinates(const SparseMatrix& a, NDArray& rows, NDArray& cols, NDArray& v
     std::int64_t* minor = as<std::int64_t>(a.csr ? cols : rows);
     const std::int64_t* p = a.ptr();
     const std::int32_t* ix = a.idx();
+    // The bounds of a line are read once, so that the stores, which might otherwise alias them,
+    // become two vector loops.
     parallel_lines(a.major(), nnz, [&](std::int64_t i) {
-        for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
-            major[t] = i;
-            minor[t] = ix[t];
-        }
+        const std::int64_t begin = p[i];
+        const std::int64_t end = p[i + 1];
+        std::fill(major + begin, major + end, i);
+        std::copy(ix + begin, ix + end, minor + begin);
     });
 }
 
