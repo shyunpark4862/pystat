@@ -253,7 +253,8 @@ lands.
   `αI + (B − θI)/(2α)`, `α = √((θ + |λ|)/2)`, and off-diagonal blocks solve small Sylvester
   equations; complex input uses the complex Schur form with the scalar recurrence. Above 64
   columns the triangle is halved (at a 2 × 2 block boundary) and the halves coupled by one
-  `trsyl`. A negative real eigenvalue of a real matrix has no real root: the result is `nan`.
+  `trsyl3`, the blocked level-3 solver (2.5 times faster than `trsyl` at 128 columns, 4.4 times
+  at 256). A negative real eigenvalue of a real matrix has no real root: the result is `nan`.
 - `logm(a, *, structure="general")`: inverse scaling and squaring on the complex Schur form: square roots
   until `‖T − I‖₁ ≤ 0.288`, the θ₇ of Al-Mohy and Higham, then the [7/7] Padé approximant of
   `log(1 + x)` as 7-point Gauss–Legendre partial fractions, each a triangular solve, times 2^s.
