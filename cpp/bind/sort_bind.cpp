@@ -24,6 +24,7 @@
 #include "array/cast.hpp"
 #include "array/elementwise.hpp"
 #include "array/reduce.hpp"
+#include "array/sort.hpp"
 #include "array/spacing.hpp"
 #include "array/string_heap.hpp"
 #include "base/error.hpp"
@@ -161,6 +162,13 @@ Rows rows_of(const NDArray& x, int axis) {
 
 /** Undo rows_of for an array laid out like `r.data` (same shape after the move). */
 NDArray restore(const NDArray& moved, const std::vector<int>& order) {
+    bool identity = true;
+    for (std::size_t k = 0; k < order.size(); ++k) {
+        identity = identity && order[k] == static_cast<int>(k);
+    }
+    if (identity) {
+        return moved;
+    }
     std::vector<int> inverse(order.size());
     for (std::size_t k = 0; k < order.size(); ++k) {
         inverse[static_cast<std::size_t>(order[k])] = static_cast<int>(k);
@@ -245,6 +253,13 @@ std::pair<NDArray, NDArray> joint_codes(const NDArray& a, const NDArray& b, NDAr
 
 NDArray sort(const NDArray& x, int axis, bool descending) {
     Rows r = rows_of(x, axis);
+    if (radix_sortable(x.dtype())) {
+        const std::int64_t item = x.itemsize();
+        for_rows(r.rows, r.cols, [&](std::int64_t row) {
+            sort_values(x.dtype(), r.data.data() + row * r.cols * item, r.cols, descending);
+        });
+        return restore(r.data, r.order);
+    }
     visit(x.dtype(), [&]<class T>() {
         T* p = reinterpret_cast<T*>(r.data.data());
         for_rows(r.rows, r.cols, [&](std::int64_t row) {
@@ -263,6 +278,25 @@ NDArray argsort(const std::vector<NDArray>& keys, int axis, bool descending, boo
     const Rows& first = rows.front();
     NDArray out = NDArray::allocate(DType::Int64, first.data.shape());
     auto* o = reinterpret_cast<std::int64_t*>(out.data());
+    bool radix = true;
+    for (const Rows& k : rows) {
+        radix = radix && radix_sortable(k.data.dtype());
+    }
+    if (radix) {
+        // A stable radix argsort by the last key, then by each earlier key: equal keys keep the
+        // order of the later keys, so the order is lexical, and it is stable whether or not
+        // stability was asked for.
+        for_rows(first.rows, first.cols, [&](std::int64_t row) {
+            std::int64_t* idx = o + row * first.cols;
+            std::iota(idx, idx + first.cols, std::int64_t{0});
+            for (std::size_t q = rows.size(); q-- > 0;) {
+                const Rows& k = rows[q];
+                argsort_values(k.data.dtype(), k.data.data() + row * k.cols * k.data.itemsize(),
+                               first.cols, descending, idx);
+            }
+        });
+        return restore(out, first.order);
+    }
     for_rows(first.rows, first.cols, [&](std::int64_t row) {
         std::int64_t* idx = o + row * first.cols;
         std::iota(idx, idx + first.cols, std::int64_t{0});
@@ -388,8 +422,13 @@ Unique unique_flat(const NDArray& x, bool first_order) {
     u.inverse.assign(static_cast<std::size_t>(n), 0);
     visit(f.dtype(), [&]<class T>() {
         const T* p = reinterpret_cast<const T*>(f.data());
-        std::stable_sort(order.begin(), order.end(),
-                         [p](std::int64_t i, std::int64_t j) { return before(p[i], p[j], false); });
+        if (radix_sortable(f.dtype())) {
+            argsort_values(f.dtype(), p, n, false, order.data());
+        } else {
+            std::stable_sort(order.begin(), order.end(), [p](std::int64_t i, std::int64_t j) {
+                return before(p[i], p[j], false);
+            });
+        }
         std::vector<std::int64_t> group_of(static_cast<std::size_t>(n));
         std::int64_t groups = 0;
         for (std::int64_t k = 0; k < n; ++k) {

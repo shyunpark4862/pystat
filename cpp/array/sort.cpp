@@ -1,0 +1,357 @@
+// SPDX-License-Identifier: MIT
+/**
+ * @file
+ * Radix sorting of real values through order-preserving unsigned keys.
+ *
+ * A key is the value's bit pattern mapped so that unsigned order is the order of the values:
+ * integers flip their sign bit; floats flip their sign bit when positive and every bit when
+ * negative (Knuth, The Art of Computer Programming, vol. 3, 2nd ed. 1998, section 5.2.5, and the
+ * usual IEEE 754 trick of Herf, Radix Tricks, 2001). Keys are sorted by bytes, least significant
+ * first, each pass a stable counting scatter; a pass whose byte is the same in every key is
+ * skipped. Large inputs count and scatter fixed blocks in parallel, with each block's offsets per
+ * bucket taken in block order, which yields the same sorted sequence as the serial pass.
+ */
+
+#include "array/sort.hpp"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+#include "base/error.hpp"
+#include "base/thread_pool.hpp"
+
+namespace pyst {
+
+namespace {
+
+/** Below this many keys a comparison sort is cheaper than the passes of a radix sort. */
+constexpr std::int64_t kSmallSort = 256;
+
+/** From this many keys on, the radix passes run in parallel blocks. */
+constexpr std::int64_t kParallelSort = std::int64_t{1} << 17;
+
+/** Keys per block of a parallel pass. */
+constexpr std::int64_t kSortBlock = std::int64_t{1} << 16;
+
+template <class T>
+using Key = std::conditional_t<sizeof(T) == 1, std::uint8_t,
+                               std::conditional_t<sizeof(T) == 4, std::uint32_t, std::uint64_t>>;
+
+/** The order-preserving bijection of values onto keys. */
+template <class T>
+Key<T> encode(T v) {
+    using K = Key<T>;
+    if constexpr (std::is_same_v<T, bool> || std::is_same_v<T, std::uint8_t>) {
+        return static_cast<K>(v);
+    } else if constexpr (std::is_integral_v<T>) {
+        return static_cast<K>(std::bit_cast<K>(v) ^ (K{1} << (8 * sizeof(K) - 1)));
+    } else {
+        const K b = std::bit_cast<K>(v);
+        const K sign = K{1} << (8 * sizeof(K) - 1);
+        // Negative values flip every bit, others only the sign bit.
+        const K mask = static_cast<K>(K{0} - (b >> (8 * sizeof(K) - 1))) | sign;
+        return b ^ mask;
+    }
+}
+
+template <class T>
+T decode(Key<T> k) {
+    using K = Key<T>;
+    if constexpr (std::is_same_v<T, bool>) {
+        return k != 0;
+    } else if constexpr (std::is_same_v<T, std::uint8_t>) {
+        return k;
+    } else if constexpr (std::is_integral_v<T>) {
+        return std::bit_cast<T>(static_cast<K>(k ^ (K{1} << (8 * sizeof(K) - 1))));
+    } else {
+        const K sign = K{1} << (8 * sizeof(K) - 1);
+        const K mask = static_cast<K>((k >> (8 * sizeof(K) - 1)) - 1) | sign;
+        return std::bit_cast<T>(static_cast<K>(k ^ mask));
+    }
+}
+
+/**
+ * The key by which argsort orders a value: zeros of either sign alike, every nan the largest key
+ * (last in both directions), and the other keys complemented for a descending order.
+ */
+template <class T>
+Key<T> rank_key(T v, bool descending) {
+    using K = Key<T>;
+    if constexpr (std::is_floating_point_v<T>) {
+        if (std::isnan(v)) {
+            return std::numeric_limits<K>::max();
+        }
+        if (v == T{0}) {
+            v = T{0};
+        }
+    }
+    K k = encode(v);
+    return descending ? static_cast<K>(~k) : k;
+}
+
+template <class K>
+constexpr std::uint32_t digit(K k, int pass) {
+    return static_cast<std::uint32_t>((k >> (8 * pass)) & 0xFF);
+}
+
+/**
+ * Radix sort of n keys `k` (and the indices `v` with them when Pairs) on the calling thread,
+ * with `kt` and `vt` as scratch space. One read counts the bytes of every pass.
+ */
+template <class K, bool Pairs>
+void radix_serial(K* k, K* kt, std::int64_t* v, std::int64_t* vt, std::int64_t n) {
+    constexpr int kPasses = sizeof(K);
+    std::array<std::array<std::int64_t, 256>, kPasses> count{};
+    for (std::int64_t i = 0; i < n; ++i) {
+        const K x = k[i];
+        for (int d = 0; d < kPasses; ++d) {
+            ++count[static_cast<std::size_t>(d)][digit(x, d)];
+        }
+    }
+    K* src = k;
+    K* dst = kt;
+    std::int64_t* vs = v;
+    std::int64_t* vd = vt;
+    for (int d = 0; d < kPasses; ++d) {
+        auto& c = count[static_cast<std::size_t>(d)];
+        if (c[digit(src[0], d)] == n) {
+            continue;
+        }
+        std::array<std::int64_t, 256> offset;
+        std::int64_t running = 0;
+        for (std::size_t b = 0; b < 256; ++b) {
+            offset[b] = running;
+            running += c[b];
+        }
+        for (std::int64_t i = 0; i < n; ++i) {
+            const K x = src[i];
+            const std::int64_t p = offset[digit(x, d)]++;
+            dst[p] = x;
+            if constexpr (Pairs) {
+                vd[p] = vs[i];
+            }
+        }
+        std::swap(src, dst);
+        std::swap(vs, vd);
+    }
+    if (src != k) {
+        std::memcpy(k, src, static_cast<std::size_t>(n) * sizeof(K));
+        if constexpr (Pairs) {
+            std::memcpy(v, vs, static_cast<std::size_t>(n) * sizeof(std::int64_t));
+        }
+    }
+}
+
+/** The same in parallel: every pass counts and scatters fixed blocks of keys. */
+template <class K, bool Pairs>
+void radix_parallel(K* k, K* kt, std::int64_t* v, std::int64_t* vt, std::int64_t n) {
+    constexpr int kPasses = sizeof(K);
+    const std::int64_t blocks = (n + kSortBlock - 1) / kSortBlock;
+    std::vector<std::array<std::int64_t, 256>> count(static_cast<std::size_t>(blocks));
+    K* src = k;
+    K* dst = kt;
+    std::int64_t* vs = v;
+    std::int64_t* vd = vt;
+    for (int d = 0; d < kPasses; ++d) {
+        parallel_for(blocks, [&](std::int64_t b) {
+            auto& c = count[static_cast<std::size_t>(b)];
+            c.fill(0);
+            const std::int64_t last = std::min(n, (b + 1) * kSortBlock);
+            for (std::int64_t i = b * kSortBlock; i < last; ++i) {
+                ++c[digit(src[i], d)];
+            }
+        });
+        const std::uint32_t first = digit(src[0], d);
+        std::int64_t same = 0;
+        for (const auto& c : count) {
+            same += c[first];
+        }
+        if (same == n) {
+            continue;
+        }
+        std::int64_t running = 0;
+        for (std::size_t bucket = 0; bucket < 256; ++bucket) {
+            for (auto& c : count) {
+                const std::int64_t here = c[bucket];
+                c[bucket] = running;
+                running += here;
+            }
+        }
+        parallel_for(blocks, [&](std::int64_t b) {
+            auto& offset = count[static_cast<std::size_t>(b)];
+            const std::int64_t last = std::min(n, (b + 1) * kSortBlock);
+            for (std::int64_t i = b * kSortBlock; i < last; ++i) {
+                const K x = src[i];
+                const std::int64_t p = offset[digit(x, d)]++;
+                dst[p] = x;
+                if constexpr (Pairs) {
+                    vd[p] = vs[i];
+                }
+            }
+        });
+        std::swap(src, dst);
+        std::swap(vs, vd);
+    }
+    if (src != k) {
+        parallel_for(blocks, [&](std::int64_t b) {
+            const std::int64_t first_key = b * kSortBlock;
+            const std::int64_t count_here = std::min(n, first_key + kSortBlock) - first_key;
+            std::memcpy(k + first_key, src + first_key,
+                        static_cast<std::size_t>(count_here) * sizeof(K));
+            if constexpr (Pairs) {
+                std::memcpy(v + first_key, vs + first_key,
+                            static_cast<std::size_t>(count_here) * sizeof(std::int64_t));
+            }
+        });
+    }
+}
+
+/** Sort n keys, with their indices when Pairs; the order of equal keys is kept. */
+template <class K, bool Pairs>
+void sort_keys(K* k, std::int64_t* v, std::int64_t n) {
+    if (n < 2) {
+        return;
+    }
+    if (n < kSmallSort) {
+        if constexpr (Pairs) {
+            // Insertion sort: stable, and fast for so few keys.
+            for (std::int64_t i = 1; i < n; ++i) {
+                const K x = k[i];
+                const std::int64_t y = v[i];
+                std::int64_t j = i;
+                for (; j > 0 && k[j - 1] > x; --j) {
+                    k[j] = k[j - 1];
+                    v[j] = v[j - 1];
+                }
+                k[j] = x;
+                v[j] = y;
+            }
+        } else {
+            std::sort(k, k + n);
+        }
+        return;
+    }
+    std::vector<K> kt(static_cast<std::size_t>(n));
+    std::vector<std::int64_t> vt(Pairs ? static_cast<std::size_t>(n) : 0);
+    if (n >= kParallelSort && num_threads() > 1) {
+        radix_parallel<K, Pairs>(k, kt.data(), v, vt.data(), n);
+    } else {
+        radix_serial<K, Pairs>(k, kt.data(), v, vt.data(), n);
+    }
+}
+
+template <class T>
+void sort_typed(T* data, std::int64_t n, bool descending) {
+    using K = Key<T>;
+    std::int64_t m = n;
+    // Zeros of either sign compare equal; they keep their input order, as a stable sort would.
+    std::vector<bool> zero_signs;
+    std::int64_t negative_zeros = 0;
+    if constexpr (std::is_floating_point_v<T>) {
+        // nan values go last in their input order; the rest is sorted.
+        std::int64_t nans = 0, zeros = 0;
+        for (std::int64_t i = 0; i < n; ++i) {
+            nans += std::isnan(data[i]) ? 1 : 0;
+            zeros += data[i] == T{0} ? 1 : 0;
+            negative_zeros += data[i] == T{0} && std::signbit(data[i]) ? 1 : 0;
+        }
+        if (negative_zeros > 0 && negative_zeros < zeros) {
+            for (std::int64_t i = 0; i < n; ++i) {
+                if (data[i] == T{0}) {
+                    zero_signs.push_back(std::signbit(data[i]));
+                }
+            }
+        }
+        if (nans > 0) {
+            std::stable_partition(data, data + n, [](T x) { return !std::isnan(x); });
+            m = n - nans;
+        }
+    }
+    // The keys take the place of the values in the same memory and turn back afterwards.
+    auto* keys = reinterpret_cast<K*>(data);
+    for (std::int64_t i = 0; i < m; ++i) {
+        T x;
+        std::memcpy(&x, keys + i, sizeof(T));
+        keys[i] = encode(x);
+    }
+    sort_keys<K, false>(keys, nullptr, m);
+    for (std::int64_t i = 0; i < m; ++i) {
+        T x = decode<T>(keys[i]);
+        std::memcpy(keys + i, &x, sizeof(T));
+    }
+    if (descending) {
+        std::reverse(data, data + m);
+    }
+    if constexpr (std::is_floating_point_v<T>) {
+        if (!zero_signs.empty()) {
+            T* zero = std::find_if(data, data + m, [](T x) { return x == T{0}; });
+            for (bool negative : zero_signs) {
+                *zero++ = negative ? -T{0} : T{0};
+            }
+        }
+    }
+}
+
+template <class T>
+void argsort_typed(const T* data, std::int64_t n, bool descending, std::int64_t* index) {
+    using K = Key<T>;
+    std::vector<K> keys(static_cast<std::size_t>(n));
+    for (std::int64_t i = 0; i < n; ++i) {
+        keys[static_cast<std::size_t>(i)] = rank_key(data[index[i]], descending);
+    }
+    sort_keys<K, true>(keys.data(), index, n);
+}
+
+template <class F>
+void visit_real(DType dtype, F&& f) {
+    switch (dtype) {
+    case DType::Bool:
+        f.template operator()<bool>();
+        return;
+    case DType::UInt8:
+        f.template operator()<std::uint8_t>();
+        return;
+    case DType::Int32:
+        f.template operator()<std::int32_t>();
+        return;
+    case DType::Int64:
+        f.template operator()<std::int64_t>();
+        return;
+    case DType::Float32:
+        f.template operator()<float>();
+        return;
+    case DType::Float64:
+        f.template operator()<double>();
+        return;
+    default:
+        throw TypeError("sort: radix sorting covers real dtypes only; sort complex and string "
+                        "arrays by comparison");
+    }
+}
+
+} // namespace
+
+bool radix_sortable(DType dtype) {
+    return dtype == DType::Bool || dtype == DType::UInt8 || dtype == DType::Int32 ||
+           dtype == DType::Int64 || dtype == DType::Float32 || dtype == DType::Float64;
+}
+
+void sort_values(DType dtype, void* data, std::int64_t n, bool descending) {
+    visit_real(dtype, [&]<class T>() { sort_typed(static_cast<T*>(data), n, descending); });
+}
+
+void argsort_values(DType dtype, const void* data, std::int64_t n, bool descending,
+                    std::int64_t* index) {
+    visit_real(dtype, [&]<class T>() {
+        argsort_typed(static_cast<const T*>(data), n, descending, index);
+    });
+}
+
+} // namespace pyst

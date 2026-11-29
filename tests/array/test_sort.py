@@ -4,6 +4,7 @@
 import math
 import statistics
 
+import numpy as np
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -148,3 +149,76 @@ def test_isclose_is_symmetric():
     assert pyst.allclose(pyst.array([0.0]), pyst.array([1e-300]), atol=1e-200)
     with pytest.raises(ValueError, match="same shape"):
         pyst.allclose(pyst.zeros(2), pyst.zeros(3))
+
+
+SORT_DTYPES = ["bool", "uint8", "int32", "int64", "float32", "float64"]
+
+
+def _sample(dtype, n, seed):
+    g = np.random.default_rng(seed)
+    if dtype == "bool":
+        return g.random(n) < 0.5
+    if dtype in ("uint8", "int32", "int64"):
+        info = np.iinfo(dtype)
+        # Few distinct values in half the cases, so that ties occur.
+        high = info.max if seed % 2 else 7
+        return g.integers(info.min if seed % 2 else 0, high, n, dtype=dtype)
+    a = g.standard_normal(n).astype(dtype)
+    a[g.random(n) < 0.05] = np.nan
+    a[g.random(n) < 0.05] = 0.0
+    a[g.random(n) < 0.05] = -0.0
+    a[g.random(n) < 0.05] = np.inf
+    a[: n // 3] = np.round(a[: n // 3])
+    return a
+
+
+def _stable_order(a, descending):
+    """Stable argsort with nan last in both directions, zeros of either sign equal."""
+    keys = a.astype(np.float64) if a.dtype.kind == "f" else a.astype(np.int64)
+    nan = np.isnan(keys) if a.dtype.kind == "f" else np.zeros(len(a), bool)
+    if descending:
+        keys = -keys
+    return np.lexsort((np.arange(len(a)), np.where(nan, 0, keys), nan))
+
+
+@pytest.mark.parametrize("dtype", SORT_DTYPES)
+@pytest.mark.parametrize("n", [0, 1, 5, 255, 256, 3000, 140000])
+@pytest.mark.parametrize("descending", [False, True])
+def test_radix_sort_against_reference(dtype, n, descending):
+    for seed in (1, 2):
+        a = _sample(dtype, n, seed)
+        x = pyst.asarray(a)
+        order = _stable_order(a, descending)
+        got = pyst.argsort(x, descending=descending).to_numpy()
+        assert np.array_equal(got, order)
+        got = pyst.argsort(x, descending=descending, stable=False).to_numpy()
+        assert np.array_equal(got, order)
+        values = pyst.sort(x, descending=descending).to_numpy()
+        want = a[order]
+        if a.dtype.kind == "f":
+            # Zeros keep their input order, so sort equals the stable permutation bit for bit.
+            same = (values == want) & (np.signbit(values) == np.signbit(want))
+            same |= np.isnan(values) & np.isnan(want)
+        else:
+            same = values == want
+        assert same.all()
+
+
+@pytest.mark.parametrize("dtype", SORT_DTYPES)
+def test_radix_sort_along_axes(dtype):
+    a = _sample(dtype, 600, 3).reshape((20, 30))
+    for axis in (0, 1):
+        got = pyst.argsort(pyst.asarray(a), axis=axis).to_numpy()
+        want = np.apply_along_axis(lambda r: _stable_order(r, False), axis, a)
+        assert np.array_equal(got, want)
+
+
+def test_lexical_argsort_mixed_dtypes():
+    g = np.random.default_rng(5)
+    k1 = g.integers(0, 3, 5000)
+    k2 = g.standard_normal(5000).astype(np.float32)
+    k2[::7] = np.nan
+    got = pyst.lexical_argsort((pyst.asarray(k1), pyst.asarray(k2))).to_numpy()
+    nan = np.isnan(k2)
+    want = np.lexsort((np.arange(5000), np.where(nan, 0, k2), nan, k1))
+    assert np.array_equal(got, want)
