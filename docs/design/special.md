@@ -31,12 +31,18 @@ function. Functions are added in dependency order; each section is written when 
   buffers of 256 elements (foundation section 3), and `float32` results are stored rounded once,
   so no full temporary is built. An argument that overlaps a result other than element for
   element is copied first. The bindings release the GIL above 2¹⁴ elements (`without_gil`).
-- **Parallel blocks.** Each binding states the typical work of one element (in units of one
-  addition, as for `strided_loop`). A loop that coalesces to one dimension is cut into blocks of
-  about 2¹⁶ / cost elements, at least 64, and runs in parallel above 2¹⁷ units of work, so that
-  kernels of microseconds spread over the threads from a few hundred elements on; other shapes go
-  to `strided_loop` with the cost. Elements are evaluated alone, so the blocks never change a
-  result.
+- **Small calls.** Arrays are borrowed from their Python objects and numbers enter as
+  zero-dimensional arrays over stack elements. When every operand is contiguous or a single
+  element and the work is serial, the driver hands the operands to the kernel in place (single
+  elements repeated in a buffer, other dtypes converted per chunk) without building the geometry
+  of the general loop.
+- **Parallel blocks.** Each binding states the measured time of one element on its benchmark
+  arguments (in units of one addition, 0.2 ns, as for `strided_loop`). A loop that coalesces to
+  one dimension is cut into blocks of about 2¹⁶ / cost elements, at least 64, and runs in
+  parallel above 2¹⁸ units of work (about 50 µs; handing blocks to the pool costs 10 to 20 µs),
+  so that kernels of microseconds spread over the threads from a few hundred elements on; other
+  shapes go to `strided_loop` with the cost. Elements are evaluated alone, so the blocks never
+  change a result.
 - **Building blocks** (`kernels.hpp`): piecewise polynomials are evaluated branch-free (the piece
   is the count of break points below the argument) by Horner's rule; `sincos_shifted(x, m)` gives
   `sin` and `cos` of `x − mπ/4` within about one ULP by Cody and Waite's reduction with the shift

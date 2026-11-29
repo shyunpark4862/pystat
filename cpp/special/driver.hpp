@@ -54,7 +54,7 @@ inline constexpr std::size_t kMaxResults = 3;
  * @pre 1 to kMaxArguments arguments and 1 to kMaxResults writeable results, which do not overlap
  *      each other.
  */
-WarningFlags evaluate(const RealBatch& kernel, std::span<const NDArray> args,
+WarningFlags evaluate(const RealBatch& kernel, std::span<const NDArray* const> args,
                       std::span<const NDArray> results, std::int64_t cost);
 
 /**

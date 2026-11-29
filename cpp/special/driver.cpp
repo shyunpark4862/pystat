@@ -33,6 +33,18 @@ constexpr std::int64_t flat_block(std::int64_t cost) {
     return std::clamp(kBlockWork / std::max<std::int64_t>(cost, 1), kMinFlatBlock, kBlockElements);
 }
 
+/**
+ * Work below which a one-dimensional loop runs on the calling thread. Handing blocks to the pool
+ * costs some 10 to 20 microseconds before the first result on the target machine, so the kernels
+ * gain from threads only beyond about 50 microseconds of work.
+ */
+constexpr std::int64_t kFlatSerialWork = std::int64_t{1} << 18;
+
+/** True when a one-dimensional loop of n elements runs on the calling thread. */
+constexpr bool serial(std::int64_t n, std::int64_t cost) {
+    return n <= flat_block(cost) || n * std::max<std::int64_t>(cost, 1) < kFlatSerialWork;
+}
+
 /** An upper bound on the number of blocks of element_loop, to size per-block counts. */
 std::int64_t element_blocks_upper_bound(const Shape& shape, std::int64_t cost) {
     std::int64_t total = 1;
@@ -73,7 +85,7 @@ void element_loop(const Shape& shape, const std::array<char*, N>& base,
         }
         inner(block, p, steps, std::min(per_block, n - start));
     };
-    if (n_blocks == 1 || n * cost < kSerialWork) {
+    if (serial(n, cost)) {
         for (std::int64_t block = 0; block < n_blocks; ++block) {
             run_block(block);
         }
@@ -184,9 +196,97 @@ std::int64_t sum(const SmallVector<std::int64_t, 8>& counts) {
     return total;
 }
 
+/**
+ * Evaluate on the calling thread when every operand is contiguous or a single element and the
+ * loop would run serially: float64 arguments and results are read and written in place, other
+ * dtypes pass through the conversion buffers, and none of the geometry of the general loop is
+ * built. Returns false, having evaluated nothing, when the operands do not qualify.
+ */
 template <std::size_t N, std::size_t K>
-WarningFlags evaluate_real(const RealBatch& kernel, std::span<const NDArray> args_in,
+bool evaluate_flat(const RealBatch& kernel, std::span<const NDArray* const> args,
+                   std::span<const NDArray> results, std::int64_t cost, std::int64_t& outside) {
+    const std::int64_t n = results[0].size();
+    if (!serial(n, cost)) {
+        return false;
+    }
+    // Each argument is read in place (kInPlace), converted from a contiguous run (kConverted),
+    // or one element repeated (kRepeated).
+    enum Kind { kInPlace, kConverted, kRepeated };
+    std::array<Kind, N> kind{};
+    std::array<std::array<double, kChunk>, N> xs;
+    for (std::size_t i = 0; i < N; ++i) {
+        const NDArray& a = *args[i];
+        if (a.size() == 1 && n > 1) {
+            double v = 0;
+            load_real(a.data(), 0, a.dtype(), &v, 1);
+            std::fill_n(xs[i].data(), std::min(kChunk, n), v);
+            kind[i] = kRepeated;
+            continue;
+        }
+        // An argument broadcast to the results with as many elements has their shape up to
+        // leading ones, so a contiguous one is in their order.
+        if (!a.c_contiguous()) {
+            return false;
+        }
+        for (const NDArray& r : results) {
+            // An argument in a result's buffer is read in place only as the same elements.
+            if (r.buffer() == a.buffer() && r.data() != a.data()) {
+                return false;
+            }
+        }
+        kind[i] = direct(a.data(), a.itemsize(), a.dtype()) ? kInPlace : kConverted;
+    }
+    for (const NDArray& r : results) {
+        if (!r.c_contiguous()) {
+            return false;
+        }
+    }
+    std::array<std::array<double, kChunk>, K> ys;
+    DomainCount count;
+    for (std::int64_t start = 0; start < n; start += kChunk) {
+        const std::int64_t m = std::min(kChunk, n - start);
+        std::array<const double*, N> x{};
+        std::array<double*, K> y{};
+        for (std::size_t i = 0; i < N; ++i) {
+            const NDArray& a = *args[i];
+            const std::int64_t step = a.itemsize();
+            if (kind[i] == kInPlace) {
+                x[i] = reinterpret_cast<const double*>(a.data() + start * step);
+                continue;
+            }
+            if (kind[i] == kConverted) {
+                load_real(a.data() + start * step, step, a.dtype(), xs[i].data(), m);
+            }
+            x[i] = xs[i].data();
+        }
+        for (std::size_t k = 0; k < K; ++k) {
+            const NDArray& r = results[k];
+            char* q = r.data() + start * r.itemsize();
+            y[k] = direct(q, r.itemsize(), r.dtype()) ? reinterpret_cast<double*>(q) : ys[k].data();
+        }
+        kernel(x.data(), y.data(), m, count);
+        for (std::size_t k = 0; k < K; ++k) {
+            const NDArray& r = results[k];
+            if (y[k] == ys[k].data()) {
+                store_real(r.data() + start * r.itemsize(), r.itemsize(), r.dtype(), ys[k].data(),
+                           m);
+            }
+        }
+    }
+    outside = count.outside;
+    return true;
+}
+
+template <std::size_t N, std::size_t K>
+WarningFlags evaluate_real(const RealBatch& kernel, std::span<const NDArray* const> args_in,
                            std::span<const NDArray> results, std::int64_t cost) {
+    WarningFlags flags;
+    flags.total = results[0].size();
+    std::int64_t flat_outside = 0;
+    if (evaluate_flat<N, K>(kernel, args_in, results, cost, flat_outside)) {
+        flags.add(Warning::Accuracy, flat_outside);
+        return flags;
+    }
     constexpr int kOperands = static_cast<int>(N + K);
     const Shape& shape = results[0].shape();
     std::array<NDArray, N> args;
@@ -194,7 +294,7 @@ WarningFlags evaluate_real(const RealBatch& kernel, std::span<const NDArray> arg
     std::array<Shape, N + K> strides;
     std::array<DType, N + K> dtypes{};
     for (std::size_t i = 0; i < N; ++i) {
-        args[i] = without_overlap(args_in[i], results);
+        args[i] = without_overlap(*args_in[i], results);
         base[i] = args[i].data();
         strides[i] = broadcast_strides(args[i], shape);
         dtypes[i] = args[i].dtype();
@@ -242,14 +342,12 @@ WarningFlags evaluate_real(const RealBatch& kernel, std::span<const NDArray> arg
                                 }
                                 outside[static_cast<std::size_t>(block)] += count.outside;
                             });
-    WarningFlags flags;
     flags.add(Warning::Accuracy, sum(outside));
-    flags.total = results[0].size();
     return flags;
 }
 
 template <std::size_t N>
-WarningFlags evaluate_arguments(const RealBatch& kernel, std::span<const NDArray> args,
+WarningFlags evaluate_arguments(const RealBatch& kernel, std::span<const NDArray* const> args,
                                 std::span<const NDArray> results, std::int64_t cost) {
     switch (results.size()) {
     case 1:
@@ -263,7 +361,7 @@ WarningFlags evaluate_arguments(const RealBatch& kernel, std::span<const NDArray
 
 } // namespace
 
-WarningFlags evaluate(const RealBatch& kernel, std::span<const NDArray> args,
+WarningFlags evaluate(const RealBatch& kernel, std::span<const NDArray* const> args,
                       std::span<const NDArray> results, std::int64_t cost) {
     switch (args.size()) {
     case 1:

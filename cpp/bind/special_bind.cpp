@@ -6,9 +6,11 @@
  * special/driver.hpp (docs/design/special.md section 1).
  */
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <complex>
+#include <initializer_list>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -165,16 +167,16 @@ std::array<NDArray, K> result_arrays(nb::handle out, DType d, const Shape& shape
 
 /** The arrays as the function's result: one array, or a tuple. */
 template <std::size_t K>
-nb::object as_result(const std::array<NDArray, K>& r, nb::handle out) {
+nb::object as_result(std::array<NDArray, K>& r, nb::handle out) {
     if (!out.is_none()) {
         return nb::borrow(out);
     }
     return std::apply(
-        [](const auto&... a) -> nb::object {
+        [](auto&... a) -> nb::object {
             if constexpr (K == 1) {
-                return nb::cast(a...);
+                return to_python(std::move(a)...);
             } else {
-                return nb::make_tuple(nb::cast(a)...);
+                return nb::make_tuple(to_python(std::move(a))...);
             }
         },
         r);
@@ -250,18 +252,31 @@ nb::object real_call(const char* name, const std::array<nb::handle, N>& args,
             y);
     }
     DType result = promoted == DType::Float32 ? DType::Float32 : DType::Float64;
-    std::array<NDArray, N> ops;
-    Shape shape;
+    // Arrays are borrowed from their objects and numbers enter as zero-dimensional arrays over
+    // elements on the stack, so nothing is copied or allocated but the results.
+    std::array<double, N> numbers{};
+    std::array<NDArray, N> borrowed;
+    std::array<const NDArray*, N> ops{};
+    const Shape* shape = nullptr;
+    Shape broadcast;
     for (std::size_t i = 0; i < N; ++i) {
         if (arrays[i] != nullptr) {
-            ops[i] = *arrays[i];
+            ops[i] = arrays[i];
         } else {
-            NDArray one = scalar_array(args[i], DType::Float64, flags, name);
-            ops[i] = one.with_geometry(one.offset(), {}, {});
+            store_scalar(args[i], DType::Float64, reinterpret_cast<char*>(&numbers[i]), flags,
+                         name);
+            borrowed[i] = NDArray::borrowed_scalar(&numbers[i], DType::Float64);
+            ops[i] = &borrowed[i];
         }
-        shape = i == 0 ? ops[i].shape() : broadcast_shapes(shape, ops[i].shape(), name);
+        if (shape == nullptr) {
+            shape = &ops[i]->shape();
+        } else if (*shape != ops[i]->shape()) {
+            Shape s = broadcast_shapes(*shape, ops[i]->shape(), name);
+            broadcast = std::move(s);
+            shape = &broadcast;
+        }
     }
-    std::array<NDArray, K> r = result_arrays<K>(out, result, shape, name);
+    std::array<NDArray, K> r = result_arrays<K>(out, result, *shape, name);
     sp::RealBatch kernel = f;
     flags.merge(run(r[0].size(), [&] { return sp::evaluate(kernel, ops, r, cost); }));
     emit_warnings(name, flags, special_warning_text());
@@ -349,6 +364,17 @@ nb::object integer_call(const char* name, nb::handle a, nb::handle b, nb::handle
     return as_result<1>(r, out);
 }
 
+/** True when `value` is a Python int or float equal to one of `values`. */
+bool number_in(nb::handle value, std::initializer_list<double> values) {
+    PyObject* o = value.ptr();
+    if (!PyFloat_Check(o) && !PyLong_Check(o)) {
+        return false;
+    }
+    double v = PyFloat_Check(o) ? PyFloat_AsDouble(o) : PyLong_AsDouble(o);
+    PyErr_Clear();
+    return std::find(values.begin(), values.end(), v) != values.end();
+}
+
 bool flag_arg(nb::handle value, const char* name, const char* parameter) {
     if (!PyBool_Check(value.ptr())) {
         throw TypeError(std::string(name) + ": '" + parameter + "' must be True or False, got " +
@@ -368,6 +394,10 @@ nb::object named(const char* cls, Args&&... args) {
 void bind_special(nb::module_& parent) {
     nb::module_ m = parent.def_submodule("special", "Special functions.");
     auto out = nb::arg("out").none() = nb::none();
+
+    // The cost of each function is its measured time per element on the arguments of its
+    // benchmark, in units of 0.2 ns (one addition), so that the driver goes parallel where the
+    // threads pay off.
 
     // Real functions of one and two arguments without options.
 #define PYST_UNARY(fn, p, cost, doc)                                                               \
@@ -399,17 +429,17 @@ void bind_special(nb::module_& parent) {
         nb::arg(p), nb::arg(q), nb::arg(s), nb::kw_only(), out, doc)
 
     PYST_UNARY(logistic, "x", 30, "Return the logistic function 1 / (1 + exp(-x)).");
-    PYST_UNARY(logit, "p", 40, "Return the log-odds log(p / (1 - p)); nan outside [0, 1].");
+    PYST_UNARY(logit, "p", 45, "Return the log-odds log(p / (1 - p)); nan outside [0, 1].");
     PYST_UNARY(softplus, "x", 50, "Return log(1 + exp(x)) without overflow.");
-    PYST_BINARY(log_add_exp, "x", "y", 35, "Return log(exp(x) + exp(y)).");
+    PYST_BINARY(log_add_exp, "x", "y", 40, "Return log(exp(x) + exp(y)).");
     PYST_BINARY(log_sub_exp, "x", "y", 40, "Return log(exp(x) - exp(y)); nan where x < y.");
-    PYST_BINARY(x_log_y, "x", "y", 25, "Return x * log(y), with 0 where x is 0.");
-    PYST_BINARY(x_log1p_y, "x", "y", 30, "Return x * log(1 + y), with 0 where x is 0.");
+    PYST_BINARY(x_log_y, "x", "y", 15, "Return x * log(y), with 0 where x is 0.");
+    PYST_BINARY(x_log1p_y, "x", "y", 20, "Return x * log(1 + y), with 0 where x is 0.");
     m.def(
         "erf",
         [](nb::handle x, nb::handle o) {
             if (is_complex_argument(x)) {
-                return complex_call("erf", x, o, 10000,
+                return complex_call("erf", x, o, 150,
                                     [](const Complex* z, Complex* w, std::int64_t n,
                                        DomainCount& c) { sp::erf(z, w, n, c); });
             }
@@ -418,16 +448,16 @@ void bind_special(nb::module_& parent) {
                                       DomainCount& c) { sp::erf(a[0], y[0], n, c); });
         },
         nb::arg("x"), nb::kw_only(), out, "Return the error function, of real or complex x.");
-    PYST_UNARY(dawson, "x", 30,
+    PYST_UNARY(dawson, "x", 45,
                "Return Dawson's integral exp(-x**2) * integral of exp(t**2) from 0 to x.");
     PYST_UNARY(erf_inv, "y", 55, "Return the inverse of erf; nan outside [-1, 1].");
-    PYST_UNARY(erfc_inv, "q", 60, "Return the inverse of erfc; nan outside [0, 2].");
+    PYST_UNARY(erfc_inv, "q", 90, "Return the inverse of erfc; nan outside [0, 2].");
 
     m.def(
         "gamma",
         [](nb::handle x, nb::handle o) {
             if (is_complex_argument(x)) {
-                return complex_call("gamma", x, o, 4000,
+                return complex_call("gamma", x, o, 70,
                                     [](const Complex* z, Complex* w, std::int64_t n,
                                        DomainCount& c) { sp::gamma(z, w, n, c); });
             }
@@ -439,13 +469,22 @@ void bind_special(nb::module_& parent) {
         "Return the gamma function of real or complex x; nan at the poles 0, -1, -2, ...");
     PYST_UNARY(reciprocal_gamma, "x", 100,
                "Return 1 / gamma(x), an entire function that is 0 at the poles of gamma.");
-    PYST_BINARY(polygamma, "n", "x", 200,
-                "Return the n-th derivative of the digamma function (n = 0 is digamma itself); "
-                "n must be a non-negative integer.");
-    PYST_BINARY(pochhammer, "x", "m", 130, "Return the rising factorial gamma(x + m) / gamma(x).");
-    PYST_BINARY(beta, "a", "b", 170, "Return the beta function gamma(a) gamma(b) / gamma(a + b).");
-    PYST_BINARY(log_beta, "a", "b", 220, "Return log |beta(a, b)|.");
-    PYST_BINARY(binomial, "n", "k", 180,
+    m.def(
+        "polygamma",
+        [](nb::handle k, nb::handle x, nb::handle o) {
+            // Digamma has a float64 kernel some 13 times cheaper than the higher derivatives.
+            bool digamma = number_in(k, {0.0});
+            return real_call<2, 1>("polygamma", {k, x}, {"n", "x"}, o, digamma ? 65 : 860,
+                                   [](const double* const* a, double* const* r, std::int64_t n,
+                                      DomainCount& c) { sp::polygamma(a[0], a[1], r[0], n, c); });
+        },
+        nb::arg("n"), nb::arg("x"), nb::kw_only(), out,
+        "Return the n-th derivative of the digamma function (n = 0 is digamma itself); n must be "
+        "a non-negative integer.");
+    PYST_BINARY(pochhammer, "x", "m", 100, "Return the rising factorial gamma(x + m) / gamma(x).");
+    PYST_BINARY(beta, "a", "b", 130, "Return the beta function gamma(a) gamma(b) / gamma(a + b).");
+    PYST_BINARY(log_beta, "a", "b", 150, "Return log |beta(a, b)|.");
+    PYST_BINARY(binomial, "n", "k", 150,
                 "Return the binomial coefficient for real n and k; exact for integer results "
                 "below 2**53.");
     m.def(
@@ -458,7 +497,7 @@ void bind_special(nb::module_& parent) {
                                     "log_gamma of complex x is the continuous complex logarithm; "
                                     "drop return_sign and read the phase from the imaginary part");
                 }
-                return complex_call("log_gamma", x, o, 4000,
+                return complex_call("log_gamma", x, o, 250,
                                     [](const Complex* z, Complex* w, std::int64_t n,
                                        DomainCount& c) { sp::log_gamma(z, w, n, c); });
             }
@@ -510,19 +549,19 @@ void bind_special(nb::module_& parent) {
 #define PYST_NAMES_3 h0, h1, h2
 #define PYST_ARGS_2 a[0], a[1]
 #define PYST_ARGS_3 a[0], a[1], a[2]
-    PYST_UPPER(gamma_inc, 2, (std::array<const char*, 2>{"a", "x"}), 3500,
+    PYST_UPPER(gamma_inc, 2, (std::array<const char*, 2>{"a", "x"}), 260,
                "Return the regularized lower incomplete gamma function P(a, x); `upper=True` "
                "gives Q(a, x) = 1 - P(a, x) without cancellation.",
                nb::arg("a"), nb::arg("x"));
-    PYST_UPPER(gamma_inc_inv, 2, (std::array<const char*, 2>{"a", "p"}), 35000,
+    PYST_UPPER(gamma_inc_inv, 2, (std::array<const char*, 2>{"a", "p"}), 1000,
                "Return the x with gamma_inc(a, x) = p (with `upper=True`, the x with "
                "Q(a, x) = p).",
                nb::arg("a"), nb::arg("p"));
-    PYST_UPPER(beta_inc, 3, (std::array<const char*, 3>{"a", "b", "x"}), 7000,
+    PYST_UPPER(beta_inc, 3, (std::array<const char*, 3>{"a", "b", "x"}), 600,
                "Return the regularized incomplete beta function I_x(a, b); `upper=True` gives "
                "1 - I_x(a, b) without cancellation.",
                nb::arg("a"), nb::arg("b"), nb::arg("x"));
-    PYST_UPPER(beta_inc_inv, 3, (std::array<const char*, 3>{"a", "b", "p"}), 60000,
+    PYST_UPPER(beta_inc_inv, 3, (std::array<const char*, 3>{"a", "b", "p"}), 2400,
                "Return the x with beta_inc(a, b, x) = p (with `upper=True`, the x with "
                "1 - I_x(a, b) = p).",
                nb::arg("a"), nb::arg("b"), nb::arg("p"));
@@ -534,7 +573,7 @@ void bind_special(nb::module_& parent) {
 #undef PYST_ARGS_2
 #undef PYST_ARGS_3
 
-    PYST_BINARY(owens_t, "h", "a", 800,
+    PYST_BINARY(owens_t, "h", "a", 220,
                 "Return Owen's T function T(h, a) = 1/(2 pi) * integral_0^a exp(-h**2 (1 + x**2) "
                 "/ 2) / (1 + x**2) dx.");
 
@@ -546,7 +585,7 @@ void bind_special(nb::module_& parent) {
             bool s = flag_arg(scaled, #fn, "scaled");                                              \
             bool l = flag_arg(log, #fn, "log");                                                    \
             return real_call<2, 1>(                                                                \
-                #fn, {nu, x}, {"nu", "x"}, o, 10000,                                               \
+                #fn, {nu, x}, {"nu", "x"}, o, 650,                                                 \
                 [s, l](const double* const* a, double* const* y, std::int64_t n, DomainCount& c) { \
                     sp::fn(a[0], a[1], y[0], n, s, l, c);                                          \
                 });                                                                                \
@@ -563,21 +602,15 @@ void bind_special(nb::module_& parent) {
     m.def(
         "bessel_j",
         [](nb::handle nu, nb::handle x, nb::handle o) {
-            // Orders 0 and +-1 have a float64 kernel some 150 times cheaper than other orders.
-            bool low_order = PyFloat_Check(nu.ptr()) || PyLong_Check(nu.ptr());
-            if (low_order) {
-                double v = PyFloat_Check(nu.ptr()) ? PyFloat_AsDouble(nu.ptr())
-                                                   : PyLong_AsDouble(nu.ptr());
-                low_order = v == 0 || v == 1 || v == -1;
-                PyErr_Clear();
-            }
-            return real_call<2, 1>("bessel_j", {nu, x}, {"nu", "x"}, o, low_order ? 50 : 7500,
+            // Orders 0 and +-1 have a float64 kernel some 13 times cheaper than other orders.
+            bool low_order = number_in(nu, {0.0, 1.0, -1.0});
+            return real_call<2, 1>("bessel_j", {nu, x}, {"nu", "x"}, o, low_order ? 60 : 800,
                                    [](const double* const* a, double* const* r, std::int64_t n,
                                       DomainCount& c) { sp::bessel_j(a[0], a[1], r[0], n, c); });
         },
         nb::arg("nu"), nb::arg("x"), nb::kw_only(), out,
         "Return the Bessel function of the first kind J_nu(x) of real order.");
-    PYST_BINARY(bessel_y, "nu", "x", 7500,
+    PYST_BINARY(bessel_y, "nu", "x", 4700,
                 "Return the Bessel function of the second kind Y_nu(x) of real order, x > 0.");
 
     // Airy functions with `derivative`.
@@ -586,7 +619,7 @@ void bind_special(nb::module_& parent) {
         #fn,                                                                                       \
         [](nb::handle x, nb::handle derivative, nb::handle o) {                                    \
             bool d = flag_arg(derivative, #fn, "derivative");                                      \
-            return real_call<1, 1>(#fn, {x}, {"x"}, o, 12000,                                      \
+            return real_call<1, 1>(#fn, {x}, {"x"}, o, 5000,                                       \
                                    [d](const double* const* a, double* const* y, std::int64_t n,   \
                                        DomainCount& c) { sp::fn(a[0], y[0], n, d, c); });          \
         },                                                                                         \
@@ -595,29 +628,29 @@ void bind_special(nb::module_& parent) {
     PYST_AIRY(airy_bi, "Return the Airy function Bi(x); `derivative=True` gives Bi'(x).");
 #undef PYST_AIRY
 
-    PYST_TERNARY(hyp1f1, "a", "b", "x", 10000,
+    PYST_TERNARY(hyp1f1, "a", "b", "x", 730,
                  "Return Kummer's confluent hypergeometric function 1F1(a; b; x).");
     m.def(
         "hyp2f1",
         [](nb::handle a, nb::handle b, nb::handle c, nb::handle x, nb::handle o) {
             return real_call<4, 1>(
-                "hyp2f1", {a, b, c, x}, {"a", "b", "c", "x"}, o, 20000,
+                "hyp2f1", {a, b, c, x}, {"a", "b", "c", "x"}, o, 1400,
                 [](const double* const* v, double* const* y, std::int64_t n, DomainCount& k) {
                     sp::hyp2f1(v[0], v[1], v[2], v[3], y[0], n, k);
                 });
         },
         nb::arg("a"), nb::arg("b"), nb::arg("c"), nb::arg("x"), nb::kw_only(), out,
         "Return the Gauss hypergeometric function 2F1(a, b; c; x) for x < 1.");
-    PYST_UNARY(ei, "x", 30, "Return the exponential integral Ei(x).");
-    PYST_BINARY(en, "n", "x", 3500,
+    PYST_UNARY(ei, "x", 55, "Return the exponential integral Ei(x).");
+    PYST_BINARY(en, "n", "x", 160,
                 "Return the generalized exponential integral E_n(x) for integer n >= 0 and "
                 "x >= 0.");
-    PYST_UNARY(si, "x", 60, "Return the sine integral Si(x).");
-    PYST_UNARY(ci, "x", 60, "Return the cosine integral Ci(x); nan for x < 0.");
+    PYST_UNARY(si, "x", 90, "Return the sine integral Si(x).");
+    PYST_UNARY(ci, "x", 90, "Return the cosine integral Ci(x); nan for x < 0.");
     m.def(
         "fresnel",
         [](nb::handle x, nb::handle o) {
-            return real_call<1, 2>("fresnel", {x}, {"x"}, o, 70,
+            return real_call<1, 2>("fresnel", {x}, {"x"}, o, 100,
                                    [](const double* const* a, double* const* y, std::int64_t n,
                                       DomainCount& c) { sp::fresnel(a[0], y[0], y[1], n, c); });
         },
@@ -649,7 +682,7 @@ void bind_special(nb::module_& parent) {
         "carlson_rj",
         [](nb::handle x, nb::handle y, nb::handle z, nb::handle p, nb::handle o) {
             return real_call<4, 1>(
-                "carlson_rj", {x, y, z, p}, {"x", "y", "z", "p"}, o, 2000,
+                "carlson_rj", {x, y, z, p}, {"x", "y", "z", "p"}, o, 400,
                 [](const double* const* a, double* const* r, std::int64_t n, DomainCount& c) {
                     sp::carlson_rj(a[0], a[1], a[2], a[3], r[0], n, c);
                 });
@@ -704,7 +737,7 @@ void bind_special(nb::module_& parent) {
         "jacobi_elliptic",
         [](nb::handle u, nb::handle mm, nb::handle o) {
             return real_call<2, 3>(
-                "jacobi_elliptic", {u, mm}, {"u", "m"}, o, 3000,
+                "jacobi_elliptic", {u, mm}, {"u", "m"}, o, 270,
                 [](const double* const* a, double* const* y, std::int64_t n, DomainCount& c) {
                     sp::jacobi_elliptic(a[0], a[1], y[0], y[1], y[2], n, c);
                 });
@@ -717,7 +750,7 @@ void bind_special(nb::module_& parent) {
         [](nb::handle x, nb::handle scaled, nb::handle o) {
             bool s = flag_arg(scaled, "erfc", "scaled");
             if (is_complex_argument(x)) {
-                return complex_call("erfc", x, o, 10000,
+                return complex_call("erfc", x, o, 150,
                                     [s](const Complex* z, Complex* w, std::int64_t n,
                                         DomainCount& c) { sp::erfc(z, w, n, s, c); });
             }
