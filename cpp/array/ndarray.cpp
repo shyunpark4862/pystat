@@ -16,6 +16,7 @@
 #include "array/iterate.hpp"
 #include "array/string_heap.hpp"
 #include "base/error.hpp"
+#include "strings/arrays.hpp"
 
 namespace pyst {
 
@@ -368,16 +369,10 @@ NDArray concat(const std::vector<NDArray>& arrays, std::int64_t axis, const char
         dtype = *joint;
         shape[static_cast<std::size_t>(ax)] += a.shape()[static_cast<std::size_t>(ax)];
     }
-    NDArray out = NDArray::allocate(dtype, shape);
     if (dtype == DType::String) {
-        bool shared = true;
-        for (const NDArray& a : arrays) {
-            shared = shared && a.strings() == first.strings();
-        }
-        if (shared) {
-            out.share_strings(first);
-        }
+        return strings::concat_arrays(arrays, ax, shape);
     }
+    NDArray out = NDArray::allocate(dtype, shape);
     std::int64_t position = 0;
     for (const NDArray& a : arrays) {
         Shape part = shape;

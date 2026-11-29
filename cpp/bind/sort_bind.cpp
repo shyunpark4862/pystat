@@ -30,6 +30,7 @@
 #include "base/thread_pool.hpp"
 #include "bind/bindings.hpp"
 #include "bind/convert.hpp"
+#include "strings/arrays.hpp"
 
 namespace pyst::bind {
 
@@ -195,27 +196,7 @@ NDArray flat(const NDArray& x) {
  * sort, search and compare strings through them.
  */
 NDArray string_codes(const NDArray& s) {
-    NDArray f = flat(s);
-    const auto* e = reinterpret_cast<const StringElement*>(f.data());
-    const StringHeap* heap = f.strings().get();
-    std::int64_t n = f.size();
-    std::vector<std::int64_t> order(static_cast<std::size_t>(n));
-    std::iota(order.begin(), order.end(), std::int64_t{0});
-    std::stable_sort(order.begin(), order.end(), [&](std::int64_t i, std::int64_t j) {
-        return string_of(e[i], heap) < string_of(e[j], heap);
-    });
-    NDArray codes = NDArray::allocate(DType::Int64, {n});
-    auto* c = reinterpret_cast<std::int64_t*>(codes.data());
-    std::int64_t rank = -1;
-    for (std::int64_t k = 0; k < n; ++k) {
-        std::int64_t i = order[static_cast<std::size_t>(k)];
-        if (k == 0 ||
-            string_of(e[i], heap) != string_of(e[order[static_cast<std::size_t>(k - 1)]], heap)) {
-            ++rank;
-        }
-        c[i] = rank;
-    }
-    return codes.reshaped(s.shape());
+    return strings::ranks(s);
 }
 
 /** Elements of the flattened `a` at `positions`; string results share a's heap. */
@@ -449,6 +430,17 @@ Unique unique_flat(const NDArray& x, bool first_order) {
             w[g] = p[u.first_index[static_cast<std::size_t>(g)]];
         }
     });
+    return u;
+}
+
+/** unique of a string array. */
+Unique string_unique(const NDArray& a, bool first_order) {
+    strings::Distinct s = first_order ? strings::first_unique(a) : strings::sorted_unique(a);
+    Unique u;
+    u.first_index = std::move(s.first_index);
+    u.inverse = std::move(s.inverse);
+    u.counts = std::move(s.counts);
+    u.values = pick(a, u.first_index);
     return u;
 }
 
@@ -828,6 +820,9 @@ void bind_sort(nb::module_& m) {
             int ax = axis_of(axis, a.ndim(), "sort");
             bool desc = bool_arg(descending, "sort", "descending");
             if (a.dtype() == DType::String) {
+                if (a.ndim() == 1 && !desc) {
+                    return maybe_without_gil(a.size(), [&] { return strings::sorted(a); });
+                }
                 return take_along(a, argsort({string_codes(a)}, ax, desc, true), ax);
             }
             return maybe_without_gil(a.size(), [&] { return sort(a, ax, desc); });
@@ -849,6 +844,13 @@ void bind_sort(nb::module_& m) {
                     }
                 } else {
                     arrays.push_back(array_arg(data, name, "x"));
+                }
+                if (!lexical && arrays.front().dtype() == DType::String &&
+                    arrays.front().ndim() == 1 && !bool_arg(descending, name, "descending")) {
+                    axis_of(axis, 1, name);
+                    bool_arg(stable, name, "stable");
+                    const NDArray& k = arrays.front();
+                    return maybe_without_gil(k.size(), [&] { return strings::sort_order(k); });
                 }
                 for (NDArray& k : arrays) {
                     k = k.dtype() == DType::String ? string_codes(k) : k;
@@ -931,8 +933,7 @@ void bind_sort(nb::module_& m) {
             }
             Unique u;
             if (a.dtype() == DType::String) {
-                u = unique_flat(string_codes(a), order == "first");
-                u.values = pick(a, u.first_index);
+                u = maybe_without_gil(a.size(), [&] { return string_unique(a, order == "first"); });
             } else {
                 u = unique_flat(a, order == "first");
             }
@@ -967,10 +968,7 @@ void bind_sort(nb::module_& m) {
             NDArray a = array_arg(x, "isin");
             NDArray vals = array_arg(values, "isin", "values");
             if (a.dtype() == DType::String && vals.dtype() == DType::String) {
-                NDArray joint;
-                auto [ca, cb] = joint_codes(a, vals, joint);
-                a = ca;
-                vals = cb;
+                return maybe_without_gil(a.size(), [&] { return strings::isin(a, vals); });
             }
             auto [fa, fb] = promoted_pair(a, vals, "isin");
             NDArray out = NDArray::allocate(DType::Bool, {fa.size()});

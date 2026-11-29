@@ -4,6 +4,7 @@
 import math
 import warnings
 
+import numpy as np
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -98,3 +99,51 @@ def test_where_concat_and_full():
     ]
     assert values(pyst.full((2,), "hi")) == ["hi", "hi"]
     assert values(pyst.zeros(2, dtype=pyst.string)) == ["", ""]
+
+
+def tricky_strings(n, seed=0):
+    # Shared prefixes of every length, embedded and trailing NUL characters, long equal strings,
+    # and enough elements to take the bucketed and partitioned paths.
+    rng = np.random.default_rng(seed)
+    pieces = ["", "\x00", "a", "a\x00", "ab", "abcdefgh", "abcdefghi", "é", "한국", "z" * 40]
+    out = []
+    for _ in range(n):
+        k = rng.integers(1, 4)
+        out.append("".join(pieces[j] for j in rng.integers(0, len(pieces), k)))
+    return out
+
+
+@pytest.mark.parametrize("n", [50, 40_000])
+def test_sorting_and_distinct_values_of_many_strings(n):
+    items = tricky_strings(n)
+    x = pyst.array(items)
+    order = sorted(range(n), key=lambda i: (items[i], i))
+    assert values(pyst.argsort(x)) == order
+    assert values(pyst.sort(x)) == sorted(items)
+    first = list(dict.fromkeys(items))
+    u, idx, inv, cnt = pyst.unique(
+        x, order="first", return_indices=True, return_inverse=True, return_counts=True
+    )
+    assert values(u) == first
+    assert values(idx) == [items.index(t) for t in first]
+    assert values(inv) == [first.index(t) for t in items]
+    assert values(cnt) == [items.count(t) for t in first]
+    srt = sorted(first)
+    u, inv = pyst.unique(x, return_inverse=True)
+    assert values(u) == srt and values(inv) == [srt.index(t) for t in items]
+    vocab = pyst.array(["a", "\x00", "abcdefghi", "z" * 40, "missing"])
+    assert values(pyst.isin(x, vocab)) == [t in values(vocab) for t in items]
+    assert values(pyst.searchsorted(pyst.sort(x), pyst.array(["a", "b"]))) == [
+        sum(t < "a" for t in items),
+        sum(t < "b" for t in items),
+    ]
+
+
+def test_concat_adopts_heaps_and_keeps_strings():
+    a = pyst.array([f"first heap string number {k}" for k in range(1000)])
+    b = pyst.array([f"second heap string number {k}" for k in range(1000)] + ["short"])
+    joined = pyst.concat([a, b, a[::-1]])
+    assert values(joined) == values(a) + values(b) + values(a)[::-1]
+    big = pyst.array(["x" * 100] * 1000)
+    small = pyst.concat([big[:1], b[:2]])
+    assert values(small) == ["x" * 100] + values(b)[:2]
