@@ -868,10 +868,19 @@ sampling = "log"
 points = 200
 sweep_points = 3000
 
+# Small a: the root falls below the smallest subnormal unless p is close to 1 (lower) or tiny
+# (upper), and its reference is then 0.
 [[gamma_inc_inv.domain]]
-a = [0.1, 1.0]
-p = [1e-3, 1.0]
+a = [1e-300, 1.0]
+p = [0.0, 1.0]
 sampling = "log"
+points = 300
+sweep_points = 5000
+
+[[gamma_inc_inv.domain]]
+a = [1e-3, 1.0]
+p = [0.0, 1.0]
+sampling = "uniform"
 points = 200
 sweep_points = 3000
 
@@ -893,9 +902,16 @@ points = 200
 sweep_points = 3000
 
 [[gamma_inc_inv_upper.domain]]
-a = [0.1, 1.0]
-p = [1e-3, 1.0]
+a = [1e-300, 1.0]
+p = [0.0, 1.0]
 sampling = "log"
+points = 300
+sweep_points = 5000
+
+[[gamma_inc_inv_upper.domain]]
+a = [1e-3, 1.0]
+p = [0.0, 1.0]
+sampling = "uniform"
 points = 200
 sweep_points = 3000
 
@@ -951,9 +967,8 @@ sampling = "uniform"
 points = 100
 sweep_points = 2000
 
-# For a below 1e-6 the complement is guaranteed above x = 0.01 only, which lies above the mean
-# a / (a + b) when b >= 1e-4: below the mean 1 - I is formed from I close to 1, and the
-# truncation of Stirling's series in log B(a, b) (about 1e-22) limits it.
+# For a below 1e-6, x <= 1/2 and b x <= 1 the complement comes from the series in powers of a
+# (1 - I is about a E_1(b x) there, far below the rounding of I).
 [beta_inc_upper]
 function = "pystat.special.beta_inc"
 options = { upper = true }
@@ -972,9 +987,17 @@ sweep_points = 8000
 
 [[beta_inc_upper.domain]]
 a = [1e-300, 1e-6]
-b = [1e-4, 1e8]
-x = [0.01, 1.0]
+b = [1e-300, 1e8]
+x = [0.0, 1.0]
 sampling = "log"
+points = 300
+sweep_points = 6000
+
+[[beta_inc_upper.domain]]
+a = [1e-12, 1e-6]
+b = [0.01, 1000.0]
+x = [0.0, 1.0]
+sampling = "uniform"
 points = 200
 sweep_points = 3000
 
@@ -1308,6 +1331,8 @@ sampling = "log"
 points = 300
 sweep_points = 10000
 
+# elliptic_rg is the reference generator's form from R_F and R_D: flint's own R_G loses its
+# accuracy for very unequal arguments.
 [carlson_rg]
 function = "pystat.special.carlson_rg"
 reference = "arb"
@@ -1324,9 +1349,17 @@ points = 1000
 sweep_points = 30000
 
 [[carlson_rg.domain]]
+x = [5e-324, 1.7976931348623157e308]
+y = [5e-324, 1.7976931348623157e308]
+z = [5e-324, 1.7976931348623157e308]
+sampling = "log"
+points = 500
+sweep_points = 20000
+
+[[carlson_rg.domain]]
 x = [0.0, 0.0]
-y = [1e-100, 1e100]
-z = [1e-100, 1e100]
+y = [5e-324, 1.7976931348623157e308]
+z = [5e-324, 1.7976931348623157e308]
 sampling = "log"
 points = 300
 sweep_points = 10000
@@ -1352,6 +1385,33 @@ x = [0.0, 0.0]
 y = [1e-20, 1e20]
 z = [1e-20, 1e20]
 p = [1e-20, 1e20]
+sampling = "log"
+points = 300
+sweep_points = 10000
+
+# Very unequal arguments: up to 1200 duplication steps, with the scaled form beyond 2^+-300.
+[carlson_rj_wide]
+function = "pystat.special.carlson_rj"
+extends = "carlson_rj"
+reference = "arb"
+expression = "elliptic_rj(x, y, z, p)"
+inputs = ["x", "y", "z", "p"]
+tolerance_ulp = 4
+
+[[carlson_rj_wide.domain]]
+x = [1e-300, 1e300]
+y = [1e-300, 1e300]
+z = [1e-300, 1e300]
+p = [1e-300, 1e300]
+sampling = "log"
+points = 500
+sweep_points = 20000
+
+[[carlson_rj_wide.domain]]
+x = [0.0, 0.0]
+y = [1e-300, 1e300]
+z = [1e-300, 1e300]
+p = [1e-300, 1e300]
 sampling = "log"
 points = 300
 sweep_points = 10000
@@ -1474,8 +1534,7 @@ points = 300
 sweep_points = 10000
 
 # Above m = 0.999 F is guaranteed with |phi| < 1.5 up to m = 1 (the integral diverges at m = 1
-# beyond pi / 2) and for all phi up to 0.9999999. E there reaches 19 ULP near phi = pi / 2,
-# where its two Carlson terms cancel, and stays outside.
+# beyond pi / 2) and for all phi up to 0.9999999.
 [elliptic_k_incomplete_near_one]
 function = "pystat.special.elliptic_k"
 extends = "elliptic_k_incomplete"
@@ -1495,6 +1554,31 @@ sweep_points = 10000
 [[elliptic_k_incomplete_near_one.domain]]
 m = [0.999, 0.9999999]
 phi = [-20.0, 20.0]
+sampling = "uniform"
+points = 300
+sweep_points = 10000
+
+# Above m = 0.999 E comes from DLMF 19.25.10, three non-negative terms (the two terms of the
+# usual form cancel near phi = pi / 2).
+[elliptic_e_incomplete_near_one]
+function = "pystat.special.elliptic_e"
+extends = "elliptic_e_incomplete"
+reference = "arb"
+expression = "elliptic_e_inc(phi, m)"
+inputs = ["m", "phi"]
+keyword_inputs = ["phi"]
+tolerance_ulp = 4
+
+[[elliptic_e_incomplete_near_one.domain]]
+m = [0.999, 1.0]
+phi = [-20.0, 20.0]
+sampling = "uniform"
+points = 300
+sweep_points = 10000
+
+[[elliptic_e_incomplete_near_one.domain]]
+m = [0.999, 1.0]
+phi = [1.5, 1.65]
 sampling = "uniform"
 points = 300
 sweep_points = 10000
@@ -1521,8 +1605,7 @@ points = 300
 sweep_points = 10000
 
 # Below n = -1 the value comes from Carlson's transformation of R_J, two positive terms for
-# m >= 0. For m < 0 the guaranteed domain starts at n = -40, below which q = 1 - m/n > 3/4: nearer
-# to m both forms cancel (9 ULP).
+# m >= 0, and for m < 0 while q = 1 - m/n > 3/4, where its negative term is small.
 [elliptic_pi_negative]
 function = "pystat.special.elliptic_pi"
 extends = "elliptic_pi"
@@ -1549,6 +1632,30 @@ sweep_points = 20000
 n = [-100.0, -1.0]
 m = [0.0, 0.9999999]
 sampling = "uniform"
+points = 500
+sweep_points = 20000
+
+# Below n = -1 with m < 0 and m / n >= 1/4, Carlson's transformation with the distinguished
+# argument 0 gives two positive terms (K and R_J of a smaller fourth argument).
+[elliptic_pi_negative_m]
+function = "pystat.special.elliptic_pi"
+extends = "elliptic_pi"
+reference = "arb"
+expression = "elliptic_pi(n, m)"
+inputs = ["n", "m"]
+tolerance_ulp = 3
+
+[[elliptic_pi_negative_m.domain]]
+n = [-40.0, -1.0]
+m = [-10.0, 0.0]
+sampling = "uniform"
+points = 500
+sweep_points = 20000
+
+[[elliptic_pi_negative_m.domain]]
+n = [-1e300, -1.0]
+m = [-1e6, 0.0]
+sampling = "log"
 points = 500
 sweep_points = 20000
 
@@ -1783,6 +1890,132 @@ sampling = "log-symmetric"
 points = 200
 sweep_points = 5000
 
+# m > 1 and m < 0: the reciprocal and imaginary modulus transformations, with the scaled argument
+# in double-double. For m > 1, dn(u | m) = cn(u sqrt(m) | 1/m) oscillates through zero and is
+# measured against the envelope 1 as well; for m < 0 it is positive and relative.
+[jacobi_elliptic_sn_outside]
+function = "pystat.special.jacobi_elliptic"
+output = 0
+extends = "jacobi_elliptic_sn"
+reference = "arb"
+expression = "jacobi_sn(u, m)"
+envelope = "1 + 0 * u"
+inputs = ["u", "m"]
+tolerance_ulp = 2
+
+[[jacobi_elliptic_sn_outside.domain]]
+u = [-20.0, 20.0]
+m = [1.0, 100.0]
+sampling = "uniform"
+points = 200
+sweep_points = 5000
+
+[[jacobi_elliptic_sn_outside.domain]]
+u = [-1e5, 1e5]
+m = [1.0, 1e6]
+sampling = "log-symmetric"
+points = 200
+sweep_points = 5000
+
+[[jacobi_elliptic_sn_outside.domain]]
+u = [-20.0, 20.0]
+m = [-100.0, 0.0]
+sampling = "uniform"
+points = 200
+sweep_points = 5000
+
+[[jacobi_elliptic_sn_outside.domain]]
+u = [-1e5, 1e5]
+m = [-1e6, -0.001]
+sampling = "log-symmetric"
+points = 200
+sweep_points = 5000
+
+[jacobi_elliptic_cn_outside]
+function = "pystat.special.jacobi_elliptic"
+output = 1
+extends = "jacobi_elliptic_cn"
+reference = "arb"
+expression = "jacobi_cn(u, m)"
+envelope = "1 + 0 * u"
+inputs = ["u", "m"]
+tolerance_ulp = 3
+
+[[jacobi_elliptic_cn_outside.domain]]
+u = [-20.0, 20.0]
+m = [1.0, 100.0]
+sampling = "uniform"
+points = 200
+sweep_points = 5000
+
+[[jacobi_elliptic_cn_outside.domain]]
+u = [-1e5, 1e5]
+m = [1.0, 1e6]
+sampling = "log-symmetric"
+points = 200
+sweep_points = 5000
+
+[[jacobi_elliptic_cn_outside.domain]]
+u = [-20.0, 20.0]
+m = [-100.0, 0.0]
+sampling = "uniform"
+points = 200
+sweep_points = 5000
+
+[[jacobi_elliptic_cn_outside.domain]]
+u = [-1e5, 1e5]
+m = [-1e6, -0.001]
+sampling = "log-symmetric"
+points = 200
+sweep_points = 5000
+
+[jacobi_elliptic_dn_reciprocal]
+function = "pystat.special.jacobi_elliptic"
+output = 2
+extends = "jacobi_elliptic_dn"
+reference = "arb"
+expression = "jacobi_dn(u, m)"
+envelope = "1 + 0 * u"
+inputs = ["u", "m"]
+tolerance_ulp = 3
+
+[[jacobi_elliptic_dn_reciprocal.domain]]
+u = [-20.0, 20.0]
+m = [1.0, 100.0]
+sampling = "uniform"
+points = 200
+sweep_points = 5000
+
+[[jacobi_elliptic_dn_reciprocal.domain]]
+u = [-1e5, 1e5]
+m = [1.0, 1e6]
+sampling = "log-symmetric"
+points = 200
+sweep_points = 5000
+
+[jacobi_elliptic_dn_imaginary]
+function = "pystat.special.jacobi_elliptic"
+output = 2
+extends = "jacobi_elliptic_dn"
+reference = "arb"
+expression = "jacobi_dn(u, m)"
+inputs = ["u", "m"]
+tolerance_ulp = 3
+
+[[jacobi_elliptic_dn_imaginary.domain]]
+u = [-20.0, 20.0]
+m = [-100.0, 0.0]
+sampling = "uniform"
+points = 200
+sweep_points = 5000
+
+[[jacobi_elliptic_dn_imaginary.domain]]
+u = [-1e5, 1e5]
+m = [-1e6, -0.001]
+sampling = "log-symmetric"
+points = 200
+sweep_points = 5000
+
 # --- Owen's T -------------------------------------------------------------------------------------
 
 # owens_t is the reference generator's rigorous integral (|a| <= 1) with the identity for |a| > 1.
@@ -1837,6 +2070,13 @@ x = [0.0, 30.0]
 sampling = "uniform"
 points = 1000
 sweep_points = 30000
+
+[[bessel_i.domain]]
+nu = [0.0, 50.0]
+x = [5e-324, 0.01]
+sampling = "log"
+points = 300
+sweep_points = 10000
 
 # Negative non-integer orders give zeros: the error is measured against |I_nu| + I_|nu|.
 [bessel_i_negative]
@@ -1905,6 +2145,13 @@ sampling = "log"
 points = 1000
 sweep_points = 30000
 
+[[bessel_i_log.domain]]
+nu = [0.0, 1e4]
+x = [5e-324, 0.01]
+sampling = "log"
+points = 300
+sweep_points = 10000
+
 [bessel_k]
 function = "pystat.special.bessel_k"
 reference = "arb"
@@ -1933,6 +2180,21 @@ sampling = "uniform"
 points = 1000
 sweep_points = 30000
 
+# Small arguments: K grows like (2/x)^|nu| and overflows to inf beyond the float64 range.
+[[bessel_k.domain]]
+nu = [-50.0, 0.0]
+x = [5e-324, 0.01]
+sampling = "log"
+points = 200
+sweep_points = 5000
+
+[[bessel_k.domain]]
+nu = [0.0, 50.0]
+x = [5e-324, 0.01]
+sampling = "log"
+points = 300
+sweep_points = 10000
+
 [bessel_k_scaled]
 function = "pystat.special.bessel_k"
 options = { scaled = true }
@@ -1954,6 +2216,20 @@ x = [0.01, 1e5]
 sampling = "log"
 points = 1000
 sweep_points = 30000
+
+[[bessel_k_scaled.domain]]
+nu = [-50.0, 0.0]
+x = [5e-324, 0.01]
+sampling = "log"
+points = 200
+sweep_points = 5000
+
+[[bessel_k_scaled.domain]]
+nu = [0.0, 50.0]
+x = [5e-324, 0.01]
+sampling = "log"
+points = 300
+sweep_points = 10000
 
 [bessel_k_log]
 function = "pystat.special.bessel_k"
@@ -1977,6 +2253,20 @@ x = [0.01, 1e5]
 sampling = "log"
 points = 1000
 sweep_points = 30000
+
+[[bessel_k_log.domain]]
+nu = [-50.0, 0.0]
+x = [5e-324, 0.01]
+sampling = "log"
+points = 200
+sweep_points = 5000
+
+[[bessel_k_log.domain]]
+nu = [0.0, 1e4]
+x = [5e-324, 0.01]
+sampling = "log"
+points = 300
+sweep_points = 10000
 
 # --- Bessel functions J and Y ----------------------------------------------------------------------
 
@@ -2810,6 +3100,37 @@ x = [-1000000000000000.0, -30.0]
 sampling = "log"
 points = 300
 sweep_points = 6000
+
+# Large parameters with c >= a + b, where 2F1 stays finite up to x = 1 (near 1 the steps of the
+# hypergeometric equation are held to |lambda| h <= 24). Beyond these boxes the reference
+# generator fails (flint's 2F1 is not finite where the value or its series terms are huge, and
+# at some points with c in the hundreds and x below 0.9).
+[[hyp2f1.domain]]
+a = [0.0, 250.0]
+b = [0.0, 250.0]
+c = [500.0, 1000.0]
+x = [0.9, 0.999999999999]
+sampling = "uniform"
+points = 100
+sweep_points = 2000
+
+[[hyp2f1.domain]]
+a = [0.0, 50.0]
+b = [0.0, 500.0]
+c = [550.0, 1000.0]
+x = [0.9, 0.999999999999]
+sampling = "uniform"
+points = 100
+sweep_points = 2000
+
+[[hyp2f1.domain]]
+a = [0.0, 500.0]
+b = [0.0, 500.0]
+c = [1000.0, 1000.0]
+x = [0.9, 0.999999999999]
+sampling = "uniform"
+points = 100
+sweep_points = 1000
 
 # --- Complex arguments ----------------------------------------------------------------------------
 

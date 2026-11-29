@@ -163,7 +163,13 @@ function. Functions are added in dependency order; each section is written when 
   Wilson–Hilferty or the leading term of a tail, by Newton's method on `log F` against `log x`
   inside a bracket. Near the root the residual is `log1p((F − t) / t)` with F in double-double
   (the series is summed to double-double accuracy and 1 − P serves as Q), so x is limited neither
-  by the condition number (about 1/a) nor by a difference of two logarithms of size 700.
+  by the condition number (about 1/a) nor by a difference of two logarithms of size 700. Where Q
+  comes from Gautschi's form, the inverse evaluates it in double-double (`expm1` by its Taylor
+  series for small arguments, `log Γ(1 + a)` by its ζ series below a = 10⁻³): for tiny x,
+  Q ≈ a (−log x − γ) and the root amplifies its relative error by |log x|. Bisection takes the
+  geometric mean as `√u √v` where the product of the ends underflows. Roots below the smallest
+  subnormal number are 0 (the reference generator returns 0 or the smallest subnormal when both
+  ends of its bracket lie on one side of the target and the root is below it).
 - References: P comes from a certified series in the reference generator (flint's lower
   incomplete gamma is unreliable for large a); inverses are `arb-root` references, the float64
   nearest to the root found by bisection over float64 bit patterns.
@@ -177,9 +183,18 @@ function. Functions are added in dependency order; each section is written when 
   x below the mean a/(a + b), and 1 − I from it; above, the same fraction for
   `I_(1−x)(b, a) = 1 − I_x(a, b)` with `1 − x` exact, and I = 1 minus it. The fraction stops at
   a relative change of 1e-20; below the mean I lies close to 1 for small a, and when it exceeds
-  0.999 the fraction runs on to 1e-30 so that 1 − I keeps its digits. For a below 1e-6 and x
-  below the mean the truncation of Stirling's series in `log B(a, b)` (about 1e-22 absolute)
-  limits 1 − I, so the complement is guaranteed for those a only above x = 0.01.
+  0.999 the fraction runs on to 1e-30 so that 1 − I keeps its digits. `log a` in the prefix is a
+  double-double for a ≥ 10⁵, and for a ≥ 8 when b ≤ 10⁻⁶ (in float64 it costs about
+  |log a|/2 ULP, which reaches 4 ULP there).
+- For a ≤ 10⁻⁶, x ≤ 1/2 and b x ≤ 1, 1 − I comes from the series in powers of a (DLMF 8.17.7;
+  DiDonato and Morris's APSER is its first-order form): with I = xᵃ G (1 + a S),
+  `G = Γ(a + b) / (Γ(1 + a) Γ(b))`, `S = Σₙ≥₁ (1 − b)ₙ xⁿ / (n! (n + a))`,
+  `1 − I = −expm1(L) − e^L a S`, `L = a log x + log G` and
+  `log G = −log1p(a/b) + a (ψ(1 + b) + γ) + a²/2 (ψ′(1 + b) − ζ(2)) + a³/6 (ψ″(1 + b) + 2ζ(3))`
+  (the neglected terms are below 10⁻²⁴ a). 1 − I is about a E₁(b x) there, far below the
+  rounding of I, and the continued fraction of `I_(1−x)(b, a)` converges only for b x > 1. ψ
+  comes from its asymptotic series after an upward shift to 16, in double-double, since
+  `log x + ψ(1 + b)` cancels for b x near 1.
 - `beta_inc_inv(a, b, p)` solves `I_z(α, β) = t` with `t ≤ 1/2`, where `z = x` or, through the
   symmetry, `z = 1 − x` with the parameters swapped. The unknown is z when the root is at most
   1/2 (I at 1/2 is at least t) and `w = 1 − z` otherwise, so it is never close to 1. The start is
@@ -225,7 +240,11 @@ function. Functions are added in dependency order; each section is written when 
   arguments; Carlson's later form `R_C(1, 1 + e)` cancels in `1 + e` when p is small. For p < 0
   the principal value follows from R_J at `q = y + (z − y)(y − x)/(y − p) > 0` (x ≤ y ≤ z):
   `(y − p) R_J(p) = (q − y) R_J(q) − 3 R_F + 3 √y R_C(xz, pq)`, combined in double-double with
-  R_F in double-double.
+  R_F in double-double. Arguments beyond 2^±300 (up to 10⁶⁰⁰ apart) take a scaled form of the
+  same duplication: the term is `R_C(r², p) / (p + λ)` with `r = α^(1/2) / (p + λ)` formed
+  without products of three arguments, the arguments are scaled up by 4¹⁰⁰ whenever their mean
+  falls below 2⁻¹⁰⁰ (`R_J(4ʲ v) = 8⁻ʲ R_J(v)`), the weights of the terms and deviations are
+  powers of two kept as exponents, and the sum is rounded into the float64 range once.
 - R_C uses `atan` and `atanh` or `acosh` forms, never `acos(sqrt(x/y))`, which loses its accuracy
   as x approaches y.
 - R_G from R_F and R_D with the middle argument as z, so that all terms are non-negative
@@ -238,7 +257,14 @@ function. Functions are added in dependency order; each section is written when 
   of `R_F + (n/3) R_J(0, 1 − m, 1, 1 − n)` cancel as n falls below −1; Carlson's transformation
   of R_J (DLMF 19.21.12) with the distinguished argument 1 and `q = 1 − m/n` gives
   `Π = −m/(3n) R_J(0, 1 − m, 1, q) + π / (2 √((1 − n) q))`, two positive terms for m ≥ 0, used
-  for m ≥ 0 and, for m < 0, while q > 1/4 (where it is the more accurate form).
+  for m ≥ 0 and, for m < 0, while q > 3/4. For m < 0 below that, the distinguished argument 0
+  (DLMF 19.21.12 as x → 0, where the R_C term vanishes) gives
+  `Π = (K(m) − (n/3) q′ R_J(0, 1 − m, 1, q′)) / (1 − n)`, `q′ = (1 − m)/(1 − n)`, two positive
+  terms for every m.
+- Incomplete E above m = 0.999: DLMF 19.25.10 scaled by sin² r,
+  `E = (1 − m) s R_F(c², y, 1) + m (1 − m) s³ R_D(c², 1, y) / 3 + m s c / √y` with s = sin r,
+  c = cos r, y = c² + (1 − m) s², three non-negative terms; the usual form cancels near
+  φ = π/2.
 - `jacobi_elliptic(u, m)`: u is reduced modulo 2K (K in double-double, with the sign changes of sn
   and cn). For m ≤ 1/2 the descending Landen scheme (AGM): `φ_N = 2ᴺ a_N u`,
   `φ_(n−1) = (φ_n + asin(c_n sin φ_n / a_n)) / 2`, sn = sin φ₀, cn = cos φ₀ and
@@ -248,8 +274,11 @@ function. Functions are added in dependency order; each section is written when 
   the expansions about m = 1 to first order in k'² (DLMF 22.10.ii) apply; the scaled argument
   `u / Π(1 + k₂')` is a double-double and the steps back up run in double-double. m = 0 and 1 give
   the circular and hyperbolic functions; m > 1 and m < 0 use the reciprocal and imaginary modulus
-  transformations (outside the guaranteed domain: the rounding of the scaled argument costs
-  tens of ULP). sn and cn are measured against the envelope 1.
+  transformations (DLMF 22.17) with the scaled argument `u √m` or `u √(1 − m)` and the
+  complementary parameter `(m − 1)/m` or `1/(1 − m)` of the new modulus in double-double, so that
+  neither rounding enters the reduction modulo 2K; the reduced argument stays a double-double
+  for the ascending scheme. sn and cn are measured against the envelope 1, and so is dn for
+  m > 1, where it is cn of the reciprocal modulus and has zeros.
 
 ## 10. Owen's T
 
@@ -280,6 +309,13 @@ function. Functions are added in dependency order; each section is written when 
   apart); `I_(ν+1)/I_ν` from its continued fraction, the downward recurrence to μ, the
   Wronskian `I K′ − I′ K = −1/x`, and the upward recurrence of K, both recurrences in
   double-double. For x² ≤ 4(ν + 1) I is the power series with its positive terms instead.
+  Below x = 0.01, where |μ log(x/2)| exceeds 1, the exponentials `(x/2)^∓μ`, cosh and sinh of
+  Temme's series are formed in double-double (their rounded argument would cost up to 370 ULP
+  for subnormal x).
+- x < 2⁻¹²⁸ (orders below 50): with x = y 2⁻ˢ, the values `B_k = 2⁻ˢᵏ K_(μ+k)` satisfy
+  `B_(k+1) = (2(μ + k)/y) B_k + 2⁻²ˢ B_(k−1)`, whose factors stay in range, and K_ν is
+  `B_n 2ˢⁿ` as `m · 2ᵉ`; I is the leading term of its series. K is then finite and correct
+  down to the smallest subnormal x, and inf only where it exceeds the float64 range.
 - Negative orders: `K_(−ν) = K_ν`, `I_(−ν) = I_ν + (2/π) sin(νπ) K_ν` with the terms aligned on
   their exponents. Negative x for integer ν by parity; I_ν of negative non-integer order and
   negative x is `nan`.
@@ -355,9 +391,14 @@ function. Functions are added in dependency order; each section is written when 
   singular point, carry them to the target, with w exact in double-double. This needs no limit
   forms when c − a − b is an integer, and costs about 110 terms per halving of w. Following K
   instead of 2F1 keeps the part singular at 1, whose coefficient is a multiple of pq, to full
-  relative precision when pq is tiny; K is rescaled by powers of two on the way.
+  relative precision when pq is tiny; K is rescaled by powers of two on the way. Locally K behaves
+  like `e^(λt)` with `z w λ² + B λ − pq = 0`, `B = c − (p + q + 1) z`; a Taylor step of length h
+  sums terms up to `e^(|λ| h)`, with alternating signs when λ < 0, so steps are held to
+  `|λ| h ≤ 24`. With parameters in the hundreds this takes up to a few thousand steps near
+  x = 1 (about 1 to 3 ms) instead of returning `nan` or wrong values.
 - Contracts for `hyp2f1`: c > 0 and one form with terms of one sign, for all x < 1, sampled up to
-  1 − 10⁻¹² and down to −10¹⁵. The results are correctly rounded in every sample.
+  1 − 10⁻¹² and down to −10¹⁵, and parameters up to 500 with c ≥ a + b above x = 0.9. The
+  results are correctly rounded in every sample.
 
 ## 15. Complex arguments
 

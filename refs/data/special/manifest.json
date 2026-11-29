@@ -73,8 +73,8 @@
       "x",
       "reference"
     ],
-    "count": 2000,
-    "key": "54ce9f81d417bc6c"
+    "count": 2300,
+    "key": "4a5d27ee9ebb95d1"
   },
   "bessel_i_log": {
     "columns": [
@@ -83,8 +83,8 @@
       "reference",
       "envelope"
     ],
-    "count": 1000,
-    "key": "cde0578c4a118331"
+    "count": 1300,
+    "key": "6b61fb1c62355c92"
   },
   "bessel_i_negative": {
     "columns": [
@@ -158,8 +158,8 @@
       "x",
       "reference"
     ],
-    "count": 2300,
-    "key": "b4fb934dfd4fa725"
+    "count": 2800,
+    "key": "e096f3505004b4db"
   },
   "bessel_k_log": {
     "columns": [
@@ -168,8 +168,8 @@
       "reference",
       "envelope"
     ],
-    "count": 1300,
-    "key": "b27994a40333d0bb"
+    "count": 1800,
+    "key": "3c8c3d96404ad5bb"
   },
   "bessel_k_scaled": {
     "columns": [
@@ -177,8 +177,8 @@
       "x",
       "reference"
     ],
-    "count": 1300,
-    "key": "101f9b2699e7edcd"
+    "count": 1800,
+    "key": "4b7989c66ddbe89d"
   },
   "bessel_y": {
     "columns": [
@@ -236,8 +236,8 @@
       "x",
       "reference"
     ],
-    "count": 2800,
-    "key": "cc5b8032e89e484f"
+    "count": 3100,
+    "key": "4721d196b34e7ef5"
   },
   "binomial": {
     "columns": [
@@ -275,8 +275,8 @@
       "z",
       "reference"
     ],
-    "count": 1300,
-    "key": "9035ed7ff92ca535"
+    "count": 1800,
+    "key": "f8597faa48842607"
   },
   "carlson_rj": {
     "columns": [
@@ -300,6 +300,17 @@
     ],
     "count": 300,
     "key": "16c89ec1a882e66c"
+  },
+  "carlson_rj_wide": {
+    "columns": [
+      "x",
+      "y",
+      "z",
+      "p",
+      "reference"
+    ],
+    "count": 800,
+    "key": "11ac3a3e46126a08"
   },
   "ci": {
     "columns": [
@@ -350,6 +361,15 @@
     ],
     "count": 1600,
     "key": "4412deb248d7bb80"
+  },
+  "elliptic_e_incomplete_near_one": {
+    "columns": [
+      "m",
+      "phi",
+      "reference"
+    ],
+    "count": 600,
+    "key": "4ef94113c9f85004"
   },
   "elliptic_k": {
     "columns": [
@@ -404,6 +424,15 @@
     ],
     "count": 1500,
     "key": "03c0b77a7c19ab8e"
+  },
+  "elliptic_pi_negative_m": {
+    "columns": [
+      "n",
+      "m",
+      "reference"
+    ],
+    "count": 1000,
+    "key": "a4fe4f4533fceb97"
   },
   "elliptic_pi_principal": {
     "columns": [
@@ -667,8 +696,8 @@
       "p",
       "reference"
     ],
-    "count": 400,
-    "key": "4c54771b61cc0ba2"
+    "count": 700,
+    "key": "fa32693655c61e1f"
   },
   "gamma_inc_inv_upper": {
     "columns": [
@@ -676,8 +705,8 @@
       "p",
       "reference"
     ],
-    "count": 400,
-    "key": "11310ee6187e796b"
+    "count": 700,
+    "key": "1e1c3d4a305d6741"
   },
   "gamma_inc_upper": {
     "columns": [
@@ -706,8 +735,8 @@
       "x",
       "reference"
     ],
-    "count": 5780,
-    "key": "be86ac351aeddfe5"
+    "count": 6080,
+    "key": "a1f6a63cab5deae2"
   },
   "jacobi_elliptic_cn": {
     "columns": [
@@ -738,6 +767,16 @@
     "count": 200,
     "key": "edc4e39ebac0bee0"
   },
+  "jacobi_elliptic_cn_outside": {
+    "columns": [
+      "u",
+      "m",
+      "reference",
+      "envelope"
+    ],
+    "count": 800,
+    "key": "f9814f2f576d7884"
+  },
   "jacobi_elliptic_dn": {
     "columns": [
       "u",
@@ -746,6 +785,15 @@
     ],
     "count": 1200,
     "key": "f1fb70945394b77a"
+  },
+  "jacobi_elliptic_dn_imaginary": {
+    "columns": [
+      "u",
+      "m",
+      "reference"
+    ],
+    "count": 400,
+    "key": "0558c214d16e73a2"
   },
   "jacobi_elliptic_dn_near_one": {
     "columns": [
@@ -764,6 +812,16 @@
     ],
     "count": 200,
     "key": "edc4e39ebac0bee0"
+  },
+  "jacobi_elliptic_dn_reciprocal": {
+    "columns": [
+      "u",
+      "m",
+      "reference",
+      "envelope"
+    ],
+    "count": 400,
+    "key": "84d97e4dffbec27c"
   },
   "jacobi_elliptic_sn": {
     "columns": [
@@ -793,6 +851,16 @@
     ],
     "count": 200,
     "key": "3b5c7d589aedf61e"
+  },
+  "jacobi_elliptic_sn_outside": {
+    "columns": [
+      "u",
+      "m",
+      "reference",
+      "envelope"
+    ],
+    "count": 800,
+    "key": "d6d7846a421ebe68"
   },
   "lambert_w": {
     "columns": [
