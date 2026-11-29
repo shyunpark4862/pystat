@@ -303,3 +303,20 @@ def test_cast_warning_totals_count_each_converted_value_once():
         x[0] = 300
     with pytest.warns(pyst.warnings.CastWarning, match=r"^__add__: 1 of 1 "):
         x + 300
+
+
+def test_float32_cast_keeps_the_callers_floating_point_flags():
+    import ctypes
+
+    libc = ctypes.CDLL(None)
+    overflow, underflow = 4, 8  # FE_OVERFLOW and FE_UNDERFLOW on arm64
+    flags = overflow | underflow
+    x = pyst.full((5000,), 1.5)
+    libc.feclearexcept(flags)
+    libc.feraiseexcept(overflow)
+    x.astype(pyst.float32)
+    assert libc.fetestexcept(flags) == overflow
+    libc.feclearexcept(flags)
+    with pytest.warns(pyst.warnings.CastWarning):
+        pyst.full((5000,), 1e300).astype(pyst.float32)
+    assert libc.fetestexcept(flags) == 0

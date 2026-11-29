@@ -205,7 +205,8 @@ constexpr std::int64_t kNarrowDirect = 256;
  * The test is the cumulative overflow and underflow flags of the FPSR, which the conversion
  * instructions raise as a side effect: a finite value that becomes infinite overflows, and a
  * nonzero value that becomes zero underflows (an inexact subnormal result raises underflow as
- * well, and the caller's count then finds nothing). The flags are those of the calling thread.
+ * well, and the caller's count then finds nothing). The flags are those of the calling thread;
+ * their state on entry is saved and restored, so that the caller's own flags survive the cast.
  *
  * Testing the flags is defined only where FENV_ACCESS is on (C++ [cfenv.syn], C11 7.6.1), so
  * the pragma covers this function. clang then emits every conversion of it as a constrained
@@ -219,7 +220,10 @@ constexpr std::int64_t kNarrowDirect = 256;
  */
 bool narrow_float64_chunk(float* dst, const double* src, std::int64_t n) {
 #pragma STDC FENV_ACCESS ON
-    std::feclearexcept(FE_OVERFLOW | FE_UNDERFLOW);
+    constexpr int kFlags = FE_OVERFLOW | FE_UNDERFLOW;
+    std::fexcept_t saved;
+    std::fegetexceptflag(&saved, kFlags);
+    std::feclearexcept(kFlags);
     std::int64_t i = 0;
     // Element-aligned vectors, read and written through memcpy.
     using Double4 = double __attribute__((vector_size(32), aligned(8)));
@@ -235,7 +239,9 @@ bool narrow_float64_chunk(float* dst, const double* src, std::int64_t n) {
     for (; i < n; ++i) {
         dst[i] = static_cast<float>(src[i]);
     }
-    return std::fetestexcept(FE_OVERFLOW | FE_UNDERFLOW) != 0;
+    const bool raised = std::fetestexcept(kFlags) != 0;
+    std::fesetexceptflag(&saved, kFlags);
+    return raised;
 }
 
 /**
