@@ -452,13 +452,21 @@ function. Functions are added in dependency order; each section is written when 
 
 ## 14. Hypergeometric functions
 
-- `hyp1f1(a, b, x)`: the series `Σ (a)ₖ/(b)ₖ xᵏ/k!` in double-double, carried as `m · 2ᵉ`, with
-  every `a + k` and `b + k` exact. For x < 0 Kummer's transformation
+- **Series kernel** (1F1 and the series of 2F1): each term ratio `N/D`, `N = (p + k)(q + k) z`,
+  `D = (c + k)(k + 1)`, is formed as hi + lo from the exact sums `p + k = ((i + k) + f) + l`
+  (p split once into an integer i, a fraction f and the low part l, so one fast two-sum gives
+  the sum; a rounded `p + k` would repeat its rounding error in every term of a binade) with
+  fused multiply-adds and one division, two ratios per NEON vector. Terms are carried as
+  unnormalized hi + lo (about 100 bits) instead of full double-double operations; the second
+  term of a pair comes from the first term of the pair before times the product of both ratios,
+  so one product per pair lies on the dependency chain, and the sum is the compensated
+  accumulator. The ratios of the next pair are formed one step ahead, so the tail test needs no
+  division. Values are carried as `m · 2ᵉ`.
+- `hyp1f1(a, b, x)`: the series `Σ (a)ₖ/(b)ₖ xᵏ/k!`. For x < 0 Kummer's transformation
   `1F1(a; b; x) = eˣ 1F1(b − a; b; −x)` with `b − a` exact in double-double makes the terms of
-  one sign for a ≤ b; `eˣ` comes from the double-double exponential as `m · 2ᵉ`. The series stop
-  once the bound `t ρ/(1 − ρ)` of the tail is below 10⁻²⁴ of the sum (ρ the next term ratio, or its
-  limit |z| if larger), and the Taylor steps of `hyp2f1` at 10⁻²⁸; the term ratios are formed
-  apart from the terms, so one product and one compensated addition lie on the dependency chain.
+  one sign for a ≤ b; `eˣ` comes from `exp_ext_dd` of the reduced argument as `m · 2ᵉ`. The
+  series stop once the bound `t ρ/(1 − ρ)` of the tail is below 2⁻⁶⁴ of the sum (ρ the next term
+  ratio, or its limit |z| if larger), and the Taylor steps of `hyp2f1` at 10⁻²⁸.
   For |x| > 750 Kummer's asymptotic expansion `Γ(b)/Γ(b − a) |x|^(−a) Σ (a)ₛ(1 + a − b)ₛ/s! |x|^(−s)` (x < 0)
   or `Γ(b)/Γ(a) eˣ x^(a−b) Σ (b − a)ₛ(1 − a)ₛ/s! x^(−s)` (x > 0) replaces the series when its
   terms fall below the rounding level before they grow; the other half of each expansion is
@@ -466,13 +474,12 @@ function. Functions are added in dependency order; each section is written when 
 - At a pole b = −n the value is `nan` unless a = −m with m ≤ n, where the series stops first.
 - Contracts: the guaranteed domain is where 1F1 has no real zeros: x ≥ 0 with a ≥ 0, and x ≤ 0
   with a ≤ b (a ≤ 0 and a staircase of boxes under the diagonal), b > 0. There the series has
-  terms of one sign and the results are correctly rounded in every sample.
-- `hyp2f1(a, b, c, x)`, x < 1: the series `Σ (a)ₖ(b)ₖ/(c)ₖ zᵏ/k!` in double-double as
-  `m · 2ᵉ`, in one of four forms chosen so that its terms have one sign where possible: direct
+  terms of one sign and the results are within 1 ULP in every sample.
+- `hyp2f1(a, b, c, x)`, x < 1: the series `Σ (a)ₖ(b)ₖ/(c)ₖ zᵏ/k!` as `m · 2ᵉ`, in one of four forms chosen so that its terms have one sign where possible: direct
   (z = x); Euler's `(1 − x)^(c−a−b) 2F1(c − a, c − b; c; x)` for x > 0; Pfaff's
   `(1 − x)^(−a) 2F1(a, c − b; c; x/(x − 1))`, or with a and b exchanged, for x < 0. The parameter
-  differences and z are exact in double-double, and the powers come from `exp_dd(p log_dd(w))`
-  as `m · 2ᵉ`. Non-positive integer a or b give the polynomial at any x; a pole c = −n gives
+  differences and z are exact in double-double, and the powers come from
+  `exp_ext_dd(p log_ext(w))` as `m · 2ᵉ` (about 70 bits). Non-positive integer a or b give the polynomial at any x; a pole c = −n gives
   `nan` unless the polynomial stops first. At x = 1 the value is ∞ when every term is positive
   and c ≤ a + b; x > 1 gives `nan`.
 - When the argument z of the chosen form exceeds 0.9 (x near 1, or x below −9 through Pfaff's
@@ -488,7 +495,7 @@ function. Functions are added in dependency order; each section is written when 
   x = 1 (about 1 to 3 ms) instead of returning `nan` or wrong values.
 - Contracts for `hyp2f1`: c > 0 and one form with terms of one sign, for all x < 1, sampled up to
   1 − 10⁻¹² and down to −10¹⁵, and parameters up to 500 with c ≥ a + b above x = 0.9. The
-  results are correctly rounded in every sample.
+  results are within 1 ULP in every sample.
 
 ## 15. Complex arguments
 
