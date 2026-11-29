@@ -97,6 +97,10 @@ Commits are small, go to `main`, and have English messages.
   algebra backward stable (≤ c·n·ε); iterative methods meet the requested tolerance.
 - A contract's tolerance is the measured largest error over the sweep, rounded up to a whole ULP.
   The owner is asked only when a function misses its target above or needs more than 8 ULP.
+- A tolerance tighter than the target is not a reason to stay slow. When keeping it needs
+  extended precision at every step and the function then misses its speed target, it moves to a
+  float64 algorithm, and the tolerance becomes that algorithm's measured largest error, rounded
+  up, at most 8 ULP.
 
 ### 5.3 Tests
 - pytest, hypothesis and pytest-xdist. Tiers: `quick` (every commit), `deep` (end of a layer),
