@@ -6,6 +6,7 @@
  */
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <map>
@@ -90,6 +91,33 @@ public:
                 }
             }
             break;
+        }
+    }
+
+    /**
+     * DCT-II of `w` lines without the interleaved input and output buffers: load(j, row) puts
+     * value j of every line into `row` (w values), already in the even/odd order of the kernel,
+     * and store(k, row) takes the w results k. The arithmetic is that of run.
+     */
+    template <class Load, class Store>
+    void dct2_lines(Load load, Store store, T f, T* r, C* c, std::int64_t w) const {
+        std::int64_t n = n_;
+        const T f2 = 2 * f;
+        for (std::int64_t j = 0; j < n; ++j) {
+            load(j, r + (j % 2 == 0 ? j / 2 : n - 1 - j / 2) * w);
+        }
+        std::int64_t h = n / 2;
+        real_->forward(r, c, c + (h + 1) * w, w);
+        std::array<T, 64> out{};
+        for (std::int64_t k = 0; k < n; ++k) {
+            bool low = k <= h;
+            C t =
+                low ? post_[static_cast<std::size_t>(k)] : upper_[static_cast<std::size_t>(n - k)];
+            const C* ck = c + (low ? k : n - k) * w;
+            for (std::int64_t l = 0; l < w; ++l) {
+                out[static_cast<std::size_t>(l)] = f2 * mul_real(t, low ? ck[l] : std::conj(ck[l]));
+            }
+            store(k, out.data());
         }
     }
 
@@ -407,6 +435,31 @@ void trig_lines(const T* src, T* dst, const Lines& g, std::int64_t n, const RowS
         return;
     }
     std::int64_t width = line_width(g, n, sizeof(T));
+    if (kernel_of(s) == kDct2 && !s.sine && in_end < 0 && g.length == n && width <= 64) {
+        // DCT-II reads the lines into the kernel's even/odd order and writes the results to
+        // them directly, without the interleaved copies of the general path.
+        each_line_block(g, width, n, [&](const LineBlock& b) {
+            std::int64_t w = b.width;
+            const T* from = src + b.start(g, n);
+            T* to = dst + b.start(g, n);
+            std::int64_t step = LineBlock::step(g, n);
+            auto load = [&](std::int64_t j, T* row) {
+                const T* v = from + j * g.inner;
+                for (std::int64_t l = 0; l < w; ++l) {
+                    row[l] = v[l * step];
+                }
+            };
+            auto store = [&](std::int64_t k, const T* row) {
+                T* v = to + k * g.inner;
+                for (std::int64_t l = 0; l < w; ++l) {
+                    v[l * step] = k == out_end ? row[l] / root2 : row[l];
+                }
+            };
+            p->dct2_lines(load, store, f, scratch<T, 3>(p->reals() * width),
+                          scratch<C, 0>(p->complexes() * width), w);
+        });
+        return;
+    }
     each_line_block(g, width, n, [&](const LineBlock& b) {
         std::int64_t w = b.width;
         T* x = scratch<T, 1>(n * width);
