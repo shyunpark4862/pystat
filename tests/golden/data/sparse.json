@@ -977,23 +977,23 @@
     "float": "0x1.1f42ad9ebd355p+1"
    },
    {
-    "float": "0x1.51d5dfad985f2p+1"
+    "float": "0x1.51d5dfad985f3p+1"
    },
    {
-    "float": "0x1.86e266f4f6ebep+1"
+    "float": "0x1.86e266f4f6ec0p+1"
    },
    {
-    "float": "0x1.a934d2e51278cp+1"
+    "float": "0x1.a934d2e51278dp+1"
    },
    {
     "float": "0x1.ae5be0184d5d5p+1"
    },
    {
-    "float": "0x1.c320440604982p+1"
+    "float": "0x1.c320440604984p+1"
    }
   ],
   "ndarray": "float64",
-  "sha256": "71f77fbb4fe193823e36da9baeca0dfb087f44a1f321028625933ca4dee8fcfe",
+  "sha256": "a5946c59d42a180b7b02c7cac432a50cedaf8ad16f5444ed4de5b0bcac853d57",
   "shape": [
    14400
   ]

@@ -742,9 +742,81 @@ Factor refactorize(const Factor& f, const SparseMatrix& a) {
 
 namespace {
 
+/**
+ * solve_in_place for one right-hand side: per supernode a dense triangular solve on its own
+ * (contiguous) rows, and the rows below updated through a gathered vector: t = L21 x1 by columns
+ * (contiguous, vectorized) scattered as x2 -= t forward, and x1 -= L21^H x2 as dot products with
+ * four partial sums backward.
+ */
+template <class T, class B>
+void solve_one(const Symbolic& s, const T* L, B* x) {
+    std::int64_t ns = s.supernodes();
+    std::vector<B> t;
+    for (std::int64_t q = 0; q < ns; ++q) {
+        std::int64_t f = s.super[u(q)], ncol = s.super[u(q + 1)] - f;
+        const std::int32_t* rq = s.rows.data() + s.rows_ptr[u(q)];
+        std::int64_t nrow = s.rows_ptr[u(q + 1)] - s.rows_ptr[u(q)];
+        std::int64_t below = nrow - ncol;
+        const T* Lq = L + s.value_ptr[u(q)];
+        B* x1 = x + f;
+        t.assign(u(below), B{});
+        for (std::int64_t j = 0; j < ncol; ++j) {
+            const T* lj = Lq + j * nrow;
+            B v = x1[j] / widen<B>(lj[j]);
+            x1[j] = v;
+            for (std::int64_t r = j + 1; r < ncol; ++r) {
+                x1[r] -= widen<B>(lj[r]) * v;
+            }
+            const T* l2 = lj + ncol;
+            for (std::int64_t r = 0; r < below; ++r) {
+                t[u(r)] += widen<B>(l2[r]) * v;
+            }
+        }
+        for (std::int64_t r = 0; r < below; ++r) {
+            x[rq[ncol + r]] -= t[u(r)];
+        }
+    }
+    for (std::int64_t q = ns - 1; q >= 0; --q) {
+        std::int64_t f = s.super[u(q)], ncol = s.super[u(q + 1)] - f;
+        const std::int32_t* rq = s.rows.data() + s.rows_ptr[u(q)];
+        std::int64_t nrow = s.rows_ptr[u(q + 1)] - s.rows_ptr[u(q)];
+        std::int64_t below = nrow - ncol;
+        const T* Lq = L + s.value_ptr[u(q)];
+        B* x1 = x + f;
+        t.resize(u(below));
+        for (std::int64_t r = 0; r < below; ++r) {
+            t[u(r)] = x[rq[ncol + r]];
+        }
+        for (std::int64_t j = ncol - 1; j >= 0; --j) {
+            const T* lj = Lq + j * nrow;
+            const T* l2 = lj + ncol;
+            B a0{}, a1{}, a2{}, a3{};
+            std::int64_t r = 0;
+            for (; r + 4 <= below; r += 4) {
+                a0 += widen<B>(conj_of(l2[r])) * t[u(r)];
+                a1 += widen<B>(conj_of(l2[r + 1])) * t[u(r + 1)];
+                a2 += widen<B>(conj_of(l2[r + 2])) * t[u(r + 2)];
+                a3 += widen<B>(conj_of(l2[r + 3])) * t[u(r + 3)];
+            }
+            for (; r < below; ++r) {
+                a0 += widen<B>(conj_of(l2[r])) * t[u(r)];
+            }
+            B a = (a0 + a1) + (a2 + a3);
+            for (std::int64_t i = j + 1; i < ncol; ++i) {
+                a += widen<B>(conj_of(lj[i])) * x1[i];
+            }
+            x1[j] = (x1[j] - a) / widen<B>(lj[j]);
+        }
+    }
+}
+
 /** Solve L L^H x = b in place on the rows of x (n x k, row-major, new numbering). */
 template <class T, class B>
 void solve_in_place(const Symbolic& s, const T* L, B* x, std::int64_t k) {
+    if (k == 1) {
+        solve_one(s, L, x);
+        return;
+    }
     std::int64_t ns = s.supernodes();
     std::vector<B> acc(u(k));
     // Forward: L y = b.
