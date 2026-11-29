@@ -4,6 +4,9 @@
 Usage: .venv/bin/python tools/bench.py [MODULE ...] [--match PATTERN] [--rounds N] [--out FILE]
                                        [--compare] [--promote]
 
+Results go to ``build/bench/<module>.json``, or to ``--out`` when one module is benchmarked. There
+is no ``--jobs``: cases run one at a time, since parallel runs would disturb the timings.
+
 Every case runs in a fresh process under two conditions: 1 thread and the default thread count
 (10), with the comparators' threads set to the same value. For each comparator the geometric mean
 of time(comparator) / time(pystat) over the size sweep must be at least 1.0 in both conditions.
@@ -17,7 +20,6 @@ import json
 import math
 import os
 import statistics
-import subprocess
 import sys
 import time
 
@@ -93,9 +95,7 @@ def ratios(rows: list[dict]) -> dict[str, float]:
 
 
 def main() -> int:
-    if len(sys.argv) > 1 and sys.argv[1] == "--worker":
-        return worker(sys.argv[2], sys.argv[3], int(sys.argv[4]))
-    parser = _cli.parser(__doc__.splitlines()[0])
+    parser = _cli.parser(__doc__.splitlines()[0], out=True)
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--compare", action="store_true")
     parser.add_argument("--promote", action="store_true")
@@ -121,24 +121,12 @@ def main() -> int:
                 continue
             for threads in CONDITIONS:
                 env = dict(os.environ, **{v: str(threads) for v in THREAD_VARIABLES})
-                command = [
-                    sys.executable,
-                    __file__,
-                    "--worker",
-                    module,
-                    case.name,
-                    str(args.rounds),
-                ]
-                with log.open("a") as stream:
-                    result = subprocess.run(
-                        command, env=env, capture_output=True, text=True, cwd=_cli.ROOT
-                    )
-                    stream.write(result.stderr)
-                if result.returncode != 0:
+                output = _cli.call_worker(__file__, [module, case.name, args.rounds], env, log)
+                if output is None:
                     print(f"{ident} [{threads}t]: worker failed, see {log}", file=sys.stderr)
                     status = 2
                     continue
-                rows = json.loads(result.stdout)
+                rows = json.loads(output)
                 run[f"{ident} [{threads}t]"] = {"rows": rows, "ratios": ratios(rows)}
         baseline_path = BASELINES / f"{module}.json"
         baseline = json.loads(baseline_path.read_text()) if baseline_path.exists() else {}
@@ -155,9 +143,7 @@ def main() -> int:
             if slow:
                 status = max(status, 1)
             print(f"{key:<40} {ours * 1e9:>10.1f} ns  {'  '.join(parts)}{note}")
-        out = args.out or _cli.ROOT / "build" / "bench" / f"{module}.json"
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(run, indent=2) + "\n")
+        _cli.out_path(args.out, "bench", module).write_text(json.dumps(run, indent=2) + "\n")
         if args.promote:
             BASELINES.mkdir(parents=True, exist_ok=True)
             baseline_path.write_text(json.dumps(run, indent=2) + "\n")
@@ -166,4 +152,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(_cli.run(main, worker))

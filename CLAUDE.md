@@ -33,8 +33,9 @@ implemented in C++ with nanobind and tuned for one machine (Apple M4 Pro, macOS 
 .venv/bin/python tools/bench.py MODULE   # speed against the chosen comparators (--compare, --promote)
 .venv/bin/python tools/golden.py check MODULE  # bit-exact results at 1, 3 and 10 threads
 ```
-All tools share the options of tools/_cli.py: `MODULE ...`, `--match`, `--jobs`, `--out`; exit
-status 0 success, 1 failure, 2 usage or tool error; logs in `build/logs/<tool>/`.
+All tools build on tools/_cli.py and offer those of its options they support (`MODULE ...`,
+`--match`, `--jobs`, `--out FILE` for one module; see `--help`); exit status 0 success, 1 failure,
+2 usage or tool error; logs in `build/logs/<tool>/`.
 
 ## Before each commit
 The done criteria in docs/process.md section 4. Commit small, to `main`, with an English message.

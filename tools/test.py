@@ -24,11 +24,10 @@ def main() -> int:
     if "--" in argv:
         split = argv.index("--")
         argv, extra = argv[:split], argv[split + 1 :]
-    parser = _cli.parser(__doc__.splitlines()[0])
+    parser = _cli.parser(__doc__.splitlines()[0], jobs=True)
     parser.add_argument("--tier", choices=TIERS, default="quick")
     parser.add_argument("--build", choices=BUILDS, default="release")
     args = parser.parse_args(argv)
-    jobs = _cli.check_jobs(args.jobs)
 
     paths = [str(_cli.ROOT / "tests" / m) for m in args.modules] or [str(_cli.ROOT / "tests")]
     for path in paths:
@@ -49,7 +48,7 @@ def main() -> int:
         stages = [("asan", [*base, "-p", "no:xdist"])]
     else:
         stages = [
-            ("parallel", [*base, "-m", "not serial", "-n", str(jobs)]),
+            ("parallel", [*base, "-m", "not serial", "-n", str(args.jobs)]),
             ("serial", [*base, "-m", "serial", "-p", "no:xdist"]),
         ]
 

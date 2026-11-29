@@ -7,7 +7,8 @@ Usage: .venv/bin/python tools/format.py
 import subprocess
 import sys
 
-from check import ROOT, cpp_files, tool
+import _cli
+from check import cpp_files, tool
 
 
 def main() -> int:
@@ -21,7 +22,7 @@ def main() -> int:
         [clang_format, "-i", *cpp_files()],
     ]
     for command in steps:
-        if subprocess.run(command, cwd=ROOT).returncode != 0:
+        if subprocess.run(command, cwd=_cli.ROOT).returncode != 0:
             return 1
     return 0
 

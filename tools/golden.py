@@ -4,6 +4,9 @@
 Usage: .venv/bin/python tools/golden.py check|record|list [MODULE ...] [--match PATTERN]
                                         [--threads 1,3,10]
 
+``--match`` selects cases by the id ``<module>/<name>``. Workers' standard error goes to
+``build/logs/golden/``.
+
 Cases come from ``tests/golden/cases_<module>.py``: a generator ``cases()`` yielding
 ``(name, callable)`` pairs whose inputs are literals or come from fixed seeds. Every module runs in
 a separate process for each thread count; the results must be identical across thread counts, and
@@ -20,7 +23,7 @@ import importlib
 import json
 import math
 import os
-import subprocess
+import pathlib
 import sys
 
 import _cli
@@ -90,7 +93,7 @@ def run_cases(module: str, patterns: list[str]) -> dict[str, object]:
     cases = importlib.import_module(f"cases_{module}").cases()
     results = {}
     for name, function in cases:
-        if not _cli.matches(name, patterns):
+        if not _cli.matches(f"{module}/{name}", patterns):
             continue
         try:
             results[name] = encode(function())
@@ -104,36 +107,32 @@ def worker(module: str, patterns: list[str]) -> int:
     return 0
 
 
-def collect(module: str, patterns: list[str], threads: list[int]) -> dict[int, dict]:
+def collect(
+    module: str, patterns: list[str], threads: list[int], log: pathlib.Path
+) -> dict[int, dict]:
     outputs = {}
     for count in threads:
         env = dict(os.environ, PYSTAT_NUM_THREADS=str(count))
-        command = [sys.executable, __file__, "--worker", module, json.dumps(patterns)]
-        result = subprocess.run(command, env=env, capture_output=True, text=True, cwd=_cli.ROOT)
-        if result.returncode != 0:
-            print(result.stderr, file=sys.stderr)
+        output = _cli.call_worker(__file__, [module, patterns], env, log)
+        if output is None:
+            print(f"{module} [{count} threads]: worker failed, see {log}", file=sys.stderr)
             raise SystemExit(2)
-        outputs[count] = json.loads(result.stdout)
+        outputs[count] = json.loads(output)
     return outputs
 
 
 def main() -> int:
-    if len(sys.argv) > 1 and sys.argv[1] == "--worker":
-        return worker(sys.argv[2], json.loads(sys.argv[3]))
-    parser = _cli.parser(__doc__.splitlines()[0])
-    parser.add_argument("action", choices=["check", "record", "list"])
+    parser = _cli.parser(__doc__.splitlines()[0], commands=("check", "record", "list"))
     parser.add_argument("--threads", default="1,3,10")
-    argv = sys.argv[1:]
-    if argv and argv[0] in ("check", "record", "list"):
-        argv = argv[1:] + [argv[0]]
-    args = parser.parse_args(argv)
+    args = parser.parse_args()
     threads = [int(t) for t in args.threads.split(",")]
     modules = args.modules or sorted(p.stem[len("cases_") :] for p in GOLDEN.glob("cases_*.py"))
     status = 0
+    log = _cli.log_path("golden")
     for module in modules:
-        outputs = collect(module, args.match, threads)
+        outputs = collect(module, args.match, threads, log)
         first = outputs[threads[0]]
-        if args.action == "list":
+        if args.command == "list":
             print(f"{module}: {len(first)} cases")
             continue
         dependent = sorted(
@@ -143,7 +142,7 @@ def main() -> int:
             print(f"{module}/{name}: result depends on the thread count")
             status = 1
         path = DATA / f"{module}.json"
-        if args.action == "record":
+        if args.command == "record":
             stored = json.loads(path.read_text()) if path.exists() else {}
             if not args.match:
                 stored = {}
@@ -155,7 +154,7 @@ def main() -> int:
         stored = json.loads(path.read_text()) if path.exists() else {}
         changed = [n for n in first if n in stored and stored[n] != first[n]]
         new = [n for n in first if n not in stored]
-        gone = [n for n in stored if n not in first and _cli.matches(n, args.match)]
+        gone = [n for n in stored if n not in first and _cli.matches(f"{module}/{n}", args.match)]
         for label, names in (("CHANGED", changed), ("NEW", new), ("GONE", gone)):
             for name in names:
                 print(f"{module}/{name}: {label}")
@@ -167,4 +166,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(_cli.run(main, worker))

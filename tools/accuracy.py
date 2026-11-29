@@ -6,7 +6,8 @@ Usage: .venv/bin/python tools/accuracy.py [MODULE ...] [--match PATTERN] [--jobs
 For each contract entry the sweep set is generated if needed (tools/refs.py), the function is
 evaluated at every point, and the error is measured in units in the last place (ULP) of the
 reference (or of a local envelope, and divided by the condition number where the entry names
-one). The table goes to the console and to ``build/accuracy/<module>.json`` (or ``--out``).
+one). The table goes to the console and to ``build/accuracy/<module>.json``, or to ``--out`` when
+one module is measured.
 Exit status 1 means that some entry exceeds its tolerance inside its guaranteed domain.
 """
 
@@ -244,9 +245,8 @@ def run_measured(modules: list[str], match: list[str]) -> bool:
 
 
 def main() -> int:
-    parser = _cli.parser(__doc__.splitlines()[0])
+    parser = _cli.parser(__doc__.splitlines()[0], jobs=True, out=True)
     args = parser.parse_args()
-    jobs = _cli.check_jobs(args.jobs)
     selected = [e for e in refs.load_contracts(args.modules) if _cli.matches(e.ident, args.match)]
     entries = [e for e in selected if e.table.get("reference") in refs.REFERENCE_KINDS]
     # Entries measured by a function (no reference data) are checked by their module's pytest
@@ -260,7 +260,7 @@ def main() -> int:
             return 0 if measured_ok else 1
         print("no contract entries selected", file=sys.stderr)
         return 1
-    results = [measure(entry, jobs) for entry in entries]
+    results = [measure(entry, args.jobs) for entry in entries]
     print(f"{'entry':<32} {'points':>8} {'max':>8} {'p99':>8} {'mean':>8} {'limit':>6}  status")
     for r in results:
         status = "ok" if r.passed else f"EXCEEDS at {r.worst_input}"
@@ -272,9 +272,7 @@ def main() -> int:
     for r in results:
         by_module.setdefault(r.ident.split("/")[0], []).append(asdict(r))
     for module, rows in by_module.items():
-        out = args.out or _cli.ROOT / "build" / "accuracy" / f"{module}.json"
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(rows, indent=2) + "\n")
+        _cli.out_path(args.out, "accuracy", module).write_text(json.dumps(rows, indent=2) + "\n")
     return 0 if all(r.passed for r in results) else 1
 
 

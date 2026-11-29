@@ -15,9 +15,9 @@ import sys
 import tokenize
 from dataclasses import dataclass
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
+from _cli import CPP_SUFFIXES, ROOT, source_files
+
 SOURCE_DIRS = ("cpp", "src", "tests", "tools", "bench")
-CPP_SUFFIXES = {".hpp", ".cpp", ".h"}
 SPDX = "SPDX-License-Identifier: MIT"
 
 _COMPARATORS = r"(numpy|scipy|pandas|polars|scikit-learn|sklearn|statsmodels)"
@@ -177,12 +177,7 @@ def check_python(path: pathlib.Path, source: str) -> list[Problem]:
 
 
 def project_files() -> list[pathlib.Path]:
-    files: list[pathlib.Path] = []
-    for directory in SOURCE_DIRS:
-        base = ROOT / directory
-        if base.exists():
-            files += [p for p in base.rglob("*") if p.suffix in CPP_SUFFIXES | {".py"}]
-    return sorted(files)
+    return source_files(SOURCE_DIRS, CPP_SUFFIXES | {".py"})
 
 
 def check_file(path: pathlib.Path) -> list[Problem]:

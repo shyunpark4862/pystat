@@ -9,7 +9,7 @@ import subprocess
 import sys
 import sysconfig
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
+from _cli import ROOT
 
 
 def main() -> int:

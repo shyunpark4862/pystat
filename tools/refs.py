@@ -681,11 +681,10 @@ def load_envelope(module: str, name: str, *, sweep: bool = False) -> array.array
 
 
 def main() -> int:
-    parser = _cli.parser(__doc__.splitlines()[0])
+    parser = _cli.parser(__doc__.splitlines()[0], jobs=True)
     parser.add_argument("--sweep", action="store_true", help="generate the large sweep sets")
     parser.add_argument("--force", action="store_true", help="regenerate current entries too")
     args = parser.parse_args()
-    jobs = _cli.check_jobs(args.jobs)
     entries = [e for e in load_contracts(args.modules) if _cli.matches(e.ident, args.match)]
     entries = [e for e in entries if e.table.get("reference") in REFERENCE_KINDS]
     if not entries:
@@ -695,7 +694,7 @@ def main() -> int:
         if not args.force and is_current(entry, args.sweep):
             print(f"{entry.ident}: current")
             continue
-        path = generate(entry, args.sweep, jobs)
+        path = generate(entry, args.sweep, args.jobs)
         print(f"{entry.ident}: wrote {path.relative_to(_cli.ROOT)}")
     return 0
 

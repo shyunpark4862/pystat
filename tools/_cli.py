@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: MIT
 """Conventions shared by the command-line tools.
 
-Every tool takes the same options with the same meaning:
+A tool offers those of the shared options that it supports, always with the same meaning:
 
 - ``MODULE ...``: positional module names (``array``, ``linalg`` ...); none means all.
-- ``--match PATTERN``: keep ids that match. A pattern with ``*`` or ``?`` is a glob over the whole
-  id; any other pattern is a substring. Repeatable; one match is enough.
+- ``--match PATTERN``: keep the ids that match: ``<module>/<name>``, or the pytest node id for
+  tests. A pattern with ``*`` or ``?`` is a glob over the whole id; any other pattern is a
+  substring. Repeatable; one match is enough.
 - ``--jobs N``: worker processes, default 8, at most 10 (the performance cores).
-- ``--out FILE``: where to write the result file.
+- ``--out FILE``: where to write the result file instead of ``build/<tool>/<module>.json``; it
+  needs exactly one MODULE, since every module has a result file of its own.
 
 Exit status: 0 success, 1 failures or regressions, 2 usage or tool errors. Full output of
 subprocesses goes to ``build/logs/<tool>/<timestamp>.log``; the 20 newest logs are kept.
@@ -16,31 +18,63 @@ subprocesses goes to ``build/logs/<tool>/<timestamp>.log``; the 20 newest logs a
 import argparse
 import datetime
 import fnmatch
+import json
 import os
 import pathlib
+import subprocess
 import sys
+from collections.abc import Callable, Iterable
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+CPP_SUFFIXES = frozenset({".hpp", ".cpp", ".h"})
 MAX_JOBS = 10
 DEFAULT_JOBS = 8
 KEEP_LOGS = 20
 
 
-def parser(description: str, *, modules: bool = True) -> argparse.ArgumentParser:
-    result = argparse.ArgumentParser(description=description)
+class _Parser(argparse.ArgumentParser):
+    """An argument parser that also checks the shared options against each other."""
+
+    def parse_args(self, args=None, namespace=None):
+        result = super().parse_args(args, namespace)
+        jobs = getattr(result, "jobs", DEFAULT_JOBS)
+        if not 1 <= jobs <= MAX_JOBS:
+            self.error(f"--jobs must be between 1 and {MAX_JOBS}, got {jobs}")
+        if getattr(result, "out", None) is not None and len(getattr(result, "modules", [])) != 1:
+            self.error("--out FILE writes the result of one module; name exactly one MODULE")
+        return result
+
+
+def parser(
+    description: str,
+    *,
+    commands: tuple[str, ...] = (),
+    modules: bool = True,
+    match: bool = True,
+    jobs: bool = False,
+    out: bool = False,
+) -> argparse.ArgumentParser:
+    """An argument parser offering the shared options that the tool supports. With `commands`,
+    the first positional argument is one of them, before the modules."""
+    result = _Parser(description=description)
+    if commands:
+        result.add_argument("command", choices=commands)
     if modules:
         result.add_argument("modules", nargs="*", metavar="MODULE", help="modules (default all)")
-    result.add_argument("--match", action="append", default=[], metavar="PATTERN")
-    result.add_argument("--jobs", type=int, default=DEFAULT_JOBS, metavar="N")
-    result.add_argument("--out", type=pathlib.Path, metavar="FILE")
+    if match:
+        result.add_argument("--match", action="append", default=[], metavar="PATTERN")
+    if jobs:
+        result.add_argument("--jobs", type=int, default=DEFAULT_JOBS, metavar="N")
+    if out:
+        result.add_argument("--out", type=pathlib.Path, metavar="FILE")
     return result
 
 
-def check_jobs(jobs: int) -> int:
-    if not 1 <= jobs <= MAX_JOBS:
-        print(f"--jobs must be between 1 and {MAX_JOBS}, got {jobs}", file=sys.stderr)
-        sys.exit(2)
-    return jobs
+def out_path(out: pathlib.Path | None, tool: str, module: str) -> pathlib.Path:
+    """The result file of `module`: `out` when given, otherwise ``build/<tool>/<module>.json``."""
+    path = out or ROOT / "build" / tool / f"{module}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 def matches(identifier: str, patterns: list[str]) -> bool:
@@ -55,6 +89,17 @@ def matches(identifier: str, patterns: list[str]) -> bool:
     return False
 
 
+def source_files(directories: Iterable[str], suffixes: Iterable[str]) -> list[pathlib.Path]:
+    """Every file with one of `suffixes` below the given project directories, sorted."""
+    wanted = set(suffixes)
+    files: list[pathlib.Path] = []
+    for directory in directories:
+        base = ROOT / directory
+        if base.exists():
+            files += [p for p in base.rglob("*") if p.suffix in wanted]
+    return sorted(files)
+
+
 def log_path(tool: str) -> pathlib.Path:
     directory = ROOT / "build" / "logs" / tool
     directory.mkdir(parents=True, exist_ok=True)
@@ -63,6 +108,39 @@ def log_path(tool: str) -> pathlib.Path:
         old.unlink()
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     return directory / f"{stamp}.log"
+
+
+def run_logged(command: list[str], log: pathlib.Path) -> int:
+    """Run `command` in the project root, showing its output and appending it to `log`."""
+    with log.open("a") as stream:
+        stream.write(f"$ {' '.join(command)}\n")
+        stream.flush()
+        process = subprocess.Popen(
+            command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+        )
+        for line in process.stdout:
+            sys.stdout.write(line)
+            stream.write(line)
+        return process.wait()
+
+
+def call_worker(script: str, arguments: list, env: dict[str, str], log: pathlib.Path) -> str | None:
+    """Run the worker of `script` (see `run`) in a fresh process on JSON-encodable `arguments`.
+
+    Returns what the worker wrote to its standard output, or None when it failed; its standard
+    error goes to `log`."""
+    command = [sys.executable, script, "--worker", json.dumps(arguments)]
+    result = subprocess.run(command, env=env, capture_output=True, text=True, cwd=ROOT)
+    with log.open("a") as stream:
+        stream.write(result.stderr)
+    return result.stdout if result.returncode == 0 else None
+
+
+def run(main: Callable[[], int], worker: Callable[..., int] | None = None) -> int:
+    """The exit status of the tool: `worker` when `call_worker` started the process, else `main`."""
+    if worker is not None and sys.argv[1:2] == ["--worker"]:
+        return worker(*json.loads(sys.argv[2]))
+    return main()
 
 
 def python_for_build(build: str) -> tuple[list[str], dict[str, str]]:
@@ -77,7 +155,6 @@ def python_for_build(build: str) -> tuple[list[str], dict[str, str]]:
         return [sys.executable], env
     env["PYSTAT_BUILD"] = build
     if build == "asan":
-        import subprocess
         import sysconfig
 
         runtime = subprocess.check_output(

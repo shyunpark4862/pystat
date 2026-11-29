@@ -36,12 +36,11 @@ Appl. 31, 970, 2009, section 3), for u = 2^-53 and 2^-24, from 250 terms of the 
 """
 
 import math
-import pathlib
 import sys
 
 import mpmath
+from _cli import ROOT
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
 TARGET = ROOT / "cpp" / "linalg" / "expm_taylor.inc"
 DIGITS = 60
 DEGREES = (1, 2, 4, 8, 12, 18)

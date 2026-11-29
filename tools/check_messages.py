@@ -24,10 +24,10 @@ import re
 import sys
 from dataclasses import dataclass
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
+from _cli import CPP_SUFFIXES, ROOT, source_files
+
 CPP_DIRS = ("cpp",)
 PY_DIRS = ("src/pystat",)
-CPP_SUFFIXES = {".hpp", ".cpp", ".h"}
 
 # Exceptions that carry no message of their own: they re-raise a Python error that is already set
 # or report an allocation failure that the bindings translate.
@@ -274,12 +274,7 @@ def py_messages(path: pathlib.Path) -> list[Message]:
 
 
 def project_files() -> list[pathlib.Path]:
-    files: list[pathlib.Path] = []
-    for directory in CPP_DIRS:
-        files += [p for p in (ROOT / directory).rglob("*") if p.suffix in CPP_SUFFIXES]
-    for directory in PY_DIRS:
-        files += list((ROOT / directory).rglob("*.py"))
-    return sorted(files)
+    return sorted(source_files(CPP_DIRS, CPP_SUFFIXES) + source_files(PY_DIRS, {".py"}))
 
 
 def messages_of(path: pathlib.Path) -> list[Message]:
