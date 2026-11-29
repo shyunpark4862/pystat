@@ -89,7 +89,11 @@ not a one-off choice for a single function.
   IEEE 754 (`±inf`, `nan`) without a warning.
 - Element-wise mathematics outside the domain (for example `log` of a negative number) returns
   `nan` without a warning.
-- `bool` arrays compute `+`, `-`, `*` and sums in `int64`; `&`, `|`, `^`, `~` stay `bool`.
+- `bool` arrays compute `+`, `-`, `*` and sums in `int64`; `&`, `|`, `^`, `~` stay `bool`. Every
+  other unary function reads `bool` as the integers 0 and 1: `abs`, `-`, `floor`, `sign` and the
+  other integer-valued ones give `int64`, real-valued ones (`exp`) give `float64`.
+- Integer functions that are not operators (`gcd`, `lcm`) promote and cast their arguments like
+  the arithmetic operators, including Python ints and `bool`.
 - **Empty input**: reductions with an identity return it (`sum` 0, `prod` 1, `any` False,
   `all` True). Reductions without one (`min`, `max`, `argmin`, `mean`, `var`, `median`,
   `quantile`) raise `ValueError`. Statistical procedures given too few observations raise
@@ -178,7 +182,7 @@ external arrays are taken in, and in promotion.
 | Call | Effect |
 |---|---|
 | `pyst.array(obj)` | new array from lists, tuples or scalars (copies) |
-| `pyst.asarray(obj)` | wraps buffer-protocol or DLPack objects without copying; copies only when the dtype must change (section 4.3) |
+| `pyst.asarray(obj)` | wraps buffer-protocol or DLPack objects without copying; copies only when the dtype must change (section 4.3) or the buffer is not aligned to its item size, since every array is item-aligned |
 | `x.to_numpy()` | exports to NumPy; `numpy.asarray(x)` also works through the buffer protocol |
 | `Series.to_array()`, `DataFrame.to_array()` | frame to array (section 10) |
 | `pyst.io.*` | files to arrays or frames |
@@ -193,7 +197,7 @@ result type never depends on input shape: scalars give scalars, arrays give arra
 |---|---|
 | Missing values in arrays | Arrays have no missing values; `nan` is a value. Statistical functions take `nan="propagate" \| "omit" \| "raise"` under that name everywhere |
 | Missing values in frames | A validity bitmap marks NA, separate from `nan` (section 10) |
-| Results | Numerical functions return arrays or tuples; factorizations return named tuples with documented fields. A computation state that later calls reuse (a sparse factorization with its symbolic analysis) is a result object with read-only attributes and no methods; the functions that use it take it as their first argument. Statistical procedures (tests, models, clusterings) return result objects with read-only attributes, `summary()`, `to_dict()`, and the state protocol (section 12). Result classes live in `pyst.<module>.results` |
+| Results | Numerical functions return arrays or tuples; factorizations and every other function with several results return named tuples with documented fields. A computation state that later calls reuse (a sparse factorization with its symbolic analysis) is a result object with read-only attributes and no methods; the functions that use it take it as their first argument. Statistical procedures (tests, models, clusterings) return result objects with read-only attributes, `summary()`, `to_dict()`, and the state protocol (section 12). Result classes live in `pyst.<module>.results` |
 | Distributions | Objects with fixed parameters and vectorized methods: `pyst.dist.Normal(0, 1).cdf(x)` |
 | ANOVA | One-way and two-way tests in `pyst.test`; model-based ANOVA tables are methods of regression results |
 | Views | Array indexing returns views where possible. Frames are copy-on-write |
@@ -205,9 +209,9 @@ result type never depends on input shape: scalars give scalars, arrays give arra
 | Errors | Standard exceptions (`TypeError`, `ValueError`, `ZeroDivisionError`, `MemoryError`). Linear-algebra failures raise `pyst.LinAlgError`, a subclass of `ValueError`. Message format: `<function>: <what is wrong and why>; <how to fix it>` |
 | GIL | Kernels above a size threshold release the GIL. Calls from several Python threads at once are safe |
 | Matrix structure | The assumed structure of a matrix argument is `structure="general" \| "symmetric" \| "hermitian" \| "positive_definite" \| "lower" \| "upper"` (each function accepts the subset it uses); there are no booleans per structure (`hermitian=`) |
-| Axes | `axis` is an int or a tuple of ints everywhere (`axes=` does not exist). Functions that keep the axis they work along (cumulative operations, `roll`, `repeat`, `flip`, `sort`, transforms) default to `axis=-1`; only reductions read `axis=None` as all axes |
+| Axes | `axis` is an int or a tuple of ints everywhere (`axes=` does not exist). Functions that keep the axis they work along (cumulative operations, `roll`, `repeat`, `flip`, `sort`, transforms) default to `axis=-1`; functions that join, stack or split whole arrays (`concat`, `stack`, `split`) default to `axis=0`; only reductions read `axis=None` as all axes |
 | Data arguments | A data argument accepts one kind of value: an int is never read as `range(n)` (write `pyst.arange(0, n)`), and a parameter's meaning never depends on how many arguments are given |
-| `out=` | Element-wise functions and reductions take `out=`; other functions do not. An `out` that overlaps an input gives the same result as a separate array. A call with `out` returns that `out` object |
+| `out=` | Element-wise functions and reductions take `out=`; other functions do not, nor do functions with string results, whose lengths are not known in advance. An `out` that overlaps an input gives the same result as a separate array. A call with `out` returns that `out` object |
 | Defaults and dtypes | Every default is valid for every accepted dtype (`output=None` follows the input). An option value that conflicts with the input's dtype is a `TypeError`; a value outside the option's set is a `ValueError` |
 | Several arrays | A data argument holding several arrays is one list or tuple (`concat(arrays)`, `block_diag(arrays)`); there are no variadic array arguments |
 | Singular problems | An exactly singular matrix or equation (solve, inverses, Sylvester, Lyapunov, Riccati) raises `pyst.LinAlgError`; a nearly singular one gives a `ConditioningWarning` |
@@ -215,6 +219,7 @@ result type never depends on input shape: scalars give scalars, arrays give arra
 | Discrete choices from float arguments | Where a float argument chooses among discrete outcomes through a computed position (discontinuous quantile methods choose an order statistic by n·p), the position is the float64-rounded value of the formula, so that a decimal argument behaves as the decimal it is written as (`quantile(x, 0.1)` with n = 10 picks the first value). Continuous results (interpolation) are computed accurately from the exact argument |
 | Bounds | A Python scalar that bounds values (`clip(low=, high=)`) saturates to the dtype's range instead of wrapping, without a warning. Products of integers (`@`, `einsum`) accumulate in int64 like sums and return int64 |
 | Tolerances | `rtol` is always a tolerance relative to a stated reference and `atol` always an absolute one; a second relative tolerance names its reference (`normal_rtol`). One name per concept across modules |
+| Counts | An option that limits a count (`max_splits`, `max_replacements`) is `None` for no limit or an int of at least 0; a negative count is a `ValueError` |
 | Options of one mode | An option that applies only to some values of another option (a method, a shift) defaults to `None`; giving it where it does not apply is a `ValueError` |
 | Sparse input | An option value that is valid for dense input but not supported for sparse input is a `TypeError` naming `pyst.sparse.to_dense` |
 
@@ -227,7 +232,9 @@ result type never depends on input shape: scalars give scalars, arrays give arra
 | 3 | Same bits across machines or compilers | not promised |
 
 - Reductions split the data into blocks whose size depends on the data, not on the thread count.
-  Blocks are handed out dynamically and combined in a fixed order.
+  Blocks are handed out dynamically and combined in a fixed order. Work whose blocks are
+  independent (each block writes its own results and nothing is combined) may size its blocks by
+  the thread count.
 - Random numbers come from a counter-based generator (Philox), so a value depends only on its
   position in the stream.
 - Floating-point scatter-add uses per-thread buffers combined in a fixed order. Parallel search

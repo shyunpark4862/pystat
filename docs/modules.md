@@ -1,7 +1,10 @@
 # Modules
 
 The namespace is flat: `pyst.<module>.<name>`. Modules are grouped by topic. A layer may depend only
-on lower layers; a test enforces this for C++ includes and Python imports.
+on lower layers; a test enforces this for C++ includes and Python imports. Inside L0 the modules are
+ordered too: base, array, strings, random, special, linalg, fft, sparse; each may depend only on
+those before it. Code that several modules share (double-double arithmetic, polynomial
+approximation) lives in base.
 
 ## L0 Foundation
 
