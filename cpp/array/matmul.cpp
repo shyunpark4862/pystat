@@ -17,6 +17,8 @@
 
 #include <Accelerate/Accelerate.h>
 
+#include <arm_neon.h>
+
 #include "array/cast.hpp"
 #include "array/elementwise.hpp"
 #include "array/iterate.hpp"
@@ -123,6 +125,61 @@ void row_fixed(const T* ar, const T* bt, T* cr, std::int64_t k) {
 }
 
 /**
+ * One row of C = A B for complex<double>, cr[j] = sum over p of ar[p] bt[p n + j], with the parts
+ * of each column accumulated by four fused operations per term in the order re += xr br,
+ * re -= xi bi, im += xr bi, im += xi br. Columns go eight, then two at a time through NEON
+ * registers (parts deinterleaved by the two-register loads), and the last one alone with the
+ * same operations, so every column gets the same bits wherever it falls.
+ */
+void row_complex(const std::complex<double>* ar, const std::complex<double>* bt,
+                 std::complex<double>* cr, std::int64_t k, std::int64_t n) {
+    const auto* a = reinterpret_cast<const double*>(ar);
+    const auto* b = reinterpret_cast<const double*>(bt);
+    auto* c = reinterpret_cast<double*>(cr);
+    std::int64_t j = 0;
+    for (; j + 8 <= n; j += 8) {
+        float64x2_t re[4], im[4];
+        for (int v = 0; v < 4; ++v) {
+            re[v] = vdupq_n_f64(0.0);
+            im[v] = vdupq_n_f64(0.0);
+        }
+        for (std::int64_t p = 0; p < k; ++p) {
+            const float64x2_t xr = vdupq_n_f64(a[2 * p]), xi = vdupq_n_f64(a[2 * p + 1]);
+            const double* bp = b + 2 * (p * n + j);
+            for (int v = 0; v < 4; ++v) {
+                const float64x2x2_t y = vld2q_f64(bp + 4 * v);
+                re[v] = vfmsq_f64(vfmaq_f64(re[v], xr, y.val[0]), xi, y.val[1]);
+                im[v] = vfmaq_f64(vfmaq_f64(im[v], xr, y.val[1]), xi, y.val[0]);
+            }
+        }
+        for (int v = 0; v < 4; ++v) {
+            vst2q_f64(c + 2 * j + 4 * v, (float64x2x2_t{re[v], im[v]}));
+        }
+    }
+    for (; j + 2 <= n; j += 2) {
+        float64x2_t re = vdupq_n_f64(0.0), im = vdupq_n_f64(0.0);
+        for (std::int64_t p = 0; p < k; ++p) {
+            const float64x2_t xr = vdupq_n_f64(a[2 * p]), xi = vdupq_n_f64(a[2 * p + 1]);
+            const float64x2x2_t y = vld2q_f64(b + 2 * (p * n + j));
+            re = vfmsq_f64(vfmaq_f64(re, xr, y.val[0]), xi, y.val[1]);
+            im = vfmaq_f64(vfmaq_f64(im, xr, y.val[1]), xi, y.val[0]);
+        }
+        vst2q_f64(c + 2 * j, (float64x2x2_t{re, im}));
+    }
+    for (; j < n; ++j) {
+        double re = 0.0, im = 0.0;
+        for (std::int64_t p = 0; p < k; ++p) {
+            const double xr = a[2 * p], xi = a[2 * p + 1];
+            const double yr = b[2 * (p * n + j)], yi = b[2 * (p * n + j) + 1];
+            re = std::fma(-xi, yi, std::fma(xr, yr, re));
+            im = std::fma(xi, yr, std::fma(xr, yi, im));
+        }
+        c[2 * j] = re;
+        c[2 * j + 1] = im;
+    }
+}
+
+/**
  * C_t = A_t B_t for `batches` row-major products of m x k by k x n, with loops: each element of a
  * row of C accumulates its k terms in order. The rows of all batches are the parallel work, in
  * blocks that depend on the shape only.
@@ -147,6 +204,12 @@ void product_rows(std::int64_t batches, std::int64_t m, std::int64_t n, std::int
             const T* ar = a + r * k;
             const T* bt = b + t * k * n;
             T* cr = c + r * n;
+            if constexpr (std::is_same_v<T, std::complex<double>>) {
+                if (n > 1) {
+                    row_complex(ar, bt, cr, k, n);
+                    continue;
+                }
+            }
             switch (n) {
             case 1:
                 cr[0] = dot(ar, bt, k);
