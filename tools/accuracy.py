@@ -13,6 +13,7 @@ Exit status 1 means that some entry exceeds its tolerance inside its guaranteed 
 import importlib
 import json
 import math
+import re
 import subprocess
 import sys
 from dataclasses import asdict, dataclass
@@ -214,7 +215,17 @@ def measure(entry: refs.Entry, jobs: int) -> Result:
     )
 
 
-def run_measured(modules: list[str], match: str | None) -> bool:
+def _keyword_expression(patterns: list[str]) -> str:
+    """A pytest -k expression for the --match patterns: substrings joined by "or"; a glob keeps
+    the pieces between its wildcards, all of which must occur."""
+    terms = []
+    for pattern in patterns:
+        pieces = [p for p in re.split(r"[*?]+", pattern) if p]
+        terms.append("(" + " and ".join(pieces) + ")" if pieces else "")
+    return " or ".join(t for t in terms if t)
+
+
+def run_measured(modules: list[str], match: list[str]) -> bool:
     """Run the pytest accuracy file of each module; True when every contract test passes."""
     ok = True
     for module in modules:
@@ -222,8 +233,9 @@ def run_measured(modules: list[str], match: str | None) -> bool:
         if not files:
             continue
         command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *map(str, files)]
-        if match:
-            command += ["-k", match]
+        expression = _keyword_expression(match)
+        if expression:
+            command += ["-k", expression]
         done = subprocess.run(command, cwd=_cli.ROOT, capture_output=True, text=True)
         summary = done.stdout.strip().splitlines()[-1] if done.stdout.strip() else done.stderr
         print(f"{module:<32} measured by {', '.join(f.name for f in files)}: {summary}")
