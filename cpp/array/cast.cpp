@@ -151,29 +151,39 @@ bool zero_or_infinite(F x) {
  * float64 to int64 or int32, two lanes at a time with NEON. The conversion instruction truncates
  * toward zero, saturates out of range and turns nan into zero, which is the rule of the cast. A
  * value is lossy exactly when converting the result back does not give it, or when it is 2^63 or
- * more (2^63 - 1 rounds back to 2^63).
+ * more (2^63 - 1 rounds back to 2^63). nan compares unequal to everything.
  */
 template <class To>
 std::int64_t cast_float64_to_int(To* dst, const double* src, std::int64_t n) {
     std::int64_t i = 0;
-    uint64x2_t kept = vdupq_n_u64(0);
-    const float64x2_t top = vdupq_n_f64(9223372036854775808.0);
-    for (; i + 2 <= n; i += 2) {
-        const float64x2_t v = vld1q_f64(src + i);
+    // Lanes that round-trip count one each: subtracting an all-ones mask adds 1. Four counters
+    // keep the loop from waiting on one chain of additions.
+    uint64x2_t kept[4] = {vdupq_n_u64(0), vdupq_n_u64(0), vdupq_n_u64(0), vdupq_n_u64(0)};
+    const float64x2_t below = vdupq_n_f64(0x1.fffffffffffffp62);
+    auto lanes = [&](std::int64_t at) {
+        const float64x2_t v = vld1q_f64(src + at);
         const int64x2_t r = vcvtq_s64_f64(v);
-        uint64x2_t same;
         if constexpr (std::is_same_v<To, std::int64_t>) {
-            vst1q_s64(dst + i, r);
-            same = vandq_u64(vceqq_f64(vcvtq_f64_s64(r), v), vcltq_f64(v, top));
+            vst1q_s64(dst + at, r);
+            // v >= 2^63 becomes 2^63 - 1, which converts back to 2^63; against the largest
+            // float64 below 2^63 in its place, the comparison fails as it should.
+            return vceqq_f64(vcvtq_f64_s64(r), vminq_f64(v, below));
         } else {
             const int32x2_t narrow = vqmovn_s64(r);
-            vst1_s32(dst + i, narrow);
-            same = vceqq_f64(vcvtq_f64_s64(vmovl_s32(narrow)), v);
+            vst1_s32(dst + at, narrow);
+            return vceqq_f64(vcvtq_f64_s64(vmovl_s32(narrow)), v);
         }
-        // Lanes that round-trip count one each (all-ones masks shifted down to 1).
-        kept = vaddq_u64(kept, vshrq_n_u64(same, 63));
+    };
+    for (; i + 8 <= n; i += 8) {
+        for (int k = 0; k < 4; ++k) {
+            kept[k] = vsubq_u64(kept[k], lanes(i + 2 * k));
+        }
     }
-    std::int64_t changed = i - static_cast<std::int64_t>(vaddvq_u64(kept));
+    for (; i + 2 <= n; i += 2) {
+        kept[0] = vsubq_u64(kept[0], lanes(i));
+    }
+    const uint64x2_t total = vaddq_u64(vaddq_u64(kept[0], kept[1]), vaddq_u64(kept[2], kept[3]));
+    std::int64_t changed = i - static_cast<std::int64_t>(vaddvq_u64(total));
     for (; i < n; ++i) {
         bool flag = false;
         dst[i] = float_to_int<To>(src[i], flag);
@@ -192,14 +202,34 @@ constexpr std::int64_t kNarrowChunk = 16384;
  * The test is the cumulative overflow and underflow flags of the FPSR, which the conversion
  * instructions raise as a side effect: a finite value that becomes infinite overflows, and a
  * nonzero value that becomes zero underflows (an inexact subnormal result raises underflow as
- * well, and the caller's count then finds nothing). The flags are cleared before the chunk and
- * read after it through <cfenv>, whose calls are opaque to the compiler: the loads of the chunk
- * stay after the clearing call and its stores before the reading call, which keeps the
- * conversions between them. The flags are those of the calling thread.
+ * well, and the caller's count then finds nothing). The flags are those of the calling thread.
+ *
+ * Testing the flags is defined only where FENV_ACCESS is on (C++ [cfenv.syn], C11 7.6.1), so
+ * the pragma covers this function. clang then emits every conversion of it as a constrained
+ * operation with strict exception semantics, which the optimizer neither folds, nor moves across
+ * the calls that clear and read the flags, nor removes. The conversions are written as generic
+ * vector conversions of four elements (__builtin_convertvector), which keep those semantics and
+ * still become two NEON narrowing instructions and one 16-byte store; NEON conversion intrinsics
+ * would be emitted with exceptions ignored, which gives no such guarantee. Checking each result
+ * for zero or infinity instead takes three more vector operations per four elements and some 40%
+ * more time on data in cache.
  */
 bool narrow_float64_chunk(float* dst, const double* src, std::int64_t n) {
+#pragma STDC FENV_ACCESS ON
     std::feclearexcept(FE_OVERFLOW | FE_UNDERFLOW);
-    for (std::int64_t i = 0; i < n; ++i) {
+    std::int64_t i = 0;
+    // Element-aligned vectors, read and written through memcpy.
+    using Double4 = double __attribute__((vector_size(32), aligned(8)));
+    using Float4 = float __attribute__((vector_size(16), aligned(4)));
+    for (; i + 16 <= n; i += 16) {
+        for (int k = 0; k < 16; k += 4) {
+            Double4 v;
+            std::memcpy(&v, src + i + k, sizeof(v));
+            const Float4 r = __builtin_convertvector(v, Float4);
+            std::memcpy(dst + i + k, &r, sizeof(r));
+        }
+    }
+    for (; i < n; ++i) {
         dst[i] = static_cast<float>(src[i]);
     }
     return std::fetestexcept(FE_OVERFLOW | FE_UNDERFLOW) != 0;
