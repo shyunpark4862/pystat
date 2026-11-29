@@ -92,6 +92,14 @@ x = "1 / sqrt(t)"
 breaks = [0.0, 0.015625]
 tolerance = 1e-18
 
+# (x mu(x) - 1/12) x^2 for x >= 8 as a function of t = 1 / x^2, so that mu = 1/(12 x) + T / x^3
+# with the leading term in double-double.
+[stirling_scaled_tail]
+f = "((lgamma(x) - (x - 0.5) * log(x) + x - log(2 * pi) / 2) * x - 1 / arb(12)) * x * x"
+x = "1 / sqrt(t)"
+breaks = [0.0, 0.015625]
+tolerance = 1e-18
+
 # The table of log_ext: for m in [1 + k/128, 1 + (k + 1)/128), c_k = round(256 / m_k) / 256 at the
 # centre m_k has 8 bits, so that m c_k - 1 is exact, and -log(c_k) as a double-double: the high
 # part rounded to float64 (52 fraction bits below its leading bit), the low part the remainder.

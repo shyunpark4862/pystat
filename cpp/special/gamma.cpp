@@ -75,6 +75,37 @@ DD lgamma_ext(double x) {
     return (l + kHalfLogTwoPi) + mu;
 }
 
+/** log_ext of a double-double a > 0: the low part enters to first order. */
+DD log_ext(DD a) {
+    return detail::log_ext(a.hi) + a.lo / a.hi;
+}
+
+/**
+ * log Gamma(z) for 0 < z < 2^52 within lgamma_ext_error(z) absolute: for z >= 8 the Stirling sum
+ * with z a double-double; below, the shift log Gamma(z + k) - log(z (z + 1) ... (z + k - 1)) with
+ * the product in double-double.
+ */
+DD lgamma_ext(DD z) {
+    if (z.hi >= 8.0) {
+        // mu = 1/(12 z) + T(1/z^2) / z^3 with 1/z and the leading term in double-double: the
+        // float64 part is below 6e-6, so mu is accurate to 1e-21.
+        double w = 1.0 / z.hi;
+        DD inv{w, std::fma(-w, z.hi, 1.0) * w - z.lo * w * w};
+        double w2 = w * w;
+        DD mu = (inv / 12.0) + w * w2 * kStirlingScaledTail.pieces[0](w2);
+        DD l = log_ext(z) * (z - 0.5) - z;
+        return (l + kHalfLogTwoPi) + mu;
+    }
+    auto k = static_cast<int>(std::ceil(8.0 - z.hi));
+    DD product = z;
+    DD factor = z;
+    for (int j = 1; j < k; ++j) {
+        factor = factor + 1.0;
+        product = product * factor;
+    }
+    return lgamma_ext(z + static_cast<double>(k)) - log_ext(product);
+}
+
 /** Gamma(x) for 0 < x, without the double-double path where a polynomial suffices. */
 double gamma_positive(double x) {
     if (x < 1.0) {
@@ -144,6 +175,40 @@ DD log_abs_gamma_dd(DD z, double& sign) {
     sign = s < 0 ? -1.0 : 1.0;
     // Gamma(z) = pi / (sin(pi z) Gamma(1 - z)).
     return kLogPi - log_dd(std::fabs(s)) - lgamma_dd(-z + 1.0);
+}
+
+/** Arguments up to this size keep the 70-bit sums of lgamma_ext below 1e-17 absolute. */
+constexpr double kExtLimit = 256.0;
+
+/**
+ * A bound on the absolute error of lgamma_ext(z) and log_abs_gamma_ext: log_ext rounds its series
+ * below 2e-21, which (z - 1/2) scales, and the shift and the remainder add less than 1e-20.
+ */
+double lgamma_ext_error(double z) {
+    return 2e-21 * (std::fabs(z) + 8.0) + 1e-20;
+}
+
+/**
+ * log |Gamma(z)| and the sign of Gamma(z) for |z| <= kExtLimit with about 70 bits, as
+ * log_abs_gamma_dd; poles give (inf, nan).
+ */
+DD log_abs_gamma_ext(DD z, double& sign) {
+    if (z.hi > 0) {
+        sign = 1;
+        return lgamma_ext(z);
+    }
+    if (is_pole(z)) {
+        sign = kNan;
+        return {kInf, 0};
+    }
+    double s = trig_pi(z, false);
+    sign = s < 0 ? -1.0 : 1.0;
+    return kLogPi - detail::log_ext(std::fabs(s)) - lgamma_ext(-z + 1.0);
+}
+
+/** True when every argument lies within kExtLimit, where the 70-bit paths suffice. */
+bool ext_range(double a, double b) {
+    return std::fabs(a) <= kExtLimit && std::fabs(b) <= kExtLimit;
 }
 
 /**
@@ -529,11 +594,16 @@ double pochhammer(double x, double m) {
     if (is_pole(z)) {
         return kNan;
     }
+    double sx = 0;
+    double sz = 0;
+    if (ext_range(x, z.hi)) {
+        DD lx = log_abs_gamma_ext({x, 0}, sx);
+        DD lz = log_abs_gamma_ext(z, sz);
+        return sx * sz * detail::exp_ext(lz - lx);
+    }
     if (x >= 8.0 && z.hi >= 8.0) {
         return to_double(exp_dd(log_pochhammer_dd(x, {m, 0})));
     }
-    double sx = 0;
-    double sz = 0;
     DD lx = log_abs_gamma_dd({x, 0}, sx);
     DD lz = log_abs_gamma_dd(z, sz);
     return sx * sz * to_double(exp_dd(lz - lx));
@@ -555,6 +625,17 @@ DD log_abs_beta_dd(double a, double b, double& sign) {
     double sz = 0;
     DD l = log_abs_gamma_dd({a, 0}, sa) + log_abs_gamma_dd({b, 0}, sb) -
            log_abs_gamma_dd(two_sum(a, b), sz);
+    sign = sa * sb * (std::isnan(sz) ? 1.0 : sz);
+    return l;
+}
+
+/** log |B(a, b)| and its sign with about 70 bits, for |a|, |b|, |a + b| <= kExtLimit. */
+DD log_abs_beta_ext(double a, double b, double& sign) {
+    double sa = 0;
+    double sb = 0;
+    double sz = 0;
+    DD l = log_abs_gamma_ext({a, 0}, sa) + log_abs_gamma_ext({b, 0}, sb) -
+           log_abs_gamma_ext(two_sum(a, b), sz);
     sign = sa * sb * (std::isnan(sz) ? 1.0 : sz);
     return l;
 }
@@ -597,6 +678,10 @@ double beta(double a, double b) {
         return 0.0;
     }
     double sign = 0;
+    if (ext_range(a, b) && std::fabs(a + b) <= kExtLimit) {
+        DD l = log_abs_beta_ext(a, b, sign);
+        return sign * detail::exp_ext(l);
+    }
     DD l = log_abs_beta_dd(a, b, sign);
     return sign * to_double(exp_dd(l));
 }
@@ -622,6 +707,15 @@ double log_beta(double a, double b) {
         return -kInf;
     }
     double sign = 0;
+    if (ext_range(a, b) && std::fabs(a + b) <= kExtLimit) {
+        // Accept the 70-bit sum where its error bound is below 2^-60 of the result (0.01 ULP);
+        // log B near 0 needs the double-double sum.
+        DD l = log_abs_beta_ext(a, b, sign);
+        double bound = lgamma_ext_error(a) + lgamma_ext_error(b) + lgamma_ext_error(a + b);
+        if (std::fabs(l.hi) * 0x1p-60 >= bound) {
+            return to_double(l);
+        }
+    }
     return to_double(log_abs_beta_dd(a, b, sign));
 }
 
@@ -664,6 +758,10 @@ double binomial(double n, double k) {
     double s1 = 0;
     double s2 = 0;
     double s3 = 0;
+    if (ext_range(n1.hi, k1.hi) && std::fabs(nk1.hi) <= kExtLimit) {
+        DD l = log_abs_gamma_ext(n1, s1) - log_abs_gamma_ext(k1, s2) - log_abs_gamma_ext(nk1, s3);
+        return s1 * s2 * s3 * detail::exp_ext(l);
+    }
     DD l = log_abs_gamma_dd(n1, s1) - log_abs_gamma_dd(k1, s2) - log_abs_gamma_dd(nk1, s3);
     return s1 * s2 * s3 * to_double(exp_dd(l));
 }

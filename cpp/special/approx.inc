@@ -331,6 +331,14 @@ inline constexpr Piecewise<1, 8> kStirlingScaled{
     }},
 };
 
+// stirling_scaled_tail: ((lgamma(x) - (x - 0.5) * log(x) + x - log(2 * pi) / 2) * x - 1 / arb(12)) * x * x with x = 1 / sqrt(t); degree 8, relative error 9.96e-19 (3.48e-17 with float64 coefficients).
+inline constexpr Piecewise<1, 9> kStirlingScaledTail{
+    {0.0, 0.015625},
+    {{
+        {0.0078125, 128.0, {-0x1.6b47e91b7415ep-9, 0x1.9b4de9b64f2f2p-18, -0x1.2e15f0f6fdbe6p-25, 0x1.9bd15e2738f9ep-32, -0x1.bb6ad7370174fp-38, 0x1.5652ba41b0050p-43, -0x1.630214556da00p-48, 0x1.db127dc905025p-53, -0x1.872d444076b71p-57}},
+    }},
+};
+
 // log_table_c: floor(256 / (1 + (k + arb(0.5)) / 128) + arb(0.5)) / 256
 inline constexpr std::array<double, 128> kLogTableC{
     0x1.fe00000000000p-1,
