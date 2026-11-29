@@ -78,6 +78,100 @@ T fix_phase(T* x, std::int64_t n, std::int64_t stride) {
     return f;
 }
 
+/** The largest order of the real symmetric eigenproblems solved by small_jacobi. */
+constexpr std::int64_t kSmallJacobi = 8;
+
+/**
+ * Eigenvalues (ascending, into w) and, when z is not null, eigenvectors (the columns of the
+ * column-major n x n z) of the real symmetric matrix in the lower triangle of the column-major
+ * a, by cyclic Jacobi rotations (Rutishauser's formulas): an off-diagonal entry is set to zero
+ * without a rotation once it is negligible next to both diagonal entries, and sweeps stop when
+ * none is left. Small orders converge in a few sweeps, without the per-matrix overhead of LAPACK.
+ */
+template <class T>
+void small_jacobi(std::int64_t n, const T* a, T* w, T* z) {
+    T s[kSmallJacobi][kSmallJacobi];
+    T v[kSmallJacobi][kSmallJacobi];
+    for (std::int64_t j = 0; j < n; ++j) {
+        for (std::int64_t i = j; i < n; ++i) {
+            s[i][j] = s[j][i] = a[i + j * n];
+        }
+        for (std::int64_t i = 0; i < n; ++i) {
+            v[i][j] = T(i == j);
+        }
+    }
+    for (int sweep = 0; sweep < 64; ++sweep) {
+        bool rotated = false;
+        for (std::int64_t p = 0; p < n - 1; ++p) {
+            for (std::int64_t q = p + 1; q < n; ++q) {
+                T apq = s[p][q];
+                if (apq == T(0)) {
+                    continue;
+                }
+                T g = T(100) * std::abs(apq);
+                T app = s[p][p], aqq = s[q][q];
+                if (std::abs(app) + g == std::abs(app) && std::abs(aqq) + g == std::abs(aqq)) {
+                    s[p][q] = s[q][p] = T(0);
+                    continue;
+                }
+                rotated = true;
+                T h = aqq - app;
+                T tan;
+                if (std::abs(h) + g == std::abs(h)) {
+                    tan = apq / h;
+                } else {
+                    T theta = T(0.5) * h / apq;
+                    tan = T(1) / (std::abs(theta) + std::sqrt(T(1) + theta * theta));
+                    if (theta < T(0)) {
+                        tan = -tan;
+                    }
+                }
+                T c = T(1) / std::sqrt(T(1) + tan * tan);
+                T sn = tan * c;
+                T tau = sn / (T(1) + c);
+                T d = tan * apq;
+                s[p][p] = app - d;
+                s[q][q] = aqq + d;
+                s[p][q] = s[q][p] = T(0);
+                for (std::int64_t r = 0; r < n; ++r) {
+                    if (r != p && r != q) {
+                        T x = s[r][p], y = s[r][q];
+                        T nx = x - sn * (y + tau * x);
+                        T ny = y + sn * (x - tau * y);
+                        s[r][p] = s[p][r] = nx;
+                        s[r][q] = s[q][r] = ny;
+                    }
+                }
+                if (z != nullptr) {
+                    for (std::int64_t r = 0; r < n; ++r) {
+                        T x = v[r][p], y = v[r][q];
+                        v[r][p] = x - sn * (y + tau * x);
+                        v[r][q] = y + sn * (x - tau * y);
+                    }
+                }
+            }
+        }
+        if (!rotated) {
+            break;
+        }
+    }
+    // Ascending order, ties in index order.
+    std::int64_t order[kSmallJacobi];
+    for (std::int64_t i = 0; i < n; ++i) {
+        order[i] = i;
+    }
+    std::stable_sort(order, order + n,
+                     [&](std::int64_t x, std::int64_t y) { return s[x][x] < s[y][y]; });
+    for (std::int64_t j = 0; j < n; ++j) {
+        w[j] = s[order[j]][order[j]];
+        if (z != nullptr) {
+            for (std::int64_t i = 0; i < n; ++i) {
+                z[i + j * n] = v[i][order[j]];
+            }
+        }
+    }
+}
+
 /**
  * fix_phase on columns 0 .. c of the C-order m x ld matrix u, row by row so that memory is read
  * in order; the factors go to `phase`.
@@ -597,6 +691,13 @@ void eig(const NDArray& a_in, const NDArray* b_in, bool hermitian, bool vectors,
                 found = n;
                 if (b_in == nullptr) {
                     Int got = 0;
+                    if constexpr (!kComplex<T>) {
+                        if (n > 0 && n <= kSmallJacobi && !range.by_index && !range.by_value) {
+                            small_jacobi(n, wa.data(), values.data(), vectors ? z.data() : nullptr);
+                            found = n;
+                            return;
+                        }
+                    }
                     if (n > 0 && !range.by_index && !range.by_value) {
                         // The whole spectrum by divide and conquer: better orthogonality than
                         // the relatively robust representations of syevr when eigenvalues

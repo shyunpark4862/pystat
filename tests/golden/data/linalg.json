@@ -1571,32 +1571,32 @@
    {
     "head": [
      {
-      "float": "0x1.0265d9b27580ep+1"
+      "float": "0x1.0265d9b27580fp+1"
      },
      {
-      "float": "0x1.48016cf55b573p+1"
+      "float": "0x1.48016cf55b576p+1"
      },
      {
-      "float": "0x1.90f3ae2ae6dabp+1"
+      "float": "0x1.90f3ae2ae6dadp+1"
      },
      {
-      "float": "0x1.bf1391a1a3cbap+1"
+      "float": "0x1.bf1391a1a3cb8p+1"
      },
      {
-      "float": "0x1.f269632951fd6p+1"
+      "float": "0x1.f269632951fd5p+1"
      },
      {
-      "float": "0x1.ec08ca7729c47p+0"
+      "float": "0x1.ec08ca7729c49p+0"
      },
      {
-      "float": "0x1.2a979bab23b97p+1"
+      "float": "0x1.2a979bab23b98p+1"
      },
      {
-      "float": "0x1.8f44dfbe187f4p+1"
+      "float": "0x1.8f44dfbe187f5p+1"
      }
     ],
     "ndarray": "float64",
-    "sha256": "e07f15ae4d2f1ab5b98c29edb28f2dfc5b70d361b9cb787602c1b7410fde02db",
+    "sha256": "5bd9850af445a6f71968bde6424baeca3bbb76af62d00a56b1a0607043c743c9",
     "shape": [
      3000,
      5
@@ -1605,32 +1605,32 @@
    {
     "head": [
      {
-      "float": "0x1.61686c751328ep-2"
+      "float": "0x1.61686c751328fp-2"
      },
      {
-      "float": "-0x1.ffb7b1f540569p-2"
+      "float": "-0x1.ffb7b1f54056ep-2"
      },
      {
-      "float": "0x1.545fb5c7fc489p-1"
+      "float": "0x1.545fb5c7fc484p-1"
      },
      {
-      "float": "-0x1.88ee052c0cc74p-3"
+      "float": "-0x1.88ee052c0cc72p-3"
      },
      {
-      "float": "-0x1.8fc28fd3b042bp-2"
+      "float": "-0x1.8fc28fd3b0434p-2"
      },
      {
-      "float": "0x1.6cb2dfac25c48p-1"
+      "float": "0x1.6cb2dfac25c46p-1"
      },
      {
-      "float": "-0x1.f09ce5293e058p-3"
+      "float": "-0x1.f09ce5293e065p-3"
      },
      {
-      "float": "-0x1.b8ad0d3b5bc21p-2"
+      "float": "-0x1.b8ad0d3b5bc27p-2"
      }
     ],
     "ndarray": "float64",
-    "sha256": "6db648371ead2273678d8210395fbd2ba78d84901c2fd75a5cd58fbdbe65b0be",
+    "sha256": "620a96ab7dad5bc114ac7ddeef9f7849b30af6afda9062715bee5c4fe8d9a370",
     "shape": [
      3000,
      5,
