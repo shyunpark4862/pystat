@@ -30,6 +30,9 @@ inline constexpr std::size_t kWorkspaceCap = std::size_t{1} << 27;
  */
 inline constexpr int kFftSlots = 16;
 
+/** First slot of the workspaces of pystat.sparse, after the ranges of linalg and pystat.fft. */
+inline constexpr int kSparseSlots = 32;
+
 namespace detail {
 
 template <class T>

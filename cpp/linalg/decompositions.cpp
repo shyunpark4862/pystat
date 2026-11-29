@@ -11,6 +11,7 @@
 #include <complex>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -21,6 +22,7 @@
 #include "array/iterate.hpp"
 #include "base/assert.hpp"
 #include "base/thread_pool.hpp"
+#include "base/workspace.hpp"
 #include "linalg/blas.hpp"
 #include "linalg/common.hpp"
 #include "linalg/linalg.hpp"
@@ -141,16 +143,15 @@ void small_jacobi(std::int64_t n, const T* a, T* w, T* z) {
 
 /**
  * fix_phase on columns 0 .. c of the C-order m x ld matrix u, row by row so that memory is read
- * in order; the factors go to `phase`.
+ * in order; the factors go to `phase` (c elements).
  */
 template <class T>
-void fix_phase_columns(T* u, std::int64_t m, std::int64_t ld, std::int64_t c,
-                       std::vector<T>& phase) {
-    thread_local std::vector<Real<T>> size;
-    thread_local std::vector<std::int64_t> best;
-    size.assign(static_cast<std::size_t>(c), Real<T>(-1));
-    best.assign(static_cast<std::size_t>(c), 0);
-    phase.assign(static_cast<std::size_t>(c), T(1));
+void fix_phase_columns(T* u, std::int64_t m, std::int64_t ld, std::int64_t c, T* phase) {
+    auto size = workspace<Real<T>, kSignRuleSlot + 1>(c);
+    auto best = workspace<std::int64_t, kSignRuleSlot + 2>(c);
+    std::fill_n(size.data(), c, Real<T>(-1));
+    std::fill_n(best.data(), c, std::int64_t{0});
+    std::fill_n(phase, c, T(1));
     for (std::int64_t i = 0; i < m; ++i) {
         const T* row = u + i * ld;
         for (std::int64_t j = 0; j < c; ++j) {
@@ -370,8 +371,8 @@ void small_svd(const T* a, std::int64_t m, std::int64_t n, std::int64_t ra, std:
 template <class T>
 void sign_rule(std::int64_t m, std::int64_t n, std::int64_t k, std::int64_t ku, std::int64_t kv,
                T* u, T* vh) {
-    thread_local std::vector<T> phase;
-    fix_phase_columns(u, m, ku, ku, phase);
+    auto phase = workspace<T, kSignRuleSlot>(ku);
+    fix_phase_columns(u, m, ku, ku, phase.data());
     for (std::int64_t j = 0; j < k; ++j) {
         T back = conj_of(phase[static_cast<std::size_t>(j)]);
         for (std::int64_t i = 0; i < n; ++i) {
@@ -419,10 +420,8 @@ void svd_one(const T* a, std::int64_t m, std::int64_t n, char job, Real<T>* s, T
             } else {
                 // aᵀ = u' s vh' gives a = vh'ᵀ s u'ᵀ: u' (n x kv) and vh' (m x m) are written
                 // into buffers and transposed into vh and u.
-                thread_local std::vector<T> ut;
-                thread_local std::vector<T> vt;
-                ut.resize(static_cast<std::size_t>(n * kv));
-                vt.resize(static_cast<std::size_t>(m * m));
+                auto ut = workspace<T, kSvdSlot + 3>(n * kv);
+                auto vt = workspace<T, kSvdSlot + 4>(m * m);
                 small_svd(a, n, m, 1, n, s, ut.data(), kv, vt.data());
                 for (std::int64_t i = 0; i < m; ++i) {
                     for (std::int64_t j = 0; j < m; ++j) {
@@ -439,11 +438,10 @@ void svd_one(const T* a, std::int64_t m, std::int64_t n, char job, Real<T>* s, T
             return;
         }
     }
-    thread_local std::vector<T> f;
-    f.resize(static_cast<std::size_t>(m * n));
+    auto f = workspace<T, kSvdSlot>(m * n);
     auto fill = [&] {
         if (wide) {
-            std::copy(a, a + m * n, f.begin());
+            std::copy(a, a + m * n, f.data());
         } else {
             transpose_copy(a, m, n, n, f.data(), m);
         }
@@ -456,8 +454,9 @@ void svd_one(const T* a, std::int64_t m, std::int64_t n, char job, Real<T>* s, T
     std::int64_t kv = job == 'A' ? n : k;
     Int fku = job == 'A' ? fm : k; // columns of the factor's U (fm x fku)
     Int fkv = job == 'A' ? fn : k; // rows of the factor's Vh (fkv x fn)
-    thread_local std::vector<T> uf;
-    thread_local std::vector<T> vtf;
+    // Allocated only for the factors that are not written into u and vh directly.
+    std::optional<Workspace<T, kSvdSlot + 1>> uf;
+    std::optional<Workspace<T, kSvdSlot + 2>> vtf;
     T dummy{};
     T* up = &dummy;
     T* vp = &dummy;
@@ -468,10 +467,10 @@ void svd_one(const T* a, std::int64_t m, std::int64_t n, char job, Real<T>* s, T
             up = vh;
             vp = u;
         } else {
-            uf.resize(static_cast<std::size_t>(fm * fku));
-            vtf.resize(static_cast<std::size_t>(fkv * fn));
-            up = uf.data();
-            vp = vtf.data();
+            uf.emplace(fm * fku);
+            vtf.emplace(fkv * fn);
+            up = uf->data();
+            vp = vtf->data();
         }
     }
     Int ldu = job == 'N' ? 1 : fm;
@@ -487,8 +486,8 @@ void svd_one(const T* a, std::int64_t m, std::int64_t n, char job, Real<T>* s, T
     }
     if (job != 'N' && !wide) {
         // u (m x ku) and vh (kv x n) in C order from the column-major factors.
-        transpose_copy(uf.data(), ku, m, fm, u, ku);
-        transpose_copy(vtf.data(), n, kv, fkv, vh, n);
+        transpose_copy(uf->data(), ku, m, fm, u, ku);
+        transpose_copy(vtf->data(), n, kv, fkv, vh, n);
     }
     if (job == 'N') {
         return;

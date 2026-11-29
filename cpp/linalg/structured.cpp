@@ -61,16 +61,11 @@ Real<T> abs1(T x) {
 template <class T>
 Int tridiagonal_solve_fused(std::int64_t n, std::int64_t k, const T* band, const T* b, T* out,
                             double& bound) {
-    thread_local std::vector<T> d;
-    thread_local std::vector<T> du;
-    thread_local std::vector<T> du2;
-    thread_local std::vector<T> p0;
-    thread_local std::vector<T> p1;
-    d.resize(static_cast<std::size_t>(n));
-    du.resize(static_cast<std::size_t>(n));
-    du2.resize(static_cast<std::size_t>(n));
-    p0.resize(static_cast<std::size_t>(n));
-    p1.resize(static_cast<std::size_t>(n));
+    auto d = workspace<T, kTridiagonalSlot>(n);
+    auto du = workspace<T, kTridiagonalSlot + 1>(n);
+    auto du2 = workspace<T, kTridiagonalSlot + 2>(n);
+    auto p0 = workspace<T, kTridiagonalSlot + 3>(n);
+    auto p1 = workspace<T, kTridiagonalSlot + 4>(n);
     const T* sup = band;         // sup[j] = a[j - 1, j]
     const T* diag = band + n;    // diag[j] = a[j, j]
     const T* sub = band + 2 * n; // sub[j] = a[j + 1, j]
@@ -187,14 +182,10 @@ Int tridiagonal_solve_fused(std::int64_t n, std::int64_t k, const T* band, const
 template <class T>
 Int tridiagonal_pd_solve_fused(std::int64_t n, std::int64_t k, const T* band, const T* b, T* out,
                                double& bound) {
-    thread_local std::vector<Real<T>> d;
-    thread_local std::vector<T> e;
-    thread_local std::vector<T> p0;
-    thread_local std::vector<T> p1;
-    d.resize(static_cast<std::size_t>(n));
-    e.resize(static_cast<std::size_t>(n));
-    p0.resize(static_cast<std::size_t>(n));
-    p1.resize(static_cast<std::size_t>(n));
+    auto d = workspace<Real<T>, kTridiagonalSlot>(n);
+    auto e = workspace<T, kTridiagonalSlot + 1>(n);
+    auto p0 = workspace<T, kTridiagonalSlot + 3>(n);
+    auto p1 = workspace<T, kTridiagonalSlot + 4>(n);
     std::copy(b, b + n * k, out);
     double step = 1.0 / static_cast<double>(std::max<std::int64_t>(1, n - 1));
     Real<T> di = std::real(band[0]);

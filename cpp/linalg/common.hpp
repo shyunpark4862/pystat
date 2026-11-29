@@ -21,6 +21,7 @@
 #include "array/ndarray.hpp"
 #include "base/error.hpp"
 #include "base/thread_pool.hpp"
+#include "base/workspace.hpp"
 #include "linalg/element.hpp"
 #include "linalg/lapack.hpp"
 #include "linalg/linalg.hpp"
@@ -257,26 +258,36 @@ void load_transposed(const NDArray& stack, std::int64_t t, std::int64_t n, std::
     w.assign(src, src + n * n);
 }
 
-/** A per-thread buffer of n zeros for row sums. */
+// Workspace slots of linalg's own kernels; the LAPACK wrappers of lapack.hpp hold slots 1 to 4.
+// Kernels that may run inside one another (a kernel and its norms, svd_one and its sign rule)
+// take different slots; the tridiagonal solves and the SVD never do, so they share theirs.
+inline constexpr int kRowSumsSlot = 5;
+inline constexpr int kTridiagonalSlot = 6; // 6 to 10
+inline constexpr int kSvdSlot = 6;         // 6 to 10
+inline constexpr int kSignRuleSlot = 11;   // 11 to 13
+
+/**
+ * The calling thread's buffer of max(n, 1) row sums (workspace kRowSumsSlot); the caller sets
+ * it to zero.
+ */
 template <class R>
-std::vector<R>& row_sums(std::int64_t n) {
-    thread_local std::vector<R> sums;
-    sums.assign(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)), R(0));
-    return sums;
+Workspace<R, kRowSumsSlot> row_sums(std::int64_t n) {
+    return workspace<R, kRowSumsSlot>(std::max<std::int64_t>(n, 1));
 }
 
 /** Infinity norm (largest row sum) of a column-major n x n matrix. */
 template <class T>
 Real<T> norm_inf(const T* w, std::int64_t n) {
     // Row sums accumulated column by column, reading memory in order.
-    std::vector<Real<T>>& sums = row_sums<Real<T>>(n);
+    auto sums = row_sums<Real<T>>(n);
+    std::fill_n(sums.data(), std::max<std::int64_t>(n, 1), Real<T>(0));
     for (std::int64_t j = 0; j < n; ++j) {
         const T* col = w + j * n;
         for (std::int64_t i = 0; i < n; ++i) {
             sums[static_cast<std::size_t>(i)] += std::abs(col[i]);
         }
     }
-    return *std::max_element(sums.begin(), sums.end());
+    return *std::max_element(sums.data(), sums.data() + std::max<std::int64_t>(n, 1));
 }
 
 template <class T>
@@ -291,7 +302,8 @@ Real<T> norm_inf(const std::vector<T>& w, std::int64_t n) {
  */
 template <class T>
 Real<T> triangle_norm(const T* w, std::int64_t n, bool upper, bool unit, bool rows) {
-    std::vector<Real<T>>& sums = row_sums<Real<T>>(n);
+    auto sums = row_sums<Real<T>>(n);
+    std::fill_n(sums.data(), std::max<std::int64_t>(n, 1), Real<T>(0));
     for (std::int64_t j = 0; j < n; ++j) {
         const T* col = w + j * n;
         std::int64_t lo = upper ? 0 : j + 1;
@@ -310,14 +322,15 @@ Real<T> triangle_norm(const T* w, std::int64_t n, bool upper, bool unit, bool ro
             sums[static_cast<std::size_t>(j)] = s;
         }
     }
-    return n == 0 ? Real<T>(0) : *std::max_element(sums.begin(), sums.begin() + n);
+    return n == 0 ? Real<T>(0) : *std::max_element(sums.data(), sums.data() + n);
 }
 
 /** The 1-norm (equal to the infinity norm) of the symmetric or Hermitian matrix whose upper
  * triangle a column-major n x n buffer holds: one pass in memory order. */
 template <class T>
 Real<T> upper_symmetric_norm(const T* w, std::int64_t n) {
-    std::vector<Real<T>>& sums = row_sums<Real<T>>(n);
+    auto sums = row_sums<Real<T>>(n);
+    std::fill_n(sums.data(), std::max<std::int64_t>(n, 1), Real<T>(0));
     for (std::int64_t j = 0; j < n; ++j) {
         const T* col = w + j * n;
         Real<T> s = 0;
@@ -328,7 +341,7 @@ Real<T> upper_symmetric_norm(const T* w, std::int64_t n) {
         }
         sums[static_cast<std::size_t>(j)] += s + std::abs(col[j]);
     }
-    return n == 0 ? Real<T>(0) : *std::max_element(sums.begin(), sums.begin() + n);
+    return n == 0 ? Real<T>(0) : *std::max_element(sums.data(), sums.data() + n);
 }
 
 /** The column-major m x n buffer w (leading dimension ld) into matrix t of a C-order stack. */

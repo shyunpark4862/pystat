@@ -23,6 +23,7 @@
 #include "array/iterate.hpp"
 #include "base/error.hpp"
 #include "base/thread_pool.hpp"
+#include "base/workspace.hpp"
 #include "linalg/element.hpp"
 #include "linalg/linalg.hpp"
 #include "sparse/arith.hpp"
@@ -109,16 +110,15 @@ void sort_line(std::int32_t* idx, V* val, std::int64_t n) {
         }
         return;
     }
-    thread_local std::vector<std::pair<std::int32_t, V>> scratch;
-    scratch.resize(static_cast<std::size_t>(n));
+    auto scratch = workspace<std::pair<std::int32_t, V>, kSparseSlots>(n);
     for (std::int64_t t = 0; t < n; ++t) {
-        scratch[static_cast<std::size_t>(t)] = {idx[t], val[t]};
+        scratch[t] = {idx[t], val[t]};
     }
-    std::sort(scratch.begin(), scratch.end(),
+    std::sort(scratch.data(), scratch.data() + n,
               [](const auto& x, const auto& y) { return x.first < y.first; });
     for (std::int64_t t = 0; t < n; ++t) {
-        idx[t] = scratch[static_cast<std::size_t>(t)].first;
-        val[t] = scratch[static_cast<std::size_t>(t)].second;
+        idx[t] = scratch[t].first;
+        val[t] = scratch[t].second;
     }
 }
 

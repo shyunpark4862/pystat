@@ -21,6 +21,7 @@
 #include "array/matmul.hpp"
 #include "base/error.hpp"
 #include "base/thread_pool.hpp"
+#include "base/workspace.hpp"
 #include "linalg/csr.hpp"
 
 namespace pyst::sparse {
@@ -365,12 +366,11 @@ SparseMatrix times_sparse(const SparseMatrix& a_in, const SparseMatrix& b_in) {
         std::vector<std::vector<C>> block_value(static_cast<std::size_t>(blocks));
         auto form = [&](std::int64_t blk) {
             // A dense accumulator that is zero outside the row being formed (entries are
-            // cleared as they are read out), and the row's columns as a bitmap.
-            thread_local std::vector<C> acc;
+            // cleared as they are read out, and the workspace grows with zeros), and the row's
+            // columns as a bitmap, which stays a thread_local of its own: it is a structure of
+            // several buffers, not one workspace.
+            auto acc = workspace<C, kSparseSlots + 1>(n);
             thread_local ColumnSet set;
-            if (static_cast<std::int64_t>(acc.size()) < n) {
-                acc.assign(static_cast<std::size_t>(n), C{});
-            }
             set.reserve(n);
             C* sum = acc.data();
             std::vector<std::int32_t>& bi = block_index[static_cast<std::size_t>(blk)];
