@@ -354,7 +354,9 @@ NDArray solve(const NDArray& a_in, const NDArray& b_in, Structure structure, boo
         // Accelerate's triangular solves take a much faster path from 8 right-hand sides on
         // (three times faster at n = 1000), so the probes are padded with zero columns to 8.
         Int cols_all = std::max<Int>(k + 2, 8);
-        for_each_matrix(count, m, conditioning,
+        // The block size follows the larger side: Accelerate may thread a solve with many
+        // right-hand sides, which must then not run inside a parallel batch.
+        for_each_matrix(count, std::max(m, k), conditioning,
                         [&](std::int64_t lo, std::int64_t hi, Conditioning& c) {
                             std::vector<T> wa;
                             std::vector<T> wb;
@@ -597,7 +599,7 @@ NDArray lu_solve(const NDArray& lu_in, const NDArray& perm_in, const NDArray& b_
         return finish_rhs(out, batch, m, vector);
     }
     visit_float(d, [&]<class T>() {
-        for_each_matrix(count, m, [&](std::int64_t lo, std::int64_t hi) {
+        for_each_matrix(count, std::max(m, k), [&](std::int64_t lo, std::int64_t hi) {
             // Zero columns pad the right-hand sides to 8, where Accelerate's triangular solves
             // take their faster path (as in solve).
             Int kp = std::max<Int>(k, 8);
@@ -820,7 +822,7 @@ NDArray cholesky_solve(const NDArray& c_in, const NDArray& b_in, bool upper) {
         return finish_rhs(out, batch, m, vector);
     }
     visit_float(d, [&]<class T>() {
-        for_each_matrix(count, m, [&](std::int64_t lo, std::int64_t hi) {
+        for_each_matrix(count, std::max(m, k), [&](std::int64_t lo, std::int64_t hi) {
             std::vector<T> wb;
             for (std::int64_t t = lo; t < hi; ++t) {
                 // The C-order factor read column-major is F = cᵀ, used in place: for a lower c

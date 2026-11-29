@@ -465,13 +465,13 @@ inline void merge(Conditioning& into, const Conditioning& part) {
 }
 
 /**
- * Run body(lo, hi, conditioning) over [0, count) in blocks. Batches of matrices of order up to
- * kParallelBatchOrder run their blocks in parallel (block sizes depend on n only); larger ones run
- * as one block on the calling thread, where Accelerate may use its own threads. Every matrix is
- * computed by the same calls either way, so the bits do not depend on the thread count. A block
- * stops at its first error; the error of the lowest block is rethrown, which is the error of the
- * lowest matrix that fails, as in a serial loop. The conditioning of the blocks is merged into
- * `conditioning`.
+ * Run body(lo, hi, conditioning) over [0, count) in blocks. Batches whose largest dimension n
+ * (of the matrix and of a right-hand side) is at most kParallelBatchOrder run their blocks in
+ * parallel (block sizes depend on n only); larger ones run as one block on the calling thread,
+ * where Accelerate may use its own threads. Every matrix is computed by the same calls either
+ * way, so the bits do not depend on the thread count. A block stops at its first error; the
+ * error of the lowest block is rethrown, which is the error of the lowest matrix that fails, as
+ * in a serial loop. The conditioning of the blocks is merged into `conditioning`.
  */
 template <class Body>
 void for_each_matrix(std::int64_t count, std::int64_t n, Conditioning& conditioning, Body&& body) {
