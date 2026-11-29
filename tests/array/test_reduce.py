@@ -3,6 +3,7 @@
 
 import math
 import statistics
+import struct
 
 import numpy as np
 import pytest
@@ -278,3 +279,28 @@ def test_empty_reduced_axes_give_the_identity_per_result():
     assert pyst.sum(z, axis=0).to_numpy().tolist() == [0.0] * 3
     assert pyst.prod(z, axis=0).to_numpy().tolist() == [1.0] * 3
     assert pyst.sum(z, axis=1).shape == (0,)
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+@pytest.mark.parametrize("n", [63, 64, 65, 1000, 100003])
+def test_min_max_keep_the_first_nan_and_zero(dtype, n):
+    g = np.random.default_rng(n)
+    a = g.uniform(-1, 1, n).astype(dtype)
+    for f, ref in ((pyst.max, np.max), (pyst.min, np.min)):
+        assert f(pyst.asarray(a)) == ref(a)
+        z = np.zeros(n, dtype)
+        z[n // 3] = -0.0
+        z[n // 2 :] = -0.0
+        # The first of equal values: the sign of the first zero.
+        assert math.copysign(1, f(pyst.asarray(z))) == 1
+        assert math.copysign(1, f(pyst.asarray(-z))) == -1
+        b = a.copy()
+        b[n // 2] = np.float64(np.nan)
+        bits = b.view(np.uint32 if dtype == "float32" else np.uint64)
+        bits[n - 1] = bits[n // 2] | 1
+        got = f(pyst.asarray(b))
+        assert math.isnan(got)
+        first = b[n // 2 : n // 2 + 1].astype(np.float64)[0]
+        assert struct.pack("<d", got) == struct.pack("<d", first)
+        m = g.uniform(-1, 1, (7, n)).astype(dtype)
+        assert np.array_equal(f(pyst.asarray(m), axis=1).to_numpy(), ref(m, axis=1))

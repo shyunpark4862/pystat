@@ -503,6 +503,52 @@ struct ExtremePolicy {
     }
 };
 
+/** The largest (Max) or smallest of n >= 16 contiguous values; nan when one is nan. */
+template <bool Max, class T>
+T simd_extreme(const T* q, std::int64_t n) {
+    // Eight accumulators hide the latency of the NEON maximum; vmaxq and vminq return nan when
+    // either operand is nan.
+    if constexpr (std::is_same_v<T, double>) {
+        float64x2_t a[4];
+        for (int k = 0; k < 4; ++k) {
+            a[k] = vld1q_f64(q + 2 * k);
+        }
+        std::int64_t i = 8;
+        for (; i + 8 <= n; i += 8) {
+            for (int k = 0; k < 4; ++k) {
+                float64x2_t v = vld1q_f64(q + i + 2 * k);
+                a[k] = Max ? vmaxq_f64(a[k], v) : vminq_f64(a[k], v);
+            }
+        }
+        float64x2_t m = Max ? vmaxq_f64(vmaxq_f64(a[0], a[1]), vmaxq_f64(a[2], a[3]))
+                            : vminq_f64(vminq_f64(a[0], a[1]), vminq_f64(a[2], a[3]));
+        double r = Max ? vmaxvq_f64(m) : vminvq_f64(m);
+        for (; i < n; ++i) {
+            r = (Max ? q[i] > r : q[i] < r) || std::isnan(q[i]) ? q[i] : r;
+        }
+        return r;
+    } else {
+        float32x4_t a[4];
+        for (int k = 0; k < 4; ++k) {
+            a[k] = vld1q_f32(q + 4 * k);
+        }
+        std::int64_t i = 16;
+        for (; i + 16 <= n; i += 16) {
+            for (int k = 0; k < 4; ++k) {
+                float32x4_t v = vld1q_f32(q + i + 4 * k);
+                a[k] = Max ? vmaxq_f32(a[k], v) : vminq_f32(a[k], v);
+            }
+        }
+        float32x4_t m = Max ? vmaxq_f32(vmaxq_f32(a[0], a[1]), vmaxq_f32(a[2], a[3]))
+                            : vminq_f32(vminq_f32(a[0], a[1]), vminq_f32(a[2], a[3]));
+        float r = Max ? vmaxvq_f32(m) : vminvq_f32(m);
+        for (; i < n; ++i) {
+            r = (Max ? q[i] > r : q[i] < r) || std::isnan(q[i]) ? q[i] : r;
+        }
+        return r;
+    }
+}
+
 /**
  * min and max without nan="omit": the value alone. Folds run in index order, so a value replaces
  * the best so far only when strictly better (or the first nan), which keeps the first of equal
@@ -520,6 +566,17 @@ struct ValuePolicy {
     P identity() const { return T{}; }
     P combine(const P& a, const P& b) const { return replaces(a, b) ? b : a; }
     P line(const Ptrs<1>& p, const Steps<1>& s, std::int64_t, std::int64_t n) const {
+        if constexpr (std::is_same_v<T, double> || std::is_same_v<T, float>) {
+            if (s[0] == static_cast<std::int64_t>(sizeof(T)) && n >= 64) {
+                // The extreme of contiguous values with NEON in any order. It is the result
+                // unless it is nan or zero: nan must be the first nan, and of zeros of either
+                // sign the first one, which only the fold in index order finds.
+                const T r = simd_extreme<Max>(reinterpret_cast<const T*>(p[0]), n);
+                if (!is_nan(r) && r != T{0}) {
+                    return r;
+                }
+            }
+        }
         return with_loader<T>(p[0], s[0], [&](auto at) {
             T best = at(0);
             for (std::int64_t i = 1; i < n && !is_nan(best); ++i) {
