@@ -110,10 +110,17 @@ template <bool Maximum, bool Omit>
 struct Extreme {
     template <class T>
     T operator()(T x, T y) const {
-        if (is_nan(x) || is_nan(y)) {
-            return Omit ? (is_nan(x) ? y : x) : (is_nan(x) ? x : y);
+        if constexpr (std::is_floating_point_v<T>) {
+            // The same choices as below as three selects, which vectorize without branches.
+            T r = Maximum ? (x < y ? y : x) : (y < x ? y : x);
+            r = y != y ? (Omit ? x : y) : r;
+            return x != x ? (Omit ? y : x) : r;
+        } else {
+            if (is_nan(x) || is_nan(y)) {
+                return Omit ? (is_nan(x) ? y : x) : (is_nan(x) ? x : y);
+            }
+            return Maximum ? (less(x, y) ? y : x) : (less(y, x) ? y : x);
         }
-        return Maximum ? (less(x, y) ? y : x) : (less(y, x) ? y : x);
     }
 };
 
