@@ -76,6 +76,34 @@ DD lgamma_ext(double x) {
     return (l + kHalfLogTwoPi) + mu;
 }
 
+/**
+ * log Gamma(x) for 7.5 <= x < 172.5 as an unnormalized double-double with an absolute error below
+ * 1e-17, enough for exp_ext to give Gamma and 1 / Gamma within 0.51 ULP: the Taylor series
+ * log Gamma(n) + psi(n) f + f^2 P(f) at the nearest integer n, f = x - n exact, with log Gamma(n)
+ * and psi(n) as double-doubles and the 12 coefficients of P from tables (its terms beyond f^13 are
+ * below 1e-18). P(f) is at most 0.07 and f psi(n) at most 2.6, so the float64 parts round below
+ * 1e-17 and only f psi(n) needs its exact product.
+ */
+DD lgamma_table(double x) {
+    constexpr std::size_t kTerms = 12;
+    double n = std::nearbyint(x);
+    double f = x - n;
+    auto i = static_cast<std::size_t>(static_cast<std::int64_t>(n) - 8);
+    const double* c = &kLgammaTaylor[i * kTerms];
+    double p = c[kTerms - 1];
+    for (std::size_t j = kTerms - 1; j-- > 0;) {
+        p = std::fma(p, f, c[j]);
+    }
+    DD l = kLgammaInteger[i];
+    DD psi = kDigammaInteger[i];
+    double eh = f * psi.hi;
+    double el = std::fma(f, psi.hi, -eh) + f * psi.lo;
+    // |f^2 P| < |f psi| and |f psi| < log Gamma(n), so the fast two-sums are exact.
+    DD e = quick_two_sum(eh, f * f * p);
+    DD s = quick_two_sum(l.hi, e.hi);
+    return {s.hi, s.lo + (l.lo + (e.lo + el))};
+}
+
 /** log_ext of a double-double a > 0: the low part enters to first order. */
 DD log_ext(DD a) {
     return detail::log_ext(a.hi) + a.lo / a.hi;
@@ -109,7 +137,7 @@ DD lgamma_ext(DD z) {
 namespace {
 
 /** Gamma(x) for 0 < x, without the double-double path where a polynomial suffices. */
-double gamma_positive(double x) {
+[[gnu::always_inline]] inline double gamma_positive(double x) {
     if (x < 1.0) {
         return detail::piecewise_indexed<kGammaMid>(x + 1.0) / x;
     }
@@ -122,7 +150,7 @@ double gamma_positive(double x) {
     if (x > kGammaOverflow) {
         return kInf;
     }
-    return detail::exp_ext(lgamma_ext(x));
+    return detail::exp_ext(lgamma_table(x));
 }
 
 /**
@@ -544,15 +572,16 @@ bool gamma_ratio(std::span<const DD> numerator, std::span<const DD> denominator,
     return true;
 }
 
-double gamma(double x) {
-    if (std::isnan(x) || x == kInf) {
+namespace {
+
+/** Gamma(x) outside 0 < x: the special values and the reflection, out of line so that the
+ * positive path inlines into the batched loop. */
+[[gnu::noinline]] double gamma_rest(double x) {
+    if (std::isnan(x)) {
         return x;
     }
     if (x == 0) {
         return std::copysign(kInf, x);
-    }
-    if (x > 0) {
-        return gamma_positive(x);
     }
     if (is_pole(x)) {
         return kNan;
@@ -566,6 +595,16 @@ double gamma(double x) {
     }
     double sign = 0;
     return std::copysign(to_double(exp_dd(log_abs_gamma_dd({x, 0}, sign))), s);
+}
+
+[[gnu::always_inline]] inline double gamma_inline(double x) {
+    return x > 0 ? gamma_positive(x) : gamma_rest(x);
+}
+
+} // namespace
+
+double gamma(double x) {
+    return gamma_inline(x);
 }
 
 double log_gamma(double x) {
@@ -611,7 +650,11 @@ double gamma_sign(double x) {
     return sinpi(x) < 0 ? -1.0 : 1.0;
 }
 
-double reciprocal_gamma(double x) {
+namespace {
+
+/** 1 / Gamma(x) outside 0 < x < 171: out of line, so that the positive path inlines into the
+ * batched loop. */
+[[gnu::noinline]] double reciprocal_gamma_rest(double x) {
     if (x < 0 && ratio_range(x) && !is_pole(x)) {
         GammaRatio r;
         r.add({x, 0}, false);
@@ -627,17 +670,6 @@ double reciprocal_gamma(double x) {
         return x == 0 ? x : 0.0;
     }
     if (x > 0) {
-        if (x >= 1.0 && x < 8.0) {
-            return to_double(DD{1.0, 0.0} / gamma_fine(x, 0.0));
-        }
-        if (x < 1.0) {
-            // 1 / Gamma(x) = x / Gamma(1 + x) with 1 + x = h + l exact.
-            DD h = two_sum(1.0, x);
-            return to_double(DD{x, 0.0} / gamma_fine(h.hi, h.lo));
-        }
-        if (x < 171.0) {
-            return detail::exp_ext(-lgamma_ext(x));
-        }
         return to_double(exp_dd(-lgamma_dd({x, 0})));
     }
     // 1 / Gamma(x) = sin(pi x) Gamma(1 - x) / pi.
@@ -650,6 +682,27 @@ double reciprocal_gamma(double x) {
     // about -171.09, and next to the poles down to about -177): the same formula in logarithms.
     double sign = 0;
     return std::copysign(to_double(exp_dd(-log_abs_gamma_dd({x, 0}, sign))), s);
+}
+
+[[gnu::always_inline]] inline double reciprocal_gamma_inline(double x) {
+    if (!(x > 0 && x < 171.0)) {
+        return reciprocal_gamma_rest(x);
+    }
+    if (x >= 8.0) {
+        return detail::exp_ext(-lgamma_table(x));
+    }
+    if (x >= 1.0) {
+        return to_double(DD{1.0, 0.0} / gamma_fine(x, 0.0));
+    }
+    // 1 / Gamma(x) = x / Gamma(1 + x) with 1 + x = h + l exact.
+    DD h = two_sum(1.0, x);
+    return to_double(DD{x, 0.0} / gamma_fine(h.hi, h.lo));
+}
+
+} // namespace
+
+double reciprocal_gamma(double x) {
+    return reciprocal_gamma_inline(x);
 }
 
 double digamma(double x) {
@@ -1082,7 +1135,7 @@ double binomial(double n, double k) {
 }
 
 void gamma(const double* x, double* y, std::int64_t n, DomainCount& count) {
-    detail::batch<1>(kDomainGamma, [](double a) { return gamma(a); }, {x}, y, n, count);
+    detail::batch<1>(kDomainGamma, [](double a) { return gamma_inline(a); }, {x}, y, n, count);
 }
 
 void log_gamma(const double* x, double* y, std::int64_t n, DomainCount& count) {
@@ -1103,7 +1156,8 @@ void log_gamma(const double* x, double* sign, double* y, std::int64_t n, DomainC
 
 void reciprocal_gamma(const double* x, double* y, std::int64_t n, DomainCount& count) {
     detail::batch<1>(
-        kDomainReciprocalGamma, [](double a) { return reciprocal_gamma(a); }, {x}, y, n, count);
+        kDomainReciprocalGamma, [](double a) { return reciprocal_gamma_inline(a); }, {x}, y, n,
+        count);
 }
 
 void polygamma(const double* order, const double* x, double* y, std::int64_t n,

@@ -100,6 +100,23 @@ x = "1 / sqrt(t)"
 breaks = [0.0, 0.015625]
 tolerance = 1e-18
 
+# log Gamma(n), psi(n) and the Taylor coefficients psi^(j-1)(n) / j! = (-1)^j zeta(j, n) / j,
+# j = 2 .. 13, of log Gamma at the integers n = 8 .. 172 (12 per n), for Gamma and 1 / Gamma from
+# 8 on: at |x - n| <= 1/2 the next term is below 1e-18.
+[lgamma_integer]
+values = "lgamma(k)"
+k = [8, 172]
+split = true
+
+[digamma_integer]
+values = "digamma(k)"
+k = [8, 172]
+split = true
+
+[lgamma_taylor]
+values = "cos(pi * (2 + k - 12 * floor((k + 0.5) / 12))) * zeta(2 + k - 12 * floor((k + 0.5) / 12), 8 + floor((k + 0.5) / 12)) / (2 + k - 12 * floor((k + 0.5) / 12))"
+k = [0, 1979]
+
 # The table of log_ext: for m in [1 + k/128, 1 + (k + 1)/128), c_k = round(256 / m_k) / 256 at the
 # centre m_k has 8 bits, so that m c_k - 1 is exact, and -log(c_k) as a double-double: the high
 # part rounded to float64 (52 fraction bits below its leading bit), the low part the remainder.

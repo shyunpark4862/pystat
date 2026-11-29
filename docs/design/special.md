@@ -143,9 +143,13 @@ function. Functions are added in dependency order; each section is written when 
   `log Γ(z + k) − log(z (z + 1) ⋯ (z + k − 1))` with the product in double-double.
 - `sinpi`, `cospi`: exact reduction to |r| ≤ 1/4 and a quadrant, then `r · P(r²)` and `P(r²)`.
 - `gamma(x)`: exact factorials at integers up to 23; a piecewise polynomial on [1, 8);
-  `Γ(x + 1)/x` below 1; from 8 to the overflow at 171.62 `exp_ext` of Stirling's sum with
-  `log_ext` and the remainder `μ(x) = P(1/x²)/x` fitted (`log_gamma` takes the same sum up to 2⁵²,
-  `reciprocal_gamma` its negative up to 171). For x < 0 the
+  `Γ(x + 1)/x` below 1; from 8 to the overflow at 171.62 `exp_ext` of the Taylor series of
+  log Γ at the nearest integer n, `log Γ(n) + ψ(n) f + f² P(f)` with f = x − n exact, log Γ(n)
+  and ψ(n) as double-doubles and the 12 coefficients of P tabulated per n (`lgamma_table`: an
+  absolute error below 10⁻¹⁷, so the result is within 0.51 ULP; `reciprocal_gamma` takes its
+  negative up to 171). `log_gamma` takes Stirling's sum with `log_ext` and the remainder
+  `μ(x) = P(1/x²)/x` fitted up to 2⁵². The positive path is inlined into the batched loop and
+  the rest is out of line. For x < 0 the
   reflection `π / (sin(πx) Γ(1 − x))` with `1 − x` split exactly and its low part applied through
   `digamma`, or the same formula in logarithms below −170. Poles give `nan`, `±0` give `±inf`.
 - `log_gamma(x)`: dedicated factors `(x − 1) P(x)` and `(x − 2) P(x)` around the zeros at 1 and 2,
