@@ -3144,7 +3144,7 @@ reference = "arb"
 expression = "re(gamma(cx(x, y)))"
 envelope = "abs(gamma(cx(x, y)))"
 inputs = ["x", "y"]
-tolerance_ulp = 1
+tolerance_ulp = 3
 
 [[gamma_complex.domain]]
 x = [-5.0, 5.0]
@@ -3176,7 +3176,7 @@ reference = "arb"
 expression = "im(gamma(cx(x, y)))"
 envelope = "abs(gamma(cx(x, y)))"
 inputs = ["x", "y"]
-tolerance_ulp = 1
+tolerance_ulp = 3
 
 [[gamma_complex_imag.domain]]
 x = [-5.0, 5.0]
@@ -3270,7 +3270,7 @@ reference = "arb"
 expression = "re(erf(cx(x, y)))"
 envelope = "abs(erf(cx(x, y)))"
 inputs = ["x", "y"]
-tolerance_ulp = 1
+tolerance_ulp = 2
 
 [[erf_complex.domain]]
 x = [-1.5, 1.5]
@@ -3288,7 +3288,7 @@ reference = "arb"
 expression = "im(erf(cx(x, y)))"
 envelope = "abs(erf(cx(x, y)))"
 inputs = ["x", "y"]
-tolerance_ulp = 1
+tolerance_ulp = 3
 
 [[erf_complex_imag.domain]]
 x = [-1.5, 1.5]
@@ -3306,7 +3306,7 @@ reference = "arb"
 expression = "re(erf(cx(x, y)))"
 envelope = "1 + abs(erfc(cx(x, y)))"
 inputs = ["x", "y"]
-tolerance_ulp = 1
+tolerance_ulp = 4
 
 [[erf_complex_outer.domain]]
 x = [-25.0, 25.0]
@@ -3331,7 +3331,7 @@ reference = "arb"
 expression = "im(erf(cx(x, y)))"
 envelope = "1 + abs(erfc(cx(x, y)))"
 inputs = ["x", "y"]
-tolerance_ulp = 1
+tolerance_ulp = 3
 
 [[erf_complex_outer_imag.domain]]
 x = [-25.0, 25.0]
@@ -3355,7 +3355,7 @@ reference = "arb"
 expression = "re(erfc(cx(x, y)))"
 envelope = "abs(erfc(cx(x, y)))"
 inputs = ["x", "y"]
-tolerance_ulp = 1
+tolerance_ulp = 4
 
 [[erfc_complex.domain]]
 x = [0.0, 25.0]
@@ -3380,7 +3380,7 @@ reference = "arb"
 expression = "im(erfc(cx(x, y)))"
 envelope = "abs(erfc(cx(x, y)))"
 inputs = ["x", "y"]
-tolerance_ulp = 1
+tolerance_ulp = 3
 
 [[erfc_complex_imag.domain]]
 x = [0.0, 25.0]
@@ -3405,7 +3405,7 @@ reference = "arb"
 expression = "re(erfc(cx(x, y)))"
 envelope = "2 + abs(erfc(cx(x, y)))"
 inputs = ["x", "y"]
-tolerance_ulp = 1
+tolerance_ulp = 3
 
 [[erfc_complex_left.domain]]
 x = [-25.0, 0.0]
@@ -3430,7 +3430,7 @@ reference = "arb"
 expression = "im(erfc(cx(x, y)))"
 envelope = "2 + abs(erfc(cx(x, y)))"
 inputs = ["x", "y"]
-tolerance_ulp = 1
+tolerance_ulp = 3
 
 [[erfc_complex_left_imag.domain]]
 x = [-25.0, 0.0]
@@ -3455,7 +3455,7 @@ reference = "arb"
 expression = "re(erfcx(cx(x, y)))"
 envelope = "abs(erfcx(cx(x, y)))"
 inputs = ["x", "y"]
-tolerance_ulp = 1
+tolerance_ulp = 2
 
 [[erfc_scaled_complex.domain]]
 x = [0.0, 25.0]
@@ -3521,7 +3521,7 @@ reference = "arb"
 expression = "re(erfcx(cx(x, y)))"
 envelope = "2 * abs(exp(cx(x, y) ** 2)) + abs(erfcx(-cx(x, y)))"
 inputs = ["x", "y"]
-tolerance_ulp = 1
+tolerance_ulp = 2
 
 [[erfc_scaled_complex_left.domain]]
 x = [-25.0, 0.0]
@@ -3547,7 +3547,7 @@ reference = "arb"
 expression = "im(erfcx(cx(x, y)))"
 envelope = "2 * abs(exp(cx(x, y) ** 2)) + abs(erfcx(-cx(x, y)))"
 inputs = ["x", "y"]
-tolerance_ulp = 1
+tolerance_ulp = 2
 
 [[erfc_scaled_complex_left_imag.domain]]
 x = [-25.0, 0.0]

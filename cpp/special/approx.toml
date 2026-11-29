@@ -503,3 +503,28 @@ k = [0, 6]
 [gauss_legendre7_weights]
 values = "gl_weight(arb(7), k)"
 k = [0, 6]
+
+# erfcx(z) = exp(z^2) erfc(z), the Faddeeva function w(iz), on 0 <= Re z, Im z < 8: it is bounded
+# by 1 there, so Taylor polynomials on cells of side 1/2 keep relative accuracy.
+[erfcx_grid]
+kind = "complex_taylor"
+f = "erfcx"
+x = [0.0, 8.0]
+y = [0.0, 8.0]
+step = 0.5
+terms = 22
+
+# 1/Gamma(z), entire, on 1/2 <= Re z < 17/2 and 0 <= Im z < 8, away from the zeros at the poles.
+[rgamma_grid]
+kind = "complex_taylor"
+f = "rgamma"
+x = [0.5, 8.5]
+y = [0.0, 8.0]
+step = 0.5
+terms = 20
+
+# Maclaurin coefficients of erf(z) / z in w = z^2: 2 / sqrt(pi) (-1)^k / (k! (2k + 1)), for |z| < 1
+# (the first neglected term is below 5e-18).
+[erf_maclaurin]
+values = "2 / sqrt(pi) * (1 - 2 * (k - 2 * floor(k / 2))) / (gamma(k + 1) * (2 * k + 1))"
+k = [0, 18]

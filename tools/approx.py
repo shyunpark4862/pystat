@@ -21,7 +21,11 @@ An entry with ``value`` is a constant instead: the expression rounded to float64
 ``split = true``, a double-double {hi, lo}. An entry with ``values`` and ``k = [first, last]`` is an
 array of float64 constants, the expression evaluated at k = first .. last. An entry with
 ``kind = "debye"`` and ``terms`` is the table of Debye's polynomials for the uniform asymptotic
-expansions of Bessel functions.
+expansions of Bessel functions. An entry with ``kind = "complex_taylor"`` is a grid of Taylor
+polynomials of an analytic function (``f``: ``erfcx`` or ``rgamma``) over the square cells of
+side ``step`` that tile ``x`` by ``y`` in the complex plane: on each cell the polynomial is in
+s = (z - centre) * 2 / step with ``terms`` coefficients, and the reported error bounds the
+neglected tail on the cell relative to the smallest |f| at its centre and corners.
 
 ``--check`` exits with status 1 when the committed file differs from what the specification gives.
 """
@@ -198,6 +202,54 @@ def _debye(name: str, entry: dict) -> str:
     )
 
 
+def _complex_taylor(name: str, entry: dict) -> tuple[str, float]:
+    terms = entry["terms"]
+    step = float(entry["step"])
+    x0, x1 = (float(v) for v in entry["x"])
+    y0, y1 = (float(v) for v in entry["y"])
+    nx, ny = round((x1 - x0) / step), round((y1 - y0) / step)
+    half = step / 2
+    flint.ctx.cap = terms + 12
+    rows = []
+    worst = 0.0
+    for i in range(nx):
+        for j in range(ny):
+            centre = flint.acb(x0 + (i + 0.5) * step, y0 + (j + 0.5) * step)
+            s = flint.acb_series([centre, flint.acb(half)], prec=terms + 12)
+            if entry["f"] == "erfcx":
+                series = (s * s).exp() * s.erfc()
+            elif entry["f"] == "rgamma":
+                series = s.rgamma()
+            else:
+                raise ValueError(f"{name}: unknown function {entry['f']}")
+            c = series.coeffs()
+            for v in c:
+                if v.rel_accuracy_bits() < 120:
+                    raise ArithmeticError(f"{name}: coefficients not accurate enough")
+            smallest = abs(c[0])
+            for corner in (flint.acb(1, 1), flint.acb(1, -1), flint.acb(-1, 1), flint.acb(-1, -1)):
+                value = flint.acb(0)
+                for v in reversed(c):
+                    value = value * corner + v
+                smallest = min(smallest, abs(value))
+            r = flint.arb(2).sqrt()
+            tail = sum((abs(c[k]) * r**k for k in range(terms, len(c))), flint.arb(0))
+            worst = max(worst, float((tail / smallest).mid()))
+            re = ", ".join(float(v.real.mid()).hex() for v in c[:terms])
+            im = ", ".join(float(v.imag.mid()).hex() for v in c[:terms])
+            rows.append(f"        {{{re},\n         {im}}},")
+    flint.ctx.cap = 10
+    ident = _ident(name)
+    text = (
+        f"// {name}: Taylor polynomials of {entry['f']} on cells of side {step!r} over "
+        f"[{x0!r}, {x1!r}] x [{y0!r}, {y1!r}] i; tail below {worst:.2e} relative.\n"
+        f"inline constexpr TaylorGrid<{nx}, {ny}, {terms}> {ident}{{\n"
+        f"    {x0!r}, {y0!r}, {step!r},\n"
+        f"    {{{{\n" + "\n".join(rows) + "\n    }},\n};\n"
+    )
+    return text, worst
+
+
 def _ident(name: str) -> str:
     return "k" + "".join(part.capitalize() for part in name.split("_"))
 
@@ -235,6 +287,11 @@ def _render(spec_path: object) -> str:
             continue
         if entry.get("kind") == "debye":
             parts.append(_debye(name, entry))
+            continue
+        if entry.get("kind") == "complex_taylor":
+            text, worst = _complex_taylor(name, entry)
+            print(f"{name}: tail {worst:.2e}", file=sys.stderr)
+            parts.append(text)
             continue
         text, degree, worst = _generate(name, entry)
         print(f"{name}: degree {degree}, relative error {worst:.2e}", file=sys.stderr)

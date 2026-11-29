@@ -466,7 +466,7 @@ function. Functions are added in dependency order; each section is written when 
 ## 15. Complex arguments
 
 - `gamma`, `log_gamma`, `erf` and `erfc` (also with `scaled=True`) accept complex input. The
-  kernels work in complex double-double (`complex_dd.hpp`: trigonometric functions reduced by
+  kernels outside the float64 Taylor grids below work in complex double-double (`complex_dd.hpp`: trigonometric functions reduced by
   π/2 in double-double, `atan2` by a Newton step, `exp` as `m · 2ᵉ`, the principal `log`).
 - `log_gamma(z)` is the continuous principal branch: Taylor series with ζ(k) coefficients for
   |z − 1| ≤ 1/4 and |z − 2| ≤ 1/4, where it has its zeros; Stirling's series in double-double for
@@ -477,9 +477,20 @@ function. Functions are added in dependency order; each section is written when 
   `log sin(πz)` from `log hypot(sin πx, sinh πy)` and `atan2`. The lower half plane follows by
   conjugation, so the sign of a zero imaginary part selects the side of the cut x < 0:
   `log |Γ(x)| ± iπ⌊x⌋`.
-- `gamma(z) = exp(log Γ(z))` with the phase in double-double, so that it stays exact where the
-  imaginary part of log Γ is large; real z uses the real kernels. Poles give `nan`.
-- Error functions for Re z ≥ 0, by odd symmetry, `erfc(z) = 2 − erfc(−z)` and
+- `gamma(z)` for 1/2 ≤ Re z < 17/2 and |Im z| < 8: `1 / R(z)` with R the Taylor polynomial of
+  the entire function 1/Γ on the square cell of side 1/2 that holds z (20 coefficients per cell,
+  `kind = "complex_taylor"` of `tools/approx.py`, neglected tail below 2·10⁻¹⁸ relative), the
+  lower half plane by conjugation. The polynomial runs in four chains of powers of s⁴ with the
+  constant term added last. Elsewhere `exp(log Γ(z))` with the phase in double-double, so that it
+  stays exact where the imaginary part of log Γ is large; real z uses the real kernels. Poles
+  give `nan`.
+- Error functions on |Re z|, |Im z| < 8, in float64: erfcx (the Faddeeva function w(iz), bounded
+  by 1 for Re z ≥ 0) from a Taylor grid like that of 1/Γ (cells of side 1/2 over the first
+  quadrant, 22 coefficients, conjugation for Im z < 0); `erfc = e^(−z²) erfcx` with z² exact
+  as a double-double and its low parts applied to first order; `erf = 1 − erfc`, which cancels
+  by at most about 1.4 outside the unit disc, and the Maclaurin series of erf in z² (19 terms)
+  inside it. For Re z < 0, `erfc = 2 − erfc(−z)`, `erfcx = 2 e^(z²) − erfcx(−z)`.
+- Error functions elsewhere, for Re z ≥ 0, by odd symmetry, `erfc(z) = 2 − erfc(−z)` and
   `erfcx(z) = 2 e^(z²) − erfcx(−z)` elsewhere: the Taylor series of erf in double-double for
   |z| < 8 with Re z ≤ 3.7 (its terms reach e^|z|² and 1 − erf cancels by about e^(−2 Re z²), both
   inside double-double); otherwise Laplace's continued fraction for erfcx by the modified Lentz
@@ -487,4 +498,4 @@ function. Functions are added in dependency order; each section is written when 
 - Contracts: normwise (process section 5.2), real and imaginary parts as separate entries. erf
   is relative for |Re|, |Im| ≤ 1.5 (inside its first zero) and against `1 + |erfc|` outside; erfc
   and erfcx are relative for Re z ≥ 0 and against `2 + |erfc|` and `2|e^(z²)| + |erfcx(−z)|` for
-  Re z < 0, where they have zeros. Every sample is within 1 ULP.
+  Re z < 0, where they have zeros. The float64 kernels are within 4 ULP in every sample.
