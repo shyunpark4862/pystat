@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <type_traits>
 
+#include <arm_neon.h>
+
 #include "array/elementwise_ops.hpp"
 
 namespace pyst::detail {
@@ -120,6 +122,38 @@ struct Extreme {
                 return Omit ? (is_nan(x) ? y : x) : (is_nan(x) ? x : y);
             }
             return Maximum ? (less(x, y) ? y : x) : (less(y, x) ? y : x);
+        }
+    }
+
+    /**
+     * The propagating float64 Maximum and Minimum in NEON lanes with one select: x is kept where
+     * x >= y (x <= y for Minimum) or x is nan, which is operator() case by case (x < y gives y;
+     * a nan x gives x; a nan y beside a number x gives y; equal values, signed zeros included,
+     * give x).
+     */
+    void block(const double* a, std::int64_t a_step, const double* b, std::int64_t b_step,
+               double* out, std::int64_t n) const
+        requires(!Omit)
+    {
+        auto lanes = [](float64x2_t x, float64x2_t y) {
+            const uint64x2_t keep = Maximum ? vcgeq_f64(x, y) : vcleq_f64(x, y);
+            const uint64x2_t number = vceqq_f64(x, x);
+            const uint64x2_t mask = vreinterpretq_u64_u32(
+                vornq_u32(vreinterpretq_u32_u64(keep), vreinterpretq_u32_u64(number)));
+            return vbslq_f64(mask, x, y);
+        };
+        auto load = [](const double* p, std::int64_t step, std::int64_t i) {
+            return step != 0 ? vld1q_f64(p + i) : vdupq_n_f64(p[0]);
+        };
+        std::int64_t i = 0;
+        for (; i + 4 <= n; i += 4) {
+            const float64x2_t x0 = load(a, a_step, i), x1 = load(a, a_step, i + 2);
+            const float64x2_t y0 = load(b, b_step, i), y1 = load(b, b_step, i + 2);
+            vst1q_f64(out + i, lanes(x0, y0));
+            vst1q_f64(out + i + 2, lanes(x1, y1));
+        }
+        for (; i < n; ++i) {
+            out[i] = (*this)(a[i * a_step], b[i * b_step]);
         }
     }
 };
