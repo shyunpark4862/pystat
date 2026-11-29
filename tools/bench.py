@@ -12,7 +12,7 @@ of time(comparator) / time(pystat) over the size sweep must be at least 1.0 in b
 """
 
 import fcntl
-import importlib
+import importlib.util
 import json
 import math
 import os
@@ -41,9 +41,14 @@ THREAD_VARIABLES = (
 
 
 def load_cases(module: str) -> list:
+    # Case files are named after pystat's modules, some of which share a name with the standard
+    # library (random, array); they are loaded from their path under a private name instead of
+    # from sys.path, where they would shadow it.
     sys.path.insert(0, str(_cli.ROOT / "tools"))
-    sys.path.insert(0, str(CASES))
-    return importlib.import_module(module).cases()
+    spec = importlib.util.spec_from_file_location(f"_bench_{module}", CASES / f"{module}.py")
+    loaded = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(loaded)
+    return loaded.cases()
 
 
 def time_callable(function, rounds: int) -> tuple[float, float]:

@@ -27,3 +27,17 @@ class Case:
         missing = [k for k in self.impls if k != "pystat" and k not in self.reasons]
         if missing:
             raise ValueError(f"case {self.name!r}: give a reason for comparators {missing}")
+
+
+def threads() -> int:
+    """The thread count of the running condition, for comparators that take it as an argument."""
+    import pystat
+
+    return pystat.get_num_threads()
+
+
+def own(a):
+    """A pystat copy of a NumPy array in pystat's own aligned buffer, so layouts match."""
+    import pystat
+
+    return pystat.asarray(a).copy()
