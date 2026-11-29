@@ -101,21 +101,51 @@ template <class C>
 void csr_times(const SparseMatrix& a, const C* v, const C* x, std::int64_t k, C* y) {
     const std::int64_t* p = a.ptr();
     const std::int32_t* ix = a.idx();
-    each_line(a.rows, a.nnz() * k, [&](std::int64_t i) {
-        C* out = y + i * k;
-        if (k == 1) {
+    if (k == 1) {
+        each_line(a.rows, a.nnz(), [&](std::int64_t i) {
             C s{};
             for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
                 s = madd(s, v[t], x[ix[t]]);
             }
-            out[0] = s;
+            y[i] = s;
+        });
+        return;
+    }
+    each_line(a.rows, a.nnz() * k, [&](std::int64_t i) {
+        C* out = y + i * k;
+        std::int64_t c0 = 0;
+        if constexpr (std::is_same_v<C, double>) {
+            // Columns in chunks of 16 or 8 held in registers over the row's entries: the same
+            // sums in the same order.
+            auto chunk = [&]<int W>() {
+                C acc[W] = {};
+                for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
+                    const C* row = x + static_cast<std::int64_t>(ix[t]) * k + c0;
+                    C w = v[t];
+                    for (int c = 0; c < W; ++c) {
+                        acc[c] = madd(acc[c], w, row[c]);
+                    }
+                }
+                for (int c = 0; c < W; ++c) {
+                    out[c0 + c] = acc[c];
+                }
+                c0 += W;
+            };
+            while (c0 + 16 <= k) {
+                chunk.template operator()<16>();
+            }
+            if (c0 + 8 <= k) {
+                chunk.template operator()<8>();
+            }
+        }
+        if (c0 == k) {
             return;
         }
-        std::fill(out, out + k, C{});
+        std::fill(out + c0, out + k, C{});
         for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
             const C* row = x + static_cast<std::int64_t>(ix[t]) * k;
             C w = v[t];
-            for (std::int64_t c = 0; c < k; ++c) {
+            for (std::int64_t c = c0; c < k; ++c) {
                 out[c] = madd(out[c], w, row[c]);
             }
         }
