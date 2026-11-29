@@ -242,12 +242,22 @@ lands.
 
 ## 7. Matrix functions
 
-- `expm(a, *, structure="general")`: scaling and squaring with Padé approximants of degree 3, 5, 7, 9 or
-  13 (Al-Mohy and Higham, 2009, algorithm 6.1): the degree and the scaling 2^−s follow from
-  `‖aᵏ‖^(1/k)`, exact for k = 4, 6 and estimated (Hager on the operator) for 8 and 10, and the
-  correction ℓ(a, m), which adds steps when `‖|a|^(2m+1)‖` (exact through `1ᵀ |a|^p`, with
-  gemv) signals non-normality. `(V − U)⁻¹ (V + U)` by LU, then s squarings. float32 uses degrees
-  up to 7 with the single-precision θ.
+- `expm(a, *, structure="general")`: scaling and squaring with the Taylor polynomials of degree
+  1, 2, 4, 8, 12 and 18 evaluated in 0 to 5 matrix products and no solve (Bader, Blanes and
+  Casas, 2019; degree 18 as `A9 = B1 B5 + B4`, `T18 = B2 + (B3 + A9) A9` with the B's
+  combinations of I, A, A², A³ and A⁶). The coefficients solve the schemes' equations in mpmath
+  (tools/expm_taylor.py, the solution of the smallest coefficient 1-norm); the thresholds θ_m
+  bound the backward error `log(e^−x T_m(x))` by the unit roundoff. The degree and s follow from
+  the smallest α_p = max(‖aᵖ‖^(1/p), ‖aᵖ⁺¹‖^(1/(p+1))) over p ≤ 4 with p(p − 1) ≤ m + 1
+  (Al-Mohy and Higham, theorem 4.2): ‖a‖, ‖a²‖ and ‖a³‖ exact, ‖a⁴‖ and ‖a⁵‖ exact up to 64
+  columns and estimated (Hager) above, ‖a⁵‖ only when it can change the decision. The scaling
+  2^−s is carried by the coefficients. First comes the shift `exp(a) = e^μ exp(a − μI)`,
+  μ = tr(a)/n, when it lowers ‖a‖₁: a Taylor sum at a negative argument cancels (error
+  u e^(2|x|)), 4 ulp for exp(−1) without it. float32 uses degrees up to 12 with the
+  single-precision θ. Against Padé 13 with `(V − U)⁻¹ (V + U)` by LU, whose ℓ correction added
+  three squarings for random matrices, at one thread: 1.12 against 2.00 µs at 8 columns, 33
+  against 57 µs at 64, 0.74 against 1.14 ms at 256 and 23 against 35 ms at 1024 (scipy 38 ms);
+  the contract measures fell from 0.63 to 0.53 and, for non-normal matrices, from 0.82 to 0.39.
 - `sqrtm(a, *, structure="general")`: Schur methods. Real input uses the real Schur form (Higham): 1 × 1
   blocks take the square root, a 2 × 2 block with eigenvalues θ ± iμ becomes
   `αI + (B − θI)/(2α)`, `α = √((θ + |λ|)/2)`, and off-diagonal blocks solve small Sylvester

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
  * @file
- * Matrix functions: the exponential (scaling and squaring), the principal square root (blocked
- * Schur method) and the principal logarithm (inverse scaling and squaring on the Schur form)
- * (docs/design/linalg.md section 7).
+ * Matrix functions: the exponential (scaling and squaring with Taylor polynomials), the
+ * principal square root (blocked Schur method) and the principal logarithm (inverse scaling and
+ * squaring on the Schur form) (docs/design/linalg.md section 7).
  */
 
 #include <algorithm>
@@ -12,12 +12,11 @@
 #include <complex>
 #include <limits>
 #include <memory>
+#include <numbers>
 #include <string>
 #include <vector>
 
 #include <Accelerate/Accelerate.h>
-
-#include <arm_neon.h>
 
 #include "linalg/common.hpp"
 #include "linalg/linalg.hpp"
@@ -99,44 +98,63 @@ Real<T> one_norm(std::int64_t n, const T* a) {
     return best;
 }
 
-/** out1 = sum_k c1_k M1_k + i1 I and out2 = sum_k c2_k M2_k + i2 I over column-major n x n
- * matrices in one pass, each sum accumulated term by term from zero. */
-template <class T, std::size_t K>
-void combine_pair(std::int64_t n, const std::array<const T*, K>& m1,
-                  const std::array<double, K>& c1, double i1, T* out1,
-                  const std::array<const T*, K>& m2, const std::array<double, K>& c2, double i2,
-                  T* out2) {
-    std::array<Real<T>, K> d1{}, d2{};
-    for (std::size_t k = 0; k < K; ++k) {
-        d1[k] = static_cast<Real<T>>(c1[k]);
-        d2[k] = static_cast<Real<T>>(c2[k]);
-    }
-    auto size = static_cast<std::size_t>(n * n);
-    for (std::size_t i = 0; i < size; ++i) {
-        T acc1(0), acc2(0);
-        for (std::size_t k = 0; k < K; ++k) {
-            acc1 += d1[k] * m1[k][i];
-            acc2 += d2[k] * m2[k][i];
+/** c = a b + c for column-major n x n matrices. */
+template <class T>
+void mul_add(std::int64_t n, const T* a, const T* b, T* c) {
+    if constexpr (std::is_same_v<T, double>) {
+        cblas_dgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, n, n, n, 1.0, a, n, b, n, 1.0, c, n);
+    } else if constexpr (std::is_same_v<T, float>) {
+        cblas_sgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, n, n, n, 1.0F, a, n, b, n, 1.0F, c,
+                    n);
+    } else {
+        T one(1);
+        if constexpr (std::is_same_v<T, std::complex<double>>) {
+            cblas_zgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, n, n, n, &one, a, n, b, n, &one,
+                        c, n);
+        } else {
+            cblas_cgemm(CblasColMajor, CblasNoTrans, CblasNoTrans, n, n, n, &one, a, n, b, n, &one,
+                        c, n);
         }
-        out1[i] = acc1;
-        out2[i] = acc2;
-    }
-    for (std::int64_t i = 0; i < n; ++i) {
-        out1[static_cast<std::size_t>(i + i * n)] += T(static_cast<Real<T>>(i1));
-        out2[static_cast<std::size_t>(i + i * n)] += T(static_cast<Real<T>>(i2));
     }
 }
 
-/** p = q⁻¹ p in place for column-major n x n matrices (LU with partial pivoting, q
- * overwritten). */
-template <class T>
-void left_divide(std::int64_t n, T* q, T* p, std::vector<Int>& ipiv) {
-    ipiv.resize(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
-    Int info = lapack::getrf<T>(n, n, q, n, ipiv.data());
-    if (info == 0) {
-        lapack::getrs<T>('N', n, n, q, n, ipiv.data(), p, n);
-    } else {
-        std::fill(p, p + n * n, T(std::numeric_limits<Real<T>>::quiet_NaN()));
+/**
+ * out_j = c_j0 I + sum_k c_jk m_k for J outputs over K column-major n x n matrices, in one pass
+ * over chunks that stay in the first-level cache; each sum is accumulated in the order of k.
+ */
+template <class T, std::size_t K, std::size_t J>
+void combine(std::int64_t n, const std::array<const T*, K>& m,
+             const std::array<std::array<double, K + 1>, J>& c, const std::array<T*, J>& out) {
+    std::array<std::array<Real<T>, K + 1>, J> d{};
+    for (std::size_t j = 0; j < J; ++j) {
+        for (std::size_t k = 0; k <= K; ++k) {
+            d[j][k] = static_cast<Real<T>>(c[j][k]);
+        }
+    }
+    constexpr std::size_t kChunk = 256;
+    auto size = static_cast<std::size_t>(n * n);
+    for (std::size_t lo = 0; lo < size; lo += kChunk) {
+        std::size_t hi = std::min(size, lo + kChunk);
+        for (std::size_t j = 0; j < J; ++j) {
+            T* __restrict o = out[j];
+            const T* __restrict m0 = m[0];
+            Real<T> d0 = d[j][1];
+            for (std::size_t i = lo; i < hi; ++i) {
+                o[i] = d0 * m0[i];
+            }
+            for (std::size_t k = 1; k < K; ++k) {
+                const T* __restrict mk = m[k];
+                Real<T> dk = d[j][k + 1];
+                for (std::size_t i = lo; i < hi; ++i) {
+                    o[i] += dk * mk[i];
+                }
+            }
+        }
+    }
+    for (std::size_t j = 0; j < J; ++j) {
+        for (std::int64_t i = 0; i < n; ++i) {
+            out[j][static_cast<std::size_t>(i + i * n)] += T(d[j][0]);
+        }
     }
 }
 
@@ -159,17 +177,18 @@ void gemv_cm(bool adjoint, std::int64_t n, const T* a, const T* v, T* y) {
 }
 
 /**
- * A lower bound of ||m1 m2 ... x||₁-type products' 1-norm, by Hager's method on the operator
- * x → a^k x given a = `base` (column-major) and k, used for the scaling decision of expm.
+ * A lower bound of ||m_1 m_2 ... m_k||₁ for column-major n x n matrices, by Hager's method on
+ * the operator x → m_1 (m_2 (... m_k x)); used for the degree and scaling of expm.
  */
-template <class T>
-double power_norm_estimate(std::int64_t n, const T* base, int k) {
+template <class T, std::size_t K>
+double product_norm_estimate(std::int64_t n, const std::array<const T*, K>& factors) {
     std::vector<T> x(static_cast<std::size_t>(n),
                      T(static_cast<Real<T>>(1.0 / static_cast<double>(n))));
     std::vector<T> y(static_cast<std::size_t>(n));
     auto apply = [&](bool adjoint, std::vector<T>& v) {
-        for (int r = 0; r < k; ++r) {
-            gemv_cm<T>(adjoint, n, base, v.data(), y.data());
+        for (std::size_t r = 0; r < K; ++r) {
+            const T* m = factors[adjoint ? r : K - 1 - r];
+            gemv_cm<T>(adjoint, n, m, v.data(), y.data());
             v.swap(y);
         }
     };
@@ -213,201 +232,9 @@ double power_norm_estimate(std::int64_t n, const T* base, int k) {
     return est;
 }
 
-/** Padé coefficients b_0 .. b_m of degree m for the exponential. */
-const std::vector<double>& pade(int m) {
-    static const std::vector<double> b3{120, 60, 12, 1};
-    static const std::vector<double> b5{30240, 15120, 3360, 420, 30, 1};
-    static const std::vector<double> b7{17297280, 8648640, 1995840, 277200, 25200, 1512, 56, 1};
-    static const std::vector<double> b9{17643225600.0, 8821612800.0, 2075673600.0, 302702400.0,
-                                        30270240.0,    2162160.0,    110880.0,     3960.0,
-                                        90.0,          1.0};
-    static const std::vector<double> b13{64764752532480000.0,
-                                         32382376266240000.0,
-                                         7771770303897600.0,
-                                         1187353796428800.0,
-                                         129060195264000.0,
-                                         10559470521600.0,
-                                         670442572800.0,
-                                         33522128640.0,
-                                         1323241920.0,
-                                         40840800.0,
-                                         960960.0,
-                                         16380.0,
-                                         182.0,
-                                         1.0};
-    switch (m) {
-    case 3:
-        return b3;
-    case 5:
-        return b5;
-    case 7:
-        return b7;
-    case 9:
-        return b9;
-    default:
-        return b13;
-    }
-}
+#include "linalg/expm_taylor.inc"
 
-/** The reciprocal |c_(2m+1)| of the leading error coefficient of degree m (Al-Mohy–Higham). */
-double error_coefficient(int m) {
-    switch (m) {
-    case 3:
-        return 100800.0;
-    case 5:
-        return 10059033600.0;
-    case 7:
-        return 4487938430976000.0;
-    case 9:
-        return 5914384781877411840000.0;
-    default:
-        return 113250775606021113483283660800000000.0;
-    }
-}
-
-/**
- * ell(a, m) of Al-Mohy and Higham: extra scaling steps when |a|^(2m+1) is large relative to
- * ||a||, which signals non-normality the norm-based choice would miss. ||(|a|)^p||₁ is exact for
- * a nonnegative matrix as the largest entry of 1ᵀ |a|^p. The products 1ᵀ |a|^p are kept, so every
- * degree tried extends one sequence, and for 2^-s a they are those of a scaled by 2^-sp: exact
- * for a real matrix whose products stay away from underflow and overflow, which `exact_scaling`
- * checks; otherwise the scaled matrix is computed directly.
- */
-template <class T>
-class Ell {
-public:
-    Ell(std::int64_t n, const T* a) : n_(n) {
-        auto size = static_cast<std::size_t>(n * n);
-        absa_.resize(size);
-        for (std::size_t i = 0; i < size; ++i) {
-            absa_[i] = static_cast<double>(std::abs(a[i]));
-        }
-        extremes(absa_.data(), size, low_, high_);
-        // Column sums in order, four columns at a time.
-        anorm_ = 0;
-        std::int64_t j = 0;
-        for (; j + 4 <= n; j += 4) {
-            const double* c = absa_.data() + j * n;
-            double s0 = 0, s1 = 0, s2 = 0, s3 = 0;
-            for (std::int64_t i = 0; i < n; ++i) {
-                s0 += c[i];
-                s1 += c[i + n];
-                s2 += c[i + 2 * n];
-                s3 += c[i + 3 * n];
-            }
-            anorm_ = std::max(anorm_, std::max(std::max(s0, s1), std::max(s2, s3)));
-        }
-        for (; j < n; ++j) {
-            double s = 0;
-            for (std::int64_t i = 0; i < n; ++i) {
-                s += absa_[static_cast<std::size_t>(i + j * n)];
-            }
-            anorm_ = std::max(anorm_, s);
-        }
-        r_.assign(static_cast<std::size_t>(n), 1.0);
-        next_.resize(static_cast<std::size_t>(n));
-    }
-
-    /** ell(a, m). */
-    int unscaled(int m) { return value(m, power(2 * m + 1), anorm_); }
-
-    /** ell(2^-s a, m), from a's powers when that is exact. */
-    int scaled(int m, int s, const T* a) {
-        int p = 2 * m + 1;
-        if (exact_scaling(p, s)) {
-            return value(m, std::ldexp(power(p), -s * p), std::ldexp(anorm_, -s));
-        }
-        auto size = static_cast<std::size_t>(n_ * n_);
-        Mat<T> as(a, a + size);
-        auto f = static_cast<Real<T>>(std::ldexp(1.0, -s));
-        for (T& x : as) {
-            x *= f;
-        }
-        Ell direct(n_, as.data());
-        return direct.unscaled(m);
-    }
-
-private:
-    std::int64_t n_;
-    std::vector<double> absa_, r_, next_, top_;
-    double anorm_ = 0;
-    double low_ = std::numeric_limits<double>::infinity(); // the smallest nonzero |a_ij|
-    double high_ = 0;
-
-    /** The largest entry of 1ᵀ |a|^p. */
-    double power(int p) {
-        while (static_cast<int>(top_.size()) < p) {
-            // rᵀ ← rᵀ |a|, that is r ← |a|ᵀ r; small orders without the BLAS call.
-            if (n_ <= 16) {
-                for (std::int64_t j = 0; j < n_; ++j) {
-                    const double* c = absa_.data() + j * n_;
-                    double s = 0;
-                    for (std::int64_t i = 0; i < n_; ++i) {
-                        s += c[i] * r_[static_cast<std::size_t>(i)];
-                    }
-                    next_[static_cast<std::size_t>(j)] = s;
-                }
-            } else {
-                cblas_dgemv(CblasColMajor, CblasTrans, n_, n_, 1.0, absa_.data(), n_, r_.data(), 1,
-                            0.0, next_.data(), 1);
-            }
-            r_.swap(next_);
-            top_.push_back(*std::max_element(r_.begin(), r_.end()));
-        }
-        return top_[static_cast<std::size_t>(p - 1)];
-    }
-
-    /** Whether 1ᵀ |2^-s a|^p is exactly 2^-sp 1ᵀ |a|^p: real entries (scaling a complex modulus
-     * need not be exact), 2^-s a without underflow, and every partial product a normal number. */
-    bool exact_scaling(int p, int s) const {
-        if (kComplex<T>) {
-            return false;
-        }
-        double low = low_, high = high_;
-        if (high == 0) {
-            return true;
-        }
-        double floor = std::log2(static_cast<double>(std::numeric_limits<Real<T>>::min()));
-        double nn = std::log2(static_cast<double>(n_));
-        return std::log2(low) - s > floor + 1 &&
-               p * (std::log2(low) - s) > std::log2(std::numeric_limits<double>::min()) + 64 &&
-               p * (std::log2(high) + nn) < std::log2(std::numeric_limits<double>::max()) - 64;
-    }
-
-    /** The smallest nonzero and the largest of n nonnegative values. */
-    static void extremes(const double* x, std::size_t n, double& low, double& high) {
-        float64x2_t inf = vdupq_n_f64(std::numeric_limits<double>::infinity());
-        float64x2_t lo = inf, hi = vdupq_n_f64(0);
-        std::size_t i = 0;
-        for (; i + 2 <= n; i += 2) {
-            float64x2_t v = vld1q_f64(x + i);
-            hi = vmaxq_f64(hi, v);
-            lo = vminq_f64(lo, vbslq_f64(vcgtzq_f64(v), v, inf));
-        }
-        low = vminvq_f64(lo);
-        high = vmaxvq_f64(hi);
-        for (; i < n; ++i) {
-            high = std::max(high, x[i]);
-            if (x[i] > 0) {
-                low = std::min(low, x[i]);
-            }
-        }
-    }
-
-    static int value(int m, double power, double anorm) {
-        if (anorm == 0) {
-            return 0;
-        }
-        double u = static_cast<double>(std::numeric_limits<Real<T>>::epsilon()) / 2;
-        double alpha = power / (anorm * error_coefficient(m));
-        if (!(alpha > 0)) {
-            return 0;
-        }
-        return std::max(0, static_cast<int>(std::ceil(std::log2(alpha / u) / (2 * m))));
-    }
-};
-
-/** The largest order at which expm computes ||a^8|| and ||a^10|| exactly. */
+/** The largest order at which expm computes ||a^4|| and ||a^5|| exactly. */
 constexpr std::int64_t kExactNorm = 64;
 
 /** The buffers of expm_one, reused across the matrices of a batch. */
@@ -419,12 +246,11 @@ struct ExpmWork {
         std::size_t size = 0;
         T* data() { return p.get(); }
     };
-    Buffer a2, a4, a6, a8, w1, w2, w3, w4, u, v;
-    std::vector<Int> ipiv;
+    Buffer a2, a3, a6, b1, b3, b4, b5;
 
     void resize(std::int64_t n) {
         auto size = static_cast<std::size_t>(n * n);
-        for (Buffer* m : {&a2, &a4, &a6, &a8, &w1, &w2, &w3, &w4, &u, &v}) {
+        for (Buffer* m : {&a2, &a3, &a6, &b1, &b3, &b4, &b5}) {
             if (m->size < size) {
                 m->p.reset(new T[size]);
                 m->size = size;
@@ -433,164 +259,223 @@ struct ExpmWork {
     }
 };
 
-/** exp(a) for one column-major n x n matrix into r (Al-Mohy and Higham 2009, algorithm 6.1); a
- * is overwritten. */
+/**
+ * exp(a) for one column-major n x n matrix into r, by scaling and squaring with the Taylor
+ * polynomials of degree 1, 2, 4, 8, 12 and 18 evaluated in 0, 1, 2, 3, 4 and 5 products (Bader,
+ * Blanes and Casas, Mathematics 7, 1174, 2019; coefficients from tools/expm_taylor.py); a is
+ * overwritten.
+ *
+ * T_m(2^-s a)^(2^s) = exp(a + e) with ||e|| <= u ||a|| when α_p(2^-s a) <= θ_m, where
+ * α_p = max(||a^p||^(1/p), ||a^(p+1)||^(1/(p+1))) for any p with p (p - 1) <= m + 1 (Al-Mohy and
+ * Higham, 2009, theorem 4.2): the smallest α_p over p <= 4 sets the degree and s. ||a^p|| is
+ * exact for the powers the schemes compute (a, a², a³), and for a⁴ and a⁵ up to kExactNorm
+ * columns; above, Hager's estimate, taken for ||a⁵|| only when it can change the decision. float32
+ * uses the single-precision θ_m and degrees up to 12.
+ */
 template <class T>
 void expm_one(std::int64_t n, Mat<T>& a, Mat<T>& r, ExpmWork<T>& w) {
-    bool single = std::is_same_v<Real<T>, float>;
-    // θ_m: largest ||2^-s a|| for which degree m is accurate to the unit roundoff.
-    const std::array<double, 5> theta =
-        single ? std::array<double, 5>{4.258730016922831e-1, 1.880152677804762, 3.925724783138660,
-                                       3.925724783138660, 3.925724783138660}
-               : std::array<double, 5>{1.495585217958292e-2, 2.539398330063230e-1,
-                                       9.504178996162932e-1, 2.097847961257068, 4.25};
+    constexpr bool single = std::is_same_v<Real<T>, float>;
+    const double* theta = single ? kTaylorThetaSingle : kTaylorThetaDouble;
+    const double theta12 = theta[4];
+    const double theta_top = single ? theta[4] : theta[5];
     w.resize(n);
-    r.resize(static_cast<std::size_t>(n * n));
+    auto size = static_cast<std::size_t>(n * n);
+    r.resize(size);
     T* A = a.data();
-    T* A2 = w.a2.data();
-    T* A4 = w.a4.data();
-    T* A6 = w.a6.data();
-    mul(n, A, A, A2);
-    mul(n, A2, A2, A4);
-    mul(n, A2, A4, A6);
-    double d4 = std::pow(static_cast<double>(one_norm(n, A4)), 0.25);
-    double d6 = std::pow(static_cast<double>(one_norm(n, A6)), 1.0 / 6);
-    double eta1 = std::max(d4, d6);
-    Ell<T> ell(n, A);
-    // r = (v - a u)⁻¹ (v + a u) with u (without the factor a) in w.u and v in w.v. The scaling
-    // 2^-s of a and its powers is carried by the coefficients and by f = 2^-s on a u: products
-    // by powers of two are exact, so the bits are those of the scaled matrices without the
-    // passes that scale them.
-    double f = 1;
-    auto solve = [&]() {
-        mul(n, A, w.u.data(), w.w2.data());
-        T* au = w.w2.data();
-        if (f != 1) {
-            auto ff = static_cast<Real<T>>(f);
-            for (std::int64_t i = 0; i < n * n; ++i) {
-                au[i] *= ff;
+    T* R = r.data();
+    // exp(a) = e^μ exp(a - μI) with μ = tr(a)/n, the shift that minimizes ||a - μI||_F (Higham,
+    // SIAM J. Matrix Anal. Appl. 26, 1179, 2005, section 4): taken when it lowers ||a||₁ and e^μ
+    // is a normal number. The Taylor sums then see eigenvalues centred at zero, where the
+    // cancellation of the terms of a polynomial at a negative argument (u e^(2|x|) instead of
+    // u for e^x) stays small.
+    T mu(0);
+    for (std::int64_t i = 0; i < n; ++i) {
+        mu += A[static_cast<std::size_t>(i + i * n)];
+    }
+    mu /= static_cast<Real<T>>(n);
+    double n1 = static_cast<double>(one_norm(n, A));
+    T scale(1);
+    if (mu != T(0)) {
+        auto limit =
+            static_cast<double>(std::numeric_limits<Real<T>>::max_exponent - 4) * std::numbers::ln2;
+        if (std::abs(static_cast<double>(std::real(mu))) < limit) {
+            std::vector<T> diagonal(static_cast<std::size_t>(n));
+            for (std::int64_t i = 0; i < n; ++i) {
+                T& d = A[static_cast<std::size_t>(i + i * n)];
+                diagonal[static_cast<std::size_t>(i)] = d;
+                d -= mu;
+            }
+            double shifted = static_cast<double>(one_norm(n, A));
+            if (shifted < n1) {
+                n1 = shifted;
+                scale = std::exp(mu);
+            } else {
+                for (std::int64_t i = 0; i < n; ++i) {
+                    A[static_cast<std::size_t>(i + i * n)] = diagonal[static_cast<std::size_t>(i)];
+                }
             }
         }
-        const T* v = w.v.data();
-        T* q = w.w1.data();
-        for (std::size_t i = 0; i < r.size(); ++i) {
-            r[i] = v[i] + au[i];
-            q[i] = v[i] - au[i];
+    }
+    // A matrix of a huge norm is scaled first, so that its powers stay finite; those steps join
+    // the squarings.
+    int s0 = 0;
+    if (n1 > std::ldexp(1.0, std::numeric_limits<Real<T>>::max_exponent / 8)) {
+        s0 = std::ilogb(n1) + 1;
+        auto f = static_cast<Real<T>>(std::ldexp(1.0, -s0));
+        for (std::size_t i = 0; i < size; ++i) {
+            A[i] *= f;
         }
-        left_divide(n, q, r.data(), w.ipiv);
-    };
-    auto pade_low = [&](int m) {
-        const auto& b = pade(m);
-        T* u = w.u.data();
-        T* v = w.v.data();
-        double f2 = f * f;
-        double f4 = f2 * f2;
-        double f6 = f4 * f2;
-        if (m == 3) {
-            combine_pair<T, 1>(n, {A2}, {b[3]}, b[1], u, {A2}, {b[2]}, b[0], v);
-        } else if (m == 5) {
-            combine_pair<T, 2>(n, {A4, A2}, {b[5], b[3]}, b[1], u, {A4, A2}, {b[4], b[2]}, b[0], v);
-        } else if (m == 7) {
-            combine_pair<T, 3>(n, {A6, A4, A2}, {b[7] * f6, b[5] * f4, b[3] * f2}, b[1], u,
-                               {A6, A4, A2}, {b[6] * f6, b[4] * f4, b[2] * f2}, b[0], v);
-        } else {
-            const T* A8 = w.a8.data();
-            combine_pair<T, 4>(n, {A8, A6, A4, A2}, {b[9], b[7], b[5], b[3]}, b[1], u,
-                               {A8, A6, A4, A2}, {b[8], b[6], b[4], b[2]}, b[0], v);
+        n1 = std::ldexp(n1, -s0);
+    }
+    auto square = [&](int s) {
+        T* cur = R;
+        T* other = w.a2.data();
+        for (int k = 0; k < s; ++k) {
+            mul(n, cur, cur, other);
+            std::swap(cur, other);
         }
-        solve();
+        if (cur != R) {
+            std::copy(cur, cur + size, R);
+        }
+        if (scale != T(1)) {
+            for (std::size_t i = 0; i < size; ++i) {
+                R[i] *= scale;
+            }
+        }
     };
-    if (eta1 <= theta[0] && ell.unscaled(3) == 0) {
-        pade_low(3);
+    if (n1 <= theta[0]) {
+        combine<T, 1, 1>(n, {A}, {{{1, 1}}}, {R});
+        square(s0);
         return;
     }
-    if (eta1 <= theta[1] && ell.unscaled(5) == 0) {
-        pade_low(5);
+    T* A2 = w.a2.data();
+    mul(n, A, A, A2);
+    double n2 = static_cast<double>(one_norm(n, A2));
+    double d2 = std::sqrt(n2);
+    // α_1 and α_2 with the bound ||a³|| <= ||a|| ||a²||.
+    double alpha = std::min(n1, std::max(d2, std::cbrt(n1 * n2)));
+    if (alpha <= theta[1]) {
+        combine<T, 2, 1>(n, {A, A2}, {{{1, 1, 0.5}}}, {R});
+        square(s0);
         return;
     }
-    // ||a^8|| and ||a^10||: exact from one product each up to kExactNorm, where that costs less
-    // than the estimate's matrix-vector products; a^8 also serves degree 9.
+    if (alpha <= theta[2]) {
+        // I + a + a² (I/2 + a/6 + a²/24).
+        T* c = w.b1.data();
+        combine<T, 2, 2>(n, {A, A2}, {{{1, 1, 0}, {0.5, 1.0 / 6, 1.0 / 24}}}, {R, c});
+        mul_add(n, A2, c, R);
+        square(s0);
+        return;
+    }
+    if (alpha <= theta[3]) {
+        // α_3 <= max(||a³||^(1/3), ||a²||^(1/2)) is not below the α above, which therefore
+        // stands for degree 8.
+        const double* x = kTaylor8;
+        T* c = w.b1.data();
+        T* a4 = w.b3.data();
+        T* left = w.b4.data();
+        T* right = w.b5.data();
+        combine<T, 2, 1>(n, {A, A2}, {{{0, x[0], x[1]}}}, {c});
+        mul(n, A2, c, a4);
+        combine<T, 3, 3>(n, {A, A2, a4},
+                         {{{0, 0, x[2], 1}, {x[3], x[4], x[5], x[6]}, {x[7], x[8], x[9], 0}}},
+                         {left, right, R});
+        mul_add(n, left, right, R);
+        square(s0);
+        return;
+    }
+    T* A3 = w.a3.data();
+    mul(n, A2, A, A3);
+    double n3 = static_cast<double>(one_norm(n, A3));
+    double d3 = std::cbrt(n3);
     bool exact = n <= kExactNorm;
-    T* A8 = w.a8.data();
+    T* scratch = w.b1.data();
+    double d4 = 0;
     if (exact) {
-        mul(n, A4, A4, A8);
-    }
-    double d8 = exact ? std::pow(static_cast<double>(one_norm(n, A8)), 0.125)
-                      : std::pow(power_norm_estimate(n, A4, 2), 0.125);
-    double eta3 = std::max(d6, d8);
-    if (eta3 <= theta[2] && ell.unscaled(7) == 0) {
-        pade_low(7);
-        return;
-    }
-    if (!single && eta3 <= theta[3] && ell.unscaled(9) == 0) {
-        if (!exact) {
-            mul(n, A4, A4, A8);
-        }
-        pade_low(9);
-        return;
-    }
-    // Degree 13 (7 in single precision) with scaling by 2^-s.
-    int top = single ? 7 : 13;
-    double d10 = 0;
-    if (exact) {
-        mul(n, A4, A6, w.w1.data());
-        d10 = std::pow(static_cast<double>(one_norm(n, w.w1.data())), 0.1);
+        mul(n, A2, A2, scratch);
+        d4 = std::pow(static_cast<double>(one_norm(n, scratch)), 0.25);
     } else {
-        d10 = std::pow(power_norm_estimate(n, A2, 5), 0.1);
+        d4 = std::pow(product_norm_estimate<T, 2>(n, {A2, A2}), 0.25);
     }
-    double eta4 = std::max(d8, d10);
-    double eta5 = std::min(eta3, eta4);
-    double theta_top = single ? theta[2] : theta[4];
-    int s = std::max(0, static_cast<int>(std::ceil(std::log2(eta5 / theta_top))));
-    if (!std::isfinite(eta5)) {
-        s = 0;
-    }
-    s += ell.scaled(top, s, A);
-    auto scale_by = [&](T* m, double f) {
-        auto ff = static_cast<Real<T>>(f);
-        for (std::int64_t i = 0; i < n * n; ++i) {
-            m[i] *= ff;
+    alpha = std::min({n1, std::max(d2, d3), std::max(d3, d4)});
+    // The degree and the scaling steps that an α calls for.
+    auto steps = [&](double x) {
+        if (x <= theta12) {
+            return -1;
         }
+        return std::max(0, static_cast<int>(std::ceil(std::log2(x / theta_top))));
     };
-    f = std::ldexp(1.0, -s);
-    // The coefficients times 2^-6s must stay normal numbers (the smallest coefficient is 1);
-    // otherwise the matrices are scaled.
-    if (6 * s > std::numeric_limits<Real<T>>::max_exponent - 4) {
+    if (d4 < alpha && steps(d4) < steps(alpha)) {
+        double d5 = 0;
+        if (exact) {
+            mul(n, A2, A3, scratch);
+            d5 = std::pow(static_cast<double>(one_norm(n, scratch)), 0.2);
+        } else {
+            d5 = std::pow(product_norm_estimate<T, 2>(n, {A2, A3}), 0.2);
+        }
+        alpha = std::min(alpha, std::max(d4, d5));
+    }
+    int s = steps(alpha);
+    int degree = s < 0 ? 12 : (single ? 12 : 18);
+    s = std::max(s, 0);
+    // The scaling 2^-s is carried by the coefficients, f^k on those of a^k: products by powers
+    // of two are exact, so the bits are those of the scaled powers without the passes that scale
+    // them. The coefficients times f^6 (f^3 for degree 12) must stay normal numbers (the
+    // smallest is above 2^-20); otherwise the powers are scaled.
+    double f = std::ldexp(1.0, -s);
+    int top_power = degree == 18 ? 6 : 3;
+    if (top_power * s > std::numeric_limits<Real<T>>::max_exponent - 24) {
+        auto scale_by = [&](T* m, double g) {
+            auto gg = static_cast<Real<T>>(g);
+            for (std::size_t i = 0; i < size; ++i) {
+                m[i] *= gg;
+            }
+        };
         scale_by(A, f);
         scale_by(A2, f * f);
-        scale_by(A4, f * f * f * f);
-        scale_by(A6, f * f * f * f * f * f);
+        scale_by(A3, f * f * f);
         f = 1;
     }
     double f2 = f * f;
-    double f4 = f2 * f2;
-    double f6 = f4 * f2;
-    if (single) {
-        pade_low(7);
+    double f3 = f2 * f;
+    if (degree == 12) {
+        // A6 = B3 + B4 B4, T12 = B1 + (B2 + A6) A6.
+        std::array<std::array<double, 4>, 4> c{};
+        for (std::size_t j = 0; j < 4; ++j) {
+            const double* b = kTaylor12[j];
+            c[j] = {b[0], b[1] * f, b[2] * f2, b[3] * f3};
+        }
+        T* b2 = w.b1.data();
+        T* b3 = w.b3.data();
+        T* b4 = w.b4.data();
+        combine<T, 3, 4>(n, {A, A2, A3}, c, {R, b2, b3, b4});
+        mul_add(n, b4, b4, b3);
+        for (std::size_t i = 0; i < size; ++i) {
+            b2[i] += b3[i];
+        }
+        mul_add(n, b2, b3, R);
     } else {
-        const auto& b = pade(13);
-        T* w1 = w.w1.data();
-        T* w2 = w.w2.data();
-        T* w3 = w.w3.data();
-        T* w4 = w.w4.data();
-        combine_pair<T, 3>(n, {A6, A4, A2}, {b[13] * f6, b[11] * f4, b[9] * f2}, 0.0, w1,
-                           {A6, A4, A2}, {b[12] * f6, b[10] * f4, b[8] * f2}, 0.0, w3);
-        mul(n, A6, w1, w2);
-        mul(n, A6, w3, w4);
-        combine_pair<T, 4>(n, {w2, A6, A4, A2}, {f6, b[7] * f6, b[5] * f4, b[3] * f2}, b[1],
-                           w.u.data(), {w4, A6, A4, A2}, {f6, b[6] * f6, b[4] * f4, b[2] * f2},
-                           b[0], w.v.data());
-        solve();
+        // A9 = B1 B5 + B4, T18 = B2 + (B3 + A9) A9.
+        T* A6 = w.a6.data();
+        mul(n, A3, A3, A6);
+        double f6 = f3 * f3;
+        std::array<std::array<double, 5>, 5> c{};
+        for (std::size_t j = 0; j < 5; ++j) {
+            const double* b = kTaylor18[j];
+            c[j] = {b[0], b[1] * f, b[2] * f2, b[3] * f3, b[4] * f6};
+        }
+        T* b1 = w.b1.data();
+        T* b3 = w.b3.data();
+        T* b4 = w.b4.data();
+        T* b5 = w.b5.data();
+        combine<T, 4, 5>(n, {A, A2, A3, A6}, c, {b1, R, b3, b4, b5});
+        mul_add(n, b1, b5, b4);
+        for (std::size_t i = 0; i < size; ++i) {
+            b3[i] += b4[i];
+        }
+        mul_add(n, b3, b4, R);
     }
-    T* cur = r.data();
-    T* other = w.w1.data();
-    for (int k = 0; k < s; ++k) {
-        mul(n, cur, cur, other);
-        std::swap(cur, other);
-    }
-    if (cur != r.data()) {
-        std::copy(cur, cur + n * n, r.data());
-    }
+    square(s + s0);
 }
 
 /** Complex Schur form a = z t zᴴ (t upper triangular), column-major, in place. */
