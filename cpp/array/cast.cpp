@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cfenv>
 #include <charconv>
 #include <cmath>
 #include <complex>
@@ -181,35 +182,87 @@ std::int64_t cast_float64_to_int(To* dst, const double* src, std::int64_t n) {
     return changed;
 }
 
+/** Elements per chunk of the narrowing casts, whose lossy elements are counted only in chunks
+ * where a cheaper test finds some. */
+constexpr std::int64_t kNarrowChunk = 16384;
+
+/**
+ * float64 to float32 over one chunk; true when the conversion overflowed or underflowed.
+ *
+ * The test is the cumulative overflow and underflow flags of the FPSR, which the conversion
+ * instructions raise as a side effect: a finite value that becomes infinite overflows, and a
+ * nonzero value that becomes zero underflows (an inexact subnormal result raises underflow as
+ * well, and the caller's count then finds nothing). The flags are cleared before the chunk and
+ * read after it through <cfenv>, whose calls are opaque to the compiler: the loads of the chunk
+ * stay after the clearing call and its stores before the reading call, which keeps the
+ * conversions between them. The flags are those of the calling thread.
+ */
+bool narrow_float64_chunk(float* dst, const double* src, std::int64_t n) {
+    std::feclearexcept(FE_OVERFLOW | FE_UNDERFLOW);
+    for (std::int64_t i = 0; i < n; ++i) {
+        dst[i] = static_cast<float>(src[i]);
+    }
+    return std::fetestexcept(FE_OVERFLOW | FE_UNDERFLOW) != 0;
+}
+
+/**
+ * int64 to int32 over one chunk (modular), returning whether some value is out of range. v is in
+ * range exactly when the high half of v + 2^31 is zero; vaddhn gives those halves, and four
+ * accumulators collect them, so that the loop carries no dependency through one register.
+ */
+bool narrow_int64_chunk(std::int32_t* dst, const std::int64_t* src, std::int64_t n) {
+    std::int64_t i = 0;
+    uint32x4_t any[4] = {vdupq_n_u32(0), vdupq_n_u32(0), vdupq_n_u32(0), vdupq_n_u32(0)};
+    const uint64x2_t bias = vdupq_n_u64(std::uint64_t{1} << 31);
+    const auto* x = reinterpret_cast<const std::uint64_t*>(src);
+    auto* out = reinterpret_cast<std::uint32_t*>(dst);
+    for (; i + 16 <= n; i += 16) {
+        for (int k = 0; k < 4; ++k) {
+            const uint64x2_t a = vld1q_u64(x + i + 4 * k);
+            const uint64x2_t b = vld1q_u64(x + i + 4 * k + 2);
+            vst1q_u32(out + i + 4 * k,
+                      vuzp1q_u32(vreinterpretq_u32_u64(a), vreinterpretq_u32_u64(b)));
+            any[k] = vorrq_u32(any[k], vaddhn_high_u64(vaddhn_u64(a, bias), b, bias));
+        }
+    }
+    bool found = vmaxvq_u32(vorrq_u32(vorrq_u32(any[0], any[1]), vorrq_u32(any[2], any[3]))) != 0;
+    for (; i < n; ++i) {
+        dst[i] = static_cast<std::int32_t>(src[i]);
+        found = found || !std::in_range<std::int32_t>(src[i]);
+    }
+    return found;
+}
+
 /** Contiguous, aligned operands: a loop over typed pointers that clang vectorizes. */
 template <class To, class From>
 std::int64_t cast_contiguous(To* dst, const From* src, std::int64_t n) {
     if constexpr (std::is_same_v<From, double> &&
                   (std::is_same_v<To, std::int64_t> || std::is_same_v<To, std::int32_t>)) {
         return cast_float64_to_int(dst, src, n);
-    } else if constexpr (std::is_floating_point_v<To> && std::is_floating_point_v<From> &&
-                         sizeof(To) < sizeof(From)) {
+    } else if constexpr (std::is_same_v<From, double> && std::is_same_v<To, float>) {
         // A narrowing is lossy when a finite value becomes infinite or a nonzero value becomes
-        // zero. Zeros and infinities stay what they are and nan stays nan, so the lossy count is
-        // the number of zero or infinite results minus the number of zero or infinite inputs.
-        // Results are counted in the narrow lanes during the conversion; inputs only in chunks
-        // where some result was zero or infinite.
-        constexpr std::int64_t kChunk = 1024;
+        // zero. Zeros and infinities stay what they are and nan stays nan, so the lossy count of a
+        // chunk is the number of zero or infinite results minus the number of zero or infinite
+        // inputs, counted only where some result is zero or infinite.
         std::int64_t changed = 0;
-        for (std::int64_t start = 0; start < n; start += kChunk) {
-            const std::int64_t end = std::min(n, start + kChunk);
-            std::uint32_t results = 0;
-            for (std::int64_t i = start; i < end; ++i) {
-                const To r = static_cast<To>(src[i]);
-                dst[i] = r;
-                results += zero_or_infinite(r) ? 1U : 0U;
-            }
-            if (results != 0) {
-                std::uint32_t inputs = 0;
-                for (std::int64_t i = start; i < end; ++i) {
-                    inputs += zero_or_infinite(src[i]) ? 1U : 0U;
+        for (std::int64_t start = 0; start < n; start += kNarrowChunk) {
+            const std::int64_t m = std::min(kNarrowChunk, n - start);
+            if (narrow_float64_chunk(dst + start, src + start, m)) {
+                for (std::int64_t i = start; i < start + m; ++i) {
+                    changed +=
+                        (zero_or_infinite(dst[i]) ? 1 : 0) - (zero_or_infinite(src[i]) ? 1 : 0);
                 }
-                changed += static_cast<std::int64_t>(results) - static_cast<std::int64_t>(inputs);
+            }
+        }
+        return changed;
+    } else if constexpr (std::is_same_v<From, std::int64_t> && std::is_same_v<To, std::int32_t>) {
+        std::int64_t changed = 0;
+        for (std::int64_t start = 0; start < n; start += kNarrowChunk) {
+            const std::int64_t m = std::min(kNarrowChunk, n - start);
+            if (narrow_int64_chunk(dst + start, src + start, m)) {
+                for (std::int64_t i = start; i < start + m; ++i) {
+                    changed += std::in_range<std::int32_t>(src[i]) ? 0 : 1;
+                }
             }
         }
         return changed;
