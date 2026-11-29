@@ -120,6 +120,11 @@ Commits are small, go to `main`, and have English messages.
 - Pass criterion: for every chosen comparator, the geometric mean of the speed ratio over the size
   sweep is at least 1.0 in both conditions. Functions without a comparator get a target relative to
   a bound derived from memory bandwidth and operation count.
+- Where the comparator and pystat reach the same floor, parity (a ratio of at least 0.9) is the
+  target and the shortfall table says why: a scalar call already on CPython's fastest call path
+  against `math`, a conversion that is the comparator's own call (`to_numpy` is
+  `numpy.asarray`), and the cost of a warning that the conventions require, paid only when the
+  warning is emitted.
 - Baselines are stored as JSON; a slowdown fails.
 - Benchmarks take an exclusive lock: nothing else may build or test while they run.
 
