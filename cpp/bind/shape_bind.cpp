@@ -8,6 +8,7 @@
  */
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <limits>
 #include <optional>
@@ -15,12 +16,14 @@
 #include <utility>
 #include <vector>
 
+#include <arm_neon.h>
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/string.h>
 
 #include "array/cast.hpp"
 #include "array/elementwise.hpp"
 #include "array/indexing.hpp"
+#include "array/iterate.hpp"
 #include "array/ndarray.hpp"
 #include "base/error.hpp"
 #include "bind/bindings.hpp"
@@ -185,6 +188,11 @@ NDArray converted(const NDArray& a, DType d) {
     return cast(a, d, ignored);
 }
 
+/** A 16-byte element (complex128, a string view), moved as one unit. */
+struct Item16 {
+    std::uint64_t low, high;
+};
+
 NDArray where(const NDArray& condition, const NDArray& a, const NDArray& b) {
     if (condition.dtype() != DType::Bool) {
         throw TypeError("where: condition must be a bool array; compare explicitly, e.g. x != 0");
@@ -206,27 +214,74 @@ NDArray where(const NDArray& condition, const NDArray& a, const NDArray& b) {
     }
     NDArray out = NDArray::allocate(*joint, shape);
     out.share_strings(x);
-    std::int64_t item = out.itemsize();
-    Shape sc = broadcast_strides(condition, shape), sa = broadcast_strides(x, shape),
-          sb = broadcast_strides(y, shape);
-    std::int64_t n = out.size();
-    Shape index(shape.size(), 0);
-    for (std::int64_t k = 0; k < n; ++k) {
-        std::int64_t oc = 0, oa = 0, ob = 0;
-        for (std::size_t d = 0; d < shape.size(); ++d) {
-            oc += index[d] * sc[d];
-            oa += index[d] * sa[d];
-            ob += index[d] * sb[d];
-        }
-        bool pick = *reinterpret_cast<const bool*>(condition.data() + oc);
-        std::memcpy(out.data() + k * item, pick ? x.data() + oa : y.data() + ob,
-                    static_cast<std::size_t>(item));
-        for (std::size_t d = shape.size(); d-- > 0;) {
-            if (++index[d] < shape[d]) {
-                break;
-            }
-            index[d] = 0;
-        }
+    std::array<char*, 4> base{out.data(), condition.data(), x.data(), y.data()};
+    std::array<Shape, 4> strides{out.strides(), broadcast_strides(condition, shape),
+                                 broadcast_strides(x, shape), broadcast_strides(y, shape)};
+    auto select = [&]<class W>() {
+        constexpr auto w = static_cast<std::int64_t>(sizeof(W));
+        strided_loop<4>(
+            shape, base, strides,
+            [](std::int64_t, std::array<char*, 4> p, std::array<std::int64_t, 4> s,
+               std::int64_t n) {
+                const auto* c = reinterpret_cast<const std::uint8_t*>(p[1]);
+                if (s[0] == w && s[1] == 1 && s[2] == w && s[3] == w) {
+                    W* o = reinterpret_cast<W*>(p[0]);
+                    const W* u = reinterpret_cast<const W*>(p[2]);
+                    const W* v = reinterpret_cast<const W*>(p[3]);
+                    std::int64_t start = 0;
+                    if constexpr (sizeof(W) == 8) {
+                        // Eight flags widen to eight 64-bit masks that pick lanes with NEON
+                        // bit selects.
+                        const auto* uq = reinterpret_cast<const std::uint64_t*>(u);
+                        const auto* vq = reinterpret_cast<const std::uint64_t*>(v);
+                        auto* oq = reinterpret_cast<std::uint64_t*>(o);
+                        for (; start + 8 <= n; start += 8) {
+                            uint16x8_t f16 = vmovl_u8(vld1_u8(c + start));
+                            uint32x4_t f32[2] = {vmovl_u16(vget_low_u16(f16)),
+                                                 vmovl_u16(vget_high_u16(f16))};
+                            for (int h = 0; h < 4; ++h) {
+                                uint32x2_t f = h % 2 == 0 ? vget_low_u32(f32[h / 2])
+                                                          : vget_high_u32(f32[h / 2]);
+                                uint64x2_t m = vreinterpretq_u64_s64(
+                                    vnegq_s64(vreinterpretq_s64_u64(vmovl_u32(f))));
+                                const std::int64_t at = start + 2 * h;
+                                vst1q_u64(oq + at,
+                                          vbslq_u64(m, vld1q_u64(uq + at), vld1q_u64(vq + at)));
+                            }
+                        }
+                    }
+                    if constexpr (std::is_integral_v<W>) {
+                        for (std::int64_t i = start; i < n; ++i) {
+                            const W m = static_cast<W>(W{0} - static_cast<W>(c[i]));
+                            o[i] = static_cast<W>((u[i] & m) | (v[i] & static_cast<W>(~m)));
+                        }
+                    } else {
+                        for (std::int64_t i = 0; i < n; ++i) {
+                            o[i] = c[i] ? u[i] : v[i];
+                        }
+                    }
+                    return;
+                }
+                for (std::int64_t i = 0; i < n; ++i) {
+                    const char* from = c[i * s[1]] ? p[2] + i * s[2] : p[3] + i * s[3];
+                    std::memcpy(p[0] + i * s[0], from, sizeof(W));
+                }
+            },
+            2);
+    };
+    switch (out.itemsize()) {
+    case 1:
+        select.template operator()<std::uint8_t>();
+        break;
+    case 4:
+        select.template operator()<std::uint32_t>();
+        break;
+    case 8:
+        select.template operator()<std::uint64_t>();
+        break;
+    default:
+        select.template operator()<Item16>();
+        break;
     }
     return out;
 }

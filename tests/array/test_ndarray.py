@@ -180,3 +180,16 @@ def test_strings_transposed_copy():
     words = np.array([["a", "bb"], ["ccc", "a much longer string than twelve bytes"]])
     x = pyst.array(words.tolist())
     assert pyst.transpose(x, (1, 0)).copy().to_numpy().tolist() == words.T.tolist()
+
+
+@pytest.mark.parametrize("dtype", ["bool", "uint8", "int32", "float64", "complex64", "complex128"])
+def test_where_layouts(dtype):
+    g = np.random.default_rng(3)
+    c = g.random((37, 29)) < 0.5
+    a = g.integers(0, 9, (37, 29)).astype(dtype)
+    b = g.integers(0, 9, (29,)).astype(dtype)
+    got = pyst.where(pyst.asarray(c), pyst.asarray(a), pyst.asarray(b))
+    assert np.array_equal(got.to_numpy(), np.where(c, a, b))
+    t = pyst.asarray(np.ascontiguousarray(a.T)).T
+    got = pyst.where(pyst.asarray(c)[:, ::-1], t, pyst.asarray(b))
+    assert np.array_equal(got.to_numpy(), np.where(c[:, ::-1], a, b))
