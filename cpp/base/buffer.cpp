@@ -44,6 +44,72 @@ void* aligned_block(std::size_t bytes) {
     return std::aligned_alloc(kAlignment, (bytes + kAlignment - 1) / kAlignment * kAlignment);
 }
 
+// Blocks of small buffers are kept for reuse by the thread that releases them: the system
+// allocator's release of a small block costs more than the work of a small array operation (it
+// clears the block and reads the clock), and arrays of a few elements are made on every call.
+// Blocks are cached by their data size in units of kAlignment bytes, up to kCachedUnits units
+// and kCachedBlocks blocks per size. The sanitizer build caches nothing, so that its allocator
+// sees every use of released memory.
+constexpr std::size_t kCachedUnits = 16;
+constexpr int kCachedBlocks = 8;
+
+/** One thread's cached blocks. Trivially destructible, so that it stays valid until the thread
+ * ends; CacheRelease empties it first. */
+struct BlockCache {
+    void* blocks[kCachedUnits + 1][kCachedBlocks];
+    int count[kCachedUnits + 1];
+    bool registered; ///< The release at thread exit is set up.
+    bool closed;     ///< The thread is ending: blocks go back to the system allocator.
+};
+
+constinit thread_local BlockCache t_cache{};
+
+/** Returns the cached blocks of a thread to the system allocator when the thread ends. */
+struct CacheRelease {
+    ~CacheRelease() {
+        t_cache.closed = true;
+        for (std::size_t u = 0; u <= kCachedUnits; ++u) {
+            for (int k = 0; k < t_cache.count[u]; ++k) {
+                std::free(t_cache.blocks[u][k]);
+            }
+            t_cache.count[u] = 0;
+        }
+    }
+};
+
+thread_local CacheRelease t_release;
+
+/** Data units of a heap block that holds `bytes` bytes of data. */
+std::size_t data_units(std::size_t bytes) {
+    return (std::max<std::size_t>(bytes, 1) + kAlignment - 1) / kAlignment;
+}
+
+/** A cached block for `units` units of data, or null. */
+void* take_cached(std::size_t units) {
+    if (PYSTAT_SANITIZED || units > kCachedUnits) {
+        return nullptr;
+    }
+    BlockCache& c = t_cache;
+    int& n = c.count[units];
+    return n > 0 ? c.blocks[units][--n] : nullptr;
+}
+
+/** Keep a released block for reuse, or give it back to the system allocator. */
+void release_block(void* block, std::size_t units) {
+    BlockCache& c = t_cache;
+    if (!PYSTAT_SANITIZED && units <= kCachedUnits && !c.closed && c.count[units] < kCachedBlocks) {
+        if (!c.registered) {
+            // Taking the address constructs the thread's CacheRelease, whose destructor runs at
+            // thread exit.
+            static_cast<void>(&t_release);
+            c.registered = true;
+        }
+        c.blocks[units][c.count[units]++] = block;
+        return;
+    }
+    std::free(block);
+}
+
 } // namespace
 
 BufferRef Buffer::allocate(std::size_t bytes, bool zeroed) {
@@ -64,7 +130,10 @@ BufferRef Buffer::allocate(std::size_t bytes, bool zeroed) {
         fail(bytes);
     }
     // One block holds the header and the data; an empty buffer still gets a valid data address.
-    auto* block = static_cast<char*>(aligned_block(kHeaderBytes + std::max<std::size_t>(bytes, 1)));
+    auto* block = static_cast<char*>(take_cached(data_units(bytes)));
+    if (block == nullptr) {
+        block = static_cast<char*>(aligned_block(kHeaderBytes + std::max<std::size_t>(bytes, 1)));
+    }
     if (block == nullptr) {
         fail(bytes);
     }
@@ -89,8 +158,12 @@ BufferRef Buffer::wrap(void* data, std::size_t bytes, bool writeable,
 
 void Buffer::destroy() noexcept {
     switch (kind_) {
-    case Kind::Heap:
-        break;
+    case Kind::Heap: {
+        std::size_t units = data_units(size_);
+        this->~Buffer();
+        release_block(this, units);
+        return;
+    }
     case Kind::Mapped:
         munmap(data_, size_);
         break;
