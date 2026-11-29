@@ -141,6 +141,33 @@ PYST_COMPLEX_FUNCTOR(Atanh, complex_atanh);
 
 #undef PYST_COMPLEX_FUNCTOR
 
+/**
+ * asin, acos, asinh or acosh of complex<float> by complex_math::asin_family_lanes, with the
+ * non-finite elements left to the scalar functions (loops::HasRareCases).
+ */
+template <complex_math::AsinFamily K>
+struct AsinFamilyF32 {
+    using C = std::complex<float>;
+    C operator()(C v) const { return rare(v) ? slow(v) : fast(v); }
+    C fast(C v) const { return complex_math::asin_family_float<K>(v); }
+    bool rare(C v) const { return !(std::isfinite(v.real()) && std::isfinite(v.imag())); }
+    C slow(C v) const {
+        using enum complex_math::AsinFamily;
+        if constexpr (K == Asin) {
+            return complex_asin(v);
+        } else if constexpr (K == Acos) {
+            return complex_acos(v);
+        } else if constexpr (K == Asinh) {
+            return complex_asinh(v);
+        } else {
+            return complex_acosh(v);
+        }
+    }
+    bool fast_block(const C* x, C* out, std::int64_t n) const {
+        return complex_math::asin_family_float_block<K>(x, out, n);
+    }
+};
+
 // Costs are work per element in units of one addition (iterate.hpp).
 constexpr std::int32_t kCheap = 1;
 constexpr std::int32_t kModulus = 8;
@@ -186,9 +213,17 @@ const UnaryLoop* complex_unary(Unary op) {
     case Unary::Tan:
         return &kUnaryLoop<C, C, Tan, kFunction>;
     case Unary::Asin:
-        return &kUnaryLoop<C, C, Asin, kFunction>;
+        if constexpr (std::is_same_v<C, std::complex<float>>) {
+            return &kUnaryLoop<C, C, AsinFamilyF32<complex_math::AsinFamily::Asin>, kFunction>;
+        } else {
+            return &kUnaryLoop<C, C, Asin, kFunction>;
+        }
     case Unary::Acos:
-        return &kUnaryLoop<C, C, Acos, kFunction>;
+        if constexpr (std::is_same_v<C, std::complex<float>>) {
+            return &kUnaryLoop<C, C, AsinFamilyF32<complex_math::AsinFamily::Acos>, kFunction>;
+        } else {
+            return &kUnaryLoop<C, C, Acos, kFunction>;
+        }
     case Unary::Atan:
         return &kUnaryLoop<C, C, Atan, kFunction>;
     case Unary::Sinh:
@@ -198,9 +233,17 @@ const UnaryLoop* complex_unary(Unary op) {
     case Unary::Tanh:
         return &kUnaryLoop<C, C, Tanh, kFunction>;
     case Unary::Asinh:
-        return &kUnaryLoop<C, C, Asinh, kFunction>;
+        if constexpr (std::is_same_v<C, std::complex<float>>) {
+            return &kUnaryLoop<C, C, AsinFamilyF32<complex_math::AsinFamily::Asinh>, kFunction>;
+        } else {
+            return &kUnaryLoop<C, C, Asinh, kFunction>;
+        }
     case Unary::Acosh:
-        return &kUnaryLoop<C, C, Acosh, kFunction>;
+        if constexpr (std::is_same_v<C, std::complex<float>>) {
+            return &kUnaryLoop<C, C, AsinFamilyF32<complex_math::AsinFamily::Acosh>, kFunction>;
+        } else {
+            return &kUnaryLoop<C, C, Acosh, kFunction>;
+        }
     case Unary::Atanh:
         return &kUnaryLoop<C, C, Atanh, kFunction>;
     default:

@@ -15,20 +15,28 @@
  * The arithmetic is done in double for both element types. For complex<float> only the final
  * elementary function of each part (asin, acos, atan, log or log1p) is evaluated in float, on an
  * argument that double arithmetic has already made accurate: that costs at most one rounding of
- * the argument, and the float functions are up to three times faster. For complex<double>, asin
+ * the argument, and the float functions are up to three times faster. Contiguous complex<float>
+ * arrays of asin, acos, asinh and acosh take a branch-free form of the same algorithm instead,
+ * two elements per NEON register in float64 lanes with float64 atan and log kernels
+ * (asin_core_lanes), and the scalar form for non-finite parts. For complex<double>, asin
  * and its relatives carry their intermediate quantities in double-double where A <= 10, the
  * region of their largest float64 errors (asin_core_dd).
  */
 
 #pragma once
 
+#include <array>
 #include <cmath>
 #include <complex>
+#include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <numbers>
 #include <type_traits>
 
 #include <arm_neon.h>
+
+#include "array/real_math.hpp"
 
 namespace pyst::detail {
 
@@ -545,5 +553,217 @@ std::complex<P> complex_atan(std::complex<P> z) {
     cm::Parts p = cm::atanh_abs<P>(std::fabs(y), std::fabs(x));
     return cm::narrow<P>({std::copysign(p.im, x), std::copysign(p.re, y)});
 }
+
+namespace complex_math {
+
+// ---------------------------------------------------------------------------------------------
+// The complex<float> asin family in float64 lanes.
+
+using F2 = float64x2_t;
+using M2 = uint64x2_t;
+
+inline F2 splat(double v) {
+    return vdupq_n_f64(v);
+}
+
+inline F2 select(M2 mask, F2 yes, F2 no) {
+    return vbslq_f64(mask, yes, no);
+}
+
+/** The polynomial of one piece of tools/approx.py at s by Horner's rule (as Polynomial). */
+template <std::size_t N>
+F2 horner(const std::array<double, N>& c, F2 s) {
+    F2 p = splat(c.back());
+    for (std::size_t i = N - 1; i-- > 0;) {
+        p = vfmaq_f64(splat(c[i]), p, s);
+    }
+    return p;
+}
+
+/** tan(pi / 8), the bound of the reduced argument of atan2_lanes. */
+inline constexpr double kTanEighthPi = 0x1.a827999fcef32p-2;
+
+/**
+ * atan2(n, d) for n, d >= 0, not both zero, to a relative 1e-10 or so: q = min / max <= 1, reduced
+ * to |u| <= tan(pi / 8) by atan q = pi / 4 + atan((q - 1) / (q + 1)) where q > tan(pi / 8) (one
+ * division either way), then atan u = u + u^3 P(u^2) (kAtanTailF32) and pi / 2 - atan q where
+ * n > d.
+ */
+inline F2 atan2_lanes(F2 n, F2 d) {
+    constexpr const auto& piece = kAtanTailF32.pieces[0];
+    const F2 big = vmaxq_f64(n, d);
+    const F2 small = vminq_f64(n, d);
+    const M2 mid = vcgtq_f64(small, vmulq_f64(splat(kTanEighthPi), big));
+    const F2 u = vdivq_f64(select(mid, vsubq_f64(small, big), small),
+                           select(mid, vaddq_f64(small, big), big));
+    const F2 z = vmulq_f64(u, u);
+    const F2 t = horner(piece.c, vfmaq_f64(splat(-piece.mid * piece.scale), z, splat(piece.scale)));
+    const F2 base = select(mid, splat(kQuarterPi), splat(0.0));
+    const F2 q = vaddq_f64(base, vfmaq_f64(u, vmulq_f64(u, z), t));
+    return select(vcgtq_f64(n, d), vsubq_f64(splat(kHalfPi), q), q);
+}
+
+/**
+ * log w for finite w >= 1 to a relative 1e-11 or so: w = 2^k m with sqrt(2) / 2 <= m < sqrt(2)
+ * from the bits, and log m = 2 atanh(s) = 2 (s + s^3 P(s^2)) with s = (m - 1) / (m + 1)
+ * (kLogTailF32).
+ */
+inline F2 log_lanes(F2 w) {
+    constexpr const auto& piece = kLogTailF32.pieces[0];
+    const int64x2_t bits = vreinterpretq_s64_f64(w);
+    // k = floor(log2(w / (sqrt(2) / 2))) from the exponent field of w over that of sqrt(2) / 2.
+    const int64x2_t k = vshrq_n_s64(vsubq_s64(bits, vdupq_n_s64(0x3fe6a09e667f3bcd)), 52);
+    const F2 m = vreinterpretq_f64_s64(vsubq_s64(bits, vshlq_n_s64(k, 52)));
+    const F2 f = vsubq_f64(m, splat(1.0));
+    const F2 s = vdivq_f64(f, vaddq_f64(f, splat(2.0)));
+    const F2 z = vmulq_f64(s, s);
+    const F2 t = horner(piece.c, vfmaq_f64(splat(-piece.mid * piece.scale), z, splat(piece.scale)));
+    const F2 half_log = vfmaq_f64(s, vmulq_f64(s, z), t);
+    return vfmaq_f64(vaddq_f64(half_log, half_log), vcvtq_f64_s64(k), splat(kLn2));
+}
+
+/** Real and imaginary parts of two lanes. */
+struct Parts2 {
+    F2 re;
+    F2 im;
+};
+
+/**
+ * asin_core for complex<float> arguments in two float64 lanes: x >= 0 and y >= 0 finite, with
+ * `negative` the lanes whose real part is that for -x (Acos only). The branches of asin_core
+ * become selects between both of their sides (the side not taken may compute nonsense, never a
+ * trap), the final functions are atan2_lanes and log_lanes in float64, and the cases of asin_core
+ * that only arguments beyond the float range reach are left out:
+ *
+ * - The real part is atan2 of the two legs whose ratio asin_core takes: asin B = atan2(B,
+ *   sqrt((1 - B)(1 + B))) and acos B = atan2(sqrt((1 - B)(1 + B)), B) below kBCross, and the
+ *   tangents x / d and d / x above.
+ * - The imaginary part is log(1 + Am1 + sqrt(A^2 - 1)) up to A = kACross, with log1p(v) = v -
+ *   v^2 / 2 + v^3 / 3 for v < 2^-20 (error below v^4 / 4) where 1 + v would round away v's
+ *   accuracy, and log(A + sqrt(A^2 - 1)) above. The rounding of 1 + v costs at most 2^-53 / v <
+ *   2^-33 relative.
+ *
+ * Every quantity is accurate to about 2^-32 relative or better before the final rounding to float.
+ */
+template <bool Acos>
+Parts2 asin_core_lanes(F2 x, F2 y, M2 negative) {
+    const F2 one = splat(1.0);
+    const F2 half = splat(0.5);
+    const F2 xp1 = vaddq_f64(x, one);
+    const F2 xm1 = vsubq_f64(x, one);
+    const F2 y2 = vmulq_f64(y, y);
+    const F2 r = vsqrtq_f64(vfmaq_f64(y2, xp1, xp1));
+    const F2 s = select(vceqzq_f64(xm1), y, vsqrtq_f64(vfmaq_f64(y2, xm1, xm1)));
+    const M2 below = vcltq_f64(x, one);
+    const F2 p = vaddq_f64(r, xp1);
+    const F2 inv_p = vdivq_f64(one, p);
+    // q = s + 1 - x below 1 and s + x - 1 from 1 on; asin_core divides y^2 or A + x by both.
+    const F2 inv_q = vdivq_f64(one, select(below, vsubq_f64(s, xm1), vaddq_f64(s, xm1)));
+    const F2 sum = vaddq_f64(inv_p, inv_q);
+    const F2 y2p = vmulq_f64(y2, inv_p);
+    const F2 am1 = select(below, vmulq_f64(half, vmulq_f64(y2, sum)),
+                          vmulq_f64(half, vaddq_f64(y2p, vaddq_f64(s, xm1))));
+    const F2 a = select(below, vaddq_f64(one, am1), vmulq_f64(half, vaddq_f64(r, s)));
+    const F2 root = vsqrtq_f64(vmulq_f64(am1, vaddq_f64(a, one)));
+    const F2 b = vdivq_f64(x, a);
+    const F2 apx = vaddq_f64(a, x);
+    const F2 d =
+        select(vcleq_f64(x, one),
+               vsqrtq_f64(vmulq_f64(vmulq_f64(half, apx), vaddq_f64(y2p, vsubq_f64(s, xm1)))),
+               vmulq_f64(y, vsqrtq_f64(vmulq_f64(vmulq_f64(half, apx), sum))));
+    const M2 small_b = vcleq_f64(b, splat(kBCross));
+    const F2 cb = vsqrtq_f64(vmulq_f64(vsubq_f64(one, b), vaddq_f64(one, b)));
+    F2 re;
+    if constexpr (Acos) {
+        const F2 t = atan2_lanes(select(small_b, cb, d), select(small_b, b, x));
+        re = select(negative, vsubq_f64(splat(kPi), t), t);
+    } else {
+        re = atan2_lanes(select(small_b, b, x), select(small_b, cb, d));
+    }
+    const F2 v = vaddq_f64(am1, root);
+    const M2 large = vcgtq_f64(a, splat(kACross));
+    const F2 w =
+        select(large, vaddq_f64(vmulq_f64(half, vaddq_f64(r, s)), root), vaddq_f64(one, v));
+    const F2 series = vfmsq_f64(v, vmulq_f64(v, v), vfmsq_f64(half, v, splat(1.0 / 3.0)));
+    const M2 tiny = vbicq_u64(vcltq_f64(v, splat(0x1p-20)), large);
+    return {re, select(tiny, series, log_lanes(w))};
+}
+
+/** The functions of the asin family that asin_core_lanes serves. */
+enum class AsinFamily { Asin, Acos, Asinh, Acosh };
+
+/** copysign(value, sign) of two lanes. */
+inline F2 copysign_lanes(F2 value, F2 sign) {
+    return vbslq_f64(vdupq_n_u64(0x8000000000000000), sign, value);
+}
+
+/**
+ * asin, acos, asinh or acosh of two complex<float> elements with finite parts x + iy, promoted to
+ * float64 lanes; the same identities and sign rules as complex_asin, complex_acos, complex_asinh
+ * and complex_acosh.
+ */
+template <AsinFamily K>
+Parts2 asin_family_lanes(F2 x, F2 y) {
+    const F2 ax = vabsq_f64(x);
+    const F2 ay = vabsq_f64(y);
+    if constexpr (K == AsinFamily::Asin) {
+        const Parts2 c = asin_core_lanes<false>(ax, ay, vdupq_n_u64(0));
+        return {copysign_lanes(c.re, x), copysign_lanes(c.im, y)};
+    } else if constexpr (K == AsinFamily::Asinh) {
+        const Parts2 c = asin_core_lanes<false>(ay, ax, vdupq_n_u64(0));
+        return {copysign_lanes(c.im, x), copysign_lanes(c.re, y)};
+    } else {
+        const M2 negative = vcltzq_s64(vreinterpretq_s64_f64(x));
+        const Parts2 c = asin_core_lanes<true>(ax, ay, negative);
+        if constexpr (K == AsinFamily::Acos) {
+            return {c.re, copysign_lanes(c.im, vnegq_f64(y))};
+        } else {
+            return {c.im, copysign_lanes(c.re, y)};
+        }
+    }
+}
+
+/** asin_family_lanes of one complex<float> element (both lanes alike), rounded to float. */
+template <AsinFamily K>
+std::complex<float> asin_family_float(std::complex<float> v) {
+    const Parts2 r = asin_family_lanes<K>(splat(static_cast<double>(v.real())),
+                                          splat(static_cast<double>(v.imag())));
+    return {static_cast<float>(vgetq_lane_f64(r.re, 0)),
+            static_cast<float>(vgetq_lane_f64(r.im, 0))};
+}
+
+/**
+ * asin_family_float over n elements, four at a time; returns whether some element has a
+ * non-finite part (its value here is meaningless and must be replaced).
+ */
+template <AsinFamily K>
+bool asin_family_float_block(const std::complex<float>* x, std::complex<float>* out,
+                             std::int64_t n) {
+    const float* in = reinterpret_cast<const float*>(x);
+    float* o = reinterpret_cast<float*>(out);
+    const float32x4_t largest = vdupq_n_f32(std::numeric_limits<float>::max());
+    uint32x4_t finite = vdupq_n_u32(0xffffffffU);
+    std::int64_t i = 0;
+    for (; i + 4 <= n; i += 4) {
+        const float32x4x2_t v = vld2q_f32(in + 2 * i);
+        finite = vandq_u32(finite,
+                           vandq_u32(vcaleq_f32(v.val[0], largest), vcaleq_f32(v.val[1], largest)));
+        const Parts2 lo = asin_family_lanes<K>(vcvt_f64_f32(vget_low_f32(v.val[0])),
+                                               vcvt_f64_f32(vget_low_f32(v.val[1])));
+        const Parts2 hi =
+            asin_family_lanes<K>(vcvt_high_f64_f32(v.val[0]), vcvt_high_f64_f32(v.val[1]));
+        const float32x4x2_t r{vcvt_high_f32_f64(vcvt_f32_f64(lo.re), hi.re),
+                              vcvt_high_f32_f64(vcvt_f32_f64(lo.im), hi.im)};
+        vst2q_f32(o + 2 * i, r);
+    }
+    bool rare = vminvq_u32(finite) == 0;
+    for (; i < n; ++i) {
+        out[i] = asin_family_float<K>(x[i]);
+        rare = rare || !(std::isfinite(x[i].real()) && std::isfinite(x[i].imag()));
+    }
+    return rare;
+}
+
+} // namespace complex_math
 
 } // namespace pyst::detail

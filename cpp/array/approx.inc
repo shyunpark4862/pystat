@@ -23,3 +23,19 @@ inline constexpr Piecewise<1, 6> kExpm1TailF32{
         {0.0050000000000000044, 2.8169014084507045, {0x1.006d5d110947fp-1, 0x1.e5e829bb99920p-5, 0x1.592a1fa46c2ddp-8, 0x1.883d10cbb0de3p-12, 0x1.74aa2e42cb8fbp-16, 0x1.2e37cf0cf06e9p-20}},
     }},
 };
+
+// atan_tail_f32: (atan(x) - x) / (x * x * x) with x = sqrt(t); degree 6, relative error 5.77e-11 (5.77e-11 with float64 coefficients).
+inline constexpr Piecewise<1, 7> kAtanTailF32{
+    {0.0, 0.172},
+    {{
+        {0.086, 11.627906976744187, {-0x1.44bc1e854563dp-2, 0x1.f4b7582321e9ap-7, -0x1.c8b9f66d30738p-11, 0x1.c45831dad0495p-15, -0x1.d690e90f21ee6p-19, 0x1.fe16f3539bc3cp-23, -0x1.18b0b83a7728cp-26}},
+    }},
+};
+
+// log_tail_f32: (atanh(x) - x) / (x * x * x) with x = sqrt(t); degree 4, relative error 1.08e-11 (1.08e-11 with float64 coefficients).
+inline constexpr Piecewise<1, 5> kLogTailF32{
+    {0.0, 0.0295},
+    {{
+        {0.01475, 67.79661016949153, {0x1.5862e6786c701p-2, 0x1.8af3d20e2a640p-9, 0x1.0dea4db568b1bp-15, 0x1.920157f74c7b2p-22, 0x1.3af33627d88abp-28}},
+    }},
+};
