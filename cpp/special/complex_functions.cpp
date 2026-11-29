@@ -35,10 +35,6 @@ Complex lower(ComplexDd m, int e) {
     return {std::ldexp(to_double(m.re), e), std::ldexp(to_double(m.im), e)};
 }
 
-ComplexDd divide(ComplexDd z, double d) {
-    return {z.re / d, z.im / d};
-}
-
 ComplexDd conj(ComplexDd z) {
     return {z.re, -z.im};
 }
@@ -186,11 +182,14 @@ ComplexDd erf_taylor(Complex z, double tolerance) {
     im.add(zd.im);
     double size = std::norm(z);
     for (double n = 1; n < 2000; ++n) {
-        t = t * divide(mz2, n);
-        ComplexDd term = divide(t, 2 * n + 1);
+        // One reciprocal per divisor serves both parts; the test compares 1-norms, within a
+        // factor sqrt 2 of the moduli.
+        t = t * (mz2 * (DD{1.0, 0.0} / n));
+        ComplexDd term = t * (DD{1.0, 0.0} / (2 * n + 1));
         re.add(term.re);
         im.add(term.im);
-        if (n > size && magnitude(term) < tolerance * std::hypot(re.hi, im.hi)) {
+        if (n > size && std::fabs(term.re.hi) + std::fabs(term.im.hi) <
+                            tolerance * (std::fabs(re.hi) + std::fabs(im.hi))) {
             break;
         }
     }
