@@ -24,14 +24,13 @@ Values are computed with mpmath at 60 digits; a double-double {hi, lo} has hi th
 to the value and lo the float64 nearest to the rest.
 """
 
-import pathlib
 import struct
 import sys
 
+import _table
 import mpmath
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-TARGET = ROOT / "cpp" / "array" / "power_table.inc"
+TARGET = _table.ROOT / "cpp" / "array" / "power_table.inc"
 LOG_BITS = 8
 OFF = 0x3FE6955500000000
 ATAN_STEPS = 128
@@ -112,14 +111,7 @@ def render() -> str:
 
 
 def main() -> int:
-    text = render()
-    if "--check" in sys.argv[1:]:
-        if not TARGET.exists() or TARGET.read_text() != text:
-            print(f"{TARGET.relative_to(ROOT)} is out of date; run tools/power_table.py")
-            return 1
-        return 0
-    TARGET.write_text(text)
-    return 0
+    return _table.main(TARGET, render, "power_table.py")
 
 
 if __name__ == "__main__":

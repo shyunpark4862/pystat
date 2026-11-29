@@ -271,9 +271,3 @@ def test_meets_the_contract(name):
 if __name__ == "__main__":
     for name in MEASURES:
         print(name, measure(name))
-
-
-def test_ziggurat_tables_are_generated():
-    import ziggurat_table
-
-    assert (ROOT / "cpp" / "random" / "ziggurat_table.inc").read_text() == ziggurat_table.render()

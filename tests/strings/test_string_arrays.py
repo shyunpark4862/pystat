@@ -2,7 +2,6 @@
 """The string dtype: creation, storage, printing, casts, comparison, sorting and sets."""
 
 import math
-import pathlib
 import warnings
 
 import numpy as np
@@ -202,16 +201,6 @@ def test_float_text_is_the_shortest_round_trip():
     values_ = numbers.tolist() + extra
     text = pyst.asarray(np.array(values_)).copy().astype(pyst.string)
     assert [text[i] for i in range(text.size)] == [repr(v) for v in values_]
-
-
-def test_decimal_table_is_generated():
-    import sys
-
-    root = pathlib.Path(__file__).resolve().parents[2]
-    sys.path.insert(0, str(root / "tools"))
-    import decimal_table
-
-    assert (root / "cpp" / "strings" / "decimal_table.inc").read_text() == decimal_table.text()
 
 
 def test_concat_adopts_heaps_and_keeps_strings():

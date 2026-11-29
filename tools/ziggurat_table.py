@@ -14,13 +14,12 @@ the top, where y is close to 1, so that the layer areas x[i] (y[i + 1] - y[i]) a
 units of rounding instead.
 """
 
-import pathlib
 import sys
 
+import _table
 import mpmath
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
-TARGET = ROOT / "cpp" / "random" / "ziggurat_table.inc"
+TARGET = _table.ROOT / "cpp" / "random" / "ziggurat_table.inc"
 LAYERS = 256
 
 
@@ -80,14 +79,7 @@ def render() -> str:
 
 
 def main() -> int:
-    text = render()
-    if "--check" in sys.argv[1:]:
-        if not TARGET.exists() or TARGET.read_text() != text:
-            print(f"{TARGET.relative_to(ROOT)} is out of date; run tools/ziggurat_table.py")
-            return 1
-        return 0
-    TARGET.write_text(text)
-    return 0
+    return _table.main(TARGET, render, "ziggurat_table.py")
 
 
 if __name__ == "__main__":
