@@ -337,7 +337,6 @@ void scatter(const NDArray& a, nb::handle key, nb::handle value) {
         // A number is read into an element on the stack.
         scalar_element(value, a.dtype(), flags, "assignment", element);
         on_stack = true;
-        flags.total = 1;
         scalar = true;
         // Counting a mask's selection would cost a pass; the array's size bounds the work.
         selected = a.size();
@@ -346,7 +345,6 @@ void scatter(const NDArray& a, nb::handle key, nb::handle value) {
         source = NDArray::allocate(a.dtype(), {1});
         source.share_strings(a);
         copy_into(one.with_geometry(one.offset(), {}, {}), source);
-        flags.total = 1;
         scalar = true;
         // Counting a mask's selection would cost a pass; the array's size bounds the work.
         selected = a.size();

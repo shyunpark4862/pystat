@@ -289,3 +289,17 @@ def test_read_only_errors_share_one_wording():
         pyst.sum(pyst.zeros((2, 3)), axis=0, out=x[0])
     with pytest.raises(ValueError, match="out is read-only; pass a writeable array"):
         pyst.exp(pyst.zeros((2, 3)), out=x)
+
+
+def test_cast_warning_totals_count_each_converted_value_once():
+    with pytest.warns(pyst.warnings.CastWarning, match=r"^array: 1 of 3 "):
+        pyst.array([1.0, 2.0, 10**400])
+    with pytest.warns(pyst.warnings.CastWarning, match=r"^full: 1 of 1 "):
+        pyst.full((4,), 300, dtype=pyst.uint8)
+    x = pyst.zeros((4,), dtype=pyst.uint8)
+    with pytest.warns(pyst.warnings.CastWarning, match=r"^assignment: 1 of 1 "):
+        x[1:] = 300
+    with pytest.warns(pyst.warnings.CastWarning, match=r"^assignment: 1 of 1 "):
+        x[0] = 300
+    with pytest.warns(pyst.warnings.CastWarning, match=r"^__add__: 1 of 1 "):
+        x + 300

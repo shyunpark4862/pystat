@@ -194,12 +194,10 @@ void assign(const NDArray& target, nb::handle value) {
     } else if (scalar_kind(value) != PyScalar::None) {
         if (target.dtype() == DType::String) {
             NDArray one = scalar_array(value, target.dtype(), flags, "assignment");
-            flags.total = 1;
             copy_into(one.with_geometry(one.offset(), {}, {}), target);
         } else {
             ScalarElement e;
             scalar_element(value, target.dtype(), flags, "assignment", e);
-            flags.total = 1;
             copy_into(NDArray::borrowed_scalar(e.bytes, e.dtype), target);
         }
     } else {
@@ -352,7 +350,6 @@ int assign_subscript_slot(PyObject* self, PyObject* key, PyObject* value) noexce
             std::memcpy(a.data() + i * a.strides()[0], e.bytes,
                         static_cast<std::size_t>(a.itemsize()));
             if (flags.any()) {
-                flags.total = 1;
                 emit_cast_warning("assignment", flags);
             }
             return 0;
@@ -747,6 +744,7 @@ void fill(nb::handle obj, char*& p, DType dtype, WarningFlags& flags, StringHeap
                 std::memcpy(p, &v, sizeof(v));
                 p += sizeof(v);
             }
+            flags.total += i; // the values store_scalar would have counted
         }
         for (; i < size; ++i) {
             fill(nb::handle(items[i]), p, dtype, flags, heap, appender);
@@ -841,7 +839,6 @@ NDArray array_from_python(nb::handle obj, nb::handle dtype_value) {
     } else {
         fill(obj, p, dtype, flags, nullptr, nullptr);
     }
-    flags.total = out.size();
     emit_cast_warning("array", flags);
     return out;
 }
@@ -884,7 +881,6 @@ NDArray full(const Shape& shape, nb::handle value, DType dtype, const char* func
         scalar_element(value, dtype, flags, function, e);
         copy_into(NDArray::borrowed_scalar(e.bytes, dtype), out);
     }
-    flags.total = 1;
     emit_cast_warning(function, flags);
     return out;
 }

@@ -107,7 +107,6 @@ nb::object binary_operator(Binary op, const NDArray& a, nb::handle other, bool r
     if (b == nullptr) {
         return nb::borrow(Py_NotImplemented);
     }
-    flags.total = 1;
     warn_cast(name, flags);
     return to_result(reflected ? binary(op, *b, a, nullptr, name)
                                : binary(op, a, *b, nullptr, name));
@@ -195,7 +194,6 @@ nb::object binary_function(Binary op, nb::handle a, nb::handle b, nb::handle out
         ScalarElement x, y, r;
         scalar_element(a, natural_dtype(ka), flags, name, x);
         scalar_element(b, weak_dtype(kb, x.dtype), flags, name, y);
-        flags.total = 1;
         warn_cast(name, flags);
         r.dtype = binary_element(op, x.dtype, x.bytes, y.dtype, y.bytes, r.bytes, name, nan);
         return element_object(r);
@@ -227,7 +225,6 @@ nb::object binary_function(Binary op, nb::handle a, nb::handle b, nb::handle out
             not_a_number(a, name);
         }
     }
-    flags.total = 1;
     warn_cast(name, flags);
     const NDArray* o = out_arg(out, name);
     NDArray r = maybe_without_gil(std::max(x->size(), y->size()),
