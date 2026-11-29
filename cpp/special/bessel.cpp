@@ -90,8 +90,8 @@ void temme_series(double mu, double x, int shift, double& k0, double& k1) {
     // -log(x/2) = (shift + 1) log 2 - log y; x / 2 itself may be inexact below the normal range.
     double d = shift == 0 ? -std::log(half) : to_double(kLn2 * (shift + 1.0) - log_dd(y));
     double e = mu * d;
-    double gam1 = kTemmeGamma1(mu);
-    double gam2 = kTemmeGamma2(mu);
+    double gam1 = detail::piecewise(kTemmeGamma1, mu);
+    double gam2 = detail::piecewise(kTemmeGamma2, mu);
     DD ff{0.0, 0.0};
     double ee = 0;
     if (std::fabs(e) > 1.0 && x < 0.01) {
@@ -252,7 +252,8 @@ Wide series_prefix_times(double nu, double x, DD s) {
     if (nu < 7.0 && power.hi > -700.0) {
         // Gamma(nu + 1) from the polynomial on [1, 8): Gamma(1 + nu) itself below 1 (the rounding
         // of 1 + nu costs at most 0.3 ULP there), nu Gamma(nu) above, one rounding each.
-        double g = nu < 1.0 ? kGammaMid(1.0 + nu) : nu * kGammaMid(nu);
+        double g = nu < 1.0 ? detail::piecewise_indexed<kGammaMid>(1.0 + nu)
+                            : nu * detail::piecewise_indexed<kGammaMid>(nu);
         double e = std::floor(power.hi / kLn2.hi);
         double m = to_double(detail::exp_ext_dd(power - kLn2 * e) * s) / g;
         return normalized(m, e);

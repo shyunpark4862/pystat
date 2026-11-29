@@ -9,6 +9,8 @@
 
 #pragma once
 
+#include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -33,6 +35,70 @@ template <std::size_t K, std::size_t N>
         k += t >= f.breaks[i] ? 1U : 0U;
     }
     return f.pieces[k](t);
+}
+
+/**
+ * The cells of piecewise_indexed: a grid of width `step` from breaks[0] over which every cell
+ * lies in one piece, with the piece of each cell. `step` is the smallest gap between breaks;
+ * a gap that is not a multiple of it, or more than 512 cells, leave the grid empty.
+ */
+template <std::size_t K, std::size_t N>
+struct PieceGrid {
+    double inv_step = 0;
+    std::size_t cells = 0;
+    std::array<std::uint8_t, 512> piece{};
+};
+
+template <std::size_t K, std::size_t N>
+constexpr PieceGrid<K, N> piece_grid(const Piecewise<K, N>& f) {
+    static_assert(K <= 255);
+    PieceGrid<K, N> g;
+    double step = f.breaks[1] - f.breaks[0];
+    for (std::size_t k = 1; k < K; ++k) {
+        step = std::min(step, f.breaks[k + 1] - f.breaks[k]);
+    }
+    double span = (f.breaks[K] - f.breaks[0]) / step;
+    if (!(span <= 512.0)) {
+        return g;
+    }
+    auto cells = static_cast<std::size_t>(span);
+    for (std::size_t k = 0; k <= K; ++k) {
+        double q = (f.breaks[k] - f.breaks[0]) / step;
+        if (q != static_cast<double>(static_cast<std::size_t>(q))) {
+            return g;
+        }
+    }
+    std::size_t k = 0;
+    for (std::size_t c = 0; c < cells; ++c) {
+        while (k + 1 < K && f.breaks[0] + static_cast<double>(c) * step >= f.breaks[k + 1]) {
+            ++k;
+        }
+        g.piece[c] = static_cast<std::uint8_t>(k);
+    }
+    g.inv_step = 1.0 / step;
+    g.cells = cells;
+    return g;
+}
+
+/**
+ * piecewise(F, t) with the piece read from a grid instead of counting the K - 1 break points:
+ * the grid cell of t (rounded, so possibly a neighbour) gives a piece that one comparison with
+ * each of its two break points corrects. The same piece, so the same bits, as piecewise.
+ */
+template <const auto& F>
+[[nodiscard]] inline double piecewise_indexed(double t) {
+    static constexpr auto kGrid = piece_grid(F);
+    constexpr std::size_t K = F.pieces.size();
+    if constexpr (kGrid.cells == 0) {
+        return piecewise(F, t);
+    } else {
+        double u = (t - F.breaks[0]) * kGrid.inv_step;
+        u = std::fmin(std::fmax(u, 0.0), static_cast<double>(kGrid.cells - 1));
+        std::size_t k = kGrid.piece[static_cast<std::size_t>(u)];
+        k -= k > 0 && t < F.breaks[k] ? 1U : 0U;
+        k += k + 1 < K && t >= F.breaks[k + 1] ? 1U : 0U;
+        return F.pieces[k](t);
+    }
 }
 
 /** sincos_shifted for large |x|, out of line to keep the reduced path short. */

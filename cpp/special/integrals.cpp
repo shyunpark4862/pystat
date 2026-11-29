@@ -13,6 +13,7 @@
 #include "special/approx.hpp"
 #include "special/batch.hpp"
 #include "special/double_double.hpp"
+#include "special/kernels.hpp"
 #include "special/special.hpp"
 
 namespace pyst::special {
@@ -38,10 +39,10 @@ double factorial_series(double u, bool alternating) {
 /** E1(x) for x > 0. */
 double e1(double x) {
     if (x < 0.5) {
-        return -kEuler - std::log(x) + x * kE1Small(x);
+        return -kEuler - std::log(x) + x * detail::piecewise(kE1Small, x);
     }
     if (x < 64.0) {
-        return std::exp(-x) / x * kE1Scaled(x);
+        return std::exp(-x) / x * detail::piecewise_indexed<kE1Scaled>(x);
     }
     if (x > 746.0) {
         return 0.0;
@@ -164,8 +165,8 @@ double en_fraction(double n, double x) {
 /** The auxiliary functions f, g of Si and Ci for x >= 2. */
 void sici_auxiliary(double x, double& f, double& g) {
     if (x < 64.0) {
-        f = kSiciF(x) / x;
-        g = kSiciG(x) / (x * x);
+        f = detail::piecewise_indexed<kSiciF>(x) / x;
+        g = detail::piecewise_indexed<kSiciG>(x) / (x * x);
         return;
     }
     // f ~ (1/x) sum (-1)^n (2n)! / x^2n, g ~ (1/x^2) sum (-1)^n (2n + 1)! / x^2n; at x = 64 the
@@ -184,8 +185,8 @@ void sici_auxiliary(double x, double& f, double& g) {
 /** The auxiliary functions f, g of the Fresnel integrals for x >= 2. */
 void fresnel_auxiliary(double x, double& f, double& g) {
     if (x < 64.0) {
-        f = kFresnelF(x) / x;
-        g = kFresnelG(x) / (x * x * x);
+        f = detail::piecewise_indexed<kFresnelF>(x) / x;
+        g = detail::piecewise_indexed<kFresnelG>(x) / (x * x * x);
         return;
     }
     // f ~ 1/(pi x) sum (-1)^n (4n - 1)!! / (pi x^2)^2n, g ~ 1/(pi^2 x^3) sum (-1)^n (4n + 1)!! /
@@ -212,8 +213,8 @@ void fresnel_pair(double x, double& s, double& c) {
         DD x2 = two_prod(x, x);
         DD x3 = x2 * x;
         double t = to_double(x2 * x2);
-        s = to_double(x3 * kFresnelSSmall(t));
-        c = to_double(two_prod(x, kFresnelCSmall(t)));
+        s = to_double(x3 * detail::piecewise_indexed<kFresnelSSmall>(t));
+        c = to_double(two_prod(x, detail::piecewise_indexed<kFresnelCSmall>(t)));
         return;
     }
     if (x > 0x1p60) {
@@ -246,14 +247,14 @@ double ei(double x) {
         return -e1(-x);
     }
     if (x < 0.25) {
-        return kEuler + std::log(x) + x * kEiSmall(x);
+        return kEuler + std::log(x) + x * detail::piecewise(kEiSmall, x);
     }
     if (x < 0.5) {
         double d = (x - kEiRoot.hi) - kEiRoot.lo;
-        return d * kEiNearRoot(x);
+        return d * detail::piecewise(kEiNearRoot, x);
     }
     if (x < 64.0) {
-        return std::exp(x) / x * kEiScaled(x);
+        return std::exp(x) / x * detail::piecewise_indexed<kEiScaled>(x);
     }
     if (x > 720.0) {
         return kInf;
@@ -297,7 +298,7 @@ double si(double x) {
         return std::copysign(kHalfPi, x);
     }
     if (a < 2.0) {
-        return x * kSiSmall(x * x);
+        return x * detail::piecewise(kSiSmall, x * x);
     }
     double f = 0;
     double g = 0;
@@ -316,7 +317,7 @@ double ci(double x) {
         return 0.0;
     }
     if (x < 2.0) {
-        return kEuler + std::log(x) + x * x * kCiSmall(x * x);
+        return kEuler + std::log(x) + x * x * detail::piecewise(kCiSmall, x * x);
     }
     double f = 0;
     double g = 0;

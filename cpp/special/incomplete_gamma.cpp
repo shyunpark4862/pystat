@@ -142,7 +142,7 @@ double prefix_times(double a, double x, DD s) {
             s = quick_two_sum(s.hi, std::fma(s.hi, g, s.lo * (1.0 + g)));
         } else {
             // 1 / (a Gamma(a)) as a double-double from the float64 reciprocal and its residual.
-            DD d = two_prod(a, detail::piecewise(kGammaMid, a));
+            DD d = two_prod(a, detail::piecewise_indexed<kGammaMid>(a));
             double r = 1.0 / d.hi;
             double r_lo = -std::fma(r, d.hi, -1.0) * r - d.lo * r * r;
             s = {s.hi * r, std::fma(s.hi, r, -s.hi * r) + std::fma(s.hi, r_lo, s.lo * r)};
@@ -398,7 +398,7 @@ double temme(double a, double x, bool upper) {
  */
 double upper_small_a(double a, double x) {
     double e = std::expm1(a * std::log(x));
-    double g = a * (1.0 - a) * kRgamma1pm1(a);
+    double g = a * (1.0 - a) * detail::piecewise(kRgamma1pm1, a);
     double u = -(e + g + e * g);
     double sum = 0;
     double power = 1.0;

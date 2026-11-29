@@ -2327,7 +2327,7 @@
     "float": "-0x1.7069c3350ae21p+3"
    },
    {
-    "float": "-0x1.637026c2444acp+3"
+    "float": "-0x1.637026c2444adp+3"
    },
    {
     "float": "-0x1.5a3b6b3d3fa24p+3"
@@ -2343,7 +2343,7 @@
    }
   ],
   "ndarray": "float64",
-  "sha256": "63e3772ba3d6a3b381364a1cc0ea263dfaca4e319b866f0d25384ddf15c25e0e",
+  "sha256": "685ec30c9602f6469deed865a976f831593e4626e51a050a92344c11c096a556",
   "shape": [
    200000
   ]

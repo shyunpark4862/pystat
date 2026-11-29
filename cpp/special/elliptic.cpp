@@ -742,11 +742,12 @@ namespace {
  */
 double complete_unit(double m, double p, bool k) {
     if (m < 0.875) {
-        return k ? detail::piecewise(kEllipticKDirect, m) : detail::piecewise(kEllipticEDirect, m);
+        return k ? detail::piecewise_indexed<kEllipticKDirect>(m)
+                 : detail::piecewise_indexed<kEllipticEDirect>(m);
     }
     double lp = -std::log(p);
     if (k) {
-        return std::fma(lp * kInvPiDd.hi, detail::piecewise(kEllipticKDirect, p),
+        return std::fma(lp * kInvPiDd.hi, detail::piecewise_indexed<kEllipticKDirect>(p),
                         detail::piecewise(kEllipticKLog, p));
     }
     return std::fma(lp * p, detail::piecewise(kEllipticELogQ, p),

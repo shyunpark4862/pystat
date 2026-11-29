@@ -46,25 +46,21 @@ std::uint64_t binary_gcd(std::uint64_t u, std::uint64_t v) {
 } // namespace
 
 double logistic(double x) {
-    if (x >= 0) {
-        return 1.0 / (1.0 + std::exp(-x));
-    }
-    double e = std::exp(x);
-    return e / (1.0 + e);
+    // 1 / (1 + e^-x) for x >= 0 and e^x / (1 + e^x) below, with one exponential and no branch.
+    double e = std::exp(-std::fabs(x));
+    return (x >= 0 ? 1.0 : e) / (1.0 + e);
 }
 
 double logit(double p) {
-    if (!(p >= 0.0 && p <= 1.0)) {
-        return kNan;
-    }
-    if (p < 0.25) {
-        return std::log(p) - std::log1p(-p);
-    }
-    if (p <= 0.75) {
-        // 2p - 1 is exact here, so the quotient keeps its relative accuracy near p = 1/2.
-        return std::log1p((2.0 * p - 1.0) / (1.0 - p));
-    }
-    return std::log(p / (1.0 - p));
+    // The ratio r = p / (1 - p) = r_hi (1 + d) with 1 - p exact as a pair (fast two-sum, since
+    // p <= 1) and d from the exact residual; then log r = log(r_hi) + d. Near p = 1/2 the
+    // logarithm of r_hi keeps its relative accuracy, so no branch is needed.
+    double q = 1.0 - p;
+    double q_lo = (1.0 - q) - p;
+    double r = p / q;
+    double d = (std::fma(-r, q, p) - r * q_lo) / p;
+    double v = std::log(r) + (std::isfinite(d) ? d : 0.0);
+    return p >= 0.0 && p <= 1.0 ? v : kNan;
 }
 
 double softplus(double x) {

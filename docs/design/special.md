@@ -44,11 +44,19 @@ function. Functions are added in dependency order; each section is written when 
   shapes go to `strided_loop` with the cost. Elements are evaluated alone, so the blocks never
   change a result.
 - **Building blocks** (`kernels.hpp`): piecewise polynomials are evaluated branch-free (the piece
-  is the count of break points below the argument) by Horner's rule; `sincos_shifted(x, m)` gives
+  is the count of break points below the argument, or for five pieces and more the piece of the
+  argument's cell in a grid of the smallest gap between break points, corrected by one comparison
+  with each of its break points) by Horner's rule; `sincos_shifted(x, m)` gives
   `sin` and `cos` of `x − mπ/4` within about one ULP by Cody and Waite's reduction with the shift
   inside it; `log_ext` and `exp_ext` carry about 70 bits (an 8-bit reciprocal table that makes the
   reduced argument of the logarithm exact; the 2^(j/64) table of `exp_dd`), enough for a float64
   result within 0.51 ULP where the full double-double is not needed.
+- **Branches.** With random arguments a mispredicted branch costs about the whole latency of a
+  kernel, since the next elements cannot overlap it. Kernels whose forms are cheap evaluate both
+  and select (erf, erfc, logistic); kernels with expensive forms sort the elements of a block by
+  their branch first and run each group in a loop of its own (`batch_grouped`, erfc_inv); and a
+  kernel built around one library call evaluates its polynomials for a block first and the calls
+  afterwards (`batch_around`), since the call clobbers the registers that hold their constants.
 - **`out=`** (exact shape and dtype, writeable) receives the result; for several results it is a
   tuple of arrays, one per result, that do not share memory.
 - **Outside the mathematical domain** a kernel returns `nan`, with no warning.
@@ -81,8 +89,8 @@ function. Functions are added in dependency order; each section is written when 
 
 | Function | Algorithm |
 |---|---|
-| `logistic(x)` | `1 / (1 + exp(−x))` for x ≥ 0, `e / (1 + e)` with `e = exp(x)` otherwise |
-| `logit(p)` | `log1p((2p − 1) / (1 − p))` for 1/4 ≤ p ≤ 3/4 (2p − 1 is exact there), `log(p) − log1p(−p)` below, `log(p / (1 − p))` above; `nan` outside [0, 1] |
+| `logistic(x)` | `1 / (1 + e)` for x ≥ 0, `e / (1 + e)` otherwise, with `e = exp(−|x|)` and the numerator selected without a branch |
+| `logit(p)` | `log(r_hi) + d` for `r = p / (1 − p) = r_hi (1 + d)`, with `1 − p` exact as a pair and d from the exact residual; near p = 1/2 the logarithm of r_hi keeps its relative accuracy, so no branch is needed; `nan` outside [0, 1] |
 | `softplus(x)` | `x + log1p(exp(−x))` for x > 0, `log1p(exp(x))` otherwise |
 | `log_add_exp(x, y)` | `m + log1p(exp(−|x − y|))` with `m = max(x, y)`; equal infinities return themselves |
 | `log_sub_exp(x, y)` | `x + log(−expm1(y − x))` when `y − x > −log 2`, `x + log1p(−exp(y − x))` otherwise; `−inf` for x = y, `nan` for x < y |

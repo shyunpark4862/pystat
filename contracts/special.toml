@@ -39,7 +39,7 @@ function = "pystat.special.logit"
 reference = "arb"
 expression = "log(x / (1 - x))"
 inputs = ["x"]
-tolerance_ulp = 2
+tolerance_ulp = 1
 
 [[logit.domain]]
 x = [5e-324, 0.5]

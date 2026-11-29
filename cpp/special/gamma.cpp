@@ -39,11 +39,11 @@ bool is_pole(DD z) {
 }
 
 double sinpi_reduced(double r) {
-    return r * kSinpi(r * r);
+    return r * detail::piecewise(kSinpi, r * r);
 }
 
 double cospi_reduced(double r) {
-    return kCospi(r * r);
+    return detail::piecewise(kCospi, r * r);
 }
 
 /** sin(pi z) and cos(pi z) of z = hi + lo, reduced exactly to |r| <= 1/4 and a quadrant. */
@@ -111,13 +111,13 @@ namespace {
 /** Gamma(x) for 0 < x, without the double-double path where a polynomial suffices. */
 double gamma_positive(double x) {
     if (x < 1.0) {
-        return kGammaMid(x + 1.0) / x;
+        return detail::piecewise_indexed<kGammaMid>(x + 1.0) / x;
     }
     if (x <= 23.0 && is_integer(x)) {
         return kFactorials[static_cast<std::size_t>(x) - 1];
     }
     if (x < 8.0) {
-        return kGammaMid(x);
+        return detail::piecewise_indexed<kGammaMid>(x);
     }
     if (x > kGammaOverflow) {
         return kInf;
@@ -557,16 +557,16 @@ double log_gamma(double x) {
     if (x < 0.5) {
         // log |Gamma(x)| = log Gamma(1 + x) - log |x|, with log Gamma(1 + x) = x P(1 + x); for
         // x < 0, Gamma(1 + x) > 0 and log |x| keeps tiny and subnormal x exact.
-        return x * kLgammaOne(1.0 + x) - std::log(std::fabs(x));
+        return x * detail::piecewise(kLgammaOne, 1.0 + x) - std::log(std::fabs(x));
     }
     if (x < 1.5) {
-        return (x - 1.0) * kLgammaOne(x);
+        return (x - 1.0) * detail::piecewise(kLgammaOne, x);
     }
     if (x < 3.0) {
-        return (x - 2.0) * kLgammaTwo(x);
+        return (x - 2.0) * detail::piecewise(kLgammaTwo, x);
     }
     if (x < 8.0) {
-        return std::log(kGammaMid(x));
+        return std::log(detail::piecewise_indexed<kGammaMid>(x));
     }
     if (x < 0x1p52) {
         return to_double(lgamma_ext(x));
@@ -650,10 +650,10 @@ double digamma(double x) {
     }
     if (x < 2.0) {
         double d = (x - kDigammaRoot.hi) - kDigammaRoot.lo;
-        return d * kDigammaNearRoot(x);
+        return d * detail::piecewise(kDigammaNearRoot, x);
     }
     if (x < 10.0) {
-        return kDigammaMid(x);
+        return detail::piecewise_indexed<kDigammaMid>(x);
     }
     double w2 = 1.0 / (x * x);
     double series = kDigammaSeries[kDigammaSeries.size() - 1];
@@ -718,7 +718,7 @@ double zeta(double s, double q) {
     }
     if (s >= -1.0 && s <= 1.5) {
         // (s - 1) zeta(s) is entire; near s = 1 the difference s - 1 is exact.
-        return kZetaNearPole(s) / (s - 1.0);
+        return detail::piecewise_indexed<kZetaNearPole>(s) / (s - 1.0);
     }
     if (s < 0) {
         return zeta_reflected(s);
@@ -726,10 +726,10 @@ double zeta(double s, double q) {
     // Above 1.5, 1 plus zeta(s) - 1 from its fits; beyond 64, 1 + 2^-s + 3^-s, whose next term
     // 4^-s is below 2^-128 of the result.
     if (s <= 4.0) {
-        return 1.0 + detail::piecewise(kZetaMinusOne, s);
+        return 1.0 + detail::piecewise_indexed<kZetaMinusOne>(s);
     }
     if (s <= 64.0) {
-        return 1.0 + std::exp2(-s) * detail::piecewise(kZetaScaled, s);
+        return 1.0 + std::exp2(-s) * detail::piecewise_indexed<kZetaScaled>(s);
     }
     return 1.0 + std::exp2(-s) * (1.0 + std::exp2(-s * 0.5849625007211562));
 }

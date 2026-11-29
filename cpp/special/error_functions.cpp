@@ -7,9 +7,11 @@
 
 #include <cmath>
 #include <limits>
+#include <utility>
 
 #include "special/approx.hpp"
 #include "special/batch.hpp"
+#include "special/kernels.hpp"
 #include "special/special.hpp"
 
 namespace pyst::special {
@@ -30,17 +32,17 @@ constexpr double kSqrtPiOverTwo = 0x1.c5bf891b4ef6bp-1; // sqrt(pi) / 2
 
 /** erf_inv(y) for |y| < 0.875. */
 double erf_inv_central(double y) {
-    return y * kErfinvCentral(-std::log1p(-y * y));
+    return y * detail::piecewise(kErfinvCentral, -std::log1p(-y * y));
 }
 
 /** erfc_inv(q) for 0 < q <= 0.125. */
 double erfc_inv_tail(double q) {
-    return kErfcinvTail(std::sqrt(-std::log(q * (2.0 - q))));
+    return detail::piecewise_indexed<kErfcinvTail>(std::sqrt(-std::log(q * (2.0 - q))));
 }
 
 /** erf(x) for |x| < 0.5. */
 double erf_small(double x) {
-    return x * kErfSmall(x * x);
+    return x * detail::piecewise(kErfSmall, x * x);
 }
 
 /** sum (-1)^n (2n - 1)!! u^n or, with `alternating` false, sum (2n - 1)!! u^n, for n <= 14. */
@@ -71,45 +73,66 @@ double double_factorial_series(double u, bool alternating) {
 /** erfcx(x) for x >= 0.5. */
 double erfcx_large(double x) {
     if (x < 12.0) {
-        return kErfcx(x);
+        return detail::piecewise_indexed<kErfcx>(x);
     }
     // Asymptotic series; 1 / (2 x^2) is at most 1/288, where 14 terms reach 1e-20.
     double u = 0.5 / (x * x);
     return kInvSqrtPi / x * double_factorial_series(u, true);
 }
 
+// erf and erfc evaluate both of their forms and select one: with random arguments a branch on
+// |x| < 1/2 is mispredicted often enough to cost more than the short series. Their work runs
+// around one call of exp (detail::batch_around): erf_pre forms the series, erfcx and the
+// factor 1 - l of exp(-x^2) = exp(-h) (1 - l), x^2 = h + l exactly, for b = max(|x|, 1/2).
+
+/** The series at x and the fused factor erfcx(b) (1 - l). */
+struct ErfState {
+    double small;
+    double factor;
+};
+
+/** The argument -h of exp and the state of erf and erfc at x. */
+std::pair<double, ErfState> erf_pre(double x) {
+    double b = std::fmax(std::fabs(x), 0.5);
+    double h = b * b;
+    double l = std::fma(b, b, -h);
+    double c = erfcx_large(b);
+    return {-h, {erf_small(x), std::fma(-c, l, c)}};
+}
+
+double erf_post(double x, const ErfState& s, double e) {
+    double a = std::fabs(x);
+    if (!(a <= 6.0)) {
+        return std::isnan(x) ? x : std::copysign(1.0, x);
+    }
+    double c = e * s.factor;
+    return a < 0.5 ? s.small : std::copysign(1.0 - c, x);
+}
+
+double erfc_post(double x, const ErfState& s, double e) {
+    double a = std::fabs(x);
+    if (!(a <= 27.3)) {
+        return std::isnan(x) ? x : (x < 0 ? 2.0 : 0.0);
+    }
+    double large = e * s.factor;
+    large = x < 0 ? 2.0 - large : large;
+    return a < 0.5 ? 1.0 - s.small : large;
+}
+
+double exp_call(double x) {
+    return std::exp(x);
+}
+
 } // namespace
 
 double erf(double x) {
-    if (std::isnan(x)) {
-        return x;
-    }
-    double a = std::fabs(x);
-    if (a < 0.5) {
-        return erf_small(x);
-    }
-    double r = a > 6.0 ? 1.0 : 1.0 - erfc(a);
-    return std::copysign(r, x);
+    auto [h, s] = erf_pre(x);
+    return erf_post(x, s, std::exp(h));
 }
 
 double erfc(double x) {
-    if (std::isnan(x)) {
-        return x;
-    }
-    if (std::fabs(x) < 0.5) {
-        return 1.0 - erf_small(x);
-    }
-    if (x < 0) {
-        return 2.0 - erfc(-x);
-    }
-    if (x > 27.3) {
-        return 0.0;
-    }
-    // exp(-x^2) = exp(-h) (1 - l) with x^2 = h + l exactly; the factor 1 - l is fused.
-    double h = x * x;
-    double l = std::fma(x, x, -h);
-    double c = erfcx_large(x);
-    return std::exp(-h) * std::fma(-c, l, c);
+    auto [h, s] = erf_pre(x);
+    return erfc_post(x, s, std::exp(h));
 }
 
 double erfcx(double x) {
@@ -134,10 +157,10 @@ double dawson(double x) {
     }
     double a = std::fabs(x);
     if (a < 1.0) {
-        return x * kDawsonSmall(x * x);
+        return x * detail::piecewise(kDawsonSmall, x * x);
     }
     if (a < 16.0) {
-        return std::copysign(kDawson(a), x);
+        return std::copysign(detail::piecewise_indexed<kDawson>(a), x);
     }
     // Asymptotic series; 1 / (2 x^2) is at most 1/512, where 14 terms reach 1e-24.
     double u = 0.5 / (a * a);
@@ -190,15 +213,24 @@ double erfc_inv(double q) {
     return std::fma(e * kSqrtPiOverTwo, exp_square(x), x);
 }
 
+namespace {
+
+/** The branch of erfc_inv: the tails, the central erf_inv. */
+int erfc_inv_branch(double q) {
+    return q > 0.125 && q < 1.875 ? 1 : 0;
+}
+
+} // namespace
+
 void erf(const double* x, double* y, std::int64_t n, DomainCount& count) {
-    detail::batch<1>(kDomainErf, [](double a) { return erf(a); }, {x}, y, n, count);
+    detail::batch_around(kDomainErf, erf_pre, exp_call, erf_post, x, y, n, count);
 }
 
 void erfc(const double* x, double* y, std::int64_t n, bool scaled, DomainCount& count) {
     if (scaled) {
         detail::batch<1>(kDomainErfcScaled, [](double a) { return erfcx(a); }, {x}, y, n, count);
     } else {
-        detail::batch<1>(kDomainErfc, [](double a) { return erfc(a); }, {x}, y, n, count);
+        detail::batch_around(kDomainErfc, erf_pre, exp_call, erfc_post, x, y, n, count);
     }
 }
 
@@ -211,7 +243,8 @@ void erf_inv(const double* y, double* x, std::int64_t n, DomainCount& count) {
 }
 
 void erfc_inv(const double* q, double* x, std::int64_t n, DomainCount& count) {
-    detail::batch<1>(kDomainErfcInv, [](double a) { return erfc_inv(a); }, {q}, x, n, count);
+    detail::batch_grouped<2, 1>(
+        kDomainErfcInv, erfc_inv_branch, [](double a) { return erfc_inv(a); }, {q}, x, n, count);
 }
 
 } // namespace pyst::special

@@ -39,7 +39,9 @@ void temme_y(double mu, double x, double& y0, double& y1) {
     double sinc = std::fabs(mu) < 1e-15 ? 1.0 : sinpi(0.5 * mu) / (0.5 * pimu);
     double fact3 = 0.5 * kPiDd.hi * kPiDd.hi * mu * sinc * sinc;
     double ee = std::exp(e);
-    DD ff{2.0 / kPiDd.hi * fact * (kTemmeGamma1(mu) * std::cosh(e) + kTemmeGamma2(mu) * fact2 * d),
+    DD ff{2.0 / kPiDd.hi * fact *
+              (detail::piecewise(kTemmeGamma1, mu) * std::cosh(e) +
+               detail::piecewise(kTemmeGamma2, mu) * fact2 * d),
           0.0};
     DD p{ee / (kPiDd.hi * reciprocal_gamma(1.0 + mu)), 0.0};
     DD q{1.0 / (ee * kPiDd.hi * reciprocal_gamma(1.0 - mu)), 0.0};
@@ -391,7 +393,8 @@ double bessel_j01(int n, double x) {
         // x^n (x - j) in double-double, so that only P and the last product round.
         DD factor = two_sum(x, -z.hi) - z.lo;
         factor = n == 0 ? factor : factor * x;
-        double f = n == 0 ? detail::piecewise(kBesselJ0Mid, x) : detail::piecewise(kBesselJ1Mid, x);
+        double f = n == 0 ? detail::piecewise_indexed<kBesselJ0Mid>(x)
+                          : detail::piecewise_indexed<kBesselJ1Mid>(x);
         return to_double(factor * f);
     }
     double t = 1.0 / x;
