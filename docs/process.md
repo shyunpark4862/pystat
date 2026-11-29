@@ -40,7 +40,8 @@ upper layers for additions to lower layers go to a wish list and are applied bet
 | 5. Accuracy | Wide sweeps fix the guaranteed domain; shortfalls are fixed | lowering a target |
 | 6. Benchmark and optimize | Slowest ratios first; continue while there is room. Aggressive: the goal is to beat the fastest comparator by a clear margin, not to reach parity, and structural changes are in scope | accepting a shortfall |
 | 7. Review 2 (final) | What steps 5 and 6 changed: SIMD and parallel correctness, undefined behaviour, determinism, warnings and errors, comments. Tests, accuracy and benchmarks are re-run afterwards | summary |
-| 8. Soft freeze | The layer's public API only grows from now on | layer report |
+| 8. Documents and cleanup | Design notes, conventions, decisions, STATUS and the module docs are brought up to date with the code as built (APIs, algorithms, accuracy domains, measured speed). Files nothing uses are deleted: dead code, tools and scripts, reference data and golden cases without an owner, stale branches and worktrees | — |
+| 9. Soft freeze | The layer's public API only grows from now on | layer report |
 
 - Step 3 tests whether the code works; step 5 measures how accurate it is; step 6 measures speed.
 - Reviewers get the code and the conventions, not the implementer's conclusions. Only findings
