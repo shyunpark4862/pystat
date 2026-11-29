@@ -153,8 +153,10 @@ StringAppender::~StringAppender() {
 }
 
 void StringAppender::grow(Local& l, std::size_t bytes) {
-    std::size_t want = std::max(l.size + bytes, l.capacity + l.capacity / 2);
-    want = std::max<std::size_t>(want, 256);
+    // Doubling from 16 KiB keeps the copies of a growing block few; publish() returns what
+    // is left over.
+    std::size_t want = std::max(l.size + bytes, 2 * l.capacity);
+    want = std::max<std::size_t>(want, std::size_t{1} << 14);
     void* p = std::realloc(l.data, want);
     if (p == nullptr) {
         throw MemoryError("string: could not allocate " + std::to_string(want) +

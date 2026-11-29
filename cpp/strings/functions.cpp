@@ -198,6 +198,22 @@ inline StringElement result_or_same(StringAppender& app, std::int64_t b, const S
     return app.commit(b, length);
 }
 
+/**
+ * The simple upper (or lower) case mapping of every code point below 0x10000, from utf8proc,
+ * made on first use: one load instead of utf8proc's property lookup per code point.
+ */
+template <bool Upper>
+const std::int32_t* case_table() {
+    static const std::vector<std::int32_t> table = [] {
+        std::vector<std::int32_t> t(0x10000);
+        for (std::int32_t c = 0; c < 0x10000; ++c) {
+            t[static_cast<std::size_t>(c)] = Upper ? utf8proc_toupper(c) : utf8proc_tolower(c);
+        }
+        return t;
+    }();
+    return table.data();
+}
+
 template <CaseMap Map>
 StringElement map_case_element(StringAppender& app, std::int64_t b, const StringElement& e,
                                const Column& col, bool adopted) {
@@ -239,12 +255,27 @@ StringElement map_case_element(StringAppender& app, std::int64_t b, const String
         const char* p = s.data();
         const char* end = p + s.size();
         while (p < end) {
+            if (end - p >= 8) {
+                std::uint64_t v = load64(p);
+                if ((v & kHighBits) == 0) {
+                    // Eight ASCII bytes: the letters of the range get bit 0x20 flipped.
+                    std::uint64_t ge = v + broadcast_byte(kUpper ? 0x80 - 'a' : 0x80 - 'A');
+                    std::uint64_t gt = v + broadcast_byte(kUpper ? 0x80 - 'z' - 1 : 0x80 - 'Z' - 1);
+                    v ^= ((ge & ~gt) & kHighBits) >> 2;
+                    std::memcpy(w + k, &v, 8);
+                    k += 8;
+                    p += 8;
+                    continue;
+                }
+            }
             if (static_cast<std::uint8_t>(*p) < 0x80) {
                 w[k++] = ascii_case<kUpper>(*p++);
                 continue;
             }
             std::int32_t c = decode(p);
-            std::int32_t m = kUpper ? utf8proc_toupper(c) : utf8proc_tolower(c);
+            std::int32_t m = c < 0x10000 ? case_table<kUpper>()[c]
+                             : kUpper    ? utf8proc_toupper(c)
+                                         : utf8proc_tolower(c);
             k += static_cast<std::size_t>(encode(m, w + k));
         }
         return result_or_same(app, b, e, s, w, k, adopted);
