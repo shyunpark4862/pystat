@@ -244,6 +244,10 @@ result type never depends on input shape: scalars give scalars, arrays give arra
 - UTF-8 only; invalid UTF-8 is an error.
 - Data buffers are immutable. Assignment appends the new bytes to the array's own append buffer;
   copying, `astype` and saving keep only the bytes still referenced.
+- A string result may share its input's data buffers instead of copying bytes it reuses unchanged
+  (slices, stripped or unchanged strings, `concat`). It does so only when the input's buffers hold
+  at most four times the bytes of the result's own elements, so a small result never keeps a large
+  heap alive. Values stay independent: the shared buffers are immutable.
 - Supported: creation, indexing and views, reshaping, concatenation, comparison (UTF-8 byte order,
   which equals code-point order), sorting, `unique`, `searchsorted`, set operations, `isin`,
   hashing, `min`, `max`, `astype`, and the functions of `pyst.strings` (length, case, stripping,
