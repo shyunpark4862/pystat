@@ -21,6 +21,8 @@
 #include <utility>
 #include <vector>
 
+#include <arm_neon.h>
+
 #include "array/format.hpp"
 #include "array/iterate.hpp"
 #include "array/string_heap.hpp"
@@ -144,11 +146,49 @@ bool zero_or_infinite(F x) {
     return x == F{0} || std::fabs(x) == std::numeric_limits<F>::infinity();
 }
 
+/**
+ * float64 to int64 or int32, two lanes at a time with NEON. The conversion instruction truncates
+ * toward zero, saturates out of range and turns nan into zero, which is the rule of the cast. A
+ * value is lossy exactly when converting the result back does not give it, or when it is 2^63 or
+ * more (2^63 - 1 rounds back to 2^63).
+ */
+template <class To>
+std::int64_t cast_float64_to_int(To* dst, const double* src, std::int64_t n) {
+    std::int64_t i = 0;
+    uint64x2_t kept = vdupq_n_u64(0);
+    const float64x2_t top = vdupq_n_f64(9223372036854775808.0);
+    for (; i + 2 <= n; i += 2) {
+        const float64x2_t v = vld1q_f64(src + i);
+        const int64x2_t r = vcvtq_s64_f64(v);
+        uint64x2_t same;
+        if constexpr (std::is_same_v<To, std::int64_t>) {
+            vst1q_s64(dst + i, r);
+            same = vandq_u64(vceqq_f64(vcvtq_f64_s64(r), v), vcltq_f64(v, top));
+        } else {
+            const int32x2_t narrow = vqmovn_s64(r);
+            vst1_s32(dst + i, narrow);
+            same = vceqq_f64(vcvtq_f64_s64(vmovl_s32(narrow)), v);
+        }
+        // Lanes that round-trip count one each (all-ones masks shifted down to 1).
+        kept = vaddq_u64(kept, vshrq_n_u64(same, 63));
+    }
+    std::int64_t changed = i - static_cast<std::int64_t>(vaddvq_u64(kept));
+    for (; i < n; ++i) {
+        bool flag = false;
+        dst[i] = float_to_int<To>(src[i], flag);
+        changed += flag ? 1 : 0;
+    }
+    return changed;
+}
+
 /** Contiguous, aligned operands: a loop over typed pointers that clang vectorizes. */
 template <class To, class From>
 std::int64_t cast_contiguous(To* dst, const From* src, std::int64_t n) {
-    if constexpr (std::is_floating_point_v<To> && std::is_floating_point_v<From> &&
-                  sizeof(To) < sizeof(From)) {
+    if constexpr (std::is_same_v<From, double> &&
+                  (std::is_same_v<To, std::int64_t> || std::is_same_v<To, std::int32_t>)) {
+        return cast_float64_to_int(dst, src, n);
+    } else if constexpr (std::is_floating_point_v<To> && std::is_floating_point_v<From> &&
+                         sizeof(To) < sizeof(From)) {
         // A narrowing is lossy when a finite value becomes infinite or a nonzero value becomes
         // zero. Zeros and infinities stay what they are and nan stays nan, so the lossy count is
         // the number of zero or infinite results minus the number of zero or infinite inputs.

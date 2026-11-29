@@ -127,7 +127,17 @@ void emit_warnings(const char* function, const WarningFlags& flags,
     if (!flags.any()) {
         return;
     }
-    nb::module_ warnings = nb::module_::import_("pystat.warnings");
+    // The warning classes are looked up once; the references are kept for the life of the
+    // process, as the module that defines them is.
+    static const std::array<PyObject*, kNumWarnings> categories = [] {
+        nb::module_ warnings = nb::module_::import_("pystat.warnings");
+        std::array<PyObject*, kNumWarnings> c{};
+        for (int k = 0; k < kNumWarnings; ++k) {
+            c[static_cast<std::size_t>(k)] =
+                nb::object(warnings.attr(kWarningNames[k])).release().ptr();
+        }
+        return c;
+    }();
     for (int i = 0; i < kNumWarnings; ++i) {
         std::int64_t count = flags.counts[static_cast<std::size_t>(i)];
         if (count == 0) {
@@ -137,8 +147,7 @@ void emit_warnings(const char* function, const WarningFlags& flags,
         std::string message = std::string(function) + ": " + std::to_string(count) + " of " +
                               std::to_string(flags.total) + " " + (t.what ? t.what : "values") +
                               " " + (t.handled ? t.handled : "");
-        nb::object category = warnings.attr(kWarningNames[i]);
-        if (PyErr_WarnEx(category.ptr(), message.c_str(), 1) != 0) {
+        if (PyErr_WarnEx(categories[static_cast<std::size_t>(i)], message.c_str(), 1) != 0) {
             throw nb::python_error();
         }
     }
