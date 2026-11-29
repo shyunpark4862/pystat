@@ -660,6 +660,9 @@ nb::object sparse_binary(Binary op, nb::handle left, nb::handle right, const cha
         if (b.csr != a.csr) {
             b = sp::asformat(b, a.csr);
         }
+        if (std::optional<SparseMatrix> fused = sp::fused_binary(a, b, op)) {
+            return nb::cast(*fused);
+        }
         bool intersect = op == Binary::Multiply || op == Binary::BitAnd;
         SparseMatrix pattern;
         NDArray va, vb;

@@ -7,6 +7,9 @@
 
 #pragma once
 
+#include <optional>
+
+#include "array/elementwise.hpp"
 #include "array/ndarray.hpp"
 #include "sparse/matrix.hpp"
 
@@ -22,6 +25,13 @@ SparseMatrix with_values(const SparseMatrix& a, const NDArray& values);
  */
 void align(const SparseMatrix& a, const SparseMatrix& b, bool intersect, SparseMatrix& pattern,
            NDArray& va, NDArray& vb);
+
+/**
+ * a op b for two float32 or float64 matrices of one dtype, shape and format and op Add,
+ * Subtract or Multiply, merged and computed in one pass: the result of the operation on the
+ * values that align gives. Nothing for other dtypes and operations.
+ */
+std::optional<SparseMatrix> fused_binary(const SparseMatrix& a, const SparseMatrix& b, Binary op);
 
 /**
  * The values of x (broadcasting to a's shape) at the stored positions of a, in storage order;
