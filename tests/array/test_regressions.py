@@ -415,3 +415,10 @@ def test_text_cast_warnings_name_the_result():
         s.astype(pyst.int64)
     with pytest.warns(pyst.warnings.CastWarning, match="and became False$"):
         s.astype(pyst.bool)
+
+
+def test_partition_of_strings_names_partition():
+    s = pyst.array(["b", "a", "c"])
+    with pytest.raises(ValueError, match="^partition: k=5"):
+        pyst.partition(s, 5)
+    assert pyst.partition(s, 0).to_numpy().tolist()[0] == "a"

@@ -209,6 +209,22 @@ std::int64_t strided_loop(const Shape& shape, const std::array<char*, N>& base,
 }
 
 /**
+ * Run `body(row)` for each of `rows` rows of `cols` elements, in parallel blocks of whole rows of
+ * about kSerialElements elements; the blocks depend on the sizes only.
+ */
+template <class Body>
+void for_rows(std::int64_t rows, std::int64_t cols, Body&& body) {
+    const std::int64_t per =
+        std::max<std::int64_t>(1, kSerialElements / std::max<std::int64_t>(1, cols));
+    parallel_for((rows + per - 1) / per, [&](std::int64_t b) {
+        const std::int64_t last = std::min(rows, (b + 1) * per);
+        for (std::int64_t row = b * per; row < last; ++row) {
+            body(row);
+        }
+    });
+}
+
+/**
  * Number of blocks strided_loop uses at most for `shape` and `cost` (to size per-block result
  * arrays).
  */

@@ -8,8 +8,12 @@
 
 #include "array/elementwise.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <complex>
 #include <cstring>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -494,6 +498,49 @@ const BinaryLoop* float64_binary_loop(Binary op) {
     }
     const BinaryLoop* loop = binary_loop(op, compute, NanPolicy::Propagate);
     return loop != nullptr && loop->result == result ? loop : nullptr;
+}
+
+NDArray isclose(const NDArray& a, const NDArray& b, double rtol, double atol, bool equal_nan,
+                const char* function, bool& every) {
+    auto joint = promote(a.dtype(), b.dtype());
+    if (!joint) {
+        throw TypeError(std::string(function) +
+                        ": strings and numbers cannot be compared; convert one with astype so "
+                        "that both hold strings or both numbers");
+    }
+    const DType c = is_complex_dtype(*joint) ? DType::Complex128 : DType::Float64;
+    WarningFlags ignored;
+    Shape shape = broadcast_shapes(a.shape(), b.shape(), function);
+    NDArray xb = NDArray::allocate(c, shape), yb = NDArray::allocate(c, shape);
+    cast_into(a, xb, ignored);
+    cast_into(b, yb, ignored);
+    NDArray out = NDArray::allocate(DType::Bool, shape);
+    bool* o = reinterpret_cast<bool*>(out.data());
+    every = true;
+    auto run = [&]<class T>() {
+        const T* p = reinterpret_cast<const T*>(xb.data());
+        const T* q = reinterpret_cast<const T*>(yb.data());
+        for (std::int64_t i = 0; i < out.size(); ++i) {
+            bool close;
+            if (detail::is_nan(p[i]) || detail::is_nan(q[i])) {
+                close = equal_nan && detail::is_nan(p[i]) && detail::is_nan(q[i]);
+            } else if (p[i] == q[i]) {
+                close = true;
+            } else {
+                double diff = std::abs(p[i] - q[i]);
+                double scale = std::max(std::abs(p[i]), std::abs(q[i]));
+                close = std::isfinite(diff) && diff <= std::max(rtol * scale, atol);
+            }
+            o[i] = close;
+            every = every && close;
+        }
+    };
+    if (c == DType::Complex128) {
+        run.template operator()<std::complex<double>>();
+    } else {
+        run.template operator()<double>();
+    }
+    return out;
 }
 
 } // namespace pyst

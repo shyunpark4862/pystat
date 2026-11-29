@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
  * @file
- * Shape and selection functions of the top level: stacking, splitting, flipping, rolling,
+ * Shape and selection functions of the top level: joining, stacking, splitting, flipping, rolling,
  * tiling, repeating, padding, selecting with a condition, clipping, nonzero, taking along an
  * axis, axis moves, broadcasting, diagonals, triangles, grids, index conversion, memory sharing
  * and the result dtype.
@@ -12,6 +12,7 @@
 #include <cstring>
 #include <limits>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -299,6 +300,68 @@ std::vector<std::int64_t> int_values(const NDArray& a, const char* name) {
 } // namespace
 
 void bind_shape(nb::module_& m) {
+    m.def(
+        "concat",
+        [](nb::handle arrays, nb::handle axis) {
+            if (!PyTuple_Check(arrays.ptr()) && !PyList_Check(arrays.ptr())) {
+                throw TypeError("concat: expected a list or tuple of arrays, got " +
+                                std::string(nb::type_name(arrays.type()).c_str()) +
+                                "; pass the arrays as one list or tuple, e.g. (a, b)");
+            }
+            nb::sequence items = nb::borrow<nb::sequence>(arrays);
+            // Lists and tuples expose their items directly; arrays are recognized by their type
+            // before the lookup of the sparse type.
+            const Py_ssize_t count = PySequence_Fast_GET_SIZE(arrays.ptr());
+            PyObject** item = PySequence_Fast_ITEMS(arrays.ptr());
+            bool any_sparse = false;
+            for (Py_ssize_t i = 0; i < count; ++i) {
+                any_sparse = any_sparse || (array_ptr(item[i]) == nullptr && is_sparse(item[i]));
+            }
+            if (any_sparse) {
+                std::vector<sparse::SparseMatrix> parts;
+                for (nb::handle h : items) {
+                    if (!is_sparse(h)) {
+                        throw TypeError("concat: sparse and dense matrices do not mix; convert "
+                                        "with pyst.sparse.from_dense or pyst.sparse.to_dense");
+                    }
+                    parts.push_back(nb::cast<sparse::SparseMatrix>(h));
+                }
+                std::int64_t ax = index_arg(axis, "concat", "axis");
+                if (ax < -2 || ax > 1) {
+                    throw ValueError("concat: axis " + std::to_string(ax) +
+                                     " is out of range for sparse matrices; use axis=0 or axis=1");
+                }
+                return nb::cast(sparse::concat(parts, static_cast<int>(ax < 0 ? ax + 2 : ax)));
+            }
+            // A few arrays are held on the stack: the heap allocation of a vector costs more
+            // than joining short arrays.
+            constexpr Py_ssize_t kOnStack = 8;
+            std::array<NDArray, kOnStack> few;
+            std::vector<NDArray> many;
+            if (count > kOnStack) {
+                many.reserve(static_cast<std::size_t>(count));
+            }
+            for (Py_ssize_t i = 0; i < count; ++i) {
+                if (count > kOnStack) {
+                    many.push_back(array_arg(item[i], "concat"));
+                } else {
+                    few[static_cast<std::size_t>(i)] = array_arg(item[i], "concat");
+                }
+            }
+            std::span<const NDArray> parts =
+                count > kOnStack
+                    ? std::span<const NDArray>(many)
+                    : std::span<const NDArray>(few.data(), static_cast<std::size_t>(count));
+            const std::int64_t ax = index_arg(axis, "concat", "axis");
+            std::int64_t size = 0;
+            for (const NDArray& part : parts) {
+                size += part.size();
+            }
+            return to_python(maybe_without_gil(size, [&] { return concat(parts, ax, "concat"); }));
+        },
+        nb::arg("arrays"), nb::kw_only(), nb::arg("axis") = 0,
+        "Join arrays along an existing axis; the dtype is the promotion of the inputs.");
+
     m.def(
         "stack",
         [](nb::handle arrays, nb::handle axis) {

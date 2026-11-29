@@ -40,6 +40,13 @@ so each one names the measurement that confirms it in step 6 of the layer cycle.
   indices are reported (the first in result order) before anything is written. When a selection
   repeats an element, the value last in result order wins at any thread count: with more than
   one thread, a bitmap per lane finds repeats, and a selection with repeats is written in order.
+- `take_along_axis` (and the string paths of sorting and partitioning) run one blocked strided
+  kernel over the result that reads each element through its index, reporting the first index
+  outside the axis.
+- Two arrays overlap when the byte ranges of their elements intersect (`may_share_memory`),
+  whichever buffer objects own the memory, so two imports of one external buffer count as
+  overlapping. Assignment copies an overlapping source first; an `out=` that overlaps an input
+  receives the result through a temporary.
 - There are no zero-dimensional arrays; the binding layer turns a shape `()` result into a Python
   scalar of the matching kind.
 - Strings (conventions section 9): elements are 16-byte views `{length, prefix, buffer, offset}`;
@@ -121,8 +128,9 @@ so each one names the measurement that confirms it in step 6 of the layer cycle.
 - Below a size threshold the calling thread does the work alone; the threshold is set per kernel
   family from benchmarks.
 - A parallel region entered from inside another runs serially on the current thread.
-- Kernels above the threshold release the GIL. Several Python threads may call into the pool at
-  once; their tasks queue in the same pool.
+- Kernels on inputs of at least 2^14 elements release the GIL (`maybe_without_gil` in
+  `bind/bindings.hpp`). Several Python threads may call into the pool at once; their tasks queue
+  in the same pool.
 - Accelerate and the Korean analyzer are called outside parallel regions only (conventions
   section 8).
 
@@ -148,7 +156,10 @@ into what runs behind it.
 - Kernels allocate nothing else on the small-call path: shapes, strides and axis lists are small
   vectors, and `parallel_for` takes a reference to its body.
 - Argument checks (no implicit array coercion, dtype checks, frame acceptance) happen in C++.
-  There is no Python wrapper around compute functions.
+  There is no Python wrapper around compute functions. The binding files hold the argument checks
+  only; the computation is in the kernels of the module (for the array core `cpp/array`, where
+  sorting and sets are in `order`, counting and histograms in `histogram`, and quantiles in
+  `quantile`).
 - Target, measured in step 6: the overhead of a scalar call is at most that of the interpreter's
   built-in functions, and the overhead of a call on a small array is at most that of the fastest
   comparator.
@@ -160,7 +171,10 @@ into what runs behind it.
   exceptions of the conventions. Messages follow the conventions' format.
 - Kernels never call into Python. They return a `WarningFlags` record (a count per warning class
   and the total) which the binding turns into at most one warning per class after the kernel
-  returns and the GIL is held again.
+  returns and the GIL is held again. Casts also record the kind of loss of their dtype pair
+  (`cast_loss`), so that a `CastWarning` with one kind of loss states it ("had a fractional part,
+  were out of range or were not finite and were truncated toward zero, ..."); several kinds in
+  one call give the general text.
 - `AccuracyWarning` checks are fused into kernels: one comparison against the domain bounds per
   element, counted into the flags. A family whose check costs more than 1% (measured) leaves it
   off by default, as the conventions allow.

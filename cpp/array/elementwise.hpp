@@ -166,4 +166,15 @@ DType unary_element(Unary op, DType x, const void* in, void* out, const char* na
 DType binary_element(Binary op, DType a, const void* pa, DType b, const void* pb, void* out,
                      const char* name, NanPolicy nan = NanPolicy::Propagate);
 
+/**
+ * Per element pair of `a` and `b` (broadcast), whether |a - b| <= max(rtol max(|a|, |b|), atol),
+ * computed in float64 or complex128: a test symmetric in a and b. Equal values are close, nan is
+ * close to nan only with `equal_nan`, and infinite differences are not close. `every` receives
+ * whether every pair is.
+ *
+ * @throws TypeError naming `function` when strings meet numbers.
+ */
+NDArray isclose(const NDArray& a, const NDArray& b, double rtol, double atol, bool equal_nan,
+                const char* function, bool& every);
+
 } // namespace pyst
