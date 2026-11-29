@@ -222,6 +222,157 @@ void fix_phase_columns(T* u, std::int64_t m, std::int64_t ld, std::int64_t c,
 }
 
 /**
+ * SVD of the real n x n C-order matrix a (n <= kSmallJacobi) by one-sided Jacobi rotations
+ * (Hestenes): columns are rotated until every pair is orthogonal to working precision relative
+ * to their norms; the singular values are the column norms (descending), u the normalized
+ * columns (C order, n x n), vh the transposed rotations. The matrix is first scaled by a power
+ * of two so that its largest entry is near 1. A column that vanishes is replaced in u by the
+ * coordinate direction least in the span of the others, orthogonalized twice. u and vh may be
+ * null for the values only.
+ */
+template <class T>
+void small_svd(const T* a, std::int64_t n, T* s, T* u, T* vh) {
+    T g[kSmallJacobi][kSmallJacobi]; // g[j][i]: entry i of column j
+    T v[kSmallJacobi][kSmallJacobi]; // v[j][i]: entry i of column j of the rotations
+    T top = 0;
+    for (std::int64_t i = 0; i < n * n; ++i) {
+        top = std::max(top, std::abs(a[i]));
+    }
+    int e = 0;
+    if (top > T(0)) {
+        std::frexp(top, &e);
+    }
+    for (std::int64_t j = 0; j < n; ++j) {
+        for (std::int64_t i = 0; i < n; ++i) {
+            g[j][i] = std::ldexp(a[i * n + j], -e);
+            v[j][i] = T(i == j);
+        }
+    }
+    bool vectors = u != nullptr;
+    T eps = std::numeric_limits<T>::epsilon();
+    for (int sweep = 0; sweep < 64; ++sweep) {
+        bool rotated = false;
+        for (std::int64_t p = 0; p < n - 1; ++p) {
+            for (std::int64_t q = p + 1; q < n; ++q) {
+                T alpha = 0, beta = 0, gamma = 0;
+                for (std::int64_t i = 0; i < n; ++i) {
+                    alpha += g[p][i] * g[p][i];
+                    beta += g[q][i] * g[q][i];
+                    gamma += g[p][i] * g[q][i];
+                }
+                if (!(std::abs(gamma) > eps * std::sqrt(alpha * beta))) {
+                    continue;
+                }
+                rotated = true;
+                T zeta = (beta - alpha) / (T(2) * gamma);
+                T tan = T(1) / (std::abs(zeta) + std::sqrt(T(1) + zeta * zeta));
+                if (zeta < T(0)) {
+                    tan = -tan;
+                }
+                T c = T(1) / std::sqrt(T(1) + tan * tan);
+                T sn = c * tan;
+                for (std::int64_t i = 0; i < n; ++i) {
+                    T x = g[p][i], y = g[q][i];
+                    g[p][i] = c * x - sn * y;
+                    g[q][i] = sn * x + c * y;
+                }
+                if (vectors) {
+                    for (std::int64_t i = 0; i < n; ++i) {
+                        T x = v[p][i], y = v[q][i];
+                        v[p][i] = c * x - sn * y;
+                        v[q][i] = sn * x + c * y;
+                    }
+                }
+            }
+        }
+        if (!rotated) {
+            break;
+        }
+    }
+    T norm[kSmallJacobi];
+    std::int64_t order[kSmallJacobi];
+    for (std::int64_t j = 0; j < n; ++j) {
+        T sum = 0;
+        for (std::int64_t i = 0; i < n; ++i) {
+            sum += g[j][i] * g[j][i];
+        }
+        norm[j] = std::sqrt(sum);
+        order[j] = j;
+    }
+    // Descending, ties in index order.
+    std::stable_sort(order, order + n,
+                     [&](std::int64_t x, std::int64_t y) { return norm[x] > norm[y]; });
+    for (std::int64_t j = 0; j < n; ++j) {
+        s[j] = std::ldexp(norm[order[j]], e);
+    }
+    if (!vectors) {
+        return;
+    }
+    // Columns of u (q[j][i]) in descending order of the singular values.
+    T q[kSmallJacobi][kSmallJacobi];
+    T tiny = std::numeric_limits<T>::min() / eps;
+    for (std::int64_t j = 0; j < n; ++j) {
+        std::int64_t c = order[j];
+        if (norm[c] > tiny) {
+            for (std::int64_t i = 0; i < n; ++i) {
+                q[j][i] = g[c][i] / norm[c];
+            }
+            continue;
+        }
+        std::fill(q[j], q[j] + n, T(0));
+    }
+    for (std::int64_t j = 0; j < n; ++j) {
+        if (norm[order[j]] > tiny) {
+            continue;
+        }
+        // The coordinate direction with the smallest weight in the columns filled so far.
+        std::int64_t best = 0;
+        T least = std::numeric_limits<T>::infinity();
+        for (std::int64_t i = 0; i < n; ++i) {
+            T w = 0;
+            for (std::int64_t k = 0; k < n; ++k) {
+                if (k != j) {
+                    w += q[k][i] * q[k][i];
+                }
+            }
+            if (w < least) {
+                least = w;
+                best = i;
+            }
+        }
+        q[j][best] = T(1);
+        for (int pass = 0; pass < 2; ++pass) {
+            for (std::int64_t k = 0; k < n; ++k) {
+                if (k == j) {
+                    continue;
+                }
+                T d = 0;
+                for (std::int64_t i = 0; i < n; ++i) {
+                    d += q[k][i] * q[j][i];
+                }
+                for (std::int64_t i = 0; i < n; ++i) {
+                    q[j][i] -= d * q[k][i];
+                }
+            }
+        }
+        T r = 0;
+        for (std::int64_t i = 0; i < n; ++i) {
+            r += q[j][i] * q[j][i];
+        }
+        r = std::sqrt(r);
+        for (std::int64_t i = 0; i < n; ++i) {
+            q[j][i] /= r;
+        }
+    }
+    for (std::int64_t i = 0; i < n; ++i) {
+        for (std::int64_t j = 0; j < n; ++j) {
+            u[i * n + j] = q[j][i];
+            vh[j * n + i] = v[order[j]][i];
+        }
+    }
+}
+
+/**
  * SVD of one C-order m x n matrix. The C-order matrix read column-major is F = aᵀ; with
  * F = U_F S Vh_F, a = Vh_Fᵀ S U_Fᵀ, and Vh_F (column-major) read in C order is u while U_F read in
  * C order is vh: no transposition is needed. `job` is 'N', 'S' or 'A'; u is m x ku and vh is
@@ -240,6 +391,23 @@ void svd_one(const T* a, std::int64_t m, std::int64_t n, char job, Real<T>* s, T
     bool wide = m < n;
     if (!all_finite(a, m * n)) {
         fail_not_finite(function, t, count);
+    }
+    if constexpr (!kComplex<T>) {
+        if (m == n && n <= kSmallJacobi) {
+            small_svd(a, n, s, job == 'N' ? nullptr : u, vh);
+            if (job == 'N') {
+                return;
+            }
+            thread_local std::vector<T> phase;
+            fix_phase_columns(u, n, n, n, phase);
+            for (std::int64_t j = 0; j < n; ++j) {
+                T back = phase[static_cast<std::size_t>(j)];
+                for (std::int64_t i = 0; i < n; ++i) {
+                    vh[j * n + i] *= back;
+                }
+            }
+            return;
+        }
     }
     thread_local std::vector<T> f;
     f.resize(static_cast<std::size_t>(m * n));
