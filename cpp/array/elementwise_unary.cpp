@@ -10,6 +10,7 @@
 #include <type_traits>
 
 #include "array/elementwise_ops.hpp"
+#include "array/real_lanes.hpp"
 #include "array/real_math.hpp"
 
 namespace pyst::detail {
@@ -144,9 +145,7 @@ PYST_CMATH_FUNCTOR(Atan, atan);
 PYST_CMATH_FUNCTOR(Sinh, sinh);
 PYST_CMATH_FUNCTOR(Cosh, cosh);
 PYST_CMATH_FUNCTOR(Tan, tan);
-PYST_CMATH_FUNCTOR(Asinh, asinh);
 PYST_CMATH_FUNCTOR(Acosh, acosh);
-PYST_CMATH_FUNCTOR(Atanh, atanh);
 PYST_CMATH_FUNCTOR(Floor, floor);
 PYST_CMATH_FUNCTOR(Ceil, ceil);
 PYST_CMATH_FUNCTOR(Trunc, trunc);
@@ -162,6 +161,49 @@ struct TanF64 {
     double fast(double v) const { return tan_f64_reduced(v); }
     bool rare(double v) const { return tan_f64_is_large(v); }
     double slow(double v) const { return tan_f64_large(v); }
+};
+
+// asinh and atanh of float64 in NEON lanes (real_lanes), with the platform library for the lanes
+// the kernels leave and for float32.
+constexpr auto asinh_lanes = [](real_lanes::F2 x, real_lanes::F2& r) {
+    return real_lanes::asinh(x, r);
+};
+constexpr auto atanh_lanes = [](real_lanes::F2 x, real_lanes::F2& r) {
+    return real_lanes::atanh(x, r);
+};
+constexpr auto asinh_library = [](double v) {
+    return std::asinh(v);
+};
+constexpr auto atanh_library = [](double v) {
+    return std::atanh(v);
+};
+
+struct Asinh {
+    template <class T>
+    T operator()(T v) const {
+        if constexpr (std::is_same_v<T, double>) {
+            return real_lanes::unary_one(v, asinh_lanes, asinh_library);
+        } else {
+            return std::asinh(v);
+        }
+    }
+    void block(const double* x, double* out, std::int64_t n) const {
+        real_lanes::unary_block(x, out, n, asinh_lanes, asinh_library);
+    }
+};
+
+struct Atanh {
+    template <class T>
+    T operator()(T v) const {
+        if constexpr (std::is_same_v<T, double>) {
+            return real_lanes::unary_one(v, atanh_lanes, atanh_library);
+        } else {
+            return std::atanh(v);
+        }
+    }
+    void block(const double* x, double* out, std::int64_t n) const {
+        real_lanes::unary_block(x, out, n, atanh_lanes, atanh_library);
+    }
 };
 
 // Costs are work per element in units of one addition (iterate.hpp).
