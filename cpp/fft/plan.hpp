@@ -72,7 +72,7 @@ private:
         std::int64_t ld;
         std::int64_t m = 0; // 0: the stage's m
         std::int64_t p0 = 0;
-        std::int64_t p1 = -1; // -1: the stage's m
+        std::int64_t p1 = -1; // -1: the whole stage
         std::int64_t tw_row = 0;
     };
 
@@ -82,9 +82,11 @@ private:
                  std::int64_t in_stride, C* out, std::int64_t out_stride, std::int64_t count,
                  bool inverse, C* work) const;
     void split_row(const C* in, C* out, bool inverse, C* work, T scale) const;
-    template <class V, bool Tw>
+    template <class V, bool Tw, bool Part>
     static void run_pack(const Stage& st, const Lanes& l, const C* src, C* dst, const C* tw,
                          T sign);
+    template <bool Part>
+    static void run_stage_as(const Stage& st, const Lanes& l, const C* src, C* dst, bool inverse);
     static void run_stage(const Stage& st, const Lanes& l, const C* src, C* dst, bool inverse);
 
     std::int64_t n_;

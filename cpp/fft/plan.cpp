@@ -241,8 +241,10 @@ struct Geo {
     std::int64_t w;
     std::int64_t ls;
     std::int64_t ld;
-    std::int64_t p0; // the stage runs for p0 <= p < p1
+    // A part of a stage (Part): p0 <= p < p1, inputs `dist` p apart instead of m.
+    std::int64_t p0;
     std::int64_t p1;
+    std::int64_t dist;
 };
 
 /**
@@ -251,13 +253,14 @@ struct Geo {
  * dst[q + s (R p + u)], each value being g.w lanes placed as Geo describes. `sign` is -1
  * forward, +1 inverse.
  */
-template <class V, bool Tw, int R, class C, class T>
+template <class V, bool Tw, bool Part, int R, class C, class T>
 void stage_small(const C* __restrict src, C* __restrict dst, std::int64_t m, const Geo& g,
                  const C* tw, T sign) {
     const std::int64_t s = g.s;
-    const std::int64_t sm = s * m * g.ls;
+    const std::int64_t sm = s * (Part ? g.dist : m) * g.ls;
     const std::int64_t so = s * g.ld;
-    for (std::int64_t p = g.p0; p < g.p1; ++p) {
+    const std::int64_t p_end = Part ? g.p1 : m;
+    for (std::int64_t p = Part ? g.p0 : 0; p < p_end; ++p) {
         Twiddle<T, V::lanes> w[R > 1 ? R - 1 : 1];
         for (int u = 1; u < R; ++u) {
             w[u - 1] = Twiddle<T, V::lanes>(tw[p * (R - 1) + (u - 1)]);
@@ -338,14 +341,15 @@ inline void dft4(V& a0, V& a1, V& a2, V& a3, T sign) {
 }
 
 /** A Stockham stage of radix 8: two DFTs of 4 points joined by the eighth roots of unity. */
-template <class V, bool Tw, class C, class T>
+template <class V, bool Tw, bool Part, class C, class T>
 void stage8(const C* __restrict src, C* __restrict dst, std::int64_t m, const Geo& g, const C* tw,
             T sign) {
     const std::int64_t s = g.s;
-    const std::int64_t sm = s * m * g.ls;
+    const std::int64_t sm = s * (Part ? g.dist : m) * g.ls;
     const std::int64_t so = s * g.ld;
     const T h = static_cast<T>(0.70710678118654752440); // 1 / √2
-    for (std::int64_t p = g.p0; p < g.p1; ++p) {
+    const std::int64_t p_end = Part ? g.p1 : m;
+    for (std::int64_t p = Part ? g.p0 : 0; p < p_end; ++p) {
         Twiddle<T, V::lanes> w[7];
         for (int u = 0; u < 7; ++u) {
             w[u] = Twiddle<T, V::lanes>(tw[p * 7 + u]);
@@ -382,11 +386,11 @@ void stage8(const C* __restrict src, C* __restrict dst, std::int64_t m, const Ge
 }
 
 /** A Stockham stage of radix 7 in real arithmetic, by the symmetric pairs a_k ± a_(7-k). */
-template <class V, bool Tw, class C, class T>
+template <class V, bool Tw, bool Part, class C, class T>
 void stage7(const C* __restrict src, C* __restrict dst, std::int64_t m, const Geo& g, const C* tw,
             T sign) {
     const std::int64_t s = g.s;
-    const std::int64_t sm = s * m * g.ls;
+    const std::int64_t sm = s * (Part ? g.dist : m) * g.ls;
     const std::int64_t so = s * g.ld;
     const T c1 = static_cast<T>(0.62348980185873353053);  // cos 2π/7
     const T c2 = static_cast<T>(-0.22252093395631440429); // cos 4π/7
@@ -394,7 +398,8 @@ void stage7(const C* __restrict src, C* __restrict dst, std::int64_t m, const Ge
     const T s1 = static_cast<T>(0.78183148246802980871) * sign;
     const T s2 = static_cast<T>(0.97492791218182360702) * sign;
     const T s3 = static_cast<T>(0.43388373911755812048) * sign;
-    for (std::int64_t p = g.p0; p < g.p1; ++p) {
+    const std::int64_t p_end = Part ? g.p1 : m;
+    for (std::int64_t p = Part ? g.p0 : 0; p < p_end; ++p) {
         Twiddle<T, V::lanes> w[6];
         for (int u = 0; u < 6; ++u) {
             w[u] = Twiddle<T, V::lanes>(tw[p * 6 + u]);
@@ -443,11 +448,11 @@ void stage7(const C* __restrict src, C* __restrict dst, std::int64_t m, const Ge
  * a_k ± a_(R-k): about R²/2 real multiplications per point instead of 2 R². `cs` holds
  * cos(2π j/R) and `sn` sin(2π j/R) for j < R.
  */
-template <class V, bool Tw, int R, class C, class T>
+template <class V, bool Tw, bool Part, int R, class C, class T>
 void stage_odd(const C* __restrict src, C* __restrict dst, std::int64_t m, const Geo& g,
                const C* tw, T sign, const T* cs, const T* sn) {
     const std::int64_t s = g.s;
-    const std::int64_t sm = s * m * g.ls;
+    const std::int64_t sm = s * (Part ? g.dist : m) * g.ls;
     const std::int64_t so = s * g.ld;
     constexpr int H = (R - 1) / 2;
     T c[H][H];
@@ -458,7 +463,8 @@ void stage_odd(const C* __restrict src, C* __restrict dst, std::int64_t m, const
             d[u - 1][k - 1] = sn[u * k % R];
         }
     }
-    for (std::int64_t p = g.p0; p < g.p1; ++p) {
+    const std::int64_t p_end = Part ? g.p1 : m;
+    for (std::int64_t p = Part ? g.p0 : 0; p < p_end; ++p) {
         Twiddle<T, V::lanes> w[R - 1];
         for (int u = 0; u < R - 1; ++u) {
             w[u] = Twiddle<T, V::lanes>(tw[p * (R - 1) + u]);
@@ -497,16 +503,17 @@ void stage_odd(const C* __restrict src, C* __restrict dst, std::int64_t m, const
 
 /** A Stockham stage of an odd radix r known only at run time (up to kLargestRadix), by the same
  * symmetric pairs as stage_odd. */
-template <class V, bool Tw, class C, class T>
+template <class V, bool Tw, bool Part, class C, class T>
 void stage_generic(const C* __restrict src, C* __restrict dst, int r, std::int64_t m, const Geo& g,
                    const C* tw, T sign, const T* cs, const T* sn) {
     const std::int64_t s = g.s;
-    const std::int64_t sm = s * m * g.ls;
+    const std::int64_t sm = s * (Part ? g.dist : m) * g.ls;
     const std::int64_t so = s * g.ld;
     const int h = (r - 1) / 2;
     V sum[kLargestRadix / 2];
     V dif[kLargestRadix / 2];
-    for (std::int64_t p = g.p0; p < g.p1; ++p) {
+    const std::int64_t p_end = Part ? g.p1 : m;
+    for (std::int64_t p = Part ? g.p0 : 0; p < p_end; ++p) {
         Twiddle<T, V::lanes> w[kLargestRadix - 1];
         for (int u = 0; u < r - 1; ++u) {
             w[u] = Twiddle<T, V::lanes>(tw[p * (r - 1) + u]);
@@ -650,44 +657,60 @@ Plan<T>::Plan(std::int64_t n) : n_(n) {
 }
 
 template <class T>
-template <class V, bool Tw>
+template <class V, bool Tw, bool Part>
 void Plan<T>::run_pack(const Stage& st, const Lanes& l, const C* src, C* dst, const C* tw, T sign) {
-    Geo g{l.s, l.w, l.ls, l.ld, l.p0, l.p1 < 0 ? st.m : l.p1};
-    const std::int64_t m = l.m > 0 ? l.m : st.m;
-    tw += l.tw_row * (st.radix - 1);
+    // A whole stage runs the kernels without the fields of a part, as their own instantiation.
+    Geo g{l.s, l.w, l.ls, l.ld, 0, 0, 0};
+    if constexpr (Part) {
+        g.p0 = l.p0;
+        g.p1 = l.p1;
+        g.dist = l.m > 0 ? l.m : st.m;
+        tw += l.tw_row * (st.radix - 1);
+    }
+    const std::int64_t m = st.m;
     switch (st.radix) {
     case 2:
-        stage_small<V, Tw, 2>(src, dst, m, g, tw, sign);
+        stage_small<V, Tw, Part, 2>(src, dst, m, g, tw, sign);
         break;
     case 3:
-        stage_small<V, Tw, 3>(src, dst, m, g, tw, sign);
+        stage_small<V, Tw, Part, 3>(src, dst, m, g, tw, sign);
         break;
     case 4:
-        stage_small<V, Tw, 4>(src, dst, m, g, tw, sign);
+        stage_small<V, Tw, Part, 4>(src, dst, m, g, tw, sign);
         break;
     case 5:
-        stage_small<V, Tw, 5>(src, dst, m, g, tw, sign);
+        stage_small<V, Tw, Part, 5>(src, dst, m, g, tw, sign);
         break;
     case 7:
-        stage7<V, Tw>(src, dst, m, g, tw, sign);
+        stage7<V, Tw, Part>(src, dst, m, g, tw, sign);
         break;
     case 8:
-        stage8<V, Tw>(src, dst, m, g, tw, sign);
+        stage8<V, Tw, Part>(src, dst, m, g, tw, sign);
         break;
     case 11:
-        stage_odd<V, Tw, 11>(src, dst, m, g, tw, sign, st.cs.data(), st.sn.data());
+        stage_odd<V, Tw, Part, 11>(src, dst, m, g, tw, sign, st.cs.data(), st.sn.data());
         break;
     case 13:
-        stage_odd<V, Tw, 13>(src, dst, m, g, tw, sign, st.cs.data(), st.sn.data());
+        stage_odd<V, Tw, Part, 13>(src, dst, m, g, tw, sign, st.cs.data(), st.sn.data());
         break;
     default:
-        stage_generic<V, Tw>(src, dst, st.radix, m, g, tw, sign, st.cs.data(), st.sn.data());
+        stage_generic<V, Tw, Part>(src, dst, st.radix, m, g, tw, sign, st.cs.data(), st.sn.data());
         break;
     }
 }
 
 template <class T>
 void Plan<T>::run_stage(const Stage& st, const Lanes& l, const C* src, C* dst, bool inverse) {
+    if (l.p1 >= 0) {
+        run_stage_as<true>(st, l, src, dst, inverse);
+    } else {
+        run_stage_as<false>(st, l, src, dst, inverse);
+    }
+}
+
+template <class T>
+template <bool Part>
+void Plan<T>::run_stage_as(const Stage& st, const Lanes& l, const C* src, C* dst, bool inverse) {
     const C* tw = inverse ? st.inverse.data() : st.twiddle.data();
     T sign = inverse ? T(1) : T(-1);
     // Single precision runs two values per register where the lanes allow. The last stage has
@@ -695,17 +718,17 @@ void Plan<T>::run_stage(const Stage& st, const Lanes& l, const C* src, C* dst, b
     if constexpr (sizeof(T) == 4) {
         if (l.w % 2 == 0) {
             if (st.m == 1) {
-                run_pack<Pack<T, 2>, false>(st, l, src, dst, tw, sign);
+                run_pack<Pack<T, 2>, false, Part>(st, l, src, dst, tw, sign);
             } else {
-                run_pack<Pack<T, 2>, true>(st, l, src, dst, tw, sign);
+                run_pack<Pack<T, 2>, true, Part>(st, l, src, dst, tw, sign);
             }
             return;
         }
     }
     if (st.m == 1) {
-        run_pack<Pack<T, 1>, false>(st, l, src, dst, tw, sign);
+        run_pack<Pack<T, 1>, false, Part>(st, l, src, dst, tw, sign);
     } else {
-        run_pack<Pack<T, 1>, true>(st, l, src, dst, tw, sign);
+        run_pack<Pack<T, 1>, true, Part>(st, l, src, dst, tw, sign);
     }
 }
 
