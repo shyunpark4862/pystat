@@ -19,6 +19,7 @@
 #include "array/loops.hpp"
 #include "array/string_heap.hpp"
 #include "base/error.hpp"
+#include "strings/arrays.hpp"
 
 namespace pyst {
 
@@ -153,46 +154,6 @@ bool any_of(const NDArray& a, Pred pred) {
         }
         return false;
     });
-}
-
-/** The comparison of two string arrays, on one thread (the heaps are read in place). */
-void compare_strings(Binary op, const NDArray& a, const NDArray& b, const NDArray& r) {
-    const StringHeap* ha = a.strings().get();
-    const StringHeap* hb = b.strings().get();
-    std::array<char*, 3> base{r.data(), a.data(), b.data()};
-    std::array<Shape, 3> strides{r.strides(), broadcast_strides(a, r.shape()),
-                                 broadcast_strides(b, r.shape())};
-    strided_loop<3>(r.shape(), base, strides,
-                    [&](std::int64_t, const std::array<char*, 3>& p,
-                        const std::array<std::int64_t, 3>& s, std::int64_t n) {
-                        for (std::int64_t i = 0; i < n; ++i) {
-                            int c =
-                                string_of(load<StringElement>(p[1] + i * s[1]), ha)
-                                    .compare(string_of(load<StringElement>(p[2] + i * s[2]), hb));
-                            bool v = false;
-                            switch (op) {
-                            case Binary::Equal:
-                                v = c == 0;
-                                break;
-                            case Binary::NotEqual:
-                                v = c != 0;
-                                break;
-                            case Binary::Less:
-                                v = c < 0;
-                                break;
-                            case Binary::LessEqual:
-                                v = c <= 0;
-                                break;
-                            case Binary::Greater:
-                                v = c > 0;
-                                break;
-                            default:
-                                v = c >= 0;
-                                break;
-                            }
-                            std::memcpy(p[0] + i * s[0], &v, sizeof(v));
-                        }
-                    });
 }
 
 /** The loops of `op` for compute dtype `compute`, or null when the operation is not defined. */
@@ -470,7 +431,7 @@ NDArray binary(Binary op, const NDArray& a, const NDArray& b, const NDArray* out
     Shape shape = broadcast_shapes(a.shape(), b.shape(), name);
     NDArray r = prepare_out(shape, result, out, name);
     if (compute == DType::String) {
-        compare_strings(op, a, b, r);
+        strings::compare(op, a, b, r);
         return r;
     }
     check_operands(op, compute, a, b, name, nan);

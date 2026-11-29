@@ -15,6 +15,7 @@
 #include "array/iterate.hpp"
 #include "array/string_heap.hpp"
 #include "strings/column.hpp"
+#include "strings/hash.hpp"
 
 namespace pyst::strings {
 
@@ -98,6 +99,179 @@ NDArray concat_arrays(const std::vector<NDArray>& arrays, std::int64_t axis, con
         position += part[ax];
     }
     return out;
+}
+
+namespace {
+
+/** The relation `op` holds for a three-way comparison result `c`. */
+inline bool holds(Binary op, int c) {
+    switch (op) {
+    case Binary::Equal:
+        return c == 0;
+    case Binary::NotEqual:
+        return c != 0;
+    case Binary::Less:
+        return c < 0;
+    case Binary::LessEqual:
+        return c <= 0;
+    case Binary::Greater:
+        return c > 0;
+    default:
+        return c >= 0;
+    }
+}
+
+/** `op` with its operands exchanged: a op b is b mirrored(op) a. */
+Binary mirrored(Binary op) {
+    switch (op) {
+    case Binary::Less:
+        return Binary::Greater;
+    case Binary::LessEqual:
+        return Binary::GreaterEqual;
+    case Binary::Greater:
+        return Binary::Less;
+    case Binary::GreaterEqual:
+        return Binary::LessEqual;
+    default:
+        return op;
+    }
+}
+
+/** The first four bytes of a string as a big-endian word (zero after the end). */
+inline std::uint32_t prefix_key(const StringElement& e) {
+    std::uint32_t p;
+    std::memcpy(&p, e.prefix, 4);
+    return __builtin_bswap32(p);
+}
+
+/** Three-way comparison of two strings in byte order. */
+inline int three_way(const StringElement& a, const StringHeap* ha, const StringElement& b,
+                     const StringHeap* hb) {
+    std::uint32_t pa = prefix_key(a), pb = prefix_key(b);
+    if (pa != pb) [[likely]] {
+        // Without a branch on the order, which the data decides at random.
+        return static_cast<int>(pa > pb) - static_cast<int>(pa < pb);
+    }
+    int c = string_of(a, ha).compare(string_of(b, hb));
+    return static_cast<int>(c > 0) - static_cast<int>(c < 0);
+}
+
+/** o[i] = a[i] op b[i] for i in [begin, end) of columns whose step may be zero. */
+template <Binary Op>
+void ordered(const Column& a, const Column& b, bool* o, std::int64_t begin, std::int64_t end) {
+    for (std::int64_t i = begin; i < end; ++i) {
+        o[i] = holds(Op, three_way(a[i], a.heap(), b[i], b.heap()));
+    }
+}
+
+/** o[i] = a[i] op b[i] over blocks of the columns, for an ordering `op`. */
+void ordered_blocks(Binary op, const Column& a, const Column& b, bool* o, std::int64_t n) {
+    for_blocks(n, kValueBlock, [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+        switch (op) {
+        case Binary::Less:
+            ordered<Binary::Less>(a, b, o, begin, end);
+            break;
+        case Binary::LessEqual:
+            ordered<Binary::LessEqual>(a, b, o, begin, end);
+            break;
+        case Binary::Greater:
+            ordered<Binary::Greater>(a, b, o, begin, end);
+            break;
+        default:
+            ordered<Binary::GreaterEqual>(a, b, o, begin, end);
+            break;
+        }
+    });
+}
+
+/** Equality of every element of `x` with the string of `s`, written to `o` (inverted when set). */
+void equal_to_scalar(const Column& x, const StringElement& s, const StringHeap* hs, bool invert,
+                     bool* o) {
+    const StringElement* e = x.elements();
+    const StringHeap* hx = x.heap();
+    std::uint64_t sh = head_of(s), st = tail_of(s);
+    bool inline_scalar = s.length <= kInlineBytes;
+    std::string_view sv = string_of(s, hs);
+    for_blocks(x.size(), kValueBlock, [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+        std::int64_t i = begin;
+        if (inline_scalar) {
+            // Equal strings of at most 12 bytes have equal elements: compare both halves of
+            // eight elements at a time.
+            uint64x2_t vh = vdupq_n_u64(sh), vt = vdupq_n_u64(st);
+            uint8x8_t flip = vdup_n_u8(invert ? 1 : 0);
+            for (; i + 8 <= end; i += 8) {
+                const auto* q = reinterpret_cast<const std::uint64_t*>(e + i);
+                uint64x2_t m[4];
+                for (int k = 0; k < 4; ++k) {
+                    uint64x2x2_t v = vld2q_u64(q + 4 * k);
+                    m[k] = vandq_u64(vceqq_u64(v.val[0], vh), vceqq_u64(v.val[1], vt));
+                }
+                uint32x4_t lo = vcombine_u32(vmovn_u64(m[0]), vmovn_u64(m[1]));
+                uint32x4_t hi = vcombine_u32(vmovn_u64(m[2]), vmovn_u64(m[3]));
+                uint8x8_t bytes = vmovn_u16(vcombine_u16(vmovn_u32(lo), vmovn_u32(hi)));
+                vst1_u8(reinterpret_cast<std::uint8_t*>(o + i),
+                        veor_u8(vand_u8(bytes, vdup_n_u8(1)), flip));
+            }
+            for (; i < end; ++i) {
+                o[i] = (head_of(e[i]) == sh && tail_of(e[i]) == st) != invert;
+            }
+            return;
+        }
+        for (; i < end; ++i) {
+            bool eq = head_of(e[i]) == sh &&
+                      std::memcmp(hx->view(e[i]).data() + 4, sv.data() + 4, sv.size() - 4) == 0;
+            o[i] = eq != invert;
+        }
+    });
+}
+
+} // namespace
+
+void compare(Binary op, const NDArray& a, const NDArray& b, const NDArray& r) {
+    NDArray target = r.c_contiguous() ? r : NDArray::allocate(DType::Bool, r.shape());
+    std::int64_t n = r.size();
+    auto column = [&](const NDArray& x) {
+        if (x.size() == 1) {
+            Column c(x);
+            c.broadcast_to(n);
+            return c;
+        }
+        if (x.shape() == r.shape()) {
+            return Column(x);
+        }
+        return Column(x.with_geometry(x.offset(), r.shape(), broadcast_strides(x, r.shape())));
+    };
+    Column ca = column(a), cb = column(b);
+    if (ca.broadcast() && !cb.broadcast()) {
+        std::swap(ca, cb);
+        op = mirrored(op);
+    }
+    bool* o = reinterpret_cast<bool*>(target.data());
+    if (cb.broadcast() && n > 0) {
+        const StringElement& s = cb[0];
+        if (op == Binary::Equal || op == Binary::NotEqual) {
+            if (ca.broadcast()) {
+                bool eq = same_string(ca[0], ca.heap(), s, cb.heap());
+                std::memset(o, eq != (op == Binary::NotEqual) ? 1 : 0, static_cast<std::size_t>(n));
+            } else {
+                equal_to_scalar(ca, s, cb.heap(), op == Binary::NotEqual, o);
+            }
+        } else {
+            ordered_blocks(op, ca, cb, o, n);
+        }
+    } else if (op == Binary::Equal || op == Binary::NotEqual) {
+        bool invert = op == Binary::NotEqual;
+        for_blocks(n, kValueBlock, [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+            for (std::int64_t i = begin; i < end; ++i) {
+                o[i] = same_string(ca[i], ca.heap(), cb[i], cb.heap()) != invert;
+            }
+        });
+    } else {
+        ordered_blocks(op, ca, cb, o, n);
+    }
+    if (target.data() != r.data()) {
+        copy_into(target, r);
+    }
 }
 
 } // namespace pyst::strings

@@ -140,6 +140,22 @@ def test_sorting_and_distinct_values_of_many_strings(n):
     ]
 
 
+def test_comparisons_of_many_strings():
+    items = tricky_strings(20_000, seed=1)
+    others = tricky_strings(20_000, seed=2)
+    x, y = pyst.array(items), pyst.array(others)
+    for scalar in ["a", "ab", "abcdefghi", "z" * 40, "a\x00", ""]:
+        assert values(x == scalar) == [t == scalar for t in items]
+        assert values(x != scalar) == [t != scalar for t in items]
+        assert values(x < scalar) == [t < scalar for t in items]
+        assert values(scalar <= x) == [scalar <= t for t in items]
+    assert values(x == y) == [p == q for p, q in zip(items, others, strict=True)]
+    assert values(x > y) == [p > q for p, q in zip(items, others, strict=True)]
+    assert values(x[::-1] >= y[::2].reshape((2, -1))[0].reshape(-1)[:1]) == [
+        t >= others[0] for t in items[::-1]
+    ]
+
+
 def test_decimal_text_reads_correctly_rounded():
     rng = np.random.default_rng(4)
     texts = [repr(v) for v in rng.uniform(-1e6, 1e6, 2000).tolist()]

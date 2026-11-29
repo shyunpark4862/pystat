@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
  * @file
- * Kernels of the string dtype used by the array core: joining arrays, comparisons, casts,
- * sorting, hashing and membership.
+ * Kernels of the string dtype used by the array core: joining arrays, comparisons, sorting,
+ * distinct values and membership.
  */
 
 #pragma once
@@ -10,8 +10,8 @@
 #include <cstdint>
 #include <vector>
 
+#include "array/elementwise.hpp"
 #include "array/ndarray.hpp"
-#include "base/warnings.hpp"
 
 namespace pyst::strings {
 
@@ -21,6 +21,12 @@ namespace pyst::strings {
  * allows and copies the bytes of the others.
  */
 NDArray concat_arrays(const std::vector<NDArray>& arrays, std::int64_t axis, const Shape& shape);
+
+/**
+ * The comparison `op` (Equal to GreaterEqual) of string arrays `a` and `b`, broadcast to the
+ * shape of the bool array `r`, in UTF-8 byte order.
+ */
+void compare(Binary op, const NDArray& a, const NDArray& b, const NDArray& r);
 
 /** Indices that sort the flattened `x` in ascending order, stable (int64). */
 NDArray sort_order(const NDArray& x);
