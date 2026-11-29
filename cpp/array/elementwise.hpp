@@ -96,6 +96,21 @@ void binary_dtypes(Binary op, DType a, DType b, const char* name, DType& compute
 /** The compute and result dtypes of `op` for an operand of dtype `x`. */
 void unary_dtypes(Unary op, DType x, const char* name, DType& compute, DType& result);
 
+struct UnaryLoop;
+struct BinaryLoop;
+
+/**
+ * The loops of unary `op` when float64 input computes and gives float64, otherwise null: what a
+ * Python float runs (unary_element), for call paths that look the loop up once.
+ */
+const UnaryLoop* float64_unary_loop(Unary op);
+
+/** The same for complex128 input that computes and gives complex128. */
+const UnaryLoop* complex128_unary_loop(Unary op);
+
+/** The same for binary `op` with two float64 operands and nan="propagate". */
+const BinaryLoop* float64_binary_loop(Binary op);
+
 /**
  * Apply `op` to `a` and `b` with broadcasting.
  *

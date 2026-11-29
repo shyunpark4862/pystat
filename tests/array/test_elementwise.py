@@ -3,6 +3,7 @@
 
 import cmath
 import math
+import struct
 import warnings
 
 import pytest
@@ -213,3 +214,37 @@ def test_complex_parts():
     assert values(pyst.real(z)) == [3.0] and values(pyst.imag(z)) == [4.0]
     assert values(pyst.conj(z)) == [3 - 4j]
     assert values(pyst.angle(pyst.array([-1.0, 1.0]))) == [math.pi, 0.0]
+
+
+def test_element_wise_keyword_messages():
+    with pytest.raises(
+        TypeError, match=r"^exp: unknown keyword argument 'ot'; did you mean 'out'\?$"
+    ):
+        pyst.exp(1.5, ot=None)
+    with pytest.raises(
+        TypeError, match=r"^atan2: unknown keyword argument 'c'; the keyword arguments are 'a', 'b'"
+    ):
+        pyst.atan2(1.0, 2.0, c=3)
+    with pytest.raises(TypeError, match=r"^exp: takes 1 positional argument, got 2"):
+        pyst.exp(1.5, None)
+    with pytest.raises(TypeError, match=r"^exp: got two values for 'x'"):
+        pyst.exp(1.5, x=1.5)
+    with pytest.raises(TypeError, match=r"^hypot: missing argument 'b'"):
+        pyst.hypot(1.0)
+    assert pyst.exp(x=0.0) == 1.0
+    assert pyst.atan2(a=0.0, b=1.0) == 0.0
+    x = pyst.array([0.0, 1.0])
+    out = pyst.zeros(2)
+    assert pyst.exp(x, out=out) is out
+
+
+def test_scalar_fast_paths_match_the_array_path():
+    for f in (pyst.exp, pyst.sin, pyst.sqrt, pyst.log1p, pyst.tanh, pyst.cbrt):
+        for v in (0.5, -0.0, 3.75, float("inf"), float("nan"), 1e-310):
+            got, want = f(v), f(pyst.array([v]))[0]
+            assert struct.pack("<d", got) == struct.pack("<d", want)
+    for v in (0.5 + 2j, -1.5 - 0.25j, complex(float("inf"), 1.0)):
+        got, want = pyst.exp(v), pyst.exp(pyst.array([v]))[0]
+        assert struct.pack("<dd", got.real, got.imag) == struct.pack("<dd", want.real, want.imag)
+    got, want = pyst.atan2(0.5, -2.0), pyst.atan2(pyst.array([0.5]), pyst.array([-2.0]))[0]
+    assert got == want

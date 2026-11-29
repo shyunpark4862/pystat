@@ -543,4 +543,46 @@ NDArray unary(Unary op, const NDArray& x, const NDArray* out, const char* name) 
     return r;
 }
 
+const UnaryLoop* float64_unary_loop(Unary op) {
+    DType compute, result;
+    try {
+        unary_dtypes(op, DType::Float64, "", compute, result);
+    } catch (const TypeError&) {
+        return nullptr;
+    }
+    if (compute != DType::Float64 || result != DType::Float64) {
+        return nullptr;
+    }
+    const UnaryLoop* loop = detail::real_unary_loop(op, compute);
+    return loop != nullptr && loop->result == result ? loop : nullptr;
+}
+
+const UnaryLoop* complex128_unary_loop(Unary op) {
+    DType compute, result;
+    try {
+        unary_dtypes(op, DType::Complex128, "", compute, result);
+    } catch (const TypeError&) {
+        return nullptr;
+    }
+    if (compute != DType::Complex128 || result != DType::Complex128) {
+        return nullptr;
+    }
+    const UnaryLoop* loop = detail::complex_unary_loop(op, compute);
+    return loop != nullptr && loop->result == result ? loop : nullptr;
+}
+
+const BinaryLoop* float64_binary_loop(Binary op) {
+    DType compute, result;
+    try {
+        binary_dtypes(op, DType::Float64, DType::Float64, "", compute, result);
+    } catch (const TypeError&) {
+        return nullptr;
+    }
+    if (compute != DType::Float64 || result != DType::Float64) {
+        return nullptr;
+    }
+    const BinaryLoop* loop = binary_loop(op, compute, NanPolicy::Propagate);
+    return loop != nullptr && loop->result == result ? loop : nullptr;
+}
+
 } // namespace pyst
