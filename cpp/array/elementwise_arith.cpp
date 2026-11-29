@@ -262,6 +262,11 @@ struct TrueDivide {
             return x / y;
         }
     }
+
+    void block(const std::complex<double>* a, std::int64_t a_step, const std::complex<double>* b,
+               std::int64_t b_step, std::complex<double>* out, std::int64_t n) const {
+        complex_divide_block(a, a_step, b, b_step, out, n);
+    }
 };
 
 struct FloorDivide {

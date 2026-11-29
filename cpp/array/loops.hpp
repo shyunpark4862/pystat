@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <complex>
+#include <concepts>
 #include <cstdint>
 #include <cstring>
 #include <type_traits>
@@ -215,6 +216,16 @@ concept HasRareCases = requires(const Op op, C v) {
     op.slow(v);
 };
 
+/**
+ * An operation with rare cases whose fast pass clang does not vectorize by itself provides
+ * `fast_block(x, out, n)`: out[i] = fast(x[i]) for every i, by vector intrinsics, returning
+ * whether any element is rare.
+ */
+template <class Op, class C, class R>
+concept HasFastBlock = requires(const Op op, const C* x, R* out, std::int64_t n) {
+    { op.fast_block(x, out, n) } -> std::same_as<bool>;
+};
+
 /** Elements of the input that unary_into keeps while it overwrites them. */
 inline constexpr std::int64_t kRareBlock = 256;
 
@@ -223,9 +234,13 @@ void unary_contiguous(const C* x, R* out, std::int64_t n) {
     const Op op{};
     if constexpr (HasRareCases<Op, C>) {
         bool any = false;
-        for (std::int64_t i = 0; i < n; ++i) {
-            out[i] = op.fast(x[i]);
-            any |= op.rare(x[i]);
+        if constexpr (HasFastBlock<Op, C, R>) {
+            any = op.fast_block(x, out, n);
+        } else {
+            for (std::int64_t i = 0; i < n; ++i) {
+                out[i] = op.fast(x[i]);
+                any |= op.rare(x[i]);
+            }
         }
         if (any) {
             for (std::int64_t i = 0; i < n; ++i) {

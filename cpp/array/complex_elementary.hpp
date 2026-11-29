@@ -14,8 +14,11 @@
 
 #include <cmath>
 #include <complex>
+#include <cstdint>
 #include <limits>
 #include <type_traits>
+
+#include <arm_neon.h>
 
 #include "array/real_math.hpp"
 
@@ -152,8 +155,34 @@ inline std::complex<double> divide_core(double a, double b, double c, double d) 
     double inverse = 1.0 / dh;
     double qr = rh * inverse;
     double qi = ih * inverse;
-    qr += (std::fma(-qr, dh, rh) + std::fma(-qr, dl, rl)) * inverse;
-    qi += (std::fma(-qi, dh, ih) + std::fma(-qi, dl, il)) * inverse;
+    qr = std::fma(std::fma(-qr, dh, rh) + std::fma(-qr, dl, rl), inverse, qr);
+    qi = std::fma(std::fma(-qi, dh, ih) + std::fma(-qi, dl, il), inverse, qi);
+    return {qr, qi};
+}
+
+/** sum_of_products of two lanes; the same operations as the scalar form give the same bits. */
+inline void sum_of_products(float64x2_t a, float64x2_t b, float64x2_t c, float64x2_t d,
+                            float64x2_t& hi, float64x2_t& lo) {
+    float64x2_t p = vmulq_f64(a, b);
+    float64x2_t q = vmulq_f64(c, d);
+    // fma(a, b, -p) + fma(c, d, -q) is the negation of (p - ab) + (q - cd), exactly.
+    float64x2_t extra = vaddq_f64(vfmsq_f64(p, a, b), vfmsq_f64(q, c, d));
+    hi = vaddq_f64(p, q);
+    float64x2_t v = vsubq_f64(hi, p);
+    lo = vsubq_f64(vaddq_f64(vsubq_f64(p, vsubq_f64(hi, v)), vsubq_f64(q, v)), extra);
+}
+
+/** divide_core of two lanes, with the same bits. */
+inline float64x2x2_t divide_core(float64x2_t a, float64x2_t b, float64x2_t c, float64x2_t d) {
+    float64x2_t dh, dl, rh, rl, ih, il;
+    sum_of_products(c, c, d, d, dh, dl);
+    sum_of_products(a, c, b, d, rh, rl);
+    sum_of_products(b, c, vnegq_f64(a), d, ih, il);
+    float64x2_t inverse = vdivq_f64(vdupq_n_f64(1.0), dh);
+    float64x2_t qr = vmulq_f64(rh, inverse);
+    float64x2_t qi = vmulq_f64(ih, inverse);
+    qr = vfmaq_f64(qr, vaddq_f64(vfmsq_f64(rh, qr, dh), vfmsq_f64(rl, qr, dl)), inverse);
+    qi = vfmaq_f64(qi, vaddq_f64(vfmsq_f64(ih, qi, dh), vfmsq_f64(il, qi, dl)), inverse);
     return {qr, qi};
 }
 
@@ -224,6 +253,194 @@ std::complex<P> complex_sqrt(std::complex<P> z) {
         return {t, y / (P(2) * t)};
     }
     return {std::fabs(y) / (P(2) * t), std::copysign(t, y)};
+}
+
+/**
+ * True where complex_sqrt_fast does not apply: zero, non-finite parts, and for complex<double>
+ * a larger part outside [2^-500, 2^500].
+ */
+template <class P>
+bool complex_sqrt_rare(std::complex<P> z) {
+    if constexpr (std::is_same_v<P, float>) {
+        float ax = std::fabs(z.real()), ay = std::fabs(z.imag());
+        float m = ax > ay ? ax : ay;
+        // Also true for nan, for which the comparisons fail.
+        return !(m > 0.0f && ax <= std::numeric_limits<float>::max() &&
+                 ay <= std::numeric_limits<float>::max());
+    } else {
+        double ax = std::fabs(z.real()), ay = std::fabs(z.imag());
+        return !(ax <= 0x1p500 && ay <= 0x1p500 && (ax >= 0x1p-500 || ay >= 0x1p-500));
+    }
+}
+
+/**
+ * complex_sqrt without the special cases, for the arguments where complex_sqrt_rare is false,
+ * without branches so that loops vectorize it. The method is that of complex_sqrt.
+ *
+ * complex<float> is computed in double, where the squares and their sum are exact to 2^-53 and
+ * every operation adds a rounding of 2^-53 at most, so both parts are within half a float ulp
+ * plus a few units of 2^-50 before the final rounding.
+ *
+ * complex<double> carries |z|^2 = s + e as a double-double (exact squares by fma, error-free sum
+ * of the larger and the smaller square), corrects h = sqrt(s) by one Newton step to h + hl, forms
+ * u = (|x| + h + hl) / 2 as a double-double (|x| <= h), and corrects t = sqrt(u) by one Newton
+ * step to t + tl; the smaller part y / (2t) is corrected by the same relative amount. The
+ * corrections are of the size of a rounding error, so they divide by the reciprocal estimate
+ * (8 bits), and the only long operations are the two square roots and one division. Both parts
+ * are then the rounding of values exact to about 2^-60 relative.
+ */
+template <class P>
+std::complex<P> complex_sqrt_fast(std::complex<P> z) {
+    if constexpr (std::is_same_v<P, float>) {
+        double x = static_cast<double>(z.real()), y = static_cast<double>(z.imag());
+        double ax = std::fabs(x), ay = std::fabs(y);
+        double h = std::sqrt(std::fma(ax, ax, ay * ay));
+        double t = std::sqrt(0.5 * (ax + h));
+        double small = ay / (2.0 * t);
+        bool positive = !(x < 0.0);
+        double re = positive ? t : small;
+        double im = std::copysign(positive ? small : t, y);
+        return {static_cast<float>(re), static_cast<float>(im)};
+    } else {
+        // Each statement is one operation of complex_sqrt_fast_block, in the same order; none
+        // holds a product and a sum that the compiler could contract.
+        double x = z.real(), y = z.imag();
+        double ax = std::fabs(x), ay = std::fabs(y);
+        double mx = std::fmax(ax, ay), mn = std::fmin(ax, ay);
+        double p = mx * mx;
+        double q = mn * mn;
+        double s = p + q;
+        double c = s - p;
+        double el = std::fma(-mx, mx, p);
+        el += std::fma(-mn, mn, q);
+        double e = q - c;
+        e -= el;
+        double h = std::sqrt(s);
+        double rh = vrecped_f64(h + h);
+        double res = std::fma(-h, h, s);
+        res += e;
+        double uh = ax + h;
+        double eu = uh - h;
+        eu = ax - eu;
+        double ul = std::fma(res, rh, eu);
+        uh *= 0.5;
+        double t = std::sqrt(uh);
+        double rt = vrecped_f64(t);
+        double rest = std::fma(-t, t, uh);
+        rest = std::fma(ul, 0.5, rest);
+        double tl = rest * 0.5;
+        tl *= rt;
+        double q0 = 0.5 * ay;
+        q0 /= t;
+        double ratio = tl * rt;
+        double small = std::fma(-q0, ratio, q0);
+        double big = t + tl;
+        bool positive = !(x < 0.0);
+        double re = positive ? big : small;
+        double im = std::copysign(positive ? small : big, y);
+        return {re, im};
+    }
+}
+
+/**
+ * out[i] = complex_sqrt_fast(x[i]) for i < n, two complex<double> at a time with the same
+ * operations in the same order; returns whether complex_sqrt_rare holds for any x[i].
+ */
+inline bool complex_sqrt_fast_block(const std::complex<double>* x, std::complex<double>* out,
+                                    std::int64_t n) {
+    const float64x2_t half = vdupq_n_f64(0.5);
+    const float64x2_t high = vdupq_n_f64(0x1p500);
+    const float64x2_t low = vdupq_n_f64(0x1p-500);
+    const uint64x2_t sign = vdupq_n_u64(0x8000000000000000ull);
+    uint64x2_t inside = vdupq_n_u64(~0ull);
+    auto pair = [&](const std::complex<double>* xp, std::complex<double>* op) {
+        float64x2x2_t z = vld2q_f64(reinterpret_cast<const double*>(xp));
+        float64x2_t ax = vabsq_f64(z.val[0]), ay = vabsq_f64(z.val[1]);
+        // vmaxq_f64 returns nan if either part is nan, which fails both comparisons.
+        float64x2_t mx = vmaxq_f64(ax, ay), mn = vminq_f64(ax, ay);
+        inside = vandq_u64(inside, vandq_u64(vcleq_f64(mx, high), vcgeq_f64(mx, low)));
+        float64x2_t p = vmulq_f64(mx, mx);
+        float64x2_t q = vmulq_f64(mn, mn);
+        float64x2_t s = vaddq_f64(p, q);
+        float64x2_t c = vsubq_f64(s, p);
+        float64x2_t el = vfmsq_f64(p, mx, mx);
+        el = vaddq_f64(el, vfmsq_f64(q, mn, mn));
+        float64x2_t e = vsubq_f64(vsubq_f64(q, c), el);
+        float64x2_t h = vsqrtq_f64(s);
+        float64x2_t rh = vrecpeq_f64(vaddq_f64(h, h));
+        float64x2_t res = vaddq_f64(vfmsq_f64(s, h, h), e);
+        float64x2_t uh = vaddq_f64(ax, h);
+        float64x2_t eu = vsubq_f64(ax, vsubq_f64(uh, h));
+        float64x2_t ul = vfmaq_f64(eu, res, rh);
+        uh = vmulq_f64(uh, half);
+        float64x2_t t = vsqrtq_f64(uh);
+        float64x2_t rt = vrecpeq_f64(t);
+        float64x2_t rest = vfmaq_f64(vfmsq_f64(uh, t, t), ul, half);
+        float64x2_t tl = vmulq_f64(vmulq_f64(rest, half), rt);
+        float64x2_t q0 = vdivq_f64(vmulq_f64(half, ay), t);
+        float64x2_t small = vfmsq_f64(q0, q0, vmulq_f64(tl, rt));
+        float64x2_t big = vaddq_f64(t, tl);
+        uint64x2_t negative = vcltzq_f64(z.val[0]);
+        float64x2x2_t r;
+        r.val[0] = vbslq_f64(negative, small, big);
+        r.val[1] = vbslq_f64(sign, z.val[1], vbslq_f64(negative, big, small));
+        vst2q_f64(reinterpret_cast<double*>(op), r);
+    };
+    std::int64_t i = 0;
+    // Two pairs per iteration give the scheduler two independent chains of long latency.
+    for (; i + 4 <= n; i += 4) {
+        pair(x + i, out + i);
+        pair(x + i + 2, out + i + 2);
+    }
+    for (; i + 2 <= n; i += 2) {
+        pair(x + i, out + i);
+    }
+    bool any = vminvq_u32(vreinterpretq_u32_u64(inside)) == 0;
+    for (; i < n; ++i) {
+        out[i] = complex_sqrt_fast(x[i]);
+        any |= complex_sqrt_rare(x[i]);
+    }
+    return any;
+}
+
+/** complex_sqrt_fast_block for complex<float>, four at a time, each half in double. */
+inline bool complex_sqrt_fast_block(const std::complex<float>* x, std::complex<float>* out,
+                                    std::int64_t n) {
+    const float64x2_t half = vdupq_n_f64(0.5);
+    const float64x2_t two = vdupq_n_f64(2.0);
+    const uint64x2_t sign = vdupq_n_u64(0x8000000000000000ull);
+    const float32x4_t largest = vdupq_n_f32(std::numeric_limits<float>::max());
+    uint32x4_t outside = vdupq_n_u32(0);
+    auto part = [&](float64x2_t x2, float64x2_t y2, float64x2_t& re, float64x2_t& im) {
+        float64x2_t ax = vabsq_f64(x2), ay = vabsq_f64(y2);
+        float64x2_t h = vsqrtq_f64(vfmaq_f64(vmulq_f64(ay, ay), ax, ax));
+        float64x2_t t = vsqrtq_f64(vmulq_f64(half, vaddq_f64(ax, h)));
+        float64x2_t small = vdivq_f64(ay, vmulq_f64(two, t));
+        uint64x2_t negative = vcltzq_f64(x2);
+        re = vbslq_f64(negative, small, t);
+        im = vbslq_f64(sign, y2, vbslq_f64(negative, t, small));
+    };
+    std::int64_t i = 0;
+    for (; i + 4 <= n; i += 4) {
+        float32x4x2_t z = vld2q_f32(reinterpret_cast<const float*>(x + i));
+        float32x4_t ax = vabsq_f32(z.val[0]), ay = vabsq_f32(z.val[1]);
+        uint32x4_t inside = vandq_u32(vcgtzq_f32(vmaxq_f32(ax, ay)),
+                                      vandq_u32(vcleq_f32(ax, largest), vcleq_f32(ay, largest)));
+        outside = vorrq_u32(outside, vmvnq_u32(inside));
+        float64x2_t re0, im0, re1, im1;
+        part(vcvt_f64_f32(vget_low_f32(z.val[0])), vcvt_f64_f32(vget_low_f32(z.val[1])), re0, im0);
+        part(vcvt_high_f64_f32(z.val[0]), vcvt_high_f64_f32(z.val[1]), re1, im1);
+        float32x4x2_t r;
+        r.val[0] = vcvt_high_f32_f64(vcvt_f32_f64(re0), re1);
+        r.val[1] = vcvt_high_f32_f64(vcvt_f32_f64(im0), im1);
+        vst2q_f32(reinterpret_cast<float*>(out + i), r);
+    }
+    bool any = vmaxvq_u32(outside) != 0;
+    for (; i < n; ++i) {
+        out[i] = complex_sqrt_fast(x[i]);
+        any |= complex_sqrt_rare(x[i]);
+    }
+    return any;
 }
 
 /**
@@ -339,6 +556,55 @@ std::complex<P> complex_divide(std::complex<P> z, std::complex<P> w) {
             return {std::scalbn(q.real(), ez - ew), std::scalbn(q.imag(), ez - ew)};
         }
         return ce::divide_core(a, b, c, d);
+    }
+}
+
+/**
+ * complex_divide of complex<double> over n elements, with steps of 0 or 1 element: two lanes of
+ * divide_core at a time, and complex_divide for both elements of a pair where either needs
+ * scaling or has a non-finite part, so the values are those of complex_divide. `out` may be the
+ * very same elements as a or b.
+ */
+inline void complex_divide_block(const std::complex<double>* a, std::int64_t a_step,
+                                 const std::complex<double>* b, std::int64_t b_step,
+                                 std::complex<double>* out, std::int64_t n) {
+    const float64x2_t high = vdupq_n_f64(0x1p500);
+    const float64x2_t low = vdupq_n_f64(0x1p-500);
+    auto run = [&]<int A, int B>() {
+        const double* x = reinterpret_cast<const double*>(a);
+        const double* y = reinterpret_cast<const double*>(b);
+        std::int64_t i = 0;
+        for (; i + 2 <= n; i += 2) {
+            const float64x2x2_t u =
+                A ? vld2q_f64(x + 2 * i) : float64x2x2_t{vdupq_n_f64(x[0]), vdupq_n_f64(x[1])};
+            const float64x2x2_t v =
+                B ? vld2q_f64(y + 2 * i) : float64x2x2_t{vdupq_n_f64(y[0]), vdupq_n_f64(y[1])};
+            // The bounds of complex_divide; the maxima ignore nan as fmax does.
+            float64x2_t m = vmaxnmq_f64(vabsq_f64(v.val[0]), vabsq_f64(v.val[1]));
+            float64x2_t k = vmaxnmq_f64(vabsq_f64(u.val[0]), vabsq_f64(u.val[1]));
+            uint64x2_t inside = vandq_u64(
+                vandq_u64(vcgeq_f64(m, low), vcleq_f64(m, high)),
+                vandq_u64(vcleq_f64(k, high), vorrq_u64(vcgeq_f64(k, low), vceqzq_f64(k))));
+            float64x2x2_t r =
+                complex_elementary::divide_core(u.val[0], u.val[1], v.val[0], v.val[1]);
+            if (vminvq_u32(vreinterpretq_u32_u64(inside)) == 0) [[unlikely]] {
+                std::complex<double> q0 = complex_divide(a[i * A], b[i * B]);
+                std::complex<double> q1 = complex_divide(a[(i + 1) * A], b[(i + 1) * B]);
+                r.val[0] = float64x2_t{q0.real(), q1.real()};
+                r.val[1] = float64x2_t{q0.imag(), q1.imag()};
+            }
+            vst2q_f64(reinterpret_cast<double*>(out + i), r);
+        }
+        for (; i < n; ++i) {
+            out[i] = complex_divide(a[i * A], b[i * B]);
+        }
+    };
+    if (a_step != 0 && b_step != 0) {
+        run.template operator()<1, 1>();
+    } else if (a_step == 0) {
+        run.template operator()<0, 1>();
+    } else {
+        run.template operator()<1, 0>();
     }
 }
 

@@ -89,10 +89,28 @@ struct IsFinite {
     }
 };
 
+// The vectorized pass computes complex_sqrt_fast inside its range; zeros, non-finite values and
+// parts outside the range take complex_sqrt (loops::HasRareCases).
 struct Sqrt {
     template <class C>
     C operator()(C v) const {
+        return rare(v) ? slow(v) : fast(v);
+    }
+    template <class C>
+    C fast(C v) const {
+        return complex_sqrt_fast(v);
+    }
+    template <class C>
+    bool rare(C v) const {
+        return complex_sqrt_rare(v);
+    }
+    template <class C>
+    C slow(C v) const {
         return complex_sqrt(v);
+    }
+    template <class C>
+    bool fast_block(const C* x, C* out, std::int64_t n) const {
+        return complex_sqrt_fast_block(x, out, n);
     }
 };
 
