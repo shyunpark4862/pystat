@@ -114,6 +114,20 @@ x = "sqrt(t)"
 breaks = [0.0, 0.0625]
 tolerance = 1e-18
 
+# sin r = r + r^3 P(r^2) and cos r = 1 + r^2 P(r^2) for |r| <= pi/4 (t = r^2 up to 0.6169), the
+# reduced sine and cosine of the inline sincos.
+[sin_tail]
+f = "(sin(x) - x) / x ** 3"
+x = "sqrt(t)"
+breaks = [0.0, 0.6169]
+tolerance = 1e-18
+
+[cos_tail]
+f = "(cos(x) - 1) / x ** 2"
+x = "sqrt(t)"
+breaks = [0.0, 0.6169]
+tolerance = 1e-18
+
 # Gamma(x) for 1 <= x < 8.
 [gamma_mid]
 f = "gamma(x)"
@@ -284,6 +298,66 @@ value = "1 / sqrt(2)"
 split = true
 
 # --- Bessel functions ---------------------------------------------------------------------------
+
+# The first positive zeros j_0,1 and j_1,1 of J_0 and J_1 (mpmath's besseljzero at 110 digits,
+# checked with flint: |J(z)| < 2e-105).
+[bessel_j0_root]
+value = "arb('2.40482555769577276862163187932645464312424490914596713570699909059676583867719402920443634376014525478689')"
+split = true
+
+[bessel_j1_root]
+value = "arb('3.83170597020751231561443588630816076656454527428780192876229898991883930951901147021411287475742312672447')"
+split = true
+
+# J_0(x) = (x - j_0,1) P(x) and J_1(x) = x (x - j_1,1) P(x) for 1/8 <= x < 5. P is fitted in x
+# itself, so that no rounded argument enters it.
+[bessel_j0_mid]
+f = "bessel_j(x, 0) / (x - arb('2.40482555769577276862163187932645464312424490914596713570699909059676583867719402920443634376014525478689'))"
+breaks = [0.125, 0.75, 1.25, 1.75, 2.25, 2.75, 3.25, 3.75, 4.25, 5.0]
+tolerance = 1e-18
+
+[bessel_j1_mid]
+f = "bessel_j(x, 1) / (x * (x - arb('3.83170597020751231561443588630816076656454527428780192876229898991883930951901147021411287475742312672447')))"
+breaks = [0.125, 0.75, 1.25, 1.75, 2.25, 2.75, 3.25, 3.75, 4.25, 5.0]
+tolerance = 1e-18
+
+# Modulus and phase parts of J_n and Y_n (n = 0, 1) for 5 <= x <= 25, as functions of t = 1/x:
+# J_n = sqrt(2 / (pi x)) (P cos chi - Q sin chi), Y_n = sqrt(2 / (pi x)) (P sin chi + Q cos chi)
+# with chi = x - (2n + 1) pi / 4; the entries are P and Q / t. Both are smooth and free of zeros.
+[bessel_j0_p]
+f = "sqrt(pi * x / 2) * (bessel_j(x, 0) * cos(x - pi / 4) + bessel_y(x, 0) * sin(x - pi / 4))"
+x = "1 / t"
+breaks = [0.04, 0.08, 0.12, 0.16, 0.2]
+tolerance = 1e-18
+
+[bessel_j0_q]
+f = "x * sqrt(pi * x / 2) * (bessel_y(x, 0) * cos(x - pi / 4) - bessel_j(x, 0) * sin(x - pi / 4))"
+x = "1 / t"
+breaks = [0.04, 0.08, 0.12, 0.16, 0.2]
+tolerance = 1e-18
+
+[bessel_j1_p]
+f = "sqrt(pi * x / 2) * (bessel_j(x, 1) * cos(x - 3 * pi / 4) + bessel_y(x, 1) * sin(x - 3 * pi / 4))"
+x = "1 / t"
+breaks = [0.04, 0.08, 0.12, 0.16, 0.2]
+tolerance = 1e-18
+
+[bessel_j1_q]
+f = "x * sqrt(pi * x / 2) * (bessel_y(x, 1) * cos(x - 3 * pi / 4) - bessel_j(x, 1) * sin(x - 3 * pi / 4))"
+x = "1 / t"
+breaks = [0.04, 0.08, 0.12, 0.16, 0.2]
+tolerance = 1e-18
+
+# Coefficients a_k = prod_(i <= k) (4 n^2 - (2i - 1)^2) / (k! 8^k) of Hankel's expansions for
+# n = 0, 1: P = sum (-1)^j a_2j t^2j, Q = sum (-1)^j a_(2j+1) t^(2j+1). For x > 25, 22 terms leave
+# a remainder below 1e-18.
+[bessel_hankel0]
+values = "cos(pi * k) * gamma(k + 0.5) ** 2 / (pi * gamma(k + 1) * 2 ** k)"
+k = [0, 21]
+
+[bessel_hankel1]
+values = "-cos(pi * k) * gamma(k - 0.5) * gamma(k + 1.5) / (pi * gamma(k + 1) * 2 ** k)"
+k = [0, 21]
 
 # Temme's Gamma_1(mu) = (1/Gamma(1 - mu) - 1/Gamma(1 + mu)) / (2 mu) and
 # Gamma_2(mu) = (1/Gamma(1 - mu) + 1/Gamma(1 + mu)) / 2 for |mu| <= 1/2.

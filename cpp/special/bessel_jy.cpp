@@ -4,6 +4,7 @@
  * Bessel functions J and Y of real order (docs/design/special.md section 12).
  */
 
+#include <array>
 #include <cmath>
 #include <complex>
 #include <limits>
@@ -12,6 +13,7 @@
 #include "special/batch.hpp"
 #include "special/complex_dd.hpp"
 #include "special/double_double.hpp"
+#include "special/kernels.hpp"
 #include "special/special.hpp"
 
 namespace pyst::special {
@@ -291,6 +293,105 @@ void bessel_jy_positive(double nu, double x, double& j, double& y) {
     y = y_upward(mu, n, x, y_mu, y_mu1);
 }
 
+/** The even and odd coefficients of a Hankel expansion with their alternating signs. */
+struct HankelParts {
+    std::array<double, 11> p;
+    std::array<double, 11> q;
+};
+
+constexpr HankelParts hankel_parts(const std::array<double, 22>& a) {
+    HankelParts h{};
+    for (std::size_t j = 0; j < 11; ++j) {
+        double sign = j % 2 == 0 ? 1.0 : -1.0;
+        h.p[j] = sign * a[2 * j];
+        h.q[j] = sign * a[2 * j + 1];
+    }
+    return h;
+}
+
+constexpr HankelParts kHankel0 = hankel_parts(kBesselHankel0);
+constexpr HankelParts kHankel1 = hankel_parts(kBesselHankel1);
+
+double horner(const std::array<double, 11>& c, double u) {
+    double v = c[10];
+    for (std::size_t k = 10; k-- > 0;) {
+        v = std::fma(v, u, c[k]);
+    }
+    return v;
+}
+
+/**
+ * J_0(x) (n = 0) or J_1(x) (n = 1) for x > 0 in float64, measured against the modulus
+ * sqrt(J^2 + Y^2) like every order: the Maclaurin series below 1/8 (relative, within half an ULP
+ * plus the rounding of its small part); x^n (x - j) P(x) up to 5, with the first zero j and the
+ * factor in double-double so that it keeps its relative accuracy next to the zero; beyond, the
+ * modulus and phase parts P and Q of J = sqrt(2 / (pi x)) (P cos chi - Q sin chi),
+ * chi = x - (2n + 1) pi / 4, fitted up to 25 and from Hankel's expansion with 22 terms above.
+ * The shift of chi is part of the argument reduction of sincos_shifted, so it never rounds.
+ */
+double bessel_j01(int n, double x) {
+    if (x < 0.125) {
+        double q = x * x;
+        if (n == 0) {
+            double p = std::fma(
+                q,
+                std::fma(q,
+                         std::fma(q, std::fma(q, -1.0 / 14745600.0, 1.0 / 147456.0), -1.0 / 2304.0),
+                         1.0 / 64.0),
+                -0.25);
+            return std::fma(q, p, 1.0);
+        }
+        double h = 0.5 * x;
+        double p = q * std::fma(q,
+                                std::fma(q,
+                                         std::fma(q, std::fma(q, -1.0 / 88473600.0, 1.0 / 737280.0),
+                                                  -1.0 / 9216.0),
+                                         1.0 / 192.0),
+                                -0.125);
+        return std::fma(h, p, h);
+    }
+    if (x < 5.0) {
+        DD z = n == 0 ? kBesselJ0Root : kBesselJ1Root;
+        // x^n (x - j) in double-double, so that only P and the last product round.
+        DD factor = two_sum(x, -z.hi) - z.lo;
+        factor = n == 0 ? factor : factor * x;
+        double f = n == 0 ? detail::piecewise(kBesselJ0Mid, x) : detail::piecewise(kBesselJ1Mid, x);
+        return to_double(factor * f);
+    }
+    double t = 1.0 / x;
+    double p = 0;
+    double q = 0;
+    if (x <= 25.0) {
+        p = n == 0 ? detail::piecewise(kBesselJ0P, t) : detail::piecewise(kBesselJ1P, t);
+        q = t * (n == 0 ? detail::piecewise(kBesselJ0Q, t) : detail::piecewise(kBesselJ1Q, t));
+    } else {
+        const HankelParts& h = n == 0 ? kHankel0 : kHankel1;
+        double u = t * t;
+        p = horner(h.p, u);
+        q = t * horner(h.q, u);
+    }
+    // chi = x - (2n + 1) pi / 4, reduced together with x.
+    double sin_chi = 0;
+    double cos_chi = 0;
+    detail::sincos_shifted(x, 2 * n + 1, sin_chi, cos_chi);
+    return std::sqrt(2.0 * kInvPiDd.hi * t) * std::fma(p, cos_chi, -q * sin_chi);
+}
+
+/** J_nu(x) for nu = 0, 1 or -1 and x not nan, with the signs and zeros of the general path. */
+double bessel_j_integer(double nu, double x) {
+    if (x == 0) {
+        return nu == 0 ? 1.0 : 0.0;
+    }
+    double ax = std::fabs(x);
+    double j = ax == kInf ? 0.0 : bessel_j01(nu == 0 ? 0 : 1, ax);
+    if (nu != 0) {
+        // J_1(-x) = -J_1(x) and J_(-1) = -J_1.
+        j = x < 0 ? -j : j;
+        j = nu < 0 ? -j : j;
+    }
+    return j;
+}
+
 } // namespace
 
 void bessel_jy(double nu, double x, double& j, double& y) {
@@ -342,6 +443,9 @@ void bessel_j(const double* nu, const double* x, double* y, std::int64_t n, Doma
     detail::batch<2>(
         kDomainBesselJ,
         [](double a, double b) {
+            if ((a == 0 || std::fabs(a) == 1.0) && !std::isnan(b)) {
+                return bessel_j_integer(a, b);
+            }
             double j = 0;
             double v = 0;
             bessel_jy(a, b, j, v);
