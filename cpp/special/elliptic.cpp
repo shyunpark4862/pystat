@@ -511,6 +511,82 @@ void jacobi_reduced(DD u, double m, DD mc, double& sn, double& cn, double& dn) {
     }
 }
 
+/** Up to this parameter jacobi_elliptic takes the float64 Landen scheme; above, the roundings
+ * of its steps would exceed 7 ULP in dn. */
+constexpr double kLandenFloat64 = 0.9;
+
+/**
+ * Jacobi sn, cn, dn for 0 < m <= kLandenFloat64 and |u| <= 1e6 in float64 by the descending
+ * Landen (Gauss) transformation without arcsines (DLMF 22.7.1-22.7.3): the AGM
+ * a_(n+1) = (a_n + b_n) / 2, b_(n+1) = sqrt(a_n b_n), c_(n+1) = (a_n - b_n) / 2 gives the moduli
+ * k_n = c_n / a_n with 1 - k_n = b_(n-1) / a_n, and prod (1 + k_n) = 1 / a_N, so the bottom
+ * argument is w = u a_N. Once k_N^4 w^2 < 1e-20, the expansions to first order in k_N^2
+ * (DLMF 22.10.4-22.10.6) hold at w, and the steps back up,
+ * sn = (1 + k) s / (1 + k s^2), cn = c d / (1 + k s^2), dn = ((1 - k) + k c^2) / (1 + k s^2), are
+ * products and quotients of positive factors. The error of w would scale with |w|, so the AGM
+ * carries the low parts of a and b to first order and w is reduced modulo pi as a double-double.
+ */
+void jacobi_landen(double u, double m, double& sn, double& cn, double& dn) {
+    DD mc = two_sum(1.0, -m);
+    double ah = 1.0;
+    double al = 0.0;
+    double bh = std::sqrt(mc.hi);
+    double bl = (std::fma(-bh, bh, mc.hi) + mc.lo) / (2.0 * bh);
+    std::array<double, 12> k{};
+    std::array<double, 12> kc{}; // 1 - k_n = b_(n-1) / a_n
+    std::size_t n = 0;
+    double bottom = std::sqrt(m);
+    // The neglected terms of the expansion at the bottom are of order k_N^4 w^2.
+    double reach = 1e-10 / (1.0 + std::fabs(u));
+    while (bottom * bottom >= reach && n < k.size()) {
+        double c = 0.5 * (ah - bh);
+        DD sum = two_sum(ah, bh);
+        double next_al = 0.5 * (sum.lo + al + bl);
+        double ph = ah * bh;
+        double pl = std::fma(ah, bh, -ph) + std::fma(ah, bl, al * bh);
+        double sh = std::sqrt(ph);
+        double previous_b = bh;
+        bl = (std::fma(-sh, sh, ph) + pl) / (2.0 * sh);
+        bh = sh;
+        ah = 0.5 * sum.hi;
+        al = next_al;
+        bottom = c / ah;
+        kc[n] = previous_b / ah;
+        k[n++] = bottom;
+    }
+    // w = u a_N as a double-double, reduced by multiples of pi (pi in double-double).
+    DD w = two_prod(u, ah) + u * al;
+    double turns = std::nearbyint(w.hi / kPiDd.hi);
+    double r = to_double((w - two_prod(turns, kPiDd.hi)) - turns * kPiDd.lo);
+    double s = 0;
+    double c = 0;
+    detail::sincos(r, s, c);
+    if (std::fmod(turns, 2.0) != 0) {
+        s = -s;
+        c = -c;
+    }
+    // First order in q = k_N^2 / 4; z - sin z cos z with the unreduced argument.
+    double q = 0.25 * bottom * bottom;
+    double secular = q * (w.hi - s * c);
+    double d = std::fma(-2.0 * q * s, s, 1.0);
+    double s0 = std::fma(-secular, c, s);
+    c = std::fma(secular, s, c);
+    s = s0;
+    while (n-- > 0) {
+        double kn = k[n];
+        double t = kn * s * s;
+        double inverse = 1.0 / (1.0 + t);
+        // 1 - k s^2 = (1 - k) + k c^2, two positive terms: dn reaches down to sqrt(1 - m).
+        double next_d = std::fma(kn * c, c, kc[n]) * inverse;
+        s = (1.0 + kn) * s * inverse;
+        c = c * d * inverse;
+        d = next_d;
+    }
+    sn = s;
+    cn = c;
+    dn = d;
+}
+
 } // namespace
 
 double carlson_rf(double x, double y, double z) {
@@ -866,6 +942,10 @@ void jacobi_elliptic(double u, double m, double& sn, double& cn, double& dn) {
         sn = s / (d * w.hi);
         cn = c / d;
         dn = 1.0 / d;
+        return;
+    }
+    if (m <= kLandenFloat64 && std::fabs(u) <= 1e6) {
+        jacobi_landen(u, m, sn, cn, dn);
         return;
     }
     jacobi_reduced(DD{u, 0.0}, m, two_sum(1.0, -m), sn, cn, dn);

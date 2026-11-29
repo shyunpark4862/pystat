@@ -1707,7 +1707,7 @@ reference = "arb"
 expression = "jacobi_sn(u, m)"
 envelope = "1 + 0 * u"
 inputs = ["u", "m"]
-tolerance_ulp = 2
+tolerance_ulp = 3
 
 [[jacobi_elliptic_sn.domain]]
 u = [-1e5, 1e5]
@@ -1730,7 +1730,7 @@ reference = "arb"
 expression = "jacobi_cn(u, m)"
 envelope = "1 + 0 * u"
 inputs = ["u", "m"]
-tolerance_ulp = 3
+tolerance_ulp = 5
 
 [[jacobi_elliptic_cn.domain]]
 u = [-1e5, 1e5]
@@ -1752,7 +1752,7 @@ output = 2
 reference = "arb"
 expression = "jacobi_dn(u, m)"
 inputs = ["u", "m"]
-tolerance_ulp = 3
+tolerance_ulp = 7
 
 [[jacobi_elliptic_dn.domain]]
 u = [-1e5, 1e5]

@@ -358,7 +358,16 @@ function. Functions are added in dependency order; each section is written when 
   `E = (1 − m) s R_F(c², y, 1) + m (1 − m) s³ R_D(c², 1, y) / 3 + m s c / √y` with s = sin r,
   c = cos r, y = c² + (1 − m) s², three non-negative terms; the usual form cancels near
   φ = π/2.
-- `jacobi_elliptic(u, m)`: u is reduced modulo 2K (K in double-double, with the sign changes of sn
+- `jacobi_elliptic(u, m)` for 0 < m ≤ 0.9 and |u| ≤ 10⁶, in float64: the descending Landen
+  (Gauss) transformation without arcsines (DLMF 22.7.1–22.7.3). The AGM gives the moduli
+  `k_n = c_n / a_n`, `1 − k_n = b_(n−1) / a_n` and the bottom argument `w = u a_N`
+  (`∏ (1 + k_n) = 1 / a_N`), with the low parts of a and b carried to first order so that w,
+  reduced modulo π in double-double, keeps its absolute accuracy for large u. Once
+  `k_N⁴ w² < 10⁻²⁰` the expansions to first order in `k_N²` (DLMF 22.10.4–22.10.6) hold, and the
+  steps back up, `sn = (1 + k) s / (1 + k s²)`, `cn = c d / (1 + k s²)`,
+  `dn = ((1 − k) + k c²) / (1 + k s²)`, have positive factors only. Their roundings add up over
+  the levels: sn, cn and dn are within 3, 5 and 7 ULP.
+- `jacobi_elliptic(u, m)` otherwise: u is reduced modulo 2K (K in double-double, with the sign changes of sn
   and cn). For m ≤ 1/2 the descending Landen scheme (AGM): `φ_N = 2ᴺ a_N u`,
   `φ_(n−1) = (φ_n + asin(c_n sin φ_n / a_n)) / 2`, sn = sin φ₀, cn = cos φ₀ and
   `dn = sqrt(1 − m sn²)`. For m > 1/2, where the asin steps lose accuracy and become
