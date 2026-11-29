@@ -335,3 +335,20 @@ def test_foreign_uint64_counts_wrapped_values():
     with pytest.warns(pyst.warnings.CastWarning, match=r"^asarray: 2 of 6 "):
         r = pyst.asarray(np.array([1, 2**63, 2**64 - 1, 4, 5, 6], dtype=np.uint64)[::-1])
     assert r.to_numpy().tolist() == [6, 5, 4, -1, -(2**63), 1]
+
+
+def test_take_along_axis_needs_integer_indices():
+    x = pyst.asarray(np.arange(12.0).reshape(3, 4))
+    for bad in (pyst.zeros((3, 1)), pyst.full((3, 1), True)):
+        with pytest.raises(TypeError, match="^take_along_axis: indices must have an integer"):
+            pyst.take_along_axis(x, bad, axis=1)
+    i = pyst.asarray(np.array([[3], [0], [-1]], dtype=np.int32))
+    r = pyst.take_along_axis(x, i, axis=1).to_numpy()
+    assert r.tolist() == np.take_along_axis(x.to_numpy(), np.array([[3], [0], [-1]]), 1).tolist()
+    # Broadcasting on the other axes, and along a strided view.
+    v = pyst.asarray(np.arange(24.0).reshape(2, 3, 4))[:, ::-1]
+    j = pyst.asarray(np.array([[[1, 0]]]))
+    want = np.take_along_axis(v.to_numpy(), np.broadcast_to(np.array([[[1, 0]]]), (2, 3, 2)), 2)
+    assert pyst.take_along_axis(v, j, axis=2).to_numpy().tolist() == want.tolist()
+    with pytest.raises(IndexError, match="^take_along_axis: index 4 is out of bounds"):
+        pyst.take_along_axis(x, pyst.asarray(np.array([[4]])), axis=1)

@@ -29,4 +29,13 @@ NDArray gather(const NDArray& a, nb::handle key);
 /** Scatter `value` into the elements `key` selects; with repeated indices the last one wins. */
 void scatter(const NDArray& a, nb::handle key, nb::handle value);
 
+/**
+ * The elements of `a` at the positions `indices` along `axis` (take_along_axis), by the gather
+ * kernels; `indices` has the dimensions of `a` and broadcasts with it on the other axes.
+ *
+ * @throws TypeError naming `function` for indices of a non-integer dtype, ValueError for shapes
+ *         that do not fit, IndexError for an index outside the axis.
+ */
+NDArray take_along_axis(const NDArray& a, const NDArray& indices, int axis, const char* function);
+
 } // namespace pyst::bind

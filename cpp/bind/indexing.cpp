@@ -180,9 +180,6 @@ Selection plan(const NDArray& a, nb::handle key, const char* function) {
                               .c_str());
 }
 
-/** Above this many selected elements the kernels run without the GIL. */
-constexpr std::int64_t kReleaseElements = std::int64_t{1} << 15;
-
 /** At most this many positions take the direct path of a vector indexed by one int64 array. */
 constexpr std::int64_t kDirectElements = 4096;
 
@@ -281,13 +278,8 @@ NDArray gather(const NDArray& a, nb::handle key) {
     NDArray out = NDArray::allocate(a.dtype(), s.result_shape());
     out.share_strings(a);
     const char* base = static_cast<const char*>(a.buffer()->data());
-    IndexFault fault;
-    if (out.size() >= kReleaseElements) {
-        nb::gil_scoped_release released;
-        fault = s.gather(base, out.data(), a.itemsize());
-    } else {
-        fault = s.gather(base, out.data(), a.itemsize());
-    }
+    IndexFault fault =
+        maybe_without_gil(out.size(), [&] { return s.gather(base, out.data(), a.itemsize()); });
     if (fault.found) {
         raise_fault(fault, "__getitem__");
     }
@@ -376,17 +368,43 @@ void scatter(const NDArray& a, nb::handle key, nb::handle value) {
         }
         s = plan(a, key, "assignment");
     }
-    IndexFault fault;
-    if (selected >= kReleaseElements) {
-        nb::gil_scoped_release released;
-        fault = s.scatter(base, data, scalar, a.itemsize());
-    } else {
-        fault = s.scatter(base, data, scalar, a.itemsize());
-    }
+    IndexFault fault =
+        maybe_without_gil(selected, [&] { return s.scatter(base, data, scalar, a.itemsize()); });
     if (fault.found) {
         raise_fault(fault, "assignment");
     }
     emit_cast_warning("assignment", flags);
+}
+
+NDArray take_along_axis(const NDArray& a, const NDArray& indices, int axis, const char* function) {
+    const char kind = info(indices.dtype()).kind;
+    if (kind != 'i' && kind != 'u') {
+        throw TypeError(std::string(function) + ": indices must have an integer dtype, got " +
+                        std::string(info(indices.dtype()).name) +
+                        "; convert with indices.astype(pyst.int64)");
+    }
+    if (indices.ndim() != a.ndim()) {
+        throw ValueError(std::string(function) +
+                         ": indices need the same number of dimensions as x; reshape indices to " +
+                         std::to_string(a.ndim()) + " dimensions");
+    }
+    Shape shape = indices.shape();
+    for (int d = 0; d < a.ndim(); ++d) {
+        if (d != axis) {
+            const auto q = static_cast<std::size_t>(d);
+            shape[q] = broadcast_shapes({a.shape()[q]}, {indices.shape()[q]}, function)[0];
+        }
+    }
+    NDArray out = NDArray::allocate(a.dtype(), shape);
+    out.share_strings(a);
+    WarningFlags ignored;
+    NDArray idx = indices.dtype() == DType::Int64 ? indices : cast(indices, DType::Int64, ignored);
+    IndexFault fault =
+        maybe_without_gil(out.size(), [&] { return pyst::take_along_axis(a, idx, axis, out); });
+    if (fault.found) {
+        raise_fault(fault, function);
+    }
+    return out;
 }
 
 } // namespace pyst::bind

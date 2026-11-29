@@ -561,6 +561,46 @@ const Shape& Selection::index_shape() {
     return index_shape_;
 }
 
+IndexFault take_along_axis(const NDArray& a, const NDArray& indices, int axis, const NDArray& out) {
+    const Shape& shape = out.shape();
+    const auto ax = static_cast<std::size_t>(axis);
+    // The source of each result element: a's own position on the other axes (a broadcast
+    // extent of 1 stays at 0), plus the index times the axis stride.
+    Shape source = broadcast_strides(a, shape);
+    source[ax] = 0;
+    const std::int64_t extent = a.shape()[ax], stride = a.strides()[ax];
+    constexpr std::int64_t kCost = 2;
+    std::vector<IndexFault> faults(static_cast<std::size_t>(loop_blocks_upper_bound(shape, kCost)));
+    with_word(a.itemsize(), [&]<class T>(T) {
+        strided_loop<3>(
+            shape, {out.data(), indices.data(), a.data()},
+            {out.strides(), broadcast_strides(indices, shape), source},
+            [&](std::int64_t block, const std::array<char*, 3>& p,
+                const std::array<std::int64_t, 3>& s, std::int64_t n) {
+                IndexFault& fault = faults[static_cast<std::size_t>(block)];
+                if (fault.found) {
+                    return;
+                }
+                for (std::int64_t i = 0; i < n; ++i) {
+                    std::int64_t j = load<std::int64_t>(p[1] + i * s[1]);
+                    const std::int64_t given = j;
+                    if (!normalize(j, extent)) {
+                        fault = {true, given, extent};
+                        return;
+                    }
+                    store(p[0] + i * s[0], load<T>(p[2] + i * s[2] + j * stride));
+                }
+            },
+            kCost);
+    });
+    for (const IndexFault& f : faults) {
+        if (f.found) {
+            return f;
+        }
+    }
+    return {};
+}
+
 Shape Selection::result_shape() {
     Shape r = outer_shape;
     const Shape& joint = index_shape();

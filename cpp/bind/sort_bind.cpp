@@ -33,6 +33,7 @@
 #include "base/thread_pool.hpp"
 #include "bind/bindings.hpp"
 #include "bind/convert.hpp"
+#include "bind/indexing.hpp"
 #include "strings/arrays.hpp"
 #include "strings/column.hpp"
 
@@ -183,24 +184,6 @@ NDArray pick(const NDArray& a, const std::vector<std::int64_t>& positions) {
                     f.data() + positions[k] * item, static_cast<std::size_t>(item));
     }
     return out;
-}
-
-/** Elements of `a` reordered along `axis` by `indices` of the same shape. */
-NDArray take_along(const NDArray& a, const NDArray& indices, int axis) {
-    Rows r = rows_of(a, axis);
-    Rows ri = rows_of(indices, axis);
-    NDArray out = NDArray::allocate(a.dtype(), r.data.shape());
-    out.share_strings(r.data);
-    std::int64_t item = a.itemsize();
-    const auto* idx = reinterpret_cast<const std::int64_t*>(ri.data.data());
-    for (std::int64_t row = 0; row < r.rows; ++row) {
-        for (std::int64_t c = 0; c < r.cols; ++c) {
-            std::memcpy(out.data() + (row * r.cols + c) * item,
-                        r.data.data() + (row * r.cols + idx[row * r.cols + c]) * item,
-                        static_cast<std::size_t>(item));
-        }
-    }
-    return restore(out, r.order);
 }
 
 /** Codes of the concatenation of two string arrays, split back into the two parts. */
@@ -1053,7 +1036,7 @@ void bind_sort(nb::module_& m) {
                 if (a.ndim() == 1 && !desc) {
                     return maybe_without_gil(a.size(), [&] { return strings::sorted(a); });
                 }
-                return take_along(a, argsort({string_codes(a)}, ax, desc, true), ax);
+                return take_along_axis(a, argsort({string_codes(a)}, ax, desc, true), ax, "sort");
             }
             return maybe_without_gil(a.size(), [&] { return sort(a, ax, desc); });
         },
@@ -1118,7 +1101,7 @@ void bind_sort(nb::module_& m) {
                 int ax = axis_of(axis, a.ndim(), name);
                 if (a.dtype() == DType::String) {
                     NDArray idx = partition(string_codes(a), index_arg(k, name, "k"), ax, true);
-                    return indices ? idx : take_along(a, idx, ax);
+                    return indices ? idx : take_along_axis(a, idx, ax, name);
                 }
                 return partition(a, index_arg(k, name, "k"), ax, indices);
             },

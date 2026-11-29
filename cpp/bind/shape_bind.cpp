@@ -28,6 +28,7 @@
 #include "base/error.hpp"
 #include "bind/bindings.hpp"
 #include "bind/convert.hpp"
+#include "bind/indexing.hpp"
 #include "sparse/structure.hpp"
 
 namespace pyst::bind {
@@ -651,60 +652,8 @@ void bind_shape(nb::module_& m) {
         [](nb::handle x, nb::handle indices, nb::handle axis) {
             NDArray a = array_arg(x, "take_along_axis");
             NDArray idx = array_arg(indices, "take_along_axis", "indices");
-            int ax = axis_of(axis, a.ndim(), "take_along_axis");
-            if (idx.ndim() != a.ndim()) {
-                throw ValueError("take_along_axis: indices need the same number of dimensions "
-                                 "as x; reshape indices to " +
-                                 std::to_string(a.ndim()) + " dimensions");
-            }
-            Shape shape = idx.shape();
-            for (int d = 0; d < a.ndim(); ++d) {
-                if (d != ax) {
-                    shape[static_cast<std::size_t>(d)] = broadcast_shapes(
-                        {a.shape()[static_cast<std::size_t>(d)]},
-                        {idx.shape()[static_cast<std::size_t>(d)]}, "take_along_axis")[0];
-                }
-            }
-            WarningFlags ignored;
-            NDArray full_idx = NDArray::allocate(DType::Int64, shape);
-            cast_into(idx, full_idx, ignored);
-            const auto* ip = reinterpret_cast<const std::int64_t*>(full_idx.data());
-            NDArray out = NDArray::allocate(a.dtype(), shape);
-            out.share_strings(a);
-            Shape sa = a.strides();
-            std::int64_t item = a.itemsize();
-            std::int64_t extent = a.shape()[static_cast<std::size_t>(ax)];
-            Shape index(shape.size(), 0);
-            for (std::int64_t k = 0; k < out.size(); ++k) {
-                std::int64_t j = ip[k];
-                if (j < -extent || j >= extent) {
-                    throw nb::index_error(("take_along_axis: index " + std::to_string(j) +
-                                           " is out of bounds for extent " +
-                                           std::to_string(extent) + "; use indices from " +
-                                           std::to_string(-extent) + " to " +
-                                           std::to_string(extent - 1))
-                                              .c_str());
-                }
-                if (j < 0) {
-                    j += extent;
-                }
-                std::int64_t offset = 0;
-                for (std::size_t d = 0; d < shape.size(); ++d) {
-                    std::int64_t i = static_cast<int>(d) == ax ? j
-                                     : a.shape()[d] == 1       ? 0
-                                                               : index[d];
-                    offset += i * sa[d];
-                }
-                std::memcpy(out.data() + k * item, a.data() + offset,
-                            static_cast<std::size_t>(item));
-                for (std::size_t d = shape.size(); d-- > 0;) {
-                    if (++index[d] < shape[d]) {
-                        break;
-                    }
-                    index[d] = 0;
-                }
-            }
-            return out;
+            return take_along_axis(a, idx, axis_of(axis, a.ndim(), "take_along_axis"),
+                                   "take_along_axis");
         },
         nb::arg("x"), nb::arg("indices"), nb::kw_only(), nb::arg("axis"),
         "Pick elements along an axis with an index array of the same dimensions (for example "

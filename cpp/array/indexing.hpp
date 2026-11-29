@@ -130,6 +130,18 @@ private:
 };
 
 /**
+ * take_along_axis: write into `out`, of the broadcast shape of `a` and `indices` outside `axis`
+ * and the extent of `indices` along it, the elements of `a` at the positions `indices` along
+ * `axis` and at their own positions along every other axis. Blocks of the result run in
+ * parallel.
+ *
+ * @pre `indices` is int64 with the dimensions of `a` and broadcasts to the shape of `out`.
+ * @return The first index outside the axis in the order of the result; `out` is incomplete
+ *         when one is found.
+ */
+IndexFault take_along_axis(const NDArray& a, const NDArray& indices, int axis, const NDArray& out);
+
+/**
  * The multi-indices of the nonzero elements of `x` in row-major order, one int64 array per axis.
  * Blocks of the input count their nonzero elements in parallel; a running sum in block order
  * places each block's indices, which are written without branching on the elements.
