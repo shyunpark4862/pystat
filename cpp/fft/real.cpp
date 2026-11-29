@@ -49,7 +49,7 @@ void real_rows(RealKind kind, const NDArray& src, const NDArray& dst, std::int64
     std::int64_t half = n / 2 + 1;
     std::int64_t width = kind == RealKind::Half ? half : n;
     each_row(dst.size() / width, n, [&](std::int64_t r) {
-        C* work = scratch<C, 0>(p->work_size());
+        auto work = workspace<C, kFftSlots + 0>(p->work_size());
         if (kind == RealKind::Inverse) {
             const C* in = reinterpret_cast<const C*>(src.data()) + r * half;
             T* row = reinterpret_cast<T*>(dst.data()) + r * n;
@@ -96,21 +96,21 @@ void real_lines(RealKind kind, const NDArray& src, int axis, const NDArray& dst,
     std::int64_t width = line_width(g, n, sizeof(C));
     each_line_block(g, width, n, [&](const LineBlock& b) {
         std::int64_t w = b.width;
-        C* work = scratch<C, 0>(p->work_size() * width);
-        C* spectrum = scratch<C, 1>(half * width);
+        auto work = workspace<C, kFftSlots + 0>(p->work_size() * width);
+        auto spectrum = workspace<C, kFftSlots + 1>(half * width);
         if (kind == RealKind::Inverse) {
-            T* y = scratch<T, 2>(n * width);
-            gather(reinterpret_cast<const C*>(src.data()), g, have, b, half, spectrum);
+            auto y = workspace<T, kFftSlots + 2>(n * width);
+            gather(reinterpret_cast<const C*>(src.data()), g, have, b, half, spectrum.data());
             p->inverse(spectrum, y, work, w, f);
-            scatter(y, reinterpret_cast<T*>(dst.data()), g, n, b);
+            scatter(y.data(), reinterpret_cast<T*>(dst.data()), g, n, b);
             return;
         }
-        T* x = scratch<T, 2>(n * width);
-        gather(reinterpret_cast<const T*>(src.data()), g, have, b, n, x);
+        auto x = workspace<T, kFftSlots + 2>(n * width);
+        gather(reinterpret_cast<const T*>(src.data()), g, have, b, n, x.data());
         C* out = reinterpret_cast<C*>(dst.data());
         if (kind == RealKind::Half) {
             p->forward(x, spectrum, work, w, f);
-            scatter(spectrum, out, g, half, b);
+            scatter(spectrum.data(), out, g, half, b);
             return;
         }
         p->forward(x, spectrum, work, w);

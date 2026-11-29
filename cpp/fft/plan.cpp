@@ -40,7 +40,7 @@ std::int64_t split_width(std::int64_t groups, std::int64_t cap) {
     return w;
 }
 
-/** Scratch slots of the plans: the callers' workspaces hold slots 0 to 3 (detail::scratch). */
+/** Workspace slots of the plans, after kFftSlots: the callers' workspaces hold slots 0 to 3. */
 constexpr int kPlanSlot = 4;
 
 // Prime factors above this go to Bluestein's algorithm, whose cost is three transforms of a
@@ -868,11 +868,10 @@ void Plan<T>::split_row(const C* in, C* out, bool inverse, C* work, T scale) con
         std::int64_t g0 = block * width;
         std::int64_t w = std::min(width, len - g0);
         // Locally, value q + s (g0 + c + M a) of a stage's buffer is at q + s (c + w a).
-        C* local[2] = {nullptr, nullptr};
-        if (split > 1) {
-            local[0] = detail::scratch<C, kPlanSlot>(big * w);
-            local[1] = detail::scratch<C, kPlanSlot + 1>(big * w);
-        }
+        std::int64_t room = split > 1 ? big * w : 0;
+        auto even = workspace<C, kFftSlots + kPlanSlot>(room);
+        auto odd = workspace<C, kFftSlots + kPlanSlot + 1>(room);
+        C* local[2] = {even, odd};
         const C* src = in;
         for (std::size_t si = 0; si < split; ++si) {
             const Stage& st = stages_[si];
@@ -898,7 +897,7 @@ void Plan<T>::split_row(const C* in, C* out, bool inverse, C* work, T scale) con
     parallel_for(blocks, [&](std::int64_t block) {
         std::int64_t c0 = block * cols;
         std::int64_t w = std::min(cols, big - c0);
-        C* buf = detail::scratch<C, kPlanSlot + 2>(2 * len * w);
+        auto buf = workspace<C, kFftSlots + kPlanSlot + 2>(2 * len * w);
         columns(split, stages_.size(), big, mid + c0, big, out + c0, big, w, inverse, buf, scale);
     });
 }

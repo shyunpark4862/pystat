@@ -97,7 +97,7 @@ void complex_rows(const NDArray& src, const NDArray& dst, std::int64_t n, bool i
     C* out = reinterpret_cast<C*>(dst.data());
     each_row(n == 0 ? 0 : dst.size() / n, n, [&](std::int64_t r) {
         C* row = out + r * n;
-        p->execute(in + r * n, row, inverse, scratch<C, 0>(p->work_size()), 1, f);
+        p->execute(in + r * n, row, inverse, workspace<C, kFftSlots + 0>(p->work_size()), 1, f);
     });
 }
 
@@ -121,14 +121,14 @@ void complex_lines(const NDArray& src, int axis, const NDArray& dst, std::int64_
             // The first and last stages read and write the arrays directly.
             C* to = out + b.start(g, n);
             p->execute_strided(in + b.start(g, have), g.inner, to, g.inner, w, inverse,
-                               scratch<C, 0>(p->strided_work_size() * width), f);
+                               workspace<C, kFftSlots + 0>(p->strided_work_size() * width), f);
             return;
         }
-        C* x = scratch<C, 1>(n * width);
-        C* y = scratch<C, 2>(n * width);
-        gather(in, g, have, b, n, x);
-        p->execute(x, y, inverse, scratch<C, 0>(p->work_size() * width), w, f);
-        scatter(y, out, g, n, b);
+        auto x = workspace<C, kFftSlots + 1>(n * width);
+        auto y = workspace<C, kFftSlots + 2>(n * width);
+        gather(in, g, have, b, n, x.data());
+        p->execute(x, y, inverse, workspace<C, kFftSlots + 0>(p->work_size() * width), w, f);
+        scatter(y.data(), out, g, n, b);
     });
 }
 

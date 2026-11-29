@@ -16,6 +16,7 @@
 #include <Accelerate/Accelerate.h>
 
 #include "base/dtype.hpp"
+#include "base/workspace.hpp"
 
 namespace pyst::linalg::lapack {
 
@@ -31,16 +32,6 @@ struct RealOf<std::complex<T>> {
 };
 template <class T>
 using Real = typename RealOf<T>::type;
-
-/** A per-thread workspace of at least n elements, reused across calls (slot tells uses apart). */
-template <class U, int Slot = 0>
-U* workspace(Int n) {
-    thread_local std::vector<U> buffer;
-    if (static_cast<Int>(buffer.size()) < n) {
-        buffer.resize(static_cast<std::size_t>(n));
-    }
-    return buffer.data();
-}
 
 // Call the s, d, c or z variant of a LAPACK routine with the same arguments.
 #define PYST_LAPACK(name, ...)                                                                     \
@@ -92,7 +83,7 @@ Int getri(Int n, T* a, Int lda, const Int* ipiv) {
     T query{};
     PYST_LAPACK(getri, &n, a, &lda, ipiv, &query, &lwork, &info);
     lwork = std::max<Int>(1, static_cast<Int>(std::real(query)));
-    T* work = workspace<T, 1>(lwork);
+    auto work = workspace<T, 1>(lwork);
     PYST_LAPACK(getri, &n, a, &lda, ipiv, work, &lwork, &info);
     return info;
 }
@@ -123,7 +114,7 @@ Int potri(char uplo, Int n, T* a, Int lda) {
 template <class T>
 Int pstrf(char uplo, Int n, T* a, Int lda, Int* piv, Int& rank, Real<T> tol) {
     Int info = 0;
-    Real<T>* work = workspace<Real<T>, 4>(2 * n);
+    auto work = workspace<Real<T>, 4>(2 * n);
     PYST_LAPACK(pstrf, &uplo, &n, a, &lda, piv, &rank, &tol, work, &info);
     return info;
 }
@@ -143,7 +134,7 @@ Int sytrf(bool hermitian, char uplo, Int n, T* a, Int lda, Int* ipiv) {
     };
     call(&query);
     lwork = std::max<Int>(1, static_cast<Int>(std::real(query)));
-    T* work = workspace<T, 1>(lwork);
+    auto work = workspace<T, 1>(lwork);
     call(work);
     return info;
 }
@@ -163,7 +154,7 @@ Int sytrs(bool hermitian, char uplo, Int n, Int nrhs, const T* a, Int lda, const
 template <class T>
 Int sytri(bool hermitian, char uplo, Int n, T* a, Int lda, const Int* ipiv) {
     Int info = 0;
-    T* work = workspace<T, 1>(std::max<Int>(1, 2 * n));
+    auto work = workspace<T, 1>(std::max<Int>(1, 2 * n));
     if (is_complex_v<T> && hermitian) {
         PYST_LAPACK_SYHE(sytri, hetri, &uplo, &n, a, &lda, ipiv, work, &info);
     } else {
@@ -193,12 +184,12 @@ Real<T> gecon(char norm, Int n, const T* a, Int lda, Real<T> anorm) {
     Int info = 0;
     Real<T> rcond = 0;
     if constexpr (is_complex_v<T>) {
-        T* work = workspace<T, 1>(2 * n);
-        Real<T>* rwork = workspace<Real<T>, 2>(2 * n);
+        auto work = workspace<T, 1>(2 * n);
+        auto rwork = workspace<Real<T>, 2>(2 * n);
         PYST_LAPACK(gecon, &norm, &n, a, &lda, &anorm, &rcond, work, rwork, &info);
     } else {
-        T* work = workspace<T, 1>(4 * n);
-        Int* iwork = workspace<Int, 3>(n);
+        auto work = workspace<T, 1>(4 * n);
+        auto iwork = workspace<Int, 3>(n);
         PYST_LAPACK(gecon, &norm, &n, a, &lda, &anorm, &rcond, work, iwork, &info);
     }
     return rcond;
@@ -210,12 +201,12 @@ Real<T> pocon(char uplo, Int n, const T* a, Int lda, Real<T> anorm) {
     Int info = 0;
     Real<T> rcond = 0;
     if constexpr (is_complex_v<T>) {
-        T* work = workspace<T, 1>(2 * n);
-        Real<T>* rwork = workspace<Real<T>, 2>(n);
+        auto work = workspace<T, 1>(2 * n);
+        auto rwork = workspace<Real<T>, 2>(n);
         PYST_LAPACK(pocon, &uplo, &n, a, &lda, &anorm, &rcond, work, rwork, &info);
     } else {
-        T* work = workspace<T, 1>(3 * n);
-        Int* iwork = workspace<Int, 3>(n);
+        auto work = workspace<T, 1>(3 * n);
+        auto iwork = workspace<Int, 3>(n);
         PYST_LAPACK(pocon, &uplo, &n, a, &lda, &anorm, &rcond, work, iwork, &info);
     }
     return rcond;
@@ -228,15 +219,15 @@ Real<T> sycon(bool hermitian, char uplo, Int n, const T* a, Int lda, const Int* 
     Int info = 0;
     Real<T> rcond = 0;
     if constexpr (is_complex_v<T>) {
-        T* work = workspace<T, 1>(2 * n);
+        auto work = workspace<T, 1>(2 * n);
         if (hermitian) {
             PYST_LAPACK_SYHE(sycon, hecon, &uplo, &n, a, &lda, ipiv, &anorm, &rcond, work, &info);
         } else {
             PYST_LAPACK(sycon, &uplo, &n, a, &lda, ipiv, &anorm, &rcond, work, &info);
         }
     } else {
-        T* work = workspace<T, 1>(2 * n);
-        Int* iwork = workspace<Int, 3>(n);
+        auto work = workspace<T, 1>(2 * n);
+        auto iwork = workspace<Int, 3>(n);
         PYST_LAPACK(sycon, &uplo, &n, a, &lda, ipiv, &anorm, &rcond, work, iwork, &info);
     }
     return rcond;
@@ -249,12 +240,12 @@ Real<T> trcon(char norm, char uplo, char diag, Int n, const T* a, Int lda) {
     Int info = 0;
     Real<T> rcond = 0;
     if constexpr (is_complex_v<T>) {
-        T* work = workspace<T, 1>(2 * n);
-        Real<T>* rwork = workspace<Real<T>, 2>(n);
+        auto work = workspace<T, 1>(2 * n);
+        auto rwork = workspace<Real<T>, 2>(n);
         PYST_LAPACK(trcon, &norm, &uplo, &diag, &n, a, &lda, &rcond, work, rwork, &info);
     } else {
-        T* work = workspace<T, 1>(3 * n);
-        Int* iwork = workspace<Int, 3>(n);
+        auto work = workspace<T, 1>(3 * n);
+        auto iwork = workspace<Int, 3>(n);
         PYST_LAPACK(trcon, &norm, &uplo, &diag, &n, a, &lda, &rcond, work, iwork, &info);
     }
     return rcond;
@@ -274,7 +265,7 @@ Int geqrf(Int m, Int n, T* a, Int lda, T* tau) {
     T q{};
     PYST_LAPACK(geqrf, &m, &n, a, &lda, tau, &q, &lwork, &info);
     lwork = query_size(q);
-    T* work = workspace<T, 1>(lwork);
+    auto work = workspace<T, 1>(lwork);
     PYST_LAPACK(geqrf, &m, &n, a, &lda, tau, work, &lwork, &info);
     return info;
 }
@@ -286,15 +277,15 @@ Int geqp3(Int m, Int n, T* a, Int lda, Int* jpvt, T* tau) {
     Int lwork = -1;
     T q{};
     if constexpr (is_complex_v<T>) {
-        Real<T>* rwork = workspace<Real<T>, 2>(2 * n);
+        auto rwork = workspace<Real<T>, 2>(2 * n);
         PYST_LAPACK(geqp3, &m, &n, a, &lda, jpvt, tau, &q, &lwork, rwork, &info);
         lwork = query_size(q);
-        T* work = workspace<T, 1>(lwork);
+        auto work = workspace<T, 1>(lwork);
         PYST_LAPACK(geqp3, &m, &n, a, &lda, jpvt, tau, work, &lwork, rwork, &info);
     } else {
         PYST_LAPACK(geqp3, &m, &n, a, &lda, jpvt, tau, &q, &lwork, &info);
         lwork = query_size(q);
-        T* work = workspace<T, 1>(lwork);
+        auto work = workspace<T, 1>(lwork);
         PYST_LAPACK(geqp3, &m, &n, a, &lda, jpvt, tau, work, &lwork, &info);
     }
     return info;
@@ -329,7 +320,7 @@ Int gesdd(char jobz, Int m, Int n, T* a, Int lda, Real<T>* s, T* u, Int ldu, T* 
     Int info = 0;
     Int lwork = -1;
     Int mn = std::min(m, n);
-    Int* iwork = workspace<Int, 3>(8 * mn);
+    auto iwork = workspace<Int, 3>(8 * mn);
     T q{};
     // The workspace query costs as much as a small SVD: reuse its answer for the same problem
     // shape, as in a batch.
@@ -342,7 +333,7 @@ Int gesdd(char jobz, Int m, Int n, T* a, Int lda, Real<T>* s, T* u, Int ldu, T* 
         Int mx = std::max(m, n);
         Int lrwork =
             jobz == 'N' ? 7 * mn : std::max(5 * mn * mn + 5 * mn, 2 * mx * mn + 2 * mn * mn + mn);
-        Real<T>* rwork = workspace<Real<T>, 2>(std::max<Int>(1, lrwork));
+        auto rwork = workspace<Real<T>, 2>(std::max<Int>(1, lrwork));
         if (known) {
             lwork = last_lwork;
         } else {
@@ -350,7 +341,7 @@ Int gesdd(char jobz, Int m, Int n, T* a, Int lda, Real<T>* s, T* u, Int ldu, T* 
                         iwork, &info);
             lwork = query_size(q);
         }
-        T* work = workspace<T, 1>(lwork);
+        auto work = workspace<T, 1>(lwork);
         PYST_LAPACK(gesdd, &jobz, &m, &n, a, &lda, s, u, &ldu, vt, &ldvt, work, &lwork, rwork,
                     iwork, &info);
     } else {
@@ -361,7 +352,7 @@ Int gesdd(char jobz, Int m, Int n, T* a, Int lda, Real<T>* s, T* u, Int ldu, T* 
                         &info);
             lwork = query_size(q);
         }
-        T* work = workspace<T, 1>(lwork);
+        auto work = workspace<T, 1>(lwork);
         PYST_LAPACK(gesdd, &jobz, &m, &n, a, &lda, s, u, &ldu, vt, &ldvt, work, &lwork, iwork,
                     &info);
     }
@@ -379,17 +370,17 @@ Int gesvd(char job, Int m, Int n, T* a, Int lda, Real<T>* s, T* u, Int ldu, T* v
     Int lwork = -1;
     T q{};
     if constexpr (is_complex_v<T>) {
-        Real<T>* rwork = workspace<Real<T>, 2>(5 * std::min(m, n));
+        auto rwork = workspace<Real<T>, 2>(5 * std::min(m, n));
         PYST_LAPACK(gesvd, &job, &job, &m, &n, a, &lda, s, u, &ldu, vt, &ldvt, &q, &lwork, rwork,
                     &info);
         lwork = query_size(q);
-        T* work = workspace<T, 1>(lwork);
+        auto work = workspace<T, 1>(lwork);
         PYST_LAPACK(gesvd, &job, &job, &m, &n, a, &lda, s, u, &ldu, vt, &ldvt, work, &lwork, rwork,
                     &info);
     } else {
         PYST_LAPACK(gesvd, &job, &job, &m, &n, a, &lda, s, u, &ldu, vt, &ldvt, &q, &lwork, &info);
         lwork = query_size(q);
-        T* work = workspace<T, 1>(lwork);
+        auto work = workspace<T, 1>(lwork);
         PYST_LAPACK(gesvd, &job, &job, &m, &n, a, &lda, s, u, &ldu, vt, &ldvt, work, &lwork, &info);
     }
     return info;
@@ -403,7 +394,7 @@ Int syevr(char jobz, char range, Int n, T* a, Int lda, Real<T> vl, Real<T> vu, I
     Int info = 0;
     char uplo = 'L';
     Real<T> abstol = 0;
-    Int* isuppz = workspace<Int, 4>(2 * std::max<Int>(1, n));
+    auto isuppz = workspace<Int, 4>(2 * std::max<Int>(1, n));
     Int lwork = -1;
     Int liwork = -1;
     T q{};
@@ -417,9 +408,9 @@ Int syevr(char jobz, char range, Int n, T* a, Int lda, Real<T> vl, Real<T> vu, I
         lwork = query_size(q);
         lrwork = std::max<Int>(1, static_cast<Int>(rq));
         liwork = std::max<Int>(1, iq);
-        T* work = workspace<T, 1>(lwork);
-        Real<T>* rwork = workspace<Real<T>, 2>(lrwork);
-        Int* iwork = workspace<Int, 3>(liwork);
+        auto work = workspace<T, 1>(lwork);
+        auto rwork = workspace<Real<T>, 2>(lrwork);
+        auto iwork = workspace<Int, 3>(liwork);
         PYST_LAPACK_SYHE(syevr, heevr, &jobz, &range, &uplo, &n, a, &lda, &vl, &vu, &il, &iu,
                          &abstol, &found, w, z, &ldz, isuppz, work, &lwork, rwork, &lrwork, iwork,
                          &liwork, &info);
@@ -428,8 +419,8 @@ Int syevr(char jobz, char range, Int n, T* a, Int lda, Real<T> vl, Real<T> vu, I
                     w, z, &ldz, isuppz, &q, &lwork, &iq, &liwork, &info);
         lwork = query_size(q);
         liwork = std::max<Int>(1, iq);
-        T* work = workspace<T, 1>(lwork);
-        Int* iwork = workspace<Int, 3>(liwork);
+        auto work = workspace<T, 1>(lwork);
+        auto iwork = workspace<Int, 3>(liwork);
         PYST_LAPACK(syevr, &jobz, &range, &uplo, &n, a, &lda, &vl, &vu, &il, &iu, &abstol, &found,
                     w, z, &ldz, isuppz, work, &lwork, iwork, &liwork, &info);
     }
@@ -454,9 +445,9 @@ Int sygvd(char jobz, Int n, T* a, Int lda, T* b, Int ldb, Real<T>* w) {
         lwork = query_size(q);
         lrwork = std::max<Int>(1, static_cast<Int>(rq));
         liwork = std::max<Int>(1, iq);
-        T* work = workspace<T, 1>(lwork);
-        Real<T>* rwork = workspace<Real<T>, 2>(lrwork);
-        Int* iwork = workspace<Int, 3>(liwork);
+        auto work = workspace<T, 1>(lwork);
+        auto rwork = workspace<Real<T>, 2>(lrwork);
+        auto iwork = workspace<Int, 3>(liwork);
         PYST_LAPACK_SYHE(sygvd, hegvd, &itype, &jobz, &uplo, &n, a, &lda, b, &ldb, w, work, &lwork,
                          rwork, &lrwork, iwork, &liwork, &info);
     } else {
@@ -464,8 +455,8 @@ Int sygvd(char jobz, Int n, T* a, Int lda, T* b, Int ldb, Real<T>* w) {
                     &info);
         lwork = query_size(q);
         liwork = std::max<Int>(1, iq);
-        T* work = workspace<T, 1>(lwork);
-        Int* iwork = workspace<Int, 3>(liwork);
+        auto work = workspace<T, 1>(lwork);
+        auto iwork = workspace<Int, 3>(liwork);
         PYST_LAPACK(sygvd, &itype, &jobz, &uplo, &n, a, &lda, b, &ldb, w, work, &lwork, iwork,
                     &liwork, &info);
     }
@@ -483,18 +474,18 @@ Int geev(char jobvr, Int n, T* a, Int lda, T* w_or_wr, Real<T>* wi, T* vr, Int l
     Int lwork = -1;
     T q{};
     if constexpr (is_complex_v<T>) {
-        Real<T>* rwork = workspace<Real<T>, 2>(2 * n);
+        auto rwork = workspace<Real<T>, 2>(2 * n);
         PYST_LAPACK(geev, &jobvl, &jobvr, &n, a, &lda, w_or_wr, &vl, &ldvl, vr, &ldvr, &q, &lwork,
                     rwork, &info);
         lwork = query_size(q);
-        T* work = workspace<T, 1>(lwork);
+        auto work = workspace<T, 1>(lwork);
         PYST_LAPACK(geev, &jobvl, &jobvr, &n, a, &lda, w_or_wr, &vl, &ldvl, vr, &ldvr, work, &lwork,
                     rwork, &info);
     } else {
         PYST_LAPACK(geev, &jobvl, &jobvr, &n, a, &lda, w_or_wr, wi, &vl, &ldvl, vr, &ldvr, &q,
                     &lwork, &info);
         lwork = query_size(q);
-        T* work = workspace<T, 1>(lwork);
+        auto work = workspace<T, 1>(lwork);
         PYST_LAPACK(geev, &jobvl, &jobvr, &n, a, &lda, w_or_wr, wi, &vl, &ldvl, vr, &ldvr, work,
                     &lwork, &info);
     }
@@ -513,18 +504,18 @@ Int ggev(char jobvr, Int n, T* a, Int lda, T* b, Int ldb, T* alpha, Real<T>* alp
     Int lwork = -1;
     T q{};
     if constexpr (is_complex_v<T>) {
-        Real<T>* rwork = workspace<Real<T>, 2>(8 * n);
+        auto rwork = workspace<Real<T>, 2>(8 * n);
         PYST_LAPACK(ggev, &jobvl, &jobvr, &n, a, &lda, b, &ldb, alpha, beta, &vl, &ldvl, vr, &ldvr,
                     &q, &lwork, rwork, &info);
         lwork = query_size(q);
-        T* work = workspace<T, 1>(lwork);
+        auto work = workspace<T, 1>(lwork);
         PYST_LAPACK(ggev, &jobvl, &jobvr, &n, a, &lda, b, &ldb, alpha, beta, &vl, &ldvl, vr, &ldvr,
                     work, &lwork, rwork, &info);
     } else {
         PYST_LAPACK(ggev, &jobvl, &jobvr, &n, a, &lda, b, &ldb, alpha, alphai, beta, &vl, &ldvl, vr,
                     &ldvr, &q, &lwork, &info);
         lwork = query_size(q);
-        T* work = workspace<T, 1>(lwork);
+        auto work = workspace<T, 1>(lwork);
         PYST_LAPACK(ggev, &jobvl, &jobvr, &n, a, &lda, b, &ldb, alpha, alphai, beta, &vl, &ldvl, vr,
                     &ldvr, work, &lwork, &info);
     }
@@ -540,17 +531,17 @@ Int gelsy(Int m, Int n, Int nrhs, T* a, Int lda, T* b, Int ldb, Int* jpvt, Real<
     Int lwork = -1;
     T q{};
     if constexpr (is_complex_v<T>) {
-        Real<T>* rwork = workspace<Real<T>, 2>(2 * n);
+        auto rwork = workspace<Real<T>, 2>(2 * n);
         PYST_LAPACK(gelsy, &m, &n, &nrhs, a, &lda, b, &ldb, jpvt, &rcond, &rank, &q, &lwork, rwork,
                     &info);
         lwork = query_size(q);
-        T* work = workspace<T, 1>(lwork);
+        auto work = workspace<T, 1>(lwork);
         PYST_LAPACK(gelsy, &m, &n, &nrhs, a, &lda, b, &ldb, jpvt, &rcond, &rank, work, &lwork,
                     rwork, &info);
     } else {
         PYST_LAPACK(gelsy, &m, &n, &nrhs, a, &lda, b, &ldb, jpvt, &rcond, &rank, &q, &lwork, &info);
         lwork = query_size(q);
-        T* work = workspace<T, 1>(lwork);
+        auto work = workspace<T, 1>(lwork);
         PYST_LAPACK(gelsy, &m, &n, &nrhs, a, &lda, b, &ldb, jpvt, &rcond, &rank, work, &lwork,
                     &info);
     }
@@ -570,17 +561,17 @@ Int gelsd(Int m, Int n, Int nrhs, T* a, Int lda, T* b, Int ldb, Real<T>* s, Real
         PYST_LAPACK(gelsd, &m, &n, &nrhs, a, &lda, b, &ldb, s, &rcond, &rank, &q, &lwork, &rq, &iq,
                     &info);
         lwork = query_size(q);
-        Real<T>* rwork = workspace<Real<T>, 2>(std::max<Int>(1, static_cast<Int>(rq)));
-        Int* iwork = workspace<Int, 3>(std::max<Int>(1, iq));
-        T* work = workspace<T, 1>(lwork);
+        auto rwork = workspace<Real<T>, 2>(std::max<Int>(1, static_cast<Int>(rq)));
+        auto iwork = workspace<Int, 3>(std::max<Int>(1, iq));
+        auto work = workspace<T, 1>(lwork);
         PYST_LAPACK(gelsd, &m, &n, &nrhs, a, &lda, b, &ldb, s, &rcond, &rank, work, &lwork, rwork,
                     iwork, &info);
     } else {
         PYST_LAPACK(gelsd, &m, &n, &nrhs, a, &lda, b, &ldb, s, &rcond, &rank, &q, &lwork, &iq,
                     &info);
         lwork = query_size(q);
-        Int* iwork = workspace<Int, 3>(std::max<Int>(1, iq));
-        T* work = workspace<T, 1>(lwork);
+        auto iwork = workspace<Int, 3>(std::max<Int>(1, iq));
+        auto work = workspace<T, 1>(lwork);
         PYST_LAPACK(gelsd, &m, &n, &nrhs, a, &lda, b, &ldb, s, &rcond, &rank, work, &lwork, iwork,
                     &info);
     }
@@ -605,17 +596,17 @@ Int syevd(char jobz, Int n, T* a, Int lda, Real<T>* w) {
         lwork = query_size(q);
         lrwork = std::max<Int>(1, static_cast<Int>(rq));
         liwork = std::max<Int>(1, iq);
-        T* work = workspace<T, 1>(lwork);
-        Real<T>* rwork = workspace<Real<T>, 2>(lrwork);
-        Int* iwork = workspace<Int, 3>(liwork);
+        auto work = workspace<T, 1>(lwork);
+        auto rwork = workspace<Real<T>, 2>(lrwork);
+        auto iwork = workspace<Int, 3>(liwork);
         PYST_LAPACK_SYHE(syevd, heevd, &jobz, &uplo, &n, a, &lda, w, work, &lwork, rwork, &lrwork,
                          iwork, &liwork, &info);
     } else {
         PYST_LAPACK(syevd, &jobz, &uplo, &n, a, &lda, w, &q, &lwork, &iq, &liwork, &info);
         lwork = query_size(q);
         liwork = std::max<Int>(1, iq);
-        T* work = workspace<T, 1>(lwork);
-        Int* iwork = workspace<Int, 3>(liwork);
+        auto work = workspace<T, 1>(lwork);
+        auto iwork = workspace<Int, 3>(liwork);
         PYST_LAPACK(syevd, &jobz, &uplo, &n, a, &lda, w, work, &lwork, iwork, &liwork, &info);
     }
     return info;
@@ -643,13 +634,13 @@ Real<T> gbcon(Int n, Int kl, Int ku, const T* ab, Int ldab, const Int* ipiv, Rea
     char norm = '1';
     Real<T> rcond = 0;
     if constexpr (is_complex_v<T>) {
-        T* work = workspace<T, 1>(2 * n);
-        Real<T>* rwork = workspace<Real<T>, 2>(n);
+        auto work = workspace<T, 1>(2 * n);
+        auto rwork = workspace<Real<T>, 2>(n);
         PYST_LAPACK(gbcon, &norm, &n, &kl, &ku, ab, &ldab, ipiv, &anorm, &rcond, work, rwork,
                     &info);
     } else {
-        T* work = workspace<T, 1>(3 * n);
-        Int* iwork = workspace<Int, 3>(n);
+        auto work = workspace<T, 1>(3 * n);
+        auto iwork = workspace<Int, 3>(n);
         PYST_LAPACK(gbcon, &norm, &n, &kl, &ku, ab, &ldab, ipiv, &anorm, &rcond, work, iwork,
                     &info);
     }
@@ -678,11 +669,11 @@ Real<T> gtcon(Int n, const T* dl, const T* d, const T* du, const T* du2, const I
     Int info = 0;
     char norm = '1';
     Real<T> rcond = 0;
-    T* work = workspace<T, 1>(2 * n);
+    auto work = workspace<T, 1>(2 * n);
     if constexpr (is_complex_v<T>) {
         PYST_LAPACK(gtcon, &norm, &n, dl, d, du, du2, ipiv, &anorm, &rcond, work, &info);
     } else {
-        Int* iwork = workspace<Int, 3>(n);
+        auto iwork = workspace<Int, 3>(n);
         PYST_LAPACK(gtcon, &norm, &n, dl, d, du, du2, ipiv, &anorm, &rcond, work, iwork, &info);
     }
     return rcond;
@@ -711,12 +702,12 @@ Real<T> pbcon(Int n, Int kd, const T* ab, Int ldab, Real<T> anorm) {
     char uplo = 'L';
     Real<T> rcond = 0;
     if constexpr (is_complex_v<T>) {
-        T* work = workspace<T, 1>(2 * n);
-        Real<T>* rwork = workspace<Real<T>, 2>(n);
+        auto work = workspace<T, 1>(2 * n);
+        auto rwork = workspace<Real<T>, 2>(n);
         PYST_LAPACK(pbcon, &uplo, &n, &kd, ab, &ldab, &anorm, &rcond, work, rwork, &info);
     } else {
-        T* work = workspace<T, 1>(3 * n);
-        Int* iwork = workspace<Int, 3>(n);
+        auto work = workspace<T, 1>(3 * n);
+        auto iwork = workspace<Int, 3>(n);
         PYST_LAPACK(pbcon, &uplo, &n, &kd, ab, &ldab, &anorm, &rcond, work, iwork, &info);
     }
     return rcond;
@@ -746,7 +737,7 @@ template <class T>
 Real<T> ptcon(Int n, const Real<T>* d, const T* e, Real<T> anorm) {
     Int info = 0;
     Real<T> rcond = 0;
-    Real<T>* work = workspace<Real<T>, 4>(n);
+    auto work = workspace<Real<T>, 4>(n);
     PYST_LAPACK(ptcon, &n, d, e, &anorm, &rcond, work, &info);
     return rcond;
 }
@@ -759,15 +750,15 @@ Int syev(char jobz, char uplo, Int n, T* a, Int lda, Real<T>* w) {
     Int lwork = -1;
     T q{};
     if constexpr (is_complex_v<T>) {
-        Real<T>* rwork = workspace<Real<T>, 2>(std::max<Int>(1, 3 * n - 2));
+        auto rwork = workspace<Real<T>, 2>(std::max<Int>(1, 3 * n - 2));
         PYST_LAPACK_SYHE(syev, heev, &jobz, &uplo, &n, a, &lda, w, &q, &lwork, rwork, &info);
         lwork = query_size(q);
-        T* work = workspace<T, 1>(lwork);
+        auto work = workspace<T, 1>(lwork);
         PYST_LAPACK_SYHE(syev, heev, &jobz, &uplo, &n, a, &lda, w, work, &lwork, rwork, &info);
     } else {
         PYST_LAPACK(syev, &jobz, &uplo, &n, a, &lda, w, &q, &lwork, &info);
         lwork = query_size(q);
-        T* work = workspace<T, 1>(lwork);
+        auto work = workspace<T, 1>(lwork);
         PYST_LAPACK(syev, &jobz, &uplo, &n, a, &lda, w, work, &lwork, &info);
     }
     return info;
@@ -785,20 +776,20 @@ Int gees(char jobvs, char sort, Select select, Int n, T* a, Int lda, Int& sdim, 
     Int info = 0;
     Int lwork = -1;
     T q{};
-    __LAPACK_bool* bwork = workspace<__LAPACK_bool, 5>(std::max<Int>(n, 1));
+    auto bwork = workspace<__LAPACK_bool, 5>(std::max<Int>(n, 1));
     if constexpr (is_complex_v<T>) {
-        Real<T>* rwork = workspace<Real<T>, 2>(std::max<Int>(n, 1));
+        auto rwork = workspace<Real<T>, 2>(std::max<Int>(n, 1));
         PYST_LAPACK(gees, &jobvs, &sort, select, &n, a, &lda, &sdim, w, vs, &ldvs, &q, &lwork,
                     rwork, bwork, &info);
         lwork = query_size(q);
-        T* work = workspace<T, 1>(lwork);
+        auto work = workspace<T, 1>(lwork);
         PYST_LAPACK(gees, &jobvs, &sort, select, &n, a, &lda, &sdim, w, vs, &ldvs, work, &lwork,
                     rwork, bwork, &info);
     } else {
         PYST_LAPACK(gees, &jobvs, &sort, select, &n, a, &lda, &sdim, w, wi, vs, &ldvs, &q, &lwork,
                     bwork, &info);
         lwork = query_size(q);
-        T* work = workspace<T, 1>(lwork);
+        auto work = workspace<T, 1>(lwork);
         PYST_LAPACK(gees, &jobvs, &sort, select, &n, a, &lda, &sdim, w, wi, vs, &ldvs, work, &lwork,
                     bwork, &info);
     }
@@ -816,20 +807,20 @@ Int gges(char job, char sort, Select select, Int n, T* a, Int lda, T* b, Int ldb
     Int info = 0;
     Int lwork = -1;
     T q{};
-    __LAPACK_bool* bwork = workspace<__LAPACK_bool, 5>(std::max<Int>(n, 1));
+    auto bwork = workspace<__LAPACK_bool, 5>(std::max<Int>(n, 1));
     if constexpr (is_complex_v<T>) {
-        Real<T>* rwork = workspace<Real<T>, 2>(8 * std::max<Int>(n, 1));
+        auto rwork = workspace<Real<T>, 2>(8 * std::max<Int>(n, 1));
         PYST_LAPACK(gges, &job, &job, &sort, select, &n, a, &lda, b, &ldb, &sdim, alpha, beta, vsl,
                     &ldvsl, vsr, &ldvsr, &q, &lwork, rwork, bwork, &info);
         lwork = query_size(q);
-        T* work = workspace<T, 1>(lwork);
+        auto work = workspace<T, 1>(lwork);
         PYST_LAPACK(gges, &job, &job, &sort, select, &n, a, &lda, b, &ldb, &sdim, alpha, beta, vsl,
                     &ldvsl, vsr, &ldvsr, work, &lwork, rwork, bwork, &info);
     } else {
         PYST_LAPACK(gges, &job, &job, &sort, select, &n, a, &lda, b, &ldb, &sdim, alpha, alphai,
                     beta, vsl, &ldvsl, vsr, &ldvsr, &q, &lwork, bwork, &info);
         lwork = query_size(q);
-        T* work = workspace<T, 1>(lwork);
+        auto work = workspace<T, 1>(lwork);
         PYST_LAPACK(gges, &job, &job, &sort, select, &n, a, &lda, b, &ldb, &sdim, alpha, alphai,
                     beta, vsl, &ldvsl, vsr, &ldvsr, work, &lwork, bwork, &info);
     }
@@ -845,7 +836,7 @@ Int trsen(const __LAPACK_bool* select, Int n, T* t, Int ldt, T* q, Int ldq, T* w
     char job = 'N';
     char compq = 'V';
     Int lwork = std::max<Int>(1, n);
-    T* work = workspace<T, 1>(lwork);
+    auto work = workspace<T, 1>(lwork);
     Real<T> s = 0;
     Real<T> sep = 0;
     PYST_LAPACK(trsen, &job, &compq, select, &n, t, &ldt, q, &ldq, w, &m, &s, &sep, work, &lwork,
@@ -862,8 +853,8 @@ Int trevc(Int n, T* t, Int ldt, T* x, Int ldx) {
     Int m = 0;
     char side = 'R';
     char howmny = 'A';
-    T* work = workspace<T, 1>(2 * std::max<Int>(n, 1));
-    Real<T>* rwork = workspace<Real<T>, 2>(std::max<Int>(n, 1));
+    auto work = workspace<T, 1>(2 * std::max<Int>(n, 1));
+    auto rwork = workspace<Real<T>, 2>(std::max<Int>(n, 1));
     PYST_LAPACK(trevc, &side, &howmny, nullptr, &n, t, &ldt, nullptr, &n, x, &ldx, &n, &m, work,
                 rwork, &info);
     return info;
@@ -890,8 +881,7 @@ Int trsyl3(char trana, char tranb, Int isgn, Int m, Int n, const T* a, Int lda, 
         PYST_LAPACK(trsyl3, &trana, &tranb, &isgn, &m, &n, a, &lda, b, &ldb, c, &ldc, &scale, query,
                     &ldswork, &info);
         ldswork = std::max<Int>(2, static_cast<Int>(query[0]));
-        Real<T>* swork =
-            workspace<Real<T>, 2>(ldswork * std::max<Int>(2, static_cast<Int>(query[1])));
+        auto swork = workspace<Real<T>, 2>(ldswork * std::max<Int>(2, static_cast<Int>(query[1])));
         PYST_LAPACK(trsyl3, &trana, &tranb, &isgn, &m, &n, a, &lda, b, &ldb, c, &ldc, &scale, swork,
                     &ldswork, &info);
     } else {
@@ -901,9 +891,8 @@ Int trsyl3(char trana, char tranb, Int isgn, Int m, Int n, const T* a, Int lda, 
                     &iquery, &liwork, query, &ldswork, &info);
         liwork = std::max<Int>(1, iquery);
         ldswork = std::max<Int>(2, static_cast<Int>(query[0]));
-        Int* iwork = workspace<Int, 3>(liwork);
-        Real<T>* swork =
-            workspace<Real<T>, 2>(ldswork * std::max<Int>(2, static_cast<Int>(query[1])));
+        auto iwork = workspace<Int, 3>(liwork);
+        auto swork = workspace<Real<T>, 2>(ldswork * std::max<Int>(2, static_cast<Int>(query[1])));
         PYST_LAPACK(trsyl3, &trana, &tranb, &isgn, &m, &n, a, &lda, b, &ldb, c, &ldc, &scale, iwork,
                     &liwork, swork, &ldswork, &info);
     }
@@ -918,7 +907,7 @@ Int gehrd(Int n, Int ilo, Int ihi, T* a, Int lda, T* tau) {
     T q{};
     PYST_LAPACK(gehrd, &n, &ilo, &ihi, a, &lda, tau, &q, &lwork, &info);
     lwork = query_size(q);
-    T* work = workspace<T, 1>(lwork);
+    auto work = workspace<T, 1>(lwork);
     PYST_LAPACK(gehrd, &n, &ilo, &ihi, a, &lda, tau, work, &lwork, &info);
     return info;
 }
@@ -959,8 +948,8 @@ Int stevd(char jobz, Int n, T* d, T* e, T* z, Int ldz) {
     PYST_LAPACK(stevd, &jobz, &n, d, e, z, &ldz, &q, &lwork, &iq, &liwork, &info);
     lwork = query_size(q);
     liwork = std::max<Int>(1, iq);
-    T* work = workspace<T, 1>(lwork);
-    Int* iwork = workspace<Int, 3>(liwork);
+    auto work = workspace<T, 1>(lwork);
+    auto iwork = workspace<Int, 3>(liwork);
     PYST_LAPACK(stevd, &jobz, &n, d, e, z, &ldz, work, &lwork, iwork, &liwork, &info);
     return info;
 }
@@ -973,7 +962,7 @@ Int stevr(char jobz, char range, Int n, T* d, T* e, T vl, T vu, Int il, Int iu, 
     static_assert(!is_complex_v<T>, "stevr takes a real tridiagonal matrix");
     Int info = 0;
     T abstol = 0;
-    Int* isuppz = workspace<Int, 4>(2 * std::max<Int>(1, n));
+    auto isuppz = workspace<Int, 4>(2 * std::max<Int>(1, n));
     Int lwork = -1;
     Int liwork = -1;
     T q{};
@@ -982,8 +971,8 @@ Int stevr(char jobz, char range, Int n, T* d, T* e, T vl, T vu, Int il, Int iu, 
                 isuppz, &q, &lwork, &iq, &liwork, &info);
     lwork = query_size(q);
     liwork = std::max<Int>(1, iq);
-    T* work = workspace<T, 1>(lwork);
-    Int* iwork = workspace<Int, 3>(liwork);
+    auto work = workspace<T, 1>(lwork);
+    auto iwork = workspace<Int, 3>(liwork);
     PYST_LAPACK(stevr, &jobz, &range, &n, d, e, &vl, &vu, &il, &iu, &abstol, &found, w, z, &ldz,
                 isuppz, work, &lwork, iwork, &liwork, &info);
     return info;

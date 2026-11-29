@@ -16,6 +16,7 @@
 #include "array/iterate.hpp"
 #include "array/ndarray.hpp"
 #include "base/thread_pool.hpp"
+#include "base/workspace.hpp"
 #include "fft/fft.hpp"
 
 namespace pyst::fft::detail {
@@ -241,16 +242,6 @@ void scatter(const E* buf, E* dst, const Lines& g, std::int64_t rows, const Line
 template <class E>
 void scatter(const E* buf, E* dst, const Lines& g, std::int64_t rows, const LineBlock& b) {
     scatter(buf, dst, g, rows, b, [](std::int64_t, E v) { return v; });
-}
-
-/** A thread's scratch buffer number `slot` with room for `size` values. */
-template <class E, int Slot>
-E* scratch(std::int64_t size) {
-    thread_local std::vector<E> buffer;
-    if (static_cast<std::int64_t>(buffer.size()) < size) {
-        buffer.resize(static_cast<std::size_t>(size));
-    }
-    return buffer.data();
 }
 
 /** The transform length along spec.axes[i]: spec.n[i], or the length of that axis of x. */

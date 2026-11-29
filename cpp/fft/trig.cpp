@@ -398,9 +398,9 @@ void trig_lines(const T* src, T* dst, const Lines& g, std::int64_t n, const RowS
             const T* x = src + r * g.length;
             T* y = dst + r * n;
             if (copy_in) {
-                T* a = scratch<T, 1>(n);
+                auto a = workspace<T, kFftSlots + 1>(n);
                 Lines one{1, g.length, 1};
-                gather(x, one, g.length, LineBlock{0, 0, 1}, n, a, reverse);
+                gather(x, one, g.length, LineBlock{0, 0, 1}, n, a.data(), reverse);
                 if (flip) {
                     for (std::int64_t j = 1; j < n; j += 2) {
                         a[j] = -a[j];
@@ -414,8 +414,10 @@ void trig_lines(const T* src, T* dst, const Lines& g, std::int64_t n, const RowS
                 }
                 x = a;
             }
-            T* z = direct ? y : scratch<T, 2>(n);
-            p->run(x, z, f, scratch<T, 3>(p->reals()), scratch<C, 0>(p->complexes()), One{});
+            auto spare = workspace<T, kFftSlots + 2>(direct ? 0 : n);
+            T* z = direct ? y : spare.data();
+            p->run(x, z, f, workspace<T, kFftSlots + 3>(p->reals()),
+                   workspace<C, kFftSlots + 0>(p->complexes()), One{});
             if (flip) {
                 for (std::int64_t k = 0; k < n; ++k) {
                     y[k] = z[n - 1 - k];
@@ -455,16 +457,16 @@ void trig_lines(const T* src, T* dst, const Lines& g, std::int64_t n, const RowS
                     v[l * step] = k == out_end ? row[l] / root2 : row[l];
                 }
             };
-            p->dct2_lines(load, store, f, scratch<T, 3>(p->reals() * width),
-                          scratch<C, 0>(p->complexes() * width), w);
+            p->dct2_lines(load, store, f, workspace<T, kFftSlots + 3>(p->reals() * width),
+                          workspace<C, kFftSlots + 0>(p->complexes() * width), w);
         });
         return;
     }
     each_line_block(g, width, n, [&](const LineBlock& b) {
         std::int64_t w = b.width;
-        T* x = scratch<T, 1>(n * width);
-        T* y = scratch<T, 2>(n * width);
-        gather(src, g, g.length, b, n, x, reverse);
+        auto x = workspace<T, kFftSlots + 1>(n * width);
+        auto y = workspace<T, kFftSlots + 2>(n * width);
+        gather(src, g, g.length, b, n, x.data(), reverse);
         if (flip) {
             for (std::int64_t j = 1; j < n; j += 2) {
                 for (std::int64_t l = j * w; l < (j + 1) * w; ++l) {
@@ -483,15 +485,15 @@ void trig_lines(const T* src, T* dst, const Lines& g, std::int64_t n, const RowS
         if (both) {
             weight(n - 1);
         }
-        p->run(x, y, f, scratch<T, 3>(p->reals() * width), scratch<C, 0>(p->complexes() * width),
-               w);
+        p->run(x, y, f, workspace<T, kFftSlots + 3>(p->reals() * width),
+               workspace<C, kFftSlots + 0>(p->complexes() * width), w);
         if (flip) {
             // y_k = z_(n-1-k): the rows in reverse order.
             for (std::int64_t k = 0; k < n / 2; ++k) {
                 std::swap_ranges(y + k * w, y + (k + 1) * w, y + (n - 1 - k) * w);
             }
         }
-        scatter(y, dst, g, n, b, [&](std::int64_t k, T v) {
+        scatter(y.data(), dst, g, n, b, [&](std::int64_t k, T v) {
             if (reverse && k % 2 == 1) {
                 v = -v;
             }
