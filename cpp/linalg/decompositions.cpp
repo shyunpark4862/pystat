@@ -55,11 +55,16 @@ template <class T>
 T fix_phase(T* x, std::int64_t n, std::int64_t stride) {
     std::int64_t best = 0;
     Real<T> size = -1;
-    for (std::int64_t i = 0; i < n; ++i) {
-        Real<T> m = std::abs(x[i * stride]);
-        if (m > size) {
-            size = m;
-            best = i;
+    if (stride == 1 && n > 0) {
+        best = first_largest(x, n);
+        size = std::abs(x[best]);
+    } else {
+        for (std::int64_t i = 0; i < n; ++i) {
+            Real<T> m = std::abs(x[i * stride]);
+            if (m > size) {
+                size = m;
+                best = i;
+            }
         }
     }
     if (!(size > 0)) {
@@ -71,6 +76,55 @@ T fix_phase(T* x, std::int64_t n, std::int64_t stride) {
     }
     x[best * stride] = T(size);
     return f;
+}
+
+/**
+ * fix_phase on columns 0 .. c of the C-order m x ld matrix u, row by row so that memory is read
+ * in order; the factors go to `phase`.
+ */
+template <class T>
+void fix_phase_columns(T* u, std::int64_t m, std::int64_t ld, std::int64_t c,
+                       std::vector<T>& phase) {
+    thread_local std::vector<Real<T>> size;
+    thread_local std::vector<std::int64_t> best;
+    size.assign(static_cast<std::size_t>(c), Real<T>(-1));
+    best.assign(static_cast<std::size_t>(c), 0);
+    phase.assign(static_cast<std::size_t>(c), T(1));
+    for (std::int64_t i = 0; i < m; ++i) {
+        const T* row = u + i * ld;
+        for (std::int64_t j = 0; j < c; ++j) {
+            Real<T> a = std::abs(row[j]);
+            if (a > size[static_cast<std::size_t>(j)]) {
+                size[static_cast<std::size_t>(j)] = a;
+                best[static_cast<std::size_t>(j)] = i;
+            }
+        }
+    }
+    bool any = false;
+    for (std::int64_t j = 0; j < c; ++j) {
+        auto jj = static_cast<std::size_t>(j);
+        if (size[jj] > 0) {
+            phase[jj] = conj_of(u[best[jj] * ld + j] / size[jj]);
+            any = true;
+        }
+    }
+    if (!any) {
+        return;
+    }
+    for (std::int64_t i = 0; i < m; ++i) {
+        T* row = u + i * ld;
+        for (std::int64_t j = 0; j < c; ++j) {
+            if (size[static_cast<std::size_t>(j)] > 0) {
+                row[j] *= phase[static_cast<std::size_t>(j)];
+            }
+        }
+    }
+    for (std::int64_t j = 0; j < c; ++j) {
+        auto jj = static_cast<std::size_t>(j);
+        if (size[jj] > 0) {
+            u[best[jj] * ld + j] = T(size[jj]);
+        }
+    }
 }
 
 /**
@@ -148,15 +202,13 @@ void svd_one(const T* a, std::int64_t m, std::int64_t n, char job, Real<T>* s, T
         return;
     }
     // u is m x ku in C order, vh is kv x n in C order.
+    thread_local std::vector<T> phase;
+    fix_phase_columns(u, m, ku, ku, phase);
     for (std::int64_t j = 0; j < k; ++j) {
-        T phase = fix_phase(u + j, m, ku);
-        T back = conj_of(phase);
+        T back = conj_of(phase[static_cast<std::size_t>(j)]);
         for (std::int64_t i = 0; i < n; ++i) {
             vh[j * n + i] *= back;
         }
-    }
-    for (std::int64_t j = k; j < ku; ++j) {
-        fix_phase(u + j, m, ku);
     }
     for (std::int64_t j = k; j < kv; ++j) {
         fix_phase(vh + j * n, n, 1);

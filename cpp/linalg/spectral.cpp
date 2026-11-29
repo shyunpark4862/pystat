@@ -9,6 +9,7 @@
 #include <cmath>
 #include <complex>
 #include <limits>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -661,7 +662,10 @@ void eig_tridiagonal(const NDArray& d_in, const NDArray& e_in, bool vectors, con
             std::vector<T> diag;
             std::vector<T> off;
             std::vector<T> values(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
-            std::vector<T> z(static_cast<std::size_t>(std::max<std::int64_t>(n * n, 1)));
+            // Workspace without initialization: LAPACK writes before it reads.
+            auto z_buffer = std::make_unique_for_overwrite<T[]>(
+                static_cast<std::size_t>(std::max<std::int64_t>(n * n, 1)));
+            T* z = z_buffer.get();
             for (std::int64_t t = 0; t < count; ++t) {
                 const T* dp = reinterpret_cast<const T*>(dd.data()) + t * n;
                 const T* ep =
@@ -681,14 +685,15 @@ void eig_tridiagonal(const NDArray& d_in, const NDArray& e_in, bool vectors, con
                     Int liwork = -1;
                     T qy{};
                     Int iq = 0;
-                    PYST_LAPACK(stevd, &jobz, &nn, diag.data(), off.data(), z.data(), &nn, &qy,
-                                &lwork, &iq, &liwork, &info);
+                    PYST_LAPACK(stevd, &jobz, &nn, diag.data(), off.data(), z, &nn, &qy, &lwork,
+                                &iq, &liwork, &info);
                     lwork = query(qy);
                     liwork = std::max<Int>(1, iq);
-                    std::vector<T> work(static_cast<std::size_t>(lwork));
+                    auto work =
+                        std::make_unique_for_overwrite<T[]>(static_cast<std::size_t>(lwork));
                     std::vector<Int> iwork(static_cast<std::size_t>(liwork));
-                    PYST_LAPACK(stevd, &jobz, &nn, diag.data(), off.data(), z.data(), &nn,
-                                work.data(), &lwork, iwork.data(), &liwork, &info);
+                    PYST_LAPACK(stevd, &jobz, &nn, diag.data(), off.data(), z, &nn, work.get(),
+                                &lwork, iwork.data(), &liwork, &info);
                     std::copy(diag.begin(), diag.end(), values.begin());
                 } else if (n > 0 && width > 0) {
                     char rng = range.by_index ? 'I' : 'V';
@@ -703,14 +708,14 @@ void eig_tridiagonal(const NDArray& d_in, const NDArray& e_in, bool vectors, con
                     T qy{};
                     Int iq = 0;
                     PYST_LAPACK(stevr, &jobz, &rng, &nn, diag.data(), off.data(), &vl, &vu, &il,
-                                &iu, &abstol, &found, values.data(), z.data(), &nn, isuppz.data(),
-                                &qy, &lwork, &iq, &liwork, &info);
+                                &iu, &abstol, &found, values.data(), z, &nn, isuppz.data(), &qy,
+                                &lwork, &iq, &liwork, &info);
                     lwork = query(qy);
                     liwork = std::max<Int>(1, iq);
                     std::vector<T> work(static_cast<std::size_t>(lwork));
                     std::vector<Int> iwork(static_cast<std::size_t>(liwork));
                     PYST_LAPACK(stevr, &jobz, &rng, &nn, diag.data(), off.data(), &vl, &vu, &il,
-                                &iu, &abstol, &found, values.data(), z.data(), &nn, isuppz.data(),
+                                &iu, &abstol, &found, values.data(), z, &nn, isuppz.data(),
                                 work.data(), &lwork, iwork.data(), &liwork, &info);
                 } else {
                     found = 0;
@@ -734,13 +739,8 @@ void eig_tridiagonal(const NDArray& d_in, const NDArray& e_in, bool vectors, con
                     // The sign rule of section 3 (the largest entry positive), then the
                     // column-major z into C order.
                     for (std::int64_t j = 0; j < out_cols; ++j) {
-                        T* col = z.data() + j * n;
-                        std::int64_t best = 0;
-                        for (std::int64_t i = 1; i < n; ++i) {
-                            if (std::abs(col[i]) > std::abs(col[best])) {
-                                best = i;
-                            }
-                        }
+                        T* col = z + j * n;
+                        std::int64_t best = first_largest(col, n);
                         if (col[best] < 0) {
                             for (std::int64_t i = 0; i < n; ++i) {
                                 col[i] = -col[i];
@@ -748,7 +748,7 @@ void eig_tridiagonal(const NDArray& d_in, const NDArray& e_in, bool vectors, con
                         }
                     }
                     if (out_cols > 0) {
-                        transpose_copy(z.data(), out_cols, n, n, vo, out_cols);
+                        transpose_copy(z, out_cols, n, n, vo, out_cols);
                     }
                 }
             }

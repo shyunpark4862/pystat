@@ -15,6 +15,8 @@
 #include <string>
 #include <vector>
 
+#include <arm_neon.h>
+
 #include "array/cast.hpp"
 #include "array/ndarray.hpp"
 #include "base/error.hpp"
@@ -27,6 +29,44 @@ namespace pyst::linalg::detail {
 using lapack::Int;
 using lapack::kComplex;
 using lapack::Real;
+
+/**
+ * Index of the first entry of largest magnitude among n contiguous values: for real values the
+ * largest magnitude by a vector pass, then its first position.
+ */
+template <class T>
+std::int64_t first_largest(const T* x, std::int64_t n) {
+    if constexpr (std::is_same_v<T, double>) {
+        if (n >= 8) {
+            float64x2_t m0 = vdupq_n_f64(0), m1 = m0;
+            std::int64_t i = 0;
+            for (; i + 4 <= n; i += 4) {
+                m0 = vmaxq_f64(m0, vabsq_f64(vld1q_f64(x + i)));
+                m1 = vmaxq_f64(m1, vabsq_f64(vld1q_f64(x + i + 2)));
+            }
+            double top = vmaxvq_f64(vmaxq_f64(m0, m1));
+            for (; i < n; ++i) {
+                top = std::max(top, std::abs(x[i]));
+            }
+            for (std::int64_t j = 0; j < n; ++j) {
+                if (std::abs(x[j]) == top) {
+                    return j;
+                }
+            }
+            // A NaN: the scan below skips it.
+        }
+    }
+    std::int64_t best = 0;
+    Real<T> size = -1;
+    for (std::int64_t i = 0; i < n; ++i) {
+        Real<T> m = std::abs(x[i]);
+        if (m > size) {
+            size = m;
+            best = i;
+        }
+    }
+    return best;
+}
 
 /** The computation dtype of a linear-algebra argument: bool and integers widen to float64. */
 inline DType compute_dtype(DType d, const char* function) {
