@@ -13,6 +13,7 @@
 #include <string_view>
 
 #include "array/cast.hpp"
+#include "array/reduce.hpp"
 #include "base/error.hpp"
 #include "bind/bindings.hpp"
 
@@ -428,15 +429,7 @@ NanPolicy nan_arg(nb::handle value, const char* function) {
 }
 
 int axis_arg(nb::handle value, int ndim, const char* function, const char* parameter) {
-    std::int64_t a = index_arg(value, function, parameter);
-    std::int64_t b = a < 0 ? a + ndim : a;
-    if (b < 0 || b >= ndim) {
-        throw ValueError(std::string(function) + ": " + parameter + " " + std::to_string(a) +
-                         " is out of range for " + std::to_string(ndim) +
-                         " dimensions; pass an axis from " + std::to_string(-ndim) + " to " +
-                         std::to_string(ndim - 1));
-    }
-    return static_cast<int>(b);
+    return normalize_axis(index_arg(value, function, parameter), ndim, function, parameter);
 }
 
 std::vector<int> axes_arg(nb::handle value, int ndim, const char* function, const char* parameter) {
@@ -449,18 +442,14 @@ std::vector<int> axes_arg(nb::handle value, int ndim, const char* function, cons
         }
         return {axis_arg(value, ndim, function, parameter)};
     }
-    std::vector<int> axes;
     const Py_ssize_t n = PySequence_Fast_GET_SIZE(o);
     PyObject** items = PySequence_Fast_ITEMS(o);
+    std::vector<std::int64_t> axes;
+    axes.reserve(static_cast<std::size_t>(n));
     for (Py_ssize_t i = 0; i < n; ++i) {
-        int a = axis_arg(items[i], ndim, function, parameter);
-        if (std::find(axes.begin(), axes.end(), a) != axes.end()) {
-            throw ValueError(std::string(function) + ": " + parameter + " " + std::to_string(a) +
-                             " appears more than once; list each axis once");
-        }
-        axes.push_back(a);
+        axes.push_back(index_arg(items[i], function, parameter));
     }
-    return axes;
+    return normalize_axes(axes, ndim, function, parameter, false);
 }
 
 const NDArray* out_arg(nb::handle value, const char* function) {

@@ -887,23 +887,32 @@ void fill_identity(Reduce op, DType rd, const Target& out, std::int64_t outputs)
 
 } // namespace
 
-std::vector<int> normalize_axes(const std::vector<std::int64_t>& axes, int ndim,
-                                const std::string& name) {
+int normalize_axis(std::int64_t axis, int ndim, const char* function, const char* parameter) {
+    std::int64_t b = axis < 0 ? axis + ndim : axis;
+    if (b < 0 || b >= ndim) {
+        throw ValueError(std::string(function) + ": " + parameter + " " + std::to_string(axis) +
+                         " is out of range for " + std::to_string(ndim) +
+                         " dimensions; pass an axis from " + std::to_string(-ndim) + " to " +
+                         std::to_string(ndim - 1));
+    }
+    return static_cast<int>(b);
+}
+
+std::vector<int> normalize_axes(std::span<const std::int64_t> axes, int ndim, const char* function,
+                                const char* parameter, bool sorted) {
     std::vector<int> out;
+    out.reserve(axes.size());
     for (std::int64_t a : axes) {
-        std::int64_t b = a < 0 ? a + ndim : a;
-        if (b < 0 || b >= ndim) {
-            throw ValueError(name + ": axis " + std::to_string(a) + " is out of range for " +
-                             std::to_string(ndim) + " dimensions; pass an axis from " +
-                             std::to_string(-ndim) + " to " + std::to_string(ndim - 1));
-        }
-        if (std::find(out.begin(), out.end(), static_cast<int>(b)) != out.end()) {
-            throw ValueError(name + ": axis " + std::to_string(a) +
+        int b = normalize_axis(a, ndim, function, parameter);
+        if (std::find(out.begin(), out.end(), b) != out.end()) {
+            throw ValueError(std::string(function) + ": " + parameter + " " + std::to_string(b) +
                              " appears more than once; list each axis once");
         }
-        out.push_back(static_cast<int>(b));
+        out.push_back(b);
     }
-    std::sort(out.begin(), out.end());
+    if (sorted) {
+        std::sort(out.begin(), out.end());
+    }
     return out;
 }
 

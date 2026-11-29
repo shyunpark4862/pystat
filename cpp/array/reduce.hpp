@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -37,13 +38,21 @@ struct ReduceOptions {
 };
 
 /**
- * Validate an axis list for an array of `ndim` axes: negative values count from the end; values
- * must be in range and distinct. Returns the sorted non-negative axes.
+ * One axis of an array of `ndim` axes: negative values count from the end.
  *
- * @throws ValueError naming `name` otherwise.
+ * @throws ValueError naming `function` and `parameter` when it is out of range.
  */
-std::vector<int> normalize_axes(const std::vector<std::int64_t>& axes, int ndim,
-                                const std::string& name);
+int normalize_axis(std::int64_t axis, int ndim, const char* function,
+                   const char* parameter = "axis");
+
+/**
+ * Validate an axis list for an array of `ndim` axes: each read as by normalize_axis, and each
+ * named once. Returns the non-negative axes, sorted or, with `sorted` false, in the order given.
+ *
+ * @throws ValueError naming `function` and `parameter` otherwise.
+ */
+std::vector<int> normalize_axes(std::span<const std::int64_t> axes, int ndim, const char* function,
+                                const char* parameter = "axis", bool sorted = true);
 
 /**
  * Apply reduction `op` to `x` over `options.axes`.
