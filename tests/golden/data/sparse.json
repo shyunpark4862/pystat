@@ -3056,7 +3056,7 @@
     "float": "0x1.4b0bc09d14b32p-2"
    },
    {
-    "float": "0x1.3e1f430c055e2p-3"
+    "float": "0x1.3e1f430c055e3p-3"
    },
    {
     "float": "0x1.a873576a5477dp-2"
@@ -3065,7 +3065,7 @@
     "float": "0x1.943630b70761dp-2"
    },
    {
-    "float": "0x1.4e0f50704ab81p-2"
+    "float": "0x1.4e0f50704ab82p-2"
    },
    {
     "float": "0x1.f6c417282db10p-2"
@@ -3074,11 +3074,11 @@
     "float": "0x1.3a2a26708684ep-1"
    },
    {
-    "float": "0x1.542a22c1f9807p-2"
+    "float": "0x1.542a22c1f9806p-2"
    }
   ],
   "ndarray": "float64",
-  "sha256": "839057dc9de81d137a34b3f801fe1fa33d1c1d62ef954bdd7e73c4efb0955774",
+  "sha256": "e35669ca02bb3ae4b7cb9ed7cf2f55de924ec058e5f0c7479ab31db896765fe4",
   "shape": [
    14400,
    3

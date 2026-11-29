@@ -133,11 +133,12 @@ LdltParts LdltParts::from_arrays(const std::vector<NDArray>& arrays, DType dtype
 }
 
 std::vector<NDArray> LuParts::to_arrays() const {
-    return {Lp, Li, Lx, Up, Ui, Ux, pinv};
+    return {Lp, Li, Lx, Up, Ui, Ux, pinv, q};
 }
 
 LuParts LuParts::from_arrays(const std::vector<NDArray>& arrays, DType dtype) {
-    Reader r(arrays, 7, "lu");
+    // States without the column order (seven arrays) take the analysis's.
+    Reader r(arrays, arrays.size() == 7 ? 7 : 8, "lu");
     LuParts p;
     p.Lp = r.next(DType::Int64);
     p.Li = r.next(DType::Int32);
@@ -146,6 +147,7 @@ LuParts LuParts::from_arrays(const std::vector<NDArray>& arrays, DType dtype) {
     p.Ui = r.next(DType::Int32);
     p.Ux = r.next(dtype);
     p.pinv = r.next(DType::Int32);
+    p.q = arrays.size() == 7 ? NDArray::allocate(DType::Int32, {0}) : r.next(DType::Int32);
     return p;
 }
 

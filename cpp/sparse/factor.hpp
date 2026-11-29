@@ -76,9 +76,10 @@ struct LdltParts {
     static LdltParts from_arrays(const std::vector<NDArray>& arrays, DType dtype);
 };
 
-/** The unit lower and the upper factor by columns, and the row pivoting (lu.cpp). */
+/** The unit lower and the upper factor by columns, the row pivoting, and the column order when
+ * it differs from the analysis's (lu.cpp, lu_front.cpp). */
 struct LuParts {
-    NDArray Lp, Li, Lx, Up, Ui, Ux, pinv;
+    NDArray Lp, Li, Lx, Up, Ui, Ux, pinv, q;
 
     std::vector<NDArray> to_arrays() const;
     static LuParts from_arrays(const std::vector<NDArray>& arrays, DType dtype);

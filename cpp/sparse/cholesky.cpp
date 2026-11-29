@@ -603,6 +603,9 @@ void numeric_of_kind(Factor& out, const SparseMatrix& a, const char* function) {
     }
 }
 
+/** The fraction of matched off-diagonal entries from which LU takes the symmetric analysis. */
+constexpr double kSymmetricPattern = 0.9;
+
 void check_square(const SparseMatrix& a, const char* function) {
     if (a.rows != a.cols) {
         throw ValueError(std::string(function) + ": the matrix must be square, got (" +
@@ -662,6 +665,12 @@ Factor factorize(const SparseMatrix& a, const std::string& kind_name, const std:
     Factor out;
     out.kind = kind;
     out.ordering = ordering != "default" ? ordering : lu ? "colamd" : "amd";
+    // LU of a matrix whose pattern is nearly symmetric is multifrontal on the analysis of
+    // a + a^T, ordered by AMD; other patterns are ordered for the column-by-column LU.
+    if (kind == FactorKind::Lu && ordering == "default" &&
+        pattern_symmetry(a) >= kSymmetricPattern) {
+        out.ordering = "amd";
+    }
     out.rows = a.rows;
     out.cols = a.cols;
     out.dtype = compute_of(a.dtype());
@@ -674,8 +683,8 @@ Factor factorize(const SparseMatrix& a, const std::string& kind_name, const std:
         sym->a_indices = a.indices.copy();
         out.symbolic = sym;
     } else {
-        out.symbolic =
-            kind == FactorKind::Lu ? analyse_lu(a, out.ordering) : analyse(a, out.ordering);
+        out.symbolic = kind == FactorKind::Lu && out.ordering != "amd" ? analyse_lu(a, out.ordering)
+                                                                       : analyse(a, out.ordering);
     }
     numeric_of_kind(out, a, function);
     return out;
@@ -951,9 +960,11 @@ NDArray solve_once(const Factor& f, const NDArray& b, bool transpose) {
     if (f.kind == FactorKind::Lu) {
         // a[:, q] = P^T L U: rows go to their pivot positions, the solution comes back through
         // the column ordering; the transposed solve runs the other way.
-        const auto* pinv =
-            reinterpret_cast<const std::int32_t*>(std::get<LuParts>(f.parts).pinv.data());
-        const std::int32_t* q = s.perm.data();
+        const LuParts& parts = std::get<LuParts>(f.parts);
+        const auto* pinv = reinterpret_cast<const std::int32_t*>(parts.pinv.data());
+        const std::int32_t* q = parts.q.size() == f.rows
+                                    ? reinterpret_cast<const std::int32_t*>(parts.q.data())
+                                    : s.perm.data();
         for (std::int64_t i = 0; i < f.rows; ++i) {
             std::int64_t to = transpose ? i : pinv[i];
             std::int64_t from = transpose ? q[i] : i;

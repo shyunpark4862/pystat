@@ -78,6 +78,17 @@ std::int64_t ldlt_nnz(const Factor& f);
 /** LU with partial pivoting of `a` with the column ordering in out.symbolic->perm. */
 void lu_numeric(Factor& out, const SparseMatrix& a, const char* function);
 
+/**
+ * Multifrontal LU of `a` on out.symbolic's symmetric analysis (supernodes of a + a^T), into
+ * out's LuParts; false, with out unchanged, when there is no such analysis or a pivot fails the
+ * threshold test (the caller then factors column by column).
+ */
+bool lu_multifrontal(Factor& out, const SparseMatrix& a);
+
+/** The fraction of the off-diagonal entries of square `a` whose transposed position is also
+ * stored (1 for a pattern without off-diagonal entries). */
+double pattern_symmetry(const SparseMatrix& a);
+
 /** Solve L U y = work (or U^T L^T y = work) in place; work is in pivot order. */
 void lu_solve(const Factor& f, NDArray& work, std::int64_t k, bool transpose);
 

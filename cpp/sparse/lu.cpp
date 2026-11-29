@@ -12,8 +12,9 @@
  *
  * LuParts, in the order of the saved state: Lp (int64, n + 1), Li (int32, pivot positions), Lx
  * (the strictly lower entries of the unit lower factor), Up, Ui, Ux (upper factor by columns, the
- * diagonal last in each column), pinv (int32: row i of a is pivot position pinv[i]). The factor's
- * values are empty.
+ * diagonal last in each column), pinv (int32: row i of a is pivot position pinv[i]), q (int32:
+ * the column of a eliminated at each position, or empty for the analysis's column ordering,
+ * which this column-by-column factorization keeps). The factor's values are empty.
  */
 
 #include <algorithm>
@@ -170,7 +171,8 @@ void factor_columns(const SparseMatrix& a, const T* av, const std::vector<std::i
                         .Up = to_ndarray(Up, DType::Int64),
                         .Ui = to_ndarray(Ui, DType::Int32),
                         .Ux = to_ndarray(Ux, out.dtype),
-                        .pinv = to_ndarray(pinv, DType::Int32)};
+                        .pinv = to_ndarray(pinv, DType::Int32),
+                        .q = NDArray::allocate(DType::Int32, {0})};
 }
 
 template <class T, class B>
@@ -263,6 +265,9 @@ double parity(const std::int32_t* p, std::int64_t n) {
 } // namespace
 
 void lu_numeric(Factor& out, const SparseMatrix& a_in, const char* function) {
+    if (lu_multifrontal(out, a_in)) {
+        return;
+    }
     SparseMatrix a = a_in.csr ? asformat(a_in, false) : a_in;
     WarningFlags ignored;
     NDArray vals = a.data.dtype() == out.dtype ? a.data : cast(a.data, out.dtype, ignored);
@@ -286,7 +291,9 @@ void lu_logdet(const Factor& f, double& logabs, std::complex<double>& phase) {
     std::int64_t n = f.rows;
     logabs = 0;
     const LuParts& parts = std::get<LuParts>(f.parts);
-    phase = parity(data_of<std::int32_t>(parts.pinv), n) * parity(f.symbolic->perm.data(), n);
+    const std::int32_t* q =
+        parts.q.size() == n ? data_of<std::int32_t>(parts.q) : f.symbolic->perm.data();
+    phase = parity(data_of<std::int32_t>(parts.pinv), n) * parity(q, n);
     visit_float(f.dtype, [&]<class T>() {
         const std::int64_t* Up = data_of<std::int64_t>(parts.Up);
         const T* Ux = data_of<T>(parts.Ux);

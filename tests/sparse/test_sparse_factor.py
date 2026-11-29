@@ -231,6 +231,61 @@ def test_lu_pivoting_and_complex():
     )
 
 
+@pytest.mark.parametrize(
+    ("stencil", "delays"), [((-0.3, 2.0, -1.7), False), ((-1.5, 1.0, -0.5), True)]
+)
+def test_lu_multifrontal(stencil, delays):
+    # A grid has a symmetric pattern: the default LU is multifrontal on AMD of a + a^T. Strong
+    # convection puts the largest entries off the diagonal, so pivots are delayed up the tree.
+    g = 20
+    t = ss.diags(list(stencil), [-1, 0, 1], shape=(g, g))
+    m = (ss.kron(ss.eye(g), t) + ss.kron(t, ss.eye(g)) + 0.01 * ss.eye(g * g)).tocsc()
+    n = g * g
+    rng = np.random.default_rng(8)
+    with np.errstate(all="ignore"):
+        sign, exact = np.linalg.slogdet(m.toarray())
+    for format in ("csc", "csr"):
+        f = S.factorize(to_pyst(m, format), kind="lu")
+        assert f.ordering == "amd"
+        state = f.__getstate__()
+        # The column order of the numeric phase (the last part) against the analysis's.
+        assert np.any(state[-1][7].to_numpy() != state[8].to_numpy()) == delays
+        b = rng.standard_normal((n, 3))
+        for transpose in (False, True):
+            x = S.factor_solve(f, pyst.asarray(b), transpose=transpose).to_numpy()
+            op = m.T if transpose else m
+            backward = np.linalg.norm(op @ x - b) / (
+                abs(op).sum(axis=1).max() * np.linalg.norm(x) + np.linalg.norm(b)
+            )
+            assert backward < n * np.finfo(float).eps
+        ld = S.factor_logdet(f)
+        assert ld.sign == sign and np.isclose(ld.log_abs_det, exact, rtol=1e-10)
+        h = S.refactorize(f, to_pyst(m * 3.0, format))
+        y = S.factor_solve(h, pyst.asarray(b)).to_numpy()
+        assert np.allclose(S.factor_solve(f, pyst.asarray(b)).to_numpy(), 3 * y, rtol=1e-6)
+        p = pickle.loads(pickle.dumps(f))
+        assert np.array_equal(
+            S.factor_solve(p, pyst.asarray(b)).to_numpy(),
+            S.factor_solve(f, pyst.asarray(b)).to_numpy(),
+        )
+
+
+def test_lu_state_without_column_order():
+    # A saved LU state of seven part arrays (no column order) takes the analysis's ordering.
+    m = (ss.random(50, 50, density=0.05, random_state=4) + ss.eye(50)).tocsc()
+    f = S.factorize(to_pyst(m), kind="lu", ordering="colamd")
+    state = list(f.__getstate__())
+    parts = state[-1]
+    assert len(parts) == 8 and parts[7].size == 0
+    state[-1] = tuple(parts[:7])
+    g = type(f).__new__(type(f))
+    g.__setstate__(tuple(state))
+    b = np.arange(50.0)
+    assert np.array_equal(
+        S.factor_solve(g, pyst.asarray(b)).to_numpy(), S.factor_solve(f, pyst.asarray(b)).to_numpy()
+    )
+
+
 def test_lu_singular():
     with pytest.raises(pyst.LinAlgError, match="singular"):
         S.factorize(to_pyst(ss.csc_matrix(np.array([[1.0, 2.0], [2.0, 4.0]]))), kind="lu")
