@@ -78,10 +78,10 @@ inline double log_abs(double x, double y) {
  * tanh z = (s c + i sin y cos y) / (s^2 + cos^2 y), since cosh 2x + cos 2y = 2 (s^2 + cos^2 y).
  * The denominator is a sum of squares, so the poles at x = 0, y = (k + 1/2) pi cancel nothing,
  * and it is carried as a double-double, as are the numerators, with the quotients corrected once
- * (as in divide_core): only the errors of sinh, sin and cos and the final roundings remain, where
- * float64 evaluation of the formula loses up to 4 ulp to its own roundings. c is the square root
- * of the double-double 1 + s^2 with one Newton correction. For |x| > 22, tanh z = sign(x) +
- * i 4 sin(y) cos(y) exp(-2|x|) to a relative 4 exp(-44) < 2^-61.
+ * by their exact residuals (fma): only the errors of sinh, sin and cos and the final roundings
+ * remain, where float64 evaluation of the formula loses up to 4 ulp to its own roundings. c is the
+ * square root of the double-double 1 + s^2 with one Newton correction. For |x| > 22, tanh z =
+ * sign(x) + i 4 sin(y) cos(y) exp(-2|x|) to a relative 4 exp(-44) < 2^-61.
  */
 inline void tanh_parts(double x, double y, double& re, double& im) {
     double sy = std::sin(y), cy = std::cos(y);
@@ -134,56 +134,53 @@ inline void tanh_parts_float(float x, float y, double& re, double& im) {
     im = t * inverse;
 }
 
-/** a b + c d as a double-double, from the exact products of fma. */
-inline void sum_of_products(double a, double b, double c, double d, double& hi, double& lo) {
-    double p = a * b;
-    double q = c * d;
-    two_sum(p, q, std::fma(a, b, -p) + std::fma(c, d, -q), hi, lo);
-}
-
 /**
- * (a + ib) / (c + id) for parts whose products neither overflow nor underflow. The numerators and
- * c^2 + d^2 are double-doubles exact to a relative 2^-104 or so; each quotient n / den is
- * q0 = n_hi / den_hi corrected by (n_hi - q0 den_hi + n_lo - q0 den_lo) / den_hi, whose first term
- * is exact by fma, so only the final rounding remains.
+ * (a + ib) / (c + id) for parts whose products neither overflow nor underflow.
+ *
+ * The products d d, b d and b c are split exactly by fma into a rounded part and its error. The
+ * denominator is den = fma(c, c, d^2) with the error e_den of d^2 kept aside, the numerators
+ * n = fma(a, c, b d) and fma(-a, d, b c) with the errors e_n of b d and b c kept aside, so that
+ * each of the three sums is rounded once. The reciprocal of den - e_den is ih + il, with ih = 1 /
+ * den and il = ih (1 - ih den + ih e_den), whose first residual is exact by fma; each part of the
+ * quotient is then fma(n, ih, n il - e_n ih), in which n ih enters exactly. What remains are the
+ * roundings of the two fma sums, each at most half an ulp relative to |z| |w| or |w|^2, and the
+ * last rounding: within 2.5 ulps of |z / w| normwise, 2 ulps over the sweeps of
+ * contracts/array.toml.
  */
 inline std::complex<double> divide_core(double a, double b, double c, double d) {
-    double dh, dl, rh, rl, ih, il;
-    sum_of_products(c, c, d, d, dh, dl);
-    sum_of_products(a, c, b, d, rh, rl);
-    sum_of_products(b, c, -a, d, ih, il);
-    double inverse = 1.0 / dh;
-    double qr = rh * inverse;
-    double qi = ih * inverse;
-    qr = std::fma(std::fma(-qr, dh, rh) + std::fma(-qr, dl, rl), inverse, qr);
-    qi = std::fma(std::fma(-qi, dh, ih) + std::fma(-qi, dl, il), inverse, qi);
-    return {qr, qi};
-}
-
-/** sum_of_products of two lanes; the same operations as the scalar form give the same bits. */
-inline void sum_of_products(float64x2_t a, float64x2_t b, float64x2_t c, float64x2_t d,
-                            float64x2_t& hi, float64x2_t& lo) {
-    float64x2_t p = vmulq_f64(a, b);
-    float64x2_t q = vmulq_f64(c, d);
-    // fma(a, b, -p) + fma(c, d, -q) is the negation of (p - ab) + (q - cd), exactly.
-    float64x2_t extra = vaddq_f64(vfmsq_f64(p, a, b), vfmsq_f64(q, c, d));
-    hi = vaddq_f64(p, q);
-    float64x2_t v = vsubq_f64(hi, p);
-    lo = vsubq_f64(vaddq_f64(vsubq_f64(p, vsubq_f64(hi, v)), vsubq_f64(q, v)), extra);
+    double dd = d * d;
+    double den = std::fma(c, c, dd);
+    double den_e = std::fma(-d, d, dd);
+    double p = b * d;
+    double re = std::fma(a, c, p);
+    double re_e = std::fma(-b, d, p);
+    double t = b * c;
+    double im = std::fma(-a, d, t);
+    double im_e = std::fma(-b, c, t);
+    double ih = 1.0 / den;
+    double il = ih * std::fma(ih, den_e, std::fma(-ih, den, 1.0));
+    double xr = std::fma(-re_e, ih, re * il);
+    double xi = std::fma(-im_e, ih, im * il);
+    return {std::fma(re, ih, xr), std::fma(im, ih, xi)};
 }
 
 /** divide_core of two lanes, with the same bits. */
 inline float64x2x2_t divide_core(float64x2_t a, float64x2_t b, float64x2_t c, float64x2_t d) {
-    float64x2_t dh, dl, rh, rl, ih, il;
-    sum_of_products(c, c, d, d, dh, dl);
-    sum_of_products(a, c, b, d, rh, rl);
-    sum_of_products(b, c, vnegq_f64(a), d, ih, il);
-    float64x2_t inverse = vdivq_f64(vdupq_n_f64(1.0), dh);
-    float64x2_t qr = vmulq_f64(rh, inverse);
-    float64x2_t qi = vmulq_f64(ih, inverse);
-    qr = vfmaq_f64(qr, vaddq_f64(vfmsq_f64(rh, qr, dh), vfmsq_f64(rl, qr, dl)), inverse);
-    qi = vfmaq_f64(qi, vaddq_f64(vfmsq_f64(ih, qi, dh), vfmsq_f64(il, qi, dl)), inverse);
-    return {qr, qi};
+    float64x2_t dd = vmulq_f64(d, d);
+    float64x2_t den = vfmaq_f64(dd, c, c);
+    float64x2_t den_e = vfmsq_f64(dd, d, d);
+    float64x2_t p = vmulq_f64(b, d);
+    float64x2_t re = vfmaq_f64(p, a, c);
+    float64x2_t re_e = vfmsq_f64(p, b, d);
+    float64x2_t t = vmulq_f64(b, c);
+    float64x2_t im = vfmsq_f64(t, a, d);
+    float64x2_t im_e = vfmsq_f64(t, b, c);
+    const float64x2_t one = vdupq_n_f64(1.0);
+    float64x2_t ih = vdivq_f64(one, den);
+    float64x2_t il = vmulq_f64(ih, vfmaq_f64(vfmsq_f64(one, ih, den), ih, den_e));
+    float64x2_t xr = vfmsq_f64(vmulq_f64(re, il), re_e, ih);
+    float64x2_t xi = vfmsq_f64(vmulq_f64(im, il), im_e, ih);
+    return {vfmaq_f64(xr, re, ih), vfmaq_f64(xi, im, ih)};
 }
 
 /**
@@ -522,8 +519,8 @@ std::complex<P> complex_tan(std::complex<P> z) {
 
 /**
  * z / w. complex<float> is divided in double by the textbook formula, whose products of float
- * parts are exact there. complex<double> uses (ac + bd + i(bc - ad)) / (c^2 + d^2) in
- * double-double (divide_core), after scaling both operands by powers of two where their
+ * parts are exact there. complex<double> uses (ac + bd + i(bc - ad)) / (c^2 + d^2) with fma
+ * products (divide_core), after scaling both operands by powers of two where their
  * magnitudes could overflow or underflow the products. Non-finite operands and a zero divisor
  * keep the special values of C99 Annex G.
  */
@@ -559,52 +556,95 @@ std::complex<P> complex_divide(std::complex<P> z, std::complex<P> w) {
     }
 }
 
+namespace complex_elementary {
+
+/** The bounds of complex_divide for two lanes: all ones where divide_core applies as it is. The
+ * maxima ignore nan as fmax does. */
+inline uint64x2_t divide_inside(float64x2x2_t u, float64x2x2_t v) {
+    const float64x2_t high = vdupq_n_f64(0x1p500);
+    const float64x2_t low = vdupq_n_f64(0x1p-500);
+    float64x2_t m = vmaxnmq_f64(vabsq_f64(v.val[0]), vabsq_f64(v.val[1]));
+    float64x2_t k = vmaxnmq_f64(vabsq_f64(u.val[0]), vabsq_f64(u.val[1]));
+    return vandq_u64(vandq_u64(vcgeq_f64(m, low), vcleq_f64(vmaxnmq_f64(m, k), high)),
+                     vorrq_u64(vcgeq_f64(k, low), vceqzq_f64(k)));
+}
+
 /**
- * complex_divide of complex<double> over n elements, with steps of 0 or 1 element: two lanes of
- * divide_core at a time, and complex_divide for both elements of a pair where either needs
- * scaling or has a non-finite part, so the values are those of complex_divide. `out` may be the
- * very same elements as a or b.
+ * A sufficient condition for divide_inside on two pairs of lanes that costs less: |z|^2 and
+ * |w|^2, as fma forms them, lie in [2^-998, 2^999]. Then max(|a|, |b|)^2 >= |z|^2 / 2 > 2^-1000
+ * and max(|a|, |b|)^2 <= |z|^2 < 2^1000 even after the roundings, and the same for w. The squares
+ * of w are those of divide_core, so they are formed once. A zero z fails this test but passes
+ * divide_inside.
+ */
+inline bool divide_safe(float64x2x2_t u0, float64x2x2_t v0, float64x2x2_t u1, float64x2x2_t v1) {
+    float64x2_t z0 = vfmaq_f64(vmulq_f64(u0.val[1], u0.val[1]), u0.val[0], u0.val[0]);
+    float64x2_t w0 = vfmaq_f64(vmulq_f64(v0.val[1], v0.val[1]), v0.val[0], v0.val[0]);
+    float64x2_t z1 = vfmaq_f64(vmulq_f64(u1.val[1], u1.val[1]), u1.val[0], u1.val[0]);
+    float64x2_t w1 = vfmaq_f64(vmulq_f64(v1.val[1], v1.val[1]), v1.val[0], v1.val[0]);
+    // The minimum and maximum propagate nan, which then fails the comparisons.
+    float64x2_t low = vminq_f64(vminq_f64(z0, w0), vminq_f64(z1, w1));
+    float64x2_t high = vmaxq_f64(vmaxq_f64(z0, w0), vmaxq_f64(z1, w1));
+    uint64x2_t inside =
+        vandq_u64(vcgeq_f64(low, vdupq_n_f64(0x1p-998)), vcleq_f64(high, vdupq_n_f64(0x1p999)));
+    return vminvq_u32(vreinterpretq_u32_u64(inside)) != 0;
+}
+
+/** True when every lane of `mask` is all ones. */
+inline bool all_lanes(uint64x2_t mask) {
+    return vminvq_u32(vreinterpretq_u32_u64(mask)) != 0;
+}
+
+/** complex_divide_block for operands with steps A and B (0 or 1 element). */
+template <int A, int B>
+void complex_divide_run(const std::complex<double>* a, const std::complex<double>* b,
+                        std::complex<double>* out, std::int64_t n) {
+    const double* x = reinterpret_cast<const double*>(a);
+    const double* y = reinterpret_cast<const double*>(b);
+    double* o = reinterpret_cast<double*>(out);
+    const float64x2x2_t u_scalar{vdupq_n_f64(x[0]), vdupq_n_f64(x[1])};
+    const float64x2x2_t v_scalar{vdupq_n_f64(y[0]), vdupq_n_f64(y[1])};
+    std::int64_t i = 0;
+    for (; i + 4 <= n; i += 4) {
+        const float64x2x2_t u0 = A ? vld2q_f64(x + 2 * i) : u_scalar;
+        const float64x2x2_t u1 = A ? vld2q_f64(x + 2 * i + 4) : u_scalar;
+        const float64x2x2_t v0 = B ? vld2q_f64(y + 2 * i) : v_scalar;
+        const float64x2x2_t v1 = B ? vld2q_f64(y + 2 * i + 4) : v_scalar;
+        float64x2x2_t r0 = divide_core(u0.val[0], u0.val[1], v0.val[0], v0.val[1]);
+        float64x2x2_t r1 = divide_core(u1.val[0], u1.val[1], v1.val[0], v1.val[1]);
+        if (!divide_safe(u0, v0, u1, v1)) [[unlikely]] {
+            if (!all_lanes(vandq_u64(divide_inside(u0, v0), divide_inside(u1, v1)))) {
+                for (std::int64_t j = 0; j < 4; ++j) {
+                    out[i + j] = complex_divide(a[(i + j) * A], b[(i + j) * B]);
+                }
+                continue;
+            }
+        }
+        vst2q_f64(o + 2 * i, r0);
+        vst2q_f64(o + 2 * i + 4, r1);
+    }
+    for (; i < n; ++i) {
+        out[i] = complex_divide(a[i * A], b[i * B]);
+    }
+}
+
+} // namespace complex_elementary
+
+/**
+ * complex_divide of complex<double> over n elements, with steps of 0 or 1 element: four elements
+ * at a time by two-lane divide_core, and complex_divide element by element for a group where any
+ * element needs scaling or has a non-finite part, so the values are those of complex_divide.
+ * `out` may be the very same elements as a or b.
  */
 inline void complex_divide_block(const std::complex<double>* a, std::int64_t a_step,
                                  const std::complex<double>* b, std::int64_t b_step,
                                  std::complex<double>* out, std::int64_t n) {
-    const float64x2_t high = vdupq_n_f64(0x1p500);
-    const float64x2_t low = vdupq_n_f64(0x1p-500);
-    auto run = [&]<int A, int B>() {
-        const double* x = reinterpret_cast<const double*>(a);
-        const double* y = reinterpret_cast<const double*>(b);
-        std::int64_t i = 0;
-        for (; i + 2 <= n; i += 2) {
-            const float64x2x2_t u =
-                A ? vld2q_f64(x + 2 * i) : float64x2x2_t{vdupq_n_f64(x[0]), vdupq_n_f64(x[1])};
-            const float64x2x2_t v =
-                B ? vld2q_f64(y + 2 * i) : float64x2x2_t{vdupq_n_f64(y[0]), vdupq_n_f64(y[1])};
-            // The bounds of complex_divide; the maxima ignore nan as fmax does.
-            float64x2_t m = vmaxnmq_f64(vabsq_f64(v.val[0]), vabsq_f64(v.val[1]));
-            float64x2_t k = vmaxnmq_f64(vabsq_f64(u.val[0]), vabsq_f64(u.val[1]));
-            uint64x2_t inside = vandq_u64(
-                vandq_u64(vcgeq_f64(m, low), vcleq_f64(m, high)),
-                vandq_u64(vcleq_f64(k, high), vorrq_u64(vcgeq_f64(k, low), vceqzq_f64(k))));
-            float64x2x2_t r =
-                complex_elementary::divide_core(u.val[0], u.val[1], v.val[0], v.val[1]);
-            if (vminvq_u32(vreinterpretq_u32_u64(inside)) == 0) [[unlikely]] {
-                std::complex<double> q0 = complex_divide(a[i * A], b[i * B]);
-                std::complex<double> q1 = complex_divide(a[(i + 1) * A], b[(i + 1) * B]);
-                r.val[0] = float64x2_t{q0.real(), q1.real()};
-                r.val[1] = float64x2_t{q0.imag(), q1.imag()};
-            }
-            vst2q_f64(reinterpret_cast<double*>(out + i), r);
-        }
-        for (; i < n; ++i) {
-            out[i] = complex_divide(a[i * A], b[i * B]);
-        }
-    };
+    namespace ce = complex_elementary;
     if (a_step != 0 && b_step != 0) {
-        run.template operator()<1, 1>();
+        ce::complex_divide_run<1, 1>(a, b, out, n);
     } else if (a_step == 0) {
-        run.template operator()<0, 1>();
+        ce::complex_divide_run<0, 1>(a, b, out, n);
     } else {
-        run.template operator()<1, 0>();
+        ce::complex_divide_run<1, 0>(a, b, out, n);
     }
 }
 

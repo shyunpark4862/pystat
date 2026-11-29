@@ -441,7 +441,7 @@ inline void multiply_compensated(F2 pr, F2 pi, F2 er, F2 ei, F2 qr, F2 qi, F2 fr
  * are formed exactly (fma, error-free sums) and the error terms follow to first order. The result
  * p + e is within a relative n^2 2^-104 or so of z^n before its final rounding: a compensated
  * power (Graillat, Accurate floating-point product and exponentiation, IEEE TC 58, 2009). For
- * n < 0 the reciprocal of p is a quotient corrected once as in divide_core, and
+ * n < 0 the reciprocal of p is a quotient corrected once by its exact residual (fma), and
  * 1 / (p + e) = q - q^2 e. Exact for n = 0 and n = 1.
  *
  * With Uniform, both lanes have the exponent `count` (negative when `negative_all`); otherwise
