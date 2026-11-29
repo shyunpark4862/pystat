@@ -25,10 +25,14 @@ def _setup(n):
     p /= p.sum()
     pp = own(p)
     # pystat accepts p summing to 1 within sqrt(eps) and divides by its sum.
+    # A matrix of about n elements with 8 rows, for shuffles along the last axis.
+    m = np.arange(8 * max(1, n // 8), dtype=np.float64).reshape(8, -1)
     return {
         "n": n,
         "x": own(x),
         "x_numpy": x,
+        "m": own(m),
+        "m_numpy": m,
         "p": pp,
         "p_numpy": p,
         "pystat": R.Generator(1),
@@ -83,6 +87,18 @@ def _sampling_cases():
             "permutation",
             lambda d, g: lambda: R.permutation(d["x"], rng=g),
             lambda d, g: lambda: g.permutation(d["x_numpy"]),
+            sizes=[10, 10**3, 10**5, 10**6],
+        ),
+        _sampling_case(
+            "permutation of columns",
+            lambda d, g: lambda: R.permutation(d["m"], rng=g),
+            lambda d, g: lambda: d["m_numpy"][:, g.permutation(d["m_numpy"].shape[1])],
+            sizes=[10, 10**3, 10**5, 10**6],
+        ),
+        _sampling_case(
+            "permutation of columns independent",
+            lambda d, g: lambda: R.permutation(d["m"], independent=True, rng=g),
+            lambda d, g: lambda: g.permuted(d["m_numpy"], axis=-1),
             sizes=[10, 10**3, 10**5, 10**6],
         ),
         _sampling_case(

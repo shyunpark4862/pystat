@@ -48,6 +48,19 @@ def _numpy_case(name, sizes, setup, ours, theirs, reason=NUMPY):
     )
 
 
+class _DLPackOnly:
+    """A producer that offers only DLPack, so that importers cannot take the buffer protocol."""
+
+    def __init__(self, array):
+        self._array = array
+
+    def __dlpack__(self, **kwargs):
+        return self._array.__dlpack__(**kwargs)
+
+    def __dlpack_device__(self):
+        return self._array.__dlpack_device__()
+
+
 # Element-wise functions -------------------------------------------------------------------------
 
 # Inputs inside each function's real domain, so that no lane takes a nan path.
@@ -259,6 +272,58 @@ def _elementwise_cases():
             lambda d: lambda: np.clip(d[0], -1.0, 1.0),
         )
     )
+
+    def close(n):
+        g = _rng()
+        a = g.uniform(0.0, 1.0, n)
+        b = a + g.uniform(-1e-9, 1e-9, n) * (g.random(n) < 0.5)
+        return a, b, own(a), own(b), np.empty(n, dtype=bool), pyst.zeros((n,), dtype=pyst.bool)
+
+    result.append(
+        _numpy_case(
+            "isclose float64",
+            SWEEP,
+            close,
+            lambda d: lambda: pyst.isclose(d[2], d[3]),
+            lambda d: lambda: np.isclose(d[0], d[1]),
+        )
+    )
+    result.append(
+        _numpy_case(
+            "isclose float64 out",
+            SWEEP,
+            close,
+            lambda d: lambda: pyst.isclose(d[2], d[3], out=d[5]),
+            lambda d: (
+                lambda: np.less_equal(np.abs(d[0] - d[1]), 1e-8 + 1e-5 * np.abs(d[1]), out=d[4])
+            ),
+            "NumPy's isclose has no out=; its formula written with out= on the last step",
+        )
+    )
+    result.append(
+        _numpy_case(
+            "allclose float64",
+            SWEEP,
+            close,
+            lambda d: lambda: pyst.allclose(d[2], d[3]),
+            lambda d: lambda: np.allclose(d[0], d[1]),
+        )
+    )
+
+    def where_out(n):
+        d = _binary_input("float64")(n)
+        return (*d, np.empty(n), pyst.zeros((n,)))
+
+    result.append(
+        _numpy_case(
+            "where float64 out",
+            SWEEP,
+            where_out,
+            lambda d: lambda: pyst.where(d[2] < d[3], d[2], d[3], out=d[-1]),
+            lambda d: lambda: np.copyto(d[-2], np.where(d[0] < d[1], d[0], d[1])),
+            "NumPy's where has no out=; its result copied into the given array",
+        )
+    )
     return result
 
 
@@ -348,6 +413,14 @@ def _creation_cases():
             lambda d: lambda: pyst.asarray(d[0]),
             lambda d: lambda: np.asarray(d[1]),
             "NumPy wrapping a foreign (pystat) buffer without a copy, the same operation",
+        ),
+        _numpy_case(
+            "asarray from DLPack",
+            [10, 10**7],
+            lambda n: _DLPackOnly(np.ones(n)),
+            lambda d: lambda: pyst.asarray(d),
+            lambda d: lambda: np.from_dlpack(d),
+            "NumPy importing the same DLPack producer without a copy",
         ),
         _numpy_case(
             "to_numpy",
@@ -669,6 +742,45 @@ def _sorting_cases():
             "the standard implementation of distinct rows (a sort of the rows viewed as records)",
         )
     )
+
+    def float_rows(n):
+        a = _rng().integers(0, 10, (n, 3)).astype(np.float64) / 4.0
+        return a, own(a)
+
+    def string_rows(n):
+        a = _rng().integers(0, 10, (n, 2)).astype(str).astype(object)
+        return a.astype(str), pyst.array(a.tolist())
+
+    result.append(
+        _numpy_case(
+            "unique float64 axis 0",
+            SORT_SWEEP,
+            float_rows,
+            lambda d: lambda: pyst.unique(d[1], axis=0),
+            lambda d: lambda: np.unique(d[0], axis=0),
+            "the standard implementation of distinct rows (a sort of the rows viewed as records)",
+        )
+    )
+    result.append(
+        _numpy_case(
+            "unique int64 axis 0 inverse",
+            SORT_SWEEP,
+            rows,
+            lambda d: lambda: pyst.unique(d[1], axis=0, return_inverse=True),
+            lambda d: lambda: np.unique(d[0], axis=0, return_inverse=True),
+            "the standard implementation of distinct rows (a sort of the rows viewed as records)",
+        )
+    )
+    result.append(
+        _numpy_case(
+            "unique string axis 0",
+            SORT_SWEEP,
+            string_rows,
+            lambda d: lambda: pyst.unique(d[1], axis=0),
+            lambda d: lambda: np.unique(d[0], axis=0),
+            "the standard implementation of distinct rows, on fixed-width string records",
+        )
+    )
     result.append(
         Case(
             name="unique int64 first appearance",
@@ -924,6 +1036,20 @@ def _copy_cases():
             cube,
             lambda d: lambda: pyst.transpose(d[1], axis=(2, 0, 1)).copy(),
             lambda d: lambda: d[0].transpose(2, 0, 1).copy(),
+        ),
+        _numpy_case(
+            "move_axis copy 3-D",
+            SWEEP,
+            cube,
+            lambda d: lambda: pyst.move_axis(d[1], axis=0, destination=-1).copy(),
+            lambda d: lambda: np.moveaxis(d[0], 0, -1).copy(),
+        ),
+        _numpy_case(
+            "move_axis two axes copy 3-D",
+            SWEEP,
+            cube,
+            lambda d: lambda: pyst.move_axis(d[1], axis=(0, 1), destination=(-1, -2)).copy(),
+            lambda d: lambda: np.moveaxis(d[0], (0, 1), (-1, -2)).copy(),
         ),
         _numpy_case(
             "copy strided",

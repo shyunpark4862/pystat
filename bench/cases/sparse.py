@@ -391,7 +391,42 @@ def _direct_cases():
             lambda d: lambda: spl.spsolve(d["csc"], d["b"]),
             "scipy's spsolve (SuperLU), the one-shot sparse solve",
         ),
+        _case(
+            "factor_solve lu complex conjugate transpose",
+            GRID,
+            _complex_factor_setup,
+            lambda d: lambda: S.factor_solve(d["factor"], d["pb"], transpose=True),
+            lambda d: lambda: d["lu"].solve(d["b"], trans="H"),
+            "SuperLU through scipy (splu), solving with the conjugate transpose of its factors",
+        ),
+        _case(
+            "solve complex conjugate transpose",
+            GRID,
+            _complex_system,
+            lambda d: lambda: pyst.linalg.solve(d["p"], d["pb"], transpose=True),
+            lambda d: lambda: spl.spsolve(d["csc_h"], d["b"]),
+            "scipy's spsolve (SuperLU) of the conjugate transpose, which it has no option for",
+        ),
     ]
+
+
+def _complex_system(k):
+    a = _unsymmetric(k).astype(np.complex128)
+    a = (a + 0.25j * sp.diags_array(np.ones(a.shape[0] - 1), offsets=1)).tocsr()
+    a.sort_indices()
+    b = np.random.default_rng(47).standard_normal(a.shape[0]) * (1 + 0.5j)
+    csc = a.tocsc()
+    csc.sort_indices()
+    csc_h = a.conj().T.tocsc()
+    csc_h.sort_indices()
+    return {"a": a, "csc": csc, "csc_h": csc_h, "p": _to_pystat(a), "b": b, "pb": own(b)}
+
+
+def _complex_factor_setup(k):
+    d = _complex_system(k)
+    d["factor"] = S.factorize(d["p"], kind="lu")
+    d["lu"] = spl.splu(d["csc"])
+    return d
 
 
 def _iterative_cases():
