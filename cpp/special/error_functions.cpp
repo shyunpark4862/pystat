@@ -242,11 +242,12 @@ int erfc_inv_branch(double q) {
 
 } // namespace
 
-void erf(const double* x, double* y, std::int64_t n, DomainCount& count) {
-    if (n == 1) {
-        detail::batch<1>(kDomainErf, [](double a) { return erf_one(a); }, {x}, y, n, count);
-        return;
-    }
+namespace {
+
+// The passes over many elements are functions of their own: their blocks of states take a large
+// stack frame and most registers, which a call of one element would otherwise set up as well.
+
+[[gnu::noinline]] void erf_many(const double* x, double* y, std::int64_t n, DomainCount& count) {
     detail::batch_two_pass<64, 1>(
         kDomainErf, erf_pre,
         [](const std::array<double, 1>& a, const ErfState& s) {
@@ -255,18 +256,32 @@ void erf(const double* x, double* y, std::int64_t n, DomainCount& count) {
         {x}, y, n, count);
 }
 
+[[gnu::noinline]] void erfc_many(const double* x, double* y, std::int64_t n, DomainCount& count) {
+    detail::batch_two_pass<64, 1>(
+        kDomainErfc, erf_pre,
+        [](const std::array<double, 1>& a, const ErfState& s) {
+            return erfc_post(a[0], s, std::exp(s.h));
+        },
+        {x}, y, n, count);
+}
+
+} // namespace
+
+void erf(const double* x, double* y, std::int64_t n, DomainCount& count) {
+    if (n == 1) {
+        detail::batch<1>(kDomainErf, [](double a) { return erf_one(a); }, {x}, y, n, count);
+        return;
+    }
+    erf_many(x, y, n, count);
+}
+
 void erfc(const double* x, double* y, std::int64_t n, bool scaled, DomainCount& count) {
     if (scaled) {
         detail::batch<1>(kDomainErfcScaled, [](double a) { return erfcx(a); }, {x}, y, n, count);
     } else if (n == 1) {
         detail::batch<1>(kDomainErfc, [](double a) { return erfc_one(a); }, {x}, y, n, count);
     } else {
-        detail::batch_two_pass<64, 1>(
-            kDomainErfc, erf_pre,
-            [](const std::array<double, 1>& a, const ErfState& s) {
-                return erfc_post(a[0], s, std::exp(s.h));
-            },
-            {x}, y, n, count);
+        erfc_many(x, y, n, count);
     }
 }
 
