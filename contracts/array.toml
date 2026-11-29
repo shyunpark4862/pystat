@@ -3979,7 +3979,7 @@ tolerance = 1.0
 
 [linspace]
 function = "pystat.linspace"
-measure = "|v_i - v_i_ref| / (eps max(|start|, |stop|))"
+measure = "|v_i - v_i_ref| / (eps max(|start|, |stop|)); v_0 = start and, with endpoint, the last point = stop exactly"
 tolerance = 1.0
 
 [quantile]
@@ -3990,4 +3990,120 @@ tolerance = 1.0
 [median]
 function = "pystat.median"
 measure = "|q - q_ref| / (eps max(|x_lo|, |x_hi|))"
+tolerance = 1.0
+
+# --- Further measured entries: arange, histogram, weights, nan = "omit", matrix products ---
+#
+# arange with a float bound or step returns fl(start + i step), rounded once (fma), for the
+# integers i >= 0 whose rounded value lies below stop (above it for a negative step): every value
+# is in [start, stop) as returned, and the next one would not be. Equal-width histogram edges are
+# the points of linspace(low, high, bins + 1), so they share its bound and their end points are
+# exact; a value is counted in the bin [e_k, e_(k+1)) of the returned edges (the last bin closed)
+# without exception, which the tests check on and next to every edge. Weighted histogram counts
+# are sums in input order, m_k - 1 roundings for the m_k weights of bin k.
+#
+# The weighted moments use the same trees and two passes as the unweighted ones, with sum(w x)
+# over sum(w) for the mean (one more rounding per term) and the condition number
+# kappa = sqrt(1 + W mean^2 / S), W = sum(w) and S = sum(w (x - mean)^2), for var and std. With
+# nan = "omit" a nan contributes the identity of the reduction and keeps its place in the tree, so
+# the bounds hold with D(n) of the full length n and sums, counts and order statistics of the
+# values that are not nan (about a tenth of the data are nan in the tests).
+#
+# @ calls Accelerate's BLAS for floating-point dtypes: |c - c_ref| <= gamma_k sum_p |a_p| |b_p|
+# for an inner extent k (Higham, Accuracy and Stability of Numerical Algorithms, 2nd ed. 2002,
+# section 3.5), measured with u = 2^-53 or 2^-24 of the dtype (the accumulation is in that
+# precision) over k = 1 to 1000 and normal, nearly cancelling and wide data (float64 only); complex
+# products are measured per part against the moduli, and their extra rounding of each product
+# shows. einsum accumulates every float dtype in float64, one product of m operands at a time:
+# k terms and m - 1 roundings of each product. Integer products of both are exact (they wrap
+# like the integer operators).
+
+[arange]
+function = "pystat.arange"
+measure = "|v_i - (start + i step)| / ulp(v_i); every value lies in [start, stop) and fl(start + n step) does not"
+tolerance = 0.5
+
+[histogram]
+function = "pystat.histogram"
+measure = "|e_k - e_k_ref| / (eps max(|low|, |high|)) for equal-width edges; every value in [e_k, e_(k+1)) is counted in bin k"
+tolerance = 1.0
+
+[histogram_weighted]
+function = "pystat.histogram"
+measure = "|c_k - c_k_ref| / ((m_k - 1) u sum_bin |w|)"
+tolerance = 1.0
+
+[mean_weighted]
+function = "pystat.mean"
+measure = "|m - m_ref| / (u (|m_ref| + (D(n) + 1) (sum|w x| + |m_ref| sum|w|) / |sum w|) + u32 |m_ref|)"
+tolerance = 1.0
+
+[var_weighted]
+function = "pystat.var"
+measure = "|v - v_ref| / (v_ref eps (log2(2n) + eps kappa^2 log2(2n)^2)), kappa with weights"
+tolerance = 1.0
+
+[std_weighted]
+function = "pystat.std"
+measure = "|s - s_ref| / (s_ref eps (log2(2n) + eps kappa^2 log2(2n)^2)), kappa with weights"
+tolerance = 1.0
+
+[sum_omit]
+function = "pystat.sum"
+measure = "|s - s_ref| / (D(n) u sum|x| + u32 |s_ref|) over the values that are not nan"
+tolerance = 1.0
+
+[mean_omit]
+function = "pystat.mean"
+measure = "|m - m_ref| / (u (|m_ref| + D(n) sum|x| / n_kept) + u32 |m_ref|) over the values that are not nan"
+tolerance = 1.0
+
+[prod_omit]
+function = "pystat.prod"
+measure = "|p - p_ref| / ((n_kept - 1) u |p_ref| + u32 |p_ref|) over the values that are not nan"
+tolerance = 1.0
+
+[var_omit]
+function = "pystat.var"
+measure = "as var over the values that are not nan"
+tolerance = 1.0
+
+[std_omit]
+function = "pystat.std"
+measure = "as std over the values that are not nan"
+tolerance = 1.0
+
+[cumsum_omit]
+function = "pystat.cumsum"
+measure = "|c_k - c_k_ref| / (k u sum_{j <= k} |x_j| + u32 |c_k_ref|), nan counted as 0"
+tolerance = 1.0
+
+[cumprod_omit]
+function = "pystat.cumprod"
+measure = "|p_k - p_k_ref| / (k u |p_k_ref| + u32 |p_k_ref|), nan counted as 1"
+tolerance = 1.0
+
+[log_sum_exp_omit]
+function = "pystat.log_sum_exp"
+measure = "|y - y_ref| / (eps (|y_ref| + log2(2n))) over the values that are not nan"
+tolerance = 1.0
+
+[quantile_omit]
+function = "pystat.quantile"
+measure = "|q - q_ref| / (eps max(|x_lo|, |x_hi|)) over the values that are not nan, method linear"
+tolerance = 1.0
+
+[matmul]
+function = "operator.matmul"
+measure = "|c - c_ref| / (k u sum_p |a_p| |b_p|), u of the dtype"
+tolerance = 1.0
+
+[matmul_complex]
+function = "operator.matmul"
+measure = "max over parts |c - c_ref| / (k u sum_p |a_p| |b_p|), u of the dtype, moduli of the factors"
+tolerance = 2.0
+
+[einsum]
+function = "pystat.einsum"
+measure = "|e - e_ref| / ((k + m - 1) u sum|a_1 ... a_m| + u32 |e_ref|) for k terms of m operands"
 tolerance = 1.0

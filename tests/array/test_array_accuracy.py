@@ -3,9 +3,10 @@
 
 Element-wise entries are measured on their committed reference sets (ball arithmetic), in float64,
 float32, complex128 and complex64. Reductions and the other entries without reference data are
-measured here against exact values: sums, products, variances, linspace and quantiles in exact
-rational arithmetic, log_sum_exp, softmax and log_softmax with mpmath at 160 bits. Each measure is
-the expression named by the entry's `measure`; the largest value over the data sets must not exceed
+measured here against exact values: sums, products, variances (also weighted and with
+nan="omit"), linspace, arange, histogram edges, quantiles and matrix products in exact rational
+arithmetic, log_sum_exp, softmax and log_softmax with mpmath at 160 bits. Each measure is the
+expression named by the entry's `measure`; the largest value over the data sets must not exceed
 its `tolerance`.
 """
 
@@ -431,6 +432,421 @@ def test_median():
             reference, scale = quantile_reference(s, 0.5, 1, 1)
             worst = max(worst, float(abs(got - reference) / (Fraction(EPS64) * scale)))
     check("median", worst)
+
+
+def test_linspace_end_points():
+    rng = np.random.default_rng(8)
+    for start, stop in [(0.0, 1.0), (-3.7, 1e10), (1e300, -1e300), *rng.normal(0, 10, (20, 2))]:
+        for num in [1, 2, 3, 10, 1001]:
+            got = pyst.linspace(float(start), float(stop), num).to_numpy()
+            assert got[0] == float(start)
+            if num > 1:
+                assert got[-1] == float(stop)
+            open_end = pyst.linspace(float(start), float(stop), num, endpoint=False).to_numpy()
+            assert open_end[0] == float(start)
+
+
+# --- arange --------------------------------------------------------------------------------------
+
+
+def arange_cases():
+    rng = np.random.default_rng(9)
+    cases = [(0.0, 0.3, 0.1), (1.0, 1.3, 0.1), (0.0, 1.0, 0.1), (1.0, 0.0, -0.25), (0.1, 0.7, 0.2)]
+    cases += [(-2.5, 2.5, 0.5), (1e16, 1e16 + 64, 3.0), (5.0, 5.0, 1.0), (0.0, 1.0, 1 / 3)]
+    for _ in range(200):
+        start = float(rng.normal(0, 10))
+        step = float(rng.choice([-1, 1]) * 10.0 ** rng.uniform(-3, 1))
+        count = int(rng.integers(0, 500))
+        # Stops on and next to the grid, where the count turns on one rounding.
+        stop = start + count * step
+        cases += [(start, stop, step), (start, math.nextafter(stop, math.inf), step)]
+        cases += [(start, math.nextafter(stop, -math.inf), step)]
+    return cases
+
+
+def test_arange():
+    worst = 0.0
+    for start, stop, step in arange_cases():
+        got = pyst.arange(start, stop, step=step).to_numpy()
+        sense = 1.0 if step > 0 else -1.0
+        assert all(sense * (v - stop) < 0 for v in got)
+        assert not sense * (math.fma(float(got.size), step, start) - stop) < 0
+        for i, v in enumerate(got):
+            exact_value = Fraction(start) + i * Fraction(step)
+            error = abs(Fraction(float(v)) - exact_value)
+            worst = max(worst, float(error / Fraction(math.ulp(float(v)))) if v else 0.0)
+    check("arange", worst)
+
+
+# --- histogram -----------------------------------------------------------------------------------
+
+
+def test_histogram_edges_and_bins():
+    worst = 0.0
+    rng = np.random.default_rng(10)
+    for low, high in [
+        (0.0, 1.0),
+        (-3.7, 1e10),
+        (-1e300, 1e300),
+        *np.sort(rng.normal(0, 10, (20, 2))),
+    ]:
+        for bins in [1, 3, 10, 101, 1000]:
+            low, high = float(low), float(high)
+            x = rng.uniform(low, high, 2000) if math.isfinite(high - low) else rng.normal(0, 1, 9)
+            # Values on and next to the edges, where a rounding decides the bin.
+            edges = pyst.linspace(low, high, bins + 1).to_numpy()
+            near = np.concatenate(
+                [edges, np.nextafter(edges, -np.inf), np.nextafter(edges, np.inf)]
+            )
+            x = np.concatenate([x, near])
+            counts, got = pyst.histogram(pyst.asarray(x), bins=bins, range=(low, high))
+            got = got.to_numpy()
+            scale = Fraction(EPS64) * max(abs(Fraction(low)), abs(Fraction(high)))
+            for k, e in enumerate(got):
+                reference = Fraction(low) + (Fraction(high) - Fraction(low)) * k / bins
+                worst = max(worst, float(abs(Fraction(float(e)) - reference) / scale))
+            # Every value in [e_k, e_(k+1)) of the returned edges, the last bin closed.
+            expected = np.zeros(bins, dtype=np.int64)
+            for v in x:
+                if got[0] <= v <= got[-1]:
+                    k = min(int(np.searchsorted(got, v, side="right")) - 1, bins - 1)
+                    expected[k] += 1
+            assert np.array_equal(counts.to_numpy(), expected)
+    check("histogram", worst)
+
+
+def test_histogram_weights():
+    worst = 0.0
+    rng = np.random.default_rng(11)
+    for n in [10, 1000, 30000]:
+        x = rng.uniform(0, 1, n)
+        w = rng.choice([-1.0, 1.0], n) * 10.0 ** rng.uniform(-5, 5, n)
+        counts, edges = pyst.histogram(pyst.asarray(x), bins=7, weights=pyst.asarray(w))
+        e = edges.to_numpy()
+        index = np.minimum(np.searchsorted(e, x, side="right") - 1, 6)
+        for k, got in enumerate(counts.to_numpy()):
+            members = w[index == k]
+            reference = exact_sum(members)
+            bound = max(members.size - 1, 0) * Fraction(U64) * exact_sum(np.abs(members))
+            worst = max(worst, ratio(abs(Fraction(float(got)) - reference), bound))
+    check("histogram_weighted", worst)
+
+
+# --- Weighted moments ----------------------------------------------------------------------------
+
+
+def weighted_cases():
+    for n in [1, 2, 9, 100, 129, 1000, 8193]:
+        rng = np.random.default_rng(20 + n)
+        for k, kind in enumerate(["uniform", "normal", "shifted", "wide"]):
+            x = data(kind, n, 77 * n + k)
+            w = rng.uniform(0, 3, n)
+            w[rng.random(n) < 0.1] = 0.0
+            w[0] = max(w[0], 0.5)
+            yield n, kind, x, w
+
+
+def test_weighted_mean():
+    worst = 0.0
+    for n, _, x, w in weighted_cases():
+        for dtype in (np.float64, np.float32):
+            xs, ws = narrow(x, dtype), w.astype(dtype)
+            got = Fraction(float(pyst.mean(as_pyst(xs, dtype), weights=as_pyst(ws, dtype))))
+            ex, ew = exact(xs), exact(ws)
+            total = sum(ew, Fraction(0))
+            reference = sum((a * b for a, b in zip(ex, ew, strict=True)), Fraction(0)) / total
+            absolute = sum((abs(a * b) for a, b in zip(ex, ew, strict=True)), Fraction(0))
+            spread = (absolute + abs(reference) * sum(abs(b) for b in ew)) / abs(total)
+            bound = Fraction(U64) * (abs(reference) + (sum_depth(n) + 1) * spread)
+            if dtype == np.float32:
+                bound += Fraction(U32) * abs(reference)
+            worst = max(worst, ratio(abs(got - reference), bound))
+    check("mean_weighted", worst)
+
+
+def exact_weighted_variance(xs, ws, ddof: int) -> tuple[Fraction, Fraction]:
+    """sum w (x - m)^2 / (sum w - ddof) and the condition number sqrt(1 + W m^2 / S)."""
+    ex, ew = exact(xs), exact(ws)
+    total = sum(ew, Fraction(0))
+    mean = sum((a * b for a, b in zip(ex, ew, strict=True)), Fraction(0)) / total
+    squares = sum((b * (a - mean) ** 2 for a, b in zip(ex, ew, strict=True)), Fraction(0))
+    condition = math.sqrt(1 + float(total * mean**2 / squares)) if squares else 1.0
+    return squares / (total - ddof), Fraction(condition)
+
+
+@pytest.mark.parametrize("name", ["var", "std"])
+def test_weighted_var_and_std(name):
+    function = getattr(pyst, name)
+    worst = 0.0
+    for n, kind, x, w in weighted_cases():
+        if n < 2 or kind not in ("normal", "shifted"):
+            continue
+        for dtype, eps in ((np.float64, EPS64), (np.float32, EPS32)):
+            xs, ws = x.astype(dtype), w.astype(dtype)
+            for ddof in (0, 1):
+                variance, condition = exact_weighted_variance(xs, ws, ddof)
+                if variance <= 0:
+                    continue
+                got = function(as_pyst(xs, dtype), ddof=ddof, weights=as_pyst(ws, dtype))
+                if name == "std":
+                    measure = variance_measure(float(got) ** 2, variance, condition, n, eps) / 2
+                else:
+                    measure = variance_measure(got, variance, condition, n, eps)
+                worst = max(worst, measure)
+    check(f"{name}_weighted", worst)
+
+
+# --- nan = "omit" --------------------------------------------------------------------------------
+
+
+def with_nans(x: np.ndarray, seed: int) -> np.ndarray:
+    """x with about a tenth of its values replaced by nan."""
+    rng = np.random.default_rng(seed)
+    y = x.copy()
+    y[rng.random(x.size) < 0.1] = np.nan
+    return y
+
+
+def test_sum_and_mean_omit():
+    worst_sum = worst_mean = 0.0
+    for n, _, x in cases(sizes=[1, 2, 9, 100, 129, 1000, 8193, 30000]):
+        for dtype in (np.float64, np.float32):
+            xs = with_nans(narrow(x, dtype), n)
+            kept = xs[~np.isnan(xs)]
+            reference = exact_sum(kept)
+            got = Fraction(float(pyst.sum(as_pyst(xs, dtype), nan="omit")))
+            bound = sum_depth(n) * Fraction(U64) * exact_sum(np.abs(kept))
+            if dtype == np.float32:
+                bound += Fraction(U32) * abs(reference)
+            worst_sum = max(worst_sum, ratio(abs(got - reference), bound))
+            if kept.size == 0:
+                continue
+            mean = reference / kept.size
+            got = Fraction(float(pyst.mean(as_pyst(xs, dtype), nan="omit")))
+            bound = Fraction(U64) * (abs(mean) + sum_depth(n) * exact_sum(np.abs(kept)) / kept.size)
+            if dtype == np.float32:
+                bound += Fraction(U32) * abs(mean)
+            worst_mean = max(worst_mean, ratio(abs(got - mean), bound))
+    check("sum_omit", worst_sum)
+    check("mean_omit", worst_mean)
+
+
+def test_prod_omit():
+    worst = 0.0
+    for n in [1, 2, 9, 100, 1000]:
+        rng = np.random.default_rng(n)
+        x = with_nans(np.exp(rng.uniform(-0.3, 0.3, n)) * rng.choice([-1.0, 1.0], n), n)
+        for dtype in (np.float64, np.float32):
+            xs = x.astype(dtype)
+            kept = xs[~np.isnan(xs)]
+            reference = exact_prod(kept)
+            got = Fraction(float(pyst.prod(as_pyst(xs, dtype), nan="omit")))
+            bound = max(kept.size - 1, 0) * Fraction(U64) * abs(reference)
+            if dtype == np.float32:
+                bound += Fraction(U32) * abs(reference)
+            worst = max(worst, ratio(abs(got - reference), bound))
+    check("prod_omit", worst)
+
+
+@pytest.mark.parametrize("name", ["var", "std"])
+def test_var_and_std_omit(name):
+    function = getattr(pyst, name)
+    worst = 0.0
+    for n, _, x in cases(sizes=[3, 9, 100, 129, 1000, 8193], kinds=["normal", "shifted"]):
+        for dtype, eps in ((np.float64, EPS64), (np.float32, EPS32)):
+            xs = with_nans(x.astype(dtype), n)
+            kept = xs[~np.isnan(xs)]
+            if kept.size < 3:
+                continue
+            for ddof in (0, 1):
+                variance, condition = exact_variance(kept, ddof)
+                got = function(as_pyst(xs, dtype), ddof=ddof, nan="omit")
+                if name == "std":
+                    got = float(got) ** 2
+                    measure = variance_measure(got, variance, condition, n, eps) / 2
+                else:
+                    measure = variance_measure(got, variance, condition, n, eps)
+                worst = max(worst, measure)
+    check(f"{name}_omit", worst)
+
+
+def test_cumsum_and_cumprod_omit():
+    worst_sum = worst_prod = 0.0
+    for _, _, x in cases(sizes=[1, 2, 9, 100, 3000]):
+        for dtype in (np.float64, np.float32):
+            xs = with_nans(narrow(x, dtype), x.size)
+            got = pyst.cumsum(as_pyst(xs, dtype), nan="omit").to_numpy()
+            running, absolute = Fraction(0), Fraction(0)
+            for k, (v, g) in enumerate(zip(xs, got, strict=True)):
+                if not math.isnan(v):
+                    running += Fraction(float(v))
+                    absolute += abs(Fraction(float(v)))
+                bound = k * Fraction(U64) * absolute
+                if dtype == np.float32:
+                    bound += Fraction(U32) * abs(running)
+                worst_sum = max(worst_sum, ratio(abs(Fraction(float(g)) - running), bound))
+    for n in [1, 2, 9, 100, 1000]:
+        rng = np.random.default_rng(n)
+        x = with_nans(np.exp(rng.uniform(-0.3, 0.3, n)) * rng.choice([-1.0, 1.0], n), n + 1)
+        for dtype in (np.float64, np.float32):
+            xs = x.astype(dtype)
+            got = pyst.cumprod(as_pyst(xs, dtype), nan="omit").to_numpy()
+            running = Fraction(1)
+            for k, (v, g) in enumerate(zip(xs, got, strict=True)):
+                if not math.isnan(v):
+                    running *= Fraction(float(v))
+                bound = k * Fraction(U64) * abs(running)
+                if dtype == np.float32:
+                    bound += Fraction(U32) * abs(running)
+                worst_prod = max(worst_prod, ratio(abs(Fraction(float(g)) - running), bound))
+    check("cumsum_omit", worst_sum)
+    check("cumprod_omit", worst_prod)
+
+
+def test_log_sum_exp_omit():
+    worst = 0.0
+    for n, x in soft_cases():
+        for dtype, eps in ((np.float64, EPS64), (np.float32, EPS32)):
+            xs = with_nans(x.astype(dtype), n)
+            kept = xs[~np.isnan(xs)]
+            if kept.size == 0:
+                continue
+            reference = lse_reference(kept)
+            got = pyst.log_sum_exp(as_pyst(xs, dtype), nan="omit")
+            scale = eps * (abs(float(reference)) + math.log2(2 * n))
+            worst = max(worst, float(abs(mpmath.mpf(float(got)) - reference)) / scale)
+    check("log_sum_exp_omit", worst)
+
+
+def test_quantile_omit():
+    worst = 0.0
+    rng = np.random.default_rng(13)
+    for n in [2, 5, 10, 101, 1000, 100000]:
+        for x in [rng.normal(0, 1, n), rng.uniform(1, 2, n)]:
+            xs = with_nans(x, n)
+            s = np.sort(xs[~np.isnan(xs)])
+            if s.size == 0:
+                continue
+            for p in [0.0, 1.0, 0.5, *rng.uniform(0, 1, 6)]:
+                got = Fraction(pyst.quantile(pyst.asarray(xs), q=float(p), nan="omit"))
+                reference, scale = quantile_reference(s, float(p), 1, 1)
+                error = abs(got - reference)
+                worst = max(worst, float(error / (Fraction(EPS64) * scale)) if scale else 0.0)
+    check("quantile_omit", worst)
+
+
+# --- Matrix products -----------------------------------------------------------------------------
+
+
+def product_bound(a_row, b_column, u: float) -> tuple[Fraction, Fraction, Fraction]:
+    """The exact sum of products (real and imaginary parts) and k u sum |a_p| |b_p|."""
+    re = im = Fraction(0)
+    scale = 0.0
+    for p, q in zip(a_row, b_column, strict=True):
+        pr, pi = Fraction(float(p.real)), Fraction(float(p.imag))
+        qr, qi = Fraction(float(q.real)), Fraction(float(q.imag))
+        re += pr * qr - pi * qi
+        im += pr * qi + pi * qr
+        scale += abs(complex(p)) * abs(complex(q))
+    return re, im, len(a_row) * Fraction(u) * Fraction(scale)
+
+
+def product_cases():
+    for k in [1, 2, 7, 64, 257, 1000]:
+        for kind in ["normal", "cancel", "wide"]:
+            if kind == "wide" and k > 257:
+                continue
+            a = data(kind, 3 * k, 31 * k).reshape(3, k)
+            b = data(kind, 4 * k, 37 * k).reshape(k, 4)
+            yield k, kind, a, b
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.float32, np.complex128, np.complex64])
+def test_matmul(dtype):
+    u = U32 if dtype in (np.float32, np.complex64) else U64
+    worst = 0.0
+    for _, kind, a, b in product_cases():
+        if kind == "wide" and dtype in (np.float32, np.complex64):
+            continue
+        if dtype in (np.complex128, np.complex64):
+            a = a + 1j * np.roll(a, 1)
+            b = b - 1j * np.roll(b, 1)
+        a, b = a.astype(dtype), b.astype(dtype)
+        got = (as_pyst(a, dtype) @ as_pyst(b, dtype)).to_numpy()
+        for i in range(a.shape[0]):
+            for j in range(b.shape[1]):
+                re, im, bound = product_bound(a[i], b[:, j], u)
+                g = complex(got[i, j])
+                worst = max(worst, ratio(abs(Fraction(g.real) - re), bound))
+                worst = max(worst, ratio(abs(Fraction(g.imag) - im), bound))
+    check("matmul_complex" if dtype in (np.complex128, np.complex64) else "matmul", worst)
+
+
+def einsum_reference(subscripts: str, operands) -> dict:
+    """Exact sums of products by direct enumeration, keyed by output index tuples."""
+    inputs, output = subscripts.split("->")
+    terms = inputs.split(",")
+    letters = sorted(set("".join(terms)))
+    extent = {}
+    for term, op in zip(terms, operands, strict=True):
+        for c, e in zip(term, op.shape, strict=True):
+            extent[c] = e
+    exact_ops = [np.vectorize(lambda v: Fraction(float(v)), otypes=[object])(op) for op in operands]
+    total: dict = {}
+    scale: dict = {}
+    for values in np.ndindex(*[extent[c] for c in letters]):
+        where = dict(zip(letters, values, strict=True))
+        product = Fraction(1)
+        for term, op in zip(terms, exact_ops, strict=True):
+            product *= op[tuple(where[c] for c in term)]
+        key = tuple(where[c] for c in output)
+        total[key] = total.get(key, Fraction(0)) + product
+        scale[key] = scale.get(key, Fraction(0)) + abs(product)
+    return total, scale
+
+
+EINSUM_CASES = [
+    ("ij,jk->ik", [(3, 50), (50, 4)]),
+    ("i,i->", [(300,)] * 2),
+    ("ii->", [(40, 40)]),
+    ("ij->j", [(60, 5)]),
+    ("ijk,jl,kl->i", [(2, 6, 7), (6, 5), (7, 5)]),
+    ("ij,ij,ij->i", [(4, 30)] * 3),
+]
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+def test_einsum(dtype):
+    worst = 0.0
+    for index, (subscripts, shapes) in enumerate(EINSUM_CASES):
+        for kind in ["normal", "cancel", "wide"]:
+            if kind == "wide" and dtype == np.float32:
+                continue
+            operands = [
+                narrow(data(kind, math.prod(s), 41 * index + t), dtype).reshape(s)
+                for t, s in enumerate(shapes)
+            ]
+            got = pyst.einsum(subscripts, [as_pyst(op, dtype) for op in operands])
+            got = np.asarray(got.to_numpy() if isinstance(got, pyst.ndarray) else got)
+            total, scale = einsum_reference(subscripts, operands)
+            count = count_terms(subscripts, shapes) + len(operands) - 1
+            for key, reference in total.items():
+                value = Fraction(float(got[key] if key else got))
+                bound = count * Fraction(U64) * scale[key]
+                if dtype == np.float32:
+                    bound += Fraction(U32) * abs(reference)
+                worst = max(worst, ratio(abs(value - reference), bound))
+    check("einsum", worst)
+
+
+def count_terms(subscripts: str, shapes) -> int:
+    """The number of products summed into each output element."""
+    inputs, output = subscripts.split("->")
+    extent = {}
+    for term, shape in zip(inputs.split(","), shapes, strict=True):
+        for c, e in zip(term, shape, strict=True):
+            extent[c] = e
+    return math.prod(e for c, e in extent.items() if c not in output)
 
 
 @pytest.mark.deep

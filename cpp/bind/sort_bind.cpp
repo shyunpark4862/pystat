@@ -24,6 +24,7 @@
 #include "array/cast.hpp"
 #include "array/elementwise.hpp"
 #include "array/reduce.hpp"
+#include "array/spacing.hpp"
 #include "array/string_heap.hpp"
 #include "base/error.hpp"
 #include "base/thread_pool.hpp"
@@ -1310,11 +1311,9 @@ void bind_sort(nb::module_& m) {
                     lo -= 0.5;
                     hi += 0.5;
                 }
-                for (std::int64_t k = 0; k <= count; ++k) {
-                    edges[d].push_back(k == count ? hi
-                                                  : lo + (hi - lo) * static_cast<double>(k) /
-                                                             static_cast<double>(count));
-                }
+                // The points of linspace(lo, hi, count + 1).
+                edges[d].resize(static_cast<std::size_t>(count) + 1);
+                linspace_fill(lo, hi, count + 1, true, edges[d].data());
             }
             Shape shape;
             for (const auto& e : edges) {

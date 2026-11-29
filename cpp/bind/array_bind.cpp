@@ -22,6 +22,7 @@
 #include "array/cast.hpp"
 #include "array/format.hpp"
 #include "array/ndarray.hpp"
+#include "array/spacing.hpp"
 #include "base/error.hpp"
 #include "bind/bindings.hpp"
 #include "bind/convert.hpp"
@@ -808,12 +809,15 @@ NDArray arange(nb::handle start, nb::handle stop, nb::handle step, nb::handle dt
             throw ValueError("arange: step must not be zero; pass a nonzero step, for example "
                              "step=0.5");
         }
-        double count = std::ceil((b - a) / s);
-        std::int64_t n = count > 0 ? static_cast<std::int64_t>(count) : 0;
+        std::int64_t n = arange_count(a, b, s);
+        if (n < 0) {
+            throw ValueError("arange: too many elements; use a larger step or a shorter range");
+        }
         out = NDArray::allocate(DType::Float64, {n});
         auto* p = reinterpret_cast<double*>(out.data());
+        // start + i step rounded once.
         for (std::int64_t i = 0; i < n; ++i) {
-            p[i] = a + static_cast<double>(i) * s;
+            p[i] = std::fma(static_cast<double>(i), s, a);
         }
     }
     if (dtype_value.is_none()) {
@@ -837,24 +841,7 @@ NDArray linspace(double start, double stop, nb::handle num_value, bool endpoint,
                          "; give the number of values");
     }
     NDArray out = NDArray::allocate(DType::Float64, {num});
-    auto* p = reinterpret_cast<double*>(out.data());
-    std::int64_t div = endpoint ? num - 1 : num;
-    if (div <= 0) {
-        if (num == 1) {
-            p[0] = start;
-        }
-    } else {
-        double step = (stop - start) / static_cast<double>(div);
-        // Points in the second half are measured from the far end, which keeps the error of
-        // both halves symmetric and makes the last point exactly `stop`.
-        for (std::int64_t i = 0; i < num; ++i) {
-            p[i] = 2 * i < div ? start + static_cast<double>(i) * step
-                               : stop - static_cast<double>(div - i) * step;
-        }
-        if (endpoint) {
-            p[num - 1] = stop;
-        }
-    }
+    linspace_fill(start, stop, num, endpoint, reinterpret_cast<double*>(out.data()));
     DType dtype =
         dtype_value.is_none() ? DType::Float64 : dtype_arg(dtype_value, "linspace", "dtype");
     if (dtype == DType::Float64) {
