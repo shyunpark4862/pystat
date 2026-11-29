@@ -355,9 +355,9 @@ IterativeResult iterative_solve(const Operator& a, const NDArray& b, const Itera
                          "0");
     }
     std::int64_t max_iter = o.max_iter.value_or(std::max<std::int64_t>(1000, 10 * n));
-    if (max_iter < 0) {
-        throw ValueError("iterative_solve: max_iter must not be negative; pass max_iter >= 0 "
-                         "or None");
+    if (max_iter < 1) {
+        throw ValueError("iterative_solve: max_iter must be at least 1; pass max_iter=1 or more, "
+                         "or None for the default");
     }
     if (o.x0.buffer() && o.x0.size() != n) {
         throw ValueError("iterative_solve: x0 must have " + std::to_string(n) +

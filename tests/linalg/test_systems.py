@@ -42,7 +42,7 @@ def test_arguments_are_checked(rng):
         L.solve([[1.0]], arr([1.0]))
     with pytest.raises(ValueError, match="two dimensions"):
         L.det(arr([1.0, 2.0]))
-    with pytest.raises(ValueError, match="unknown structure"):
+    with pytest.raises(ValueError, match="structure must be"):
         L.solve(arr(np.eye(2)), arr([1.0, 2.0]), structure="banded")
     with pytest.raises(ValueError, match="unit_diagonal"):
         L.solve(arr(np.eye(2)), arr([1.0, 2.0]), unit_diagonal=True)

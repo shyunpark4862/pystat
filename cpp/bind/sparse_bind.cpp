@@ -25,6 +25,9 @@
 #include "base/error.hpp"
 #include "bind/bindings.hpp"
 #include "bind/convert.hpp"
+#include "bind/linalg_args.hpp"
+#include "linalg/blas.hpp"
+#include "linalg/element.hpp"
 #include "linalg/operator.hpp"
 #include "sparse/arith.hpp"
 #include "sparse/expm.hpp"
@@ -41,17 +44,16 @@ namespace {
 
 namespace sp = pyst::sparse;
 namespace la = pyst::linalg;
+using la::detail::is_complex;
+using la::detail::visit_float;
+using linalg_args::choice_arg;
 using sp::SparseMatrix;
-using sp::detail::visit_float;
 
 const char* kStateName = "pystat.sparse.SparseMatrix";
 
+/** A data argument of numbers: a pystat.ndarray of any dtype but string. */
 NDArray array_arg(nb::handle value, const char* function, const char* name) {
-    if (!nb::isinstance<NDArray>(value)) {
-        throw TypeError(std::string(function) + ": expected pystat.ndarray for '" + name +
-                        "', got " + nb::type_name(value.type()).c_str() + array_hint(value, name));
-    }
-    NDArray a = nb::cast<NDArray>(value);
+    NDArray a = linalg_args::array_arg(value, function, name);
     if (a.dtype() == DType::String) {
         throw TypeError(std::string(function) +
                         ": sparse matrices hold numbers, not strings; convert numbers stored "
@@ -59,6 +61,11 @@ NDArray array_arg(nb::handle value, const char* function, const char* name) {
                         name + ".astype(pyst.float64)");
     }
     return a;
+}
+
+/** The storage format option: true for "csr". */
+bool format_arg(nb::handle value, const char* function) {
+    return choice_arg(value, function, "format", {"csr", "csc"}) == "csr";
 }
 
 /** values: an array, or a Python scalar stored as a one-element array. */
@@ -240,29 +247,11 @@ nb::object get_item(const SparseMatrix& a, nb::handle key) {
     return nb::cast(sp::select(a, r.selection, c.selection));
 }
 
-template <class V>
-NDArray to_array(const std::vector<V>& v, DType d) {
-    NDArray a = NDArray::allocate(d, {static_cast<std::int64_t>(v.size())});
-    if (!v.empty()) {
-        std::memcpy(a.data(), v.data(), v.size() * sizeof(V));
-    }
-    return a;
-}
-
-template <class V>
-std::vector<V> from_array(nb::handle h) {
-    NDArray a = nb::cast<NDArray>(h);
-    std::vector<V> v(static_cast<std::size_t>(a.size()));
-    if (!v.empty()) {
-        std::memcpy(v.data(), a.c_contiguous() ? a.data() : a.copy().data(), v.size() * sizeof(V));
-    }
-    return v;
-}
-
 const char* kFactorState = "pystat.sparse.results.Factor";
 
 nb::tuple factor_state(const sp::Factor& f) {
     const sp::Symbolic& s = *f.symbolic;
+    std::vector<NDArray> sym = sp::symbolic_to_arrays(s);
     nb::list items;
     items.append(nb::cast(kFactorState));
     items.append(nb::cast(1));
@@ -272,23 +261,17 @@ nb::tuple factor_state(const sp::Factor& f) {
     items.append(nb::cast(f.cols));
     items.append(nb::cast(std::string(info(f.dtype).name)));
     items.append(nb::cast(s.n));
-    items.append(nb::cast(to_array(s.perm, DType::Int32)));
-    items.append(nb::cast(to_array(s.super, DType::Int64)));
-    items.append(nb::cast(to_array(s.rows_ptr, DType::Int64)));
-    items.append(nb::cast(to_array(s.rows, DType::Int32)));
-    items.append(nb::cast(to_array(s.value_ptr, DType::Int64)));
-    items.append(nb::cast(to_array(s.col_super, DType::Int32)));
-    items.append(nb::cast(to_array(s.amap, DType::Int64)));
-    items.append(nb::cast(to_array(s.aconj, DType::UInt8)));
+    // The arrays of the analysis, with a's format and the factor's values among them.
+    for (std::size_t i = 0; i < 8; ++i) {
+        items.append(nb::cast(sym[i]));
+    }
     items.append(nb::cast(s.a_csr));
-    items.append(nb::cast(s.a_indptr));
-    items.append(nb::cast(s.a_indices));
+    items.append(nb::cast(sym[8]));
+    items.append(nb::cast(sym[9]));
     items.append(nb::cast(f.values));
-    items.append(nb::cast(to_array(s.sparent, DType::Int64)));
-    items.append(nb::cast(to_array(s.lptr, DType::Int64)));
-    items.append(nb::cast(to_array(s.lrow, DType::Int32)));
-    items.append(nb::cast(to_array(s.lsrc, DType::Int64)));
-    items.append(nb::cast(to_array(s.lconj, DType::UInt8)));
+    for (std::size_t i = 10; i < sym.size(); ++i) {
+        items.append(nb::cast(sym[i]));
+    }
     nb::list parts;
     for (const NDArray& a : sp::parts_to_arrays(f)) {
         parts.append(nb::cast(a));
@@ -297,37 +280,48 @@ nb::tuple factor_state(const sp::Factor& f) {
     return nb::tuple(items);
 }
 
-sp::Factor factor_from_state(const nb::tuple& t) {
-    if (t.size() != 26 || nb::cast<std::string>(t[0]) != kFactorState || nb::cast<int>(t[1]) != 1) {
-        throw ValueError("Factor: unrecognized saved state; restore only states saved by "
-                         "pickle from a pystat Factor");
+[[noreturn]] void unrecognized_factor_state() {
+    throw ValueError("Factor: unrecognized saved state; restore only states saved by pickle from "
+                     "a pystat Factor");
+}
+
+/** Item i of a saved state, which must be an array. */
+NDArray state_array(const nb::tuple& t, std::size_t i) {
+    if (!nb::isinstance<NDArray>(t[i])) {
+        unrecognized_factor_state();
     }
-    auto s = std::make_shared<sp::Symbolic>();
+    return nb::cast<NDArray>(t[i]);
+}
+
+sp::Factor factor_from_state(const nb::tuple& t) {
+    if (t.size() != 26 || !nb::isinstance<nb::str>(t[0]) || !nb::isinstance<nb::str>(t[2]) ||
+        !nb::isinstance<nb::str>(t[3]) || !nb::isinstance<nb::str>(t[6]) ||
+        !nb::isinstance<nb::tuple>(t[25])) {
+        unrecognized_factor_state();
+    }
+    if (nb::cast<std::string>(t[0]) != kFactorState || !nb::isinstance<nb::int_>(t[1]) ||
+        nb::cast<int>(t[1]) != 1) {
+        unrecognized_factor_state();
+    }
     sp::Factor f;
     std::optional<sp::FactorKind> kind = sp::factor_kind_from_name(nb::cast<std::string>(t[2]));
     std::optional<DType> dtype = dtype_from_name(nb::cast<std::string>(t[6]));
     if (!kind || !dtype) {
-        throw ValueError("Factor: unrecognized saved state; restore only states saved by "
-                         "pickle from a pystat Factor");
+        unrecognized_factor_state();
     }
     f.kind = *kind;
     f.ordering = nb::cast<std::string>(t[3]);
-    f.rows = nb::cast<std::int64_t>(t[4]);
-    f.cols = nb::cast<std::int64_t>(t[5]);
+    f.rows = index_arg(t[4], "Factor", "rows");
+    f.cols = index_arg(t[5], "Factor", "cols");
     f.dtype = *dtype;
-    s->n = nb::cast<std::int64_t>(t[7]);
-    s->perm = from_array<std::int32_t>(t[8]);
-    s->super = from_array<std::int64_t>(t[9]);
-    s->rows_ptr = from_array<std::int64_t>(t[10]);
-    s->rows = from_array<std::int32_t>(t[11]);
-    s->value_ptr = from_array<std::int64_t>(t[12]);
-    s->col_super = from_array<std::int32_t>(t[13]);
-    s->amap = from_array<std::int64_t>(t[14]);
-    s->aconj = from_array<char>(t[15]);
-    s->a_csr = nb::cast<bool>(t[16]);
-    s->a_indptr = nb::cast<NDArray>(t[17]);
-    s->a_indices = nb::cast<NDArray>(t[18]);
-    f.values = nb::cast<NDArray>(t[19]);
+    std::vector<NDArray> sym;
+    for (std::size_t i :
+         {8UL, 9UL, 10UL, 11UL, 12UL, 13UL, 14UL, 15UL, 17UL, 18UL, 20UL, 21UL, 22UL, 23UL, 24UL}) {
+        sym.push_back(state_array(t, i));
+    }
+    f.symbolic =
+        sp::symbolic_from_arrays(index_arg(t[7], "Factor", "n"), nb::cast<bool>(t[16]), sym);
+    f.values = state_array(t, 19);
     if (f.values.ndim() != 1 || f.values.dtype() != f.dtype) {
         throw ValueError("Factor: the saved values must be a 1-d " +
                          std::string(info(f.dtype).name) +
@@ -336,17 +330,14 @@ sp::Factor factor_from_state(const nb::tuple& t) {
     if (!f.values.c_contiguous()) {
         f.values = f.values.copy();
     }
-    s->sparent = from_array<std::int64_t>(t[20]);
-    s->lptr = from_array<std::int64_t>(t[21]);
-    s->lrow = from_array<std::int32_t>(t[22]);
-    s->lsrc = from_array<std::int64_t>(t[23]);
-    s->lconj = from_array<char>(t[24]);
     std::vector<NDArray> parts;
     for (nb::handle h : nb::borrow<nb::tuple>(t[25])) {
+        if (!nb::isinstance<NDArray>(h)) {
+            unrecognized_factor_state();
+        }
         parts.push_back(nb::cast<NDArray>(h));
     }
     f.parts = sp::parts_from_arrays(f.kind, f.dtype, parts);
-    f.symbolic = s;
     return f;
 }
 
@@ -359,52 +350,17 @@ const sp::Factor& factor_arg(nb::handle h, const char* function) {
     return nb::cast<const sp::Factor&>(h);
 }
 
-DType floating(DType d) {
-    switch (d) {
-    case DType::Float32:
-    case DType::Float64:
-    case DType::Complex64:
-    case DType::Complex128:
-        return d;
-    default:
-        return DType::Float64;
-    }
-}
-
-bool complex_dtype(DType d) {
-    return d == DType::Complex64 || d == DType::Complex128;
-}
-
-nb::object iterative_result(const sp::IterativeResult& r, const char* function) {
-    if (!r.converged) {
-        nb::object warning = nb::module_::import_("pystat.warnings").attr("ConvergenceWarning");
-        std::string message = std::string(function) + ": no convergence in " +
-                              std::to_string(r.iterations) + " iterations (residual norm " +
-                              std::to_string(r.residual_norm) + ")" +
-                              (std::string(function) == "iterative_least_squares"
-                                   ? "; raise max_iter or loosen rtol and normal_rtol"
-                                   : "; raise max_iter, loosen rtol or add a preconditioner");
-        if (PyErr_WarnEx(warning.ptr(), message.c_str(), 1) != 0) {
-            throw nb::python_error();
-        }
-    }
+/** The result of an iterative method, with a ConvergenceWarning when it did not converge;
+ * `fix` says how to reach convergence. */
+nb::object iterative_result(const sp::IterativeResult& r, const char* function, const char* fix) {
+    linalg_args::warn_not_converged(function, r.converged ? 0 : 1, 1,
+                                    "systems did not converge in " + std::to_string(r.iterations) +
+                                        " iterations (residual norm " +
+                                        linalg_args::short_number(r.residual_norm) + ")",
+                                    std::string("and hold the last iterate; ") + fix);
     nb::object cls = nb::module_::import_("pystat.sparse.results").attr("IterativeResult");
     return cls(nb::cast(r.x), nb::cast(r.converged), nb::cast(r.iterations),
                nb::cast(r.residual_norm));
-}
-
-std::optional<double> optional_float(nb::handle h) {
-    if (h.is_none()) {
-        return std::nullopt;
-    }
-    return nb::cast<double>(h);
-}
-
-std::optional<std::int64_t> optional_index(nb::handle h, const char* function, const char* name) {
-    if (h.is_none()) {
-        return std::nullopt;
-    }
-    return index_arg(h, function, name);
 }
 
 /** A zero-dimensional zero of dtype d. */
@@ -441,7 +397,7 @@ void store(const NDArray& r, void* y, std::int64_t n, DType d, const char* what)
                         " dimensions; return a one-dimensional array of " + std::to_string(n) +
                         " values");
     }
-    if (!complex_dtype(d) && complex_dtype(r.dtype())) {
+    if (!is_complex(d) && is_complex(r.dtype())) {
         throw TypeError(std::string(what) +
                         ": a product returned complex values for a real problem; give the "
                         "operator a complex dtype");
@@ -473,30 +429,16 @@ la::MapFunction python_product(std::shared_ptr<nb::object> obj, const char* meth
     };
 }
 
-/** y = a x for a dense matrix (C order) of dtype T by BLAS. */
+/** y = a x (aᴴ x with `adjoint`) for a dense matrix (C order) of dtype T by BLAS. */
 template <class T>
 void dense_product(const NDArray& a, const T* x, T* y, bool adjoint) {
-    auto m = static_cast<int>(a.shape()[0]), n = static_cast<int>(a.shape()[1]);
-    const T* p = reinterpret_cast<const T*>(a.data());
+    std::int64_t m = a.shape()[0], n = a.shape()[1];
     if (m == 0 || n == 0) {
         std::fill(y, y + (adjoint ? n : m), T{});
         return;
     }
-    CBLAS_TRANSPOSE t = !adjoint                      ? CblasNoTrans
-                        : std::is_floating_point_v<T> ? CblasTrans
-                                                      : CblasConjTrans;
-    if constexpr (std::is_same_v<T, double>) {
-        cblas_dgemv(CblasRowMajor, t, m, n, 1.0, p, n, x, 1, 0.0, y, 1);
-    } else if constexpr (std::is_same_v<T, float>) {
-        cblas_sgemv(CblasRowMajor, t, m, n, 1.0F, p, n, x, 1, 0.0F, y, 1);
-    } else {
-        T one(1), zero(0);
-        if constexpr (std::is_same_v<T, std::complex<double>>) {
-            cblas_zgemv(CblasRowMajor, t, m, n, &one, p, n, x, 1, &zero, y, 1);
-        } else {
-            cblas_cgemv(CblasRowMajor, t, m, n, &one, p, n, x, 1, &zero, y, 1);
-        }
-    }
+    la::blas::gemv(CblasRowMajor, la::blas::adjoint_if<T>(adjoint), m, n, T(1),
+                   reinterpret_cast<const T*>(a.data()), n, x, 1, T(0), y, 1);
 }
 
 } // namespace
@@ -552,7 +494,7 @@ la::Operator operator_arg(nb::handle h, const char* function, const char* name, 
         SparseMatrix a = nb::cast<SparseMatrix>(h);
         op.rows = a.rows;
         op.cols = a.cols;
-        op.dtype = floating(a.dtype());
+        op.dtype = la::detail::float_dtype(a.dtype());
         op.has_adjoint = true;
         op.realize = [a](DType d, bool adjoint) {
             return sparse_map(a, d, adjoint);
@@ -568,7 +510,7 @@ la::Operator operator_arg(nb::handle h, const char* function, const char* name, 
         }
         op.rows = a.shape()[0];
         op.cols = a.shape()[1];
-        op.dtype = floating(a.dtype());
+        op.dtype = la::detail::float_dtype(a.dtype());
         op.has_adjoint = true;
         op.realize = [a](DType d, bool) {
             return dense_map(a, d);
@@ -753,10 +695,10 @@ void bind_sparse(nb::module_& parent) {
             "Return a copy with the values converted to `dtype` by the casting rules.")
         .def(
             "asformat",
-            [](const SparseMatrix& a, const std::string& format) {
-                return sp::asformat(a, sp::parse_format(format, "asformat"));
+            [](const SparseMatrix& a, nb::handle format) {
+                return sp::asformat(a, format_arg(format, "asformat"));
             },
-            nb::arg("format"), "Return the matrix in the given storage format (a copy).")
+            nb::arg("format").none(), "Return the matrix in the given storage format (a copy).")
         .def("__getitem__", &get_item, nb::arg("key").none())
         .def(
             "__matmul__",
@@ -906,11 +848,15 @@ void bind_sparse(nb::module_& parent) {
 
     m.def(
         "factorize",
-        [](nb::handle a, const std::string& kind, const std::string& ordering) {
+        [](nb::handle a, nb::handle kind_value, nb::handle ordering_value) {
+            std::string kind =
+                choice_arg(kind_value, "factorize", "kind", {"cholesky", "ldlt", "lu", "qr"});
+            std::string ordering = choice_arg(ordering_value, "factorize", "ordering",
+                                              {"default", "amd", "colamd", "natural"});
             SparseMatrix m = matrix_arg(a, "factorize");
             return without_gil([&] { return sp::factorize(m, kind, ordering); });
         },
-        nb::arg("a"), nb::kw_only(), nb::arg("kind"), nb::arg("ordering") = "default",
+        nb::arg("a"), nb::kw_only(), nb::arg("kind").none(), nb::arg("ordering").none() = "default",
         "Factor a sparse matrix for repeated solves: kind=\"cholesky\" for Hermitian positive "
         "definite and kind=\"ldlt\" for Hermitian indefinite matrices (both read the lower "
         "triangle), kind=\"lu\" for general square and kind=\"qr\" for rectangular matrices "
@@ -918,11 +864,13 @@ void bind_sparse(nb::module_& parent) {
         "\"default\", \"amd\", \"colamd\" (lu and qr) or \"natural\".");
     m.def(
         "incomplete_factorize",
-        [](nb::handle a, const std::string& kind) {
+        [](nb::handle a, nb::handle kind_value) {
+            std::string kind =
+                choice_arg(kind_value, "incomplete_factorize", "kind", {"lu", "cholesky"});
             SparseMatrix m = matrix_arg(a, "incomplete_factorize");
             return without_gil([&] { return sp::incomplete_factorize(m, kind); });
         },
-        nb::arg("a"), nb::kw_only(), nb::arg("kind") = "lu",
+        nb::arg("a"), nb::kw_only(), nb::arg("kind").none() = "lu",
         "ILU(0) (kind=\"lu\") or IC(0) (kind=\"cholesky\") on a's own pattern, a Factor for "
         "preconditioning iterative_solve.");
     m.def(
@@ -956,16 +904,16 @@ void bind_sparse(nb::module_& parent) {
 
     m.def(
         "iterative_solve",
-        [](nb::handle a, nb::handle b, const std::string& method, nb::handle x0, nb::handle rtol,
-           double atol, nb::handle max_iter, nb::handle restart, nb::handle preconditioner) {
+        [](nb::handle a, nb::handle b, nb::handle method, nb::handle x0, nb::handle rtol,
+           nb::handle atol, nb::handle max_iter, nb::handle restart, nb::handle preconditioner) {
             const char* f = "iterative_solve";
-            la::Operator op = operator_arg(a, f, "a", false);
             sp::IterativeOptions o;
-            o.method = method;
-            o.rtol = optional_float(rtol);
-            o.atol = atol;
-            o.max_iter = optional_index(max_iter, f, "max_iter");
-            o.restart = optional_index(restart, f, "restart");
+            o.method = choice_arg(method, f, "method", {"cg", "minres", "gmres", "bicgstab"});
+            o.rtol = linalg_args::tolerance_arg(rtol, f, "rtol");
+            o.atol = linalg_args::non_negative_arg(atol, f, "atol");
+            o.max_iter = linalg_args::count_arg(max_iter, f, "max_iter", 1);
+            o.restart = linalg_args::count_arg(restart, f, "restart", 1);
+            la::Operator op = operator_arg(a, f, "a", false);
             if (!x0.is_none()) {
                 o.x0 = array_arg(x0, f, "x0");
             }
@@ -982,11 +930,12 @@ void bind_sparse(nb::module_& parent) {
             }
             NDArray rhs = array_arg(b, f, "b");
             sp::IterativeResult r = without_gil([&] { return sp::iterative_solve(op, rhs, o); });
-            return iterative_result(r, f);
+            return iterative_result(r, f, "raise max_iter, loosen rtol or add a preconditioner");
         },
-        nb::arg("a"), nb::arg("b"), nb::kw_only(), nb::arg("method"), nb::arg("x0") = nb::none(),
-        nb::arg("rtol") = nb::none(), nb::arg("atol") = 0.0, nb::arg("max_iter") = nb::none(),
-        nb::arg("restart") = nb::none(), nb::arg("preconditioner") = nb::none(),
+        nb::arg("a"), nb::arg("b"), nb::kw_only(), nb::arg("method").none(),
+        nb::arg("x0") = nb::none(), nb::arg("rtol") = nb::none(), nb::arg("atol").none() = 0.0,
+        nb::arg("max_iter") = nb::none(), nb::arg("restart") = nb::none(),
+        nb::arg("preconditioner") = nb::none(),
         "Solve a x = b by a Krylov method: \"cg\" (Hermitian positive definite), \"minres\" "
         "(Hermitian), \"gmres\" or \"bicgstab\" (general); stops when ||b - a x|| <= max(rtol "
         "||b||, atol), rtol = sqrt(eps) by default. restart (gmres only, default min(n, 50)) is "
@@ -1035,7 +984,7 @@ void bind_sparse(nb::module_& parent) {
                 t0 = nb::cast<double>(t);
             } else if (nb::isinstance<NDArray>(t) && nb::cast<NDArray>(t).ndim() == 1) {
                 NDArray ta = nb::cast<NDArray>(t);
-                if (complex_dtype(ta.dtype()) || ta.dtype() == DType::String) {
+                if (is_complex(ta.dtype()) || ta.dtype() == DType::String) {
                     throw TypeError(std::string(f) + ": the times must be real, got dtype " +
                                     std::string(info(ta.dtype()).name) +
                                     "; convert with t.astype(pyst.float64)");
@@ -1053,7 +1002,7 @@ void bind_sparse(nb::module_& parent) {
             // The shift by the mean of the diagonal, and the 1-norm of a - mu I, when the
             // entries are known: exp(t a) = exp(t mu) exp(t (a - mu I)).
             sp::ExpmShift shift;
-            bool cx = complex_dtype(op.dtype) || complex_dtype(bb.dtype());
+            bool cx = is_complex(op.dtype) || is_complex(bb.dtype());
             auto known = [&](std::int64_t n, auto&& entries) {
                 using C = std::complex<double>;
                 std::vector<double> sums(static_cast<std::size_t>(n), 0.0);
@@ -1112,8 +1061,7 @@ void bind_sparse(nb::module_& parent) {
                     });
                 }
             }
-            bool single = (op.dtype == DType::Float32 || op.dtype == DType::Complex64) &&
-                          (bb.dtype() == DType::Float32 || bb.dtype() == DType::Complex64);
+            bool single = la::detail::is_single(op.dtype) && la::detail::is_single(bb.dtype());
             DType out = cx ? (single ? DType::Complex64 : DType::Complex128)
                            : (single ? DType::Float32 : DType::Float64);
             return without_gil([&] {
@@ -1127,22 +1075,24 @@ void bind_sparse(nb::module_& parent) {
         "of len(t), computed by steps between the sorted times. Computed in double precision.");
     m.def(
         "iterative_least_squares",
-        [](nb::handle a, nb::handle b, double damp, nb::handle rtol, nb::handle normal_rtol,
-           nb::handle max_iter, nb::handle x0) {
+        [](nb::handle a, nb::handle b, nb::handle damp_value, nb::handle rtol,
+           nb::handle normal_rtol, nb::handle max_iter, nb::handle x0) {
             const char* f = "iterative_least_squares";
+            double damp = linalg_args::non_negative_arg(damp_value, f, "damp");
+            std::optional<double> r1 = linalg_args::tolerance_arg(rtol, f, "rtol");
+            std::optional<double> r2 = linalg_args::tolerance_arg(normal_rtol, f, "normal_rtol");
+            std::optional<std::int64_t> limit = linalg_args::count_arg(max_iter, f, "max_iter", 1);
             la::Operator op = operator_arg(a, f, "a", false);
             NDArray start;
             if (!x0.is_none()) {
                 start = array_arg(x0, f, "x0");
             }
             NDArray rhs = array_arg(b, f, "b");
-            std::optional<double> r1 = optional_float(rtol), r2 = optional_float(normal_rtol);
-            std::optional<std::int64_t> limit = optional_index(max_iter, f, "max_iter");
             sp::IterativeResult r =
                 without_gil([&] { return sp::lsmr(op, rhs, damp, r1, r2, limit, start); });
-            return iterative_result(r, f);
+            return iterative_result(r, f, "raise max_iter or loosen rtol and normal_rtol");
         },
-        nb::arg("a"), nb::arg("b"), nb::kw_only(), nb::arg("damp") = 0.0,
+        nb::arg("a"), nb::arg("b"), nb::kw_only(), nb::arg("damp").none() = 0.0,
         nb::arg("rtol") = nb::none(), nb::arg("normal_rtol") = nb::none(),
         nb::arg("max_iter") = nb::none(), nb::arg("x0") = nb::none(),
         "LSMR for min ||a x - b||^2 + damp^2 ||x||^2. Stops when ||r|| <= rtol ||b|| + "
@@ -1152,35 +1102,35 @@ void bind_sparse(nb::module_& parent) {
     m.def(
         "from_coordinates",
         [](nb::handle rows, nb::handle cols, nb::handle values, nb::handle shape,
-           const std::string& format) {
+           nb::handle format) {
             const char* f = "from_coordinates";
             auto [r, c] = shape2(shape, f);
             return sp::from_coordinates(array_arg(rows, f, "rows"), array_arg(cols, f, "cols"),
-                                        values_arg(values, f), r, c, sp::parse_format(format, f));
+                                        values_arg(values, f), r, c, format_arg(format, f));
         },
         nb::arg("rows"), nb::arg("cols"), nb::arg("values"), nb::arg("shape"), nb::kw_only(),
-        nb::arg("format") = "csr",
+        nb::arg("format").none() = "csr",
         "The matrix with values[t] at (rows[t], cols[t]); duplicate coordinates are summed.");
     m.def(
         "from_components",
         [](nb::handle values, nb::handle indices, nb::handle indptr, nb::handle shape,
-           const std::string& format) {
+           nb::handle format) {
             const char* f = "from_components";
             auto [r, c] = shape2(shape, f);
-            return sp::from_components(
-                array_arg(values, f, "values"), array_arg(indices, f, "indices"),
-                array_arg(indptr, f, "indptr"), r, c, sp::parse_format(format, f));
+            return sp::from_components(array_arg(values, f, "values"),
+                                       array_arg(indices, f, "indices"),
+                                       array_arg(indptr, f, "indptr"), r, c, format_arg(format, f));
         },
         nb::arg("values"), nb::arg("indices"), nb::arg("indptr"), nb::arg("shape"), nb::kw_only(),
-        nb::arg("format"),
+        nb::arg("format").none(),
         "The matrix from compressed storage arrays, checked: sorted indices without duplicates.");
     m.def(
         "from_dense",
-        [](nb::handle x, const std::string& format) {
+        [](nb::handle x, nb::handle format) {
             return sp::from_dense(array_arg(x, "from_dense", "x"),
-                                  sp::parse_format(format, "from_dense"));
+                                  format_arg(format, "from_dense"));
         },
-        nb::arg("x"), nb::kw_only(), nb::arg("format") = "csr",
+        nb::arg("x"), nb::kw_only(), nb::arg("format").none() = "csr",
         "The nonzero entries of a two-dimensional array.");
     m.def(
         "to_dense", [](nb::handle a) { return sp::to_dense(matrix_arg(a, "to_dense")); },
@@ -1197,7 +1147,7 @@ void bind_sparse(nb::module_& parent) {
         "from_coordinates.");
     m.def(
         "from_diagonals",
-        [](nb::handle diagonals, nb::handle offsets, nb::handle shape, const std::string& format) {
+        [](nb::handle diagonals, nb::handle offsets, nb::handle shape, nb::handle format) {
             const char* f = "from_diagonals";
             auto [r, c] = shape2(shape, f);
             NDArray off;
@@ -1209,30 +1159,34 @@ void bind_sparse(nb::module_& parent) {
                 *reinterpret_cast<std::int64_t*>(off.data()) = k;
             }
             return sp::from_diagonals(array_arg(diagonals, f, "diagonals"), off, r, c,
-                                      sp::parse_format(format, f));
+                                      format_arg(format, f));
         },
         nb::arg("diagonals"), nb::arg("offsets"), nb::arg("shape"), nb::kw_only(),
-        nb::arg("format") = "csr",
+        nb::arg("format").none() = "csr",
         "The matrix with the given diagonals: row t of `diagonals` holds diagonal offsets[t] "
         "(0 the main, k > 0 above, k < 0 below), read from its first entry.");
     m.def(
         "drop_zeros",
-        [](nb::handle a, double tol) { return sp::drop_zeros(matrix_arg(a, "drop_zeros"), tol); },
-        nb::arg("a"), nb::kw_only(), nb::arg("tol") = 0.0,
+        [](nb::handle a, nb::handle tol) {
+            return sp::drop_zeros(matrix_arg(a, "drop_zeros"),
+                                  linalg_args::non_negative_arg(tol, "drop_zeros", "tol"));
+        },
+        nb::arg("a"), nb::kw_only(), nb::arg("tol").none() = 0.0,
         "The matrix without stored entries of magnitude at most tol (stored nan stays).");
     m.def(
         "random",
-        [](nb::handle shape, double density, nb::handle dtype, const std::string& format,
+        [](nb::handle shape, nb::handle density_value, nb::handle dtype, nb::handle format,
            nb::handle rng) {
             const char* f = "random";
             auto [r, c] = shape2(shape, f);
+            double density = float_arg(density_value, f, "density");
             DType d = dtype.is_none() ? DType::Float64 : dtype_arg(dtype, f, "dtype");
-            bool csr = sp::parse_format(format, f);
+            bool csr = format_arg(format, f);
             random::Draws draws = generator_arg(rng, f).reserve();
             return sp::random(r, c, density, d, csr, draws);
         },
-        nb::arg("shape"), nb::arg("density"), nb::kw_only(), nb::arg("dtype") = "float64",
-        nb::arg("format") = "csr", nb::arg("rng") = nb::none(),
+        nb::arg("shape"), nb::arg("density").none(), nb::kw_only(), nb::arg("dtype") = "float64",
+        nb::arg("format").none() = "csr", nb::arg("rng") = nb::none(),
         "A matrix with round(density * rows * cols) entries at uniformly chosen distinct "
         "positions, values uniform on [0, 1).");
 }

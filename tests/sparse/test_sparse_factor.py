@@ -120,6 +120,10 @@ def test_errors(spd):
         S.factorize(a, kind="cholesky", ordering="colamd")
     with pytest.raises(ValueError, match="ordering"):
         S.factorize(a, kind="cholesky", ordering="metis")
+    with pytest.raises(TypeError, match="expected a str for 'kind'"):
+        S.factorize(a, kind=None)
+    with pytest.raises(TypeError, match="expected a str for 'kind'"):
+        S.incomplete_factorize(a, kind=1)
     f = S.factorize(a, kind="cholesky")
     with pytest.raises(ValueError, match="rows"):
         S.factor_solve(f, pyst.asarray(np.ones(5)))
@@ -270,20 +274,33 @@ def test_lu_multifrontal(stencil, delays):
         )
 
 
-def test_lu_state_without_column_order():
-    # A saved LU state of seven part arrays (no column order) takes the analysis's ordering.
+def test_saved_state_is_checked():
     m = (ss.random(50, 50, density=0.05, random_state=4) + ss.eye(50)).tocsc()
     f = S.factorize(to_pyst(m), kind="lu", ordering="colamd")
     state = list(f.__getstate__())
-    parts = state[-1]
-    assert len(parts) == 8 and parts[7].size == 0
-    state[-1] = tuple(parts[:7])
-    g = type(f).__new__(type(f))
-    g.__setstate__(tuple(state))
-    b = np.arange(50.0)
+
+    def restore(s):
+        g = type(f).__new__(type(f))
+        g.__setstate__(tuple(s))
+        return g
+
+    b = pyst.asarray(np.arange(50.0))
     assert np.array_equal(
-        S.factor_solve(g, pyst.asarray(b)).to_numpy(), S.factor_solve(f, pyst.asarray(b)).to_numpy()
+        S.factor_solve(restore(state), b).to_numpy(), S.factor_solve(f, b).to_numpy()
     )
+    # The arrays of the analysis are checked: a dtype or dimension that does not match, or an
+    # object that is not an array, is a ValueError, never a read past the end.
+    for i, bad in [
+        (8, state[8].astype(pyst.int64)),
+        (9, state[9].astype(pyst.int32)),
+        (17, pyst.zeros((2, 2), dtype=pyst.int64)),
+        (14, [1, 2, 3]),
+        (-1, tuple(state[-1][:7])),
+    ]:
+        broken = list(state)
+        broken[i] = bad
+        with pytest.raises(ValueError, match="Factor"):
+            restore(broken)
 
 
 def test_lu_singular():

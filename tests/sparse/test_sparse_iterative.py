@@ -88,7 +88,11 @@ def test_options_and_preconditioners(lap):
 
 def test_not_converging_warns(lap):
     b = pyst.asarray(np.ones(400))
-    with pytest.warns(pyst.warnings.ConvergenceWarning, match="no convergence"):
+    with pytest.warns(
+        pyst.warnings.ConvergenceWarning,
+        match=r"^iterative_solve: 1 of 1 systems did not converge in 3 iterations \(residual "
+        r"norm 37\) and hold the last iterate; raise max_iter",
+    ):
         r = S.iterative_solve(to_pyst(lap), b, method="cg", max_iter=3)
     assert not r.converged and r.iterations == 3
 
@@ -133,6 +137,19 @@ def test_linear_operator(lap):
 
 def _double(x):
     return x * 2.0
+
+
+def test_linear_operator_scalars_promote_weakly():
+    single = S.LinearOperator((3, 3), lambda x: x, rmatvec=lambda y: y, dtype="float32")
+    # As in array arithmetic: a Python scalar keeps the precision (conventions section 3).
+    assert (single * 1j).dtype == pyst.complex64
+    assert (2.0 * single).dtype == pyst.float32
+    assert (-single).dtype == pyst.float32
+    x = pyst.asarray(np.ones(3, dtype=np.float32))
+    assert (x * 1j).dtype == (single * 1j).dtype
+    assert np.allclose(((single * 1j) @ x).to_numpy(), 1j * np.ones(3))
+    double = S.LinearOperator((3, 3), lambda x: x, dtype="float64")
+    assert (double * 1j).dtype == pyst.complex128
 
 
 def test_linear_operator_pickles():
@@ -225,6 +242,30 @@ def test_errors(lap):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         S.iterative_solve(a, pyst.asarray(np.zeros(400)), method="cg")
+
+
+def test_option_types_and_limits(lap):
+    a = to_pyst(lap)
+    b = pyst.asarray(np.ones(400))
+    with pytest.raises(TypeError, match="expected a str for 'method'"):
+        S.iterative_solve(a, b, method=1)
+    with pytest.raises(TypeError, match="rtol"):
+        S.iterative_solve(a, b, method="cg", rtol=True)
+    with pytest.raises(TypeError, match="atol"):
+        S.iterative_solve(a, b, method="cg", atol=None)
+    with pytest.raises(ValueError, match="atol must be a number >= 0"):
+        S.iterative_solve(a, b, method="cg", atol=-1.0)
+    with pytest.raises(ValueError, match="max_iter must be at least 1"):
+        S.iterative_solve(a, b, method="cg", max_iter=0)
+    with pytest.raises(ValueError, match="max_iter must be at least 1"):
+        S.iterative_least_squares(a, b, max_iter=0)
+    with pytest.raises(TypeError, match="normal_rtol"):
+        S.iterative_least_squares(a, b, normal_rtol="x")
+    with pytest.raises(TypeError, match="damp"):
+        S.iterative_least_squares(a, b, damp=False)
+    # rtol=0 is a valid tolerance: the solve runs to max_iter and reports no convergence.
+    with pytest.warns(pyst.warnings.ConvergenceWarning):
+        S.iterative_solve(a, b, method="cg", rtol=0.0, max_iter=2)
 
 
 def test_nan_right_hand_side_does_not_converge():

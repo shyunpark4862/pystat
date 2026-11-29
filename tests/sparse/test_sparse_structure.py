@@ -104,6 +104,8 @@ def test_drop_zeros():
     assert S.drop_zeros(a - a).nnz == 0
     with pytest.raises(ValueError, match="tol"):
         S.drop_zeros(z, tol=-1.0)
+    with pytest.raises(TypeError, match="tol"):
+        S.drop_zeros(z, tol=True)
 
 
 def test_norms(mats):

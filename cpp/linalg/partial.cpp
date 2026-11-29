@@ -359,14 +359,14 @@ PartialResult lanczos(const Operator& a, const PartialOptions& o, std::string wh
     return out;
 }
 
+} // namespace
+
 void check_k(std::int64_t k, std::int64_t n, const char* function) {
     if (k < 1 || k > n) {
         throw ValueError(std::string(function) + ": k must be in 1 .. " + std::to_string(n) +
                          ", got " + std::to_string(k) + "; pass a k in this range");
     }
 }
-
-} // namespace
 
 PartialResult partial_eigh(const Operator& a, const PartialOptions& o) {
     if (a.rows != a.cols) {

@@ -157,11 +157,7 @@ class LinearOperator:
                     f"the operand needs {self._shape[1]} rows"
                 )
             return self._apply(other)
-        if (
-            isinstance(other, _core.ndarray)
-            and other.ndim == 2
-            and not isinstance(other, LinearOperator)
-        ):
+        if isinstance(other, _core.ndarray) and other.ndim == 2:
             if other.shape[0] != self._shape[1]:
                 raise ValueError(
                     f"__matmul__: shapes {self._shape} and {other.shape} do not match; "
@@ -312,5 +308,6 @@ def _scale(a, s):
         def adjoint(y):
             return cs * a._apply_adjoint(y)
 
-    d = _promote(a.dtype, _core.complex128 if isinstance(s, complex) else a.dtype)
+    # A Python scalar promotes weakly, as in arithmetic: float32 times 1j is complex64.
+    d = (_core.zeros(1, dtype=a.dtype) * s).dtype
     return LinearOperator(a.shape, lambda x: s * a._apply(x), rmatvec=adjoint, dtype=d)

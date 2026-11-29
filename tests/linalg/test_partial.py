@@ -223,3 +223,45 @@ def test_options_of_one_mode(lap):
         L.partial_svd(a, 2, oversamples=10)
     with pytest.raises(TypeError, match="which"):
         eigh(a, 2, which=1)
+
+
+def test_empty_batch():
+    r = eigh(pyst.zeros((0, 5, 5)), 1)
+    assert r.w.shape == (0, 1) and r.v.shape == (0, 5, 1) and r.converged.shape == (0,)
+    assert r.w.dtype == pyst.float64 and r.v.dtype == pyst.float64
+    g = L.partial_eig(pyst.zeros((2, 0, 4, 4), dtype=pyst.float32), 2)
+    assert g.w.shape == (2, 0, 2) and g.v.shape == (2, 0, 4, 2) and g.w.dtype == pyst.complex64
+    s = L.partial_svd(pyst.zeros((0, 6, 4)), 2)
+    assert s.u.shape == (0, 6, 2) and s.s.shape == (0, 2) and s.vh.shape == (0, 2, 4)
+    with pytest.raises(ValueError, match="k must"):
+        eigh(pyst.zeros((0, 5, 5)), 6)
+
+
+def test_singular_dense_shift():
+    a = pyst.asarray(np.diag([1.0, 2.0, 3.0, 4.0]))
+    with pytest.raises(pyst.LinAlgError, match="singular"):
+        eigh(a, 1, sigma=2.0)
+    with pytest.raises(pyst.LinAlgError, match="singular"):
+        L.partial_eig(a, 1, sigma=3.0)
+
+
+def test_option_types_and_limits(lap):
+    a = to_pyst(lap)
+    with pytest.raises(TypeError, match="rtol"):
+        eigh(a, 2, rtol="x")
+    with pytest.raises(TypeError, match="rtol"):
+        eigh(a, 2, rtol=True)
+    with pytest.raises(ValueError, match="rtol"):
+        eigh(a, 2, rtol=-1.0)
+    with pytest.raises(ValueError, match="max_iter must be at least 1"):
+        eigh(a, 2, max_iter=0)
+    with pytest.raises(TypeError, match="sigma"):
+        eigh(a, 2, sigma="x")
+    with pytest.raises(TypeError, match="structure"):
+        L.partial_eig(a, 2, structure=1)
+    with pytest.raises(TypeError, match="method"):
+        L.partial_svd(a, 2, method=None)
+    with pytest.raises(ValueError, match="oversamples must be at least 0"):
+        L.partial_svd(a, 2, method="randomized", oversamples=-1)
+    with pytest.warns(pyst.warnings.ConvergenceWarning, match=r"^partial_eig: 1 of 1 matrices"):
+        eigh(a, 3, rtol=0, max_iter=1, rng=pyst.random.Generator(1))

@@ -258,9 +258,9 @@ def test_option_values_and_dtypes():
             f(i, ord=True)
     with pytest.raises(ValueError, match='ord must be 1, 2, inf or "fro"'):
         L.cond(i, ord="nuc")
-    with pytest.raises(ValueError, match="not accepted"):
+    with pytest.raises(ValueError, match="structure must be"):
         L.eig(i, structure="positive_definite")
-    with pytest.raises(ValueError, match="unknown structure"):
+    with pytest.raises(ValueError, match="structure must be"):
         L.expm(i, structure="normal")
     with pytest.raises(TypeError, match="complex symmetric"):
         L.eig(c, structure="symmetric")
@@ -272,6 +272,42 @@ def test_option_values_and_dtypes():
     a = p.to_numpy()
     lm = l.to_numpy()
     assert np.allclose(lm @ d.to_numpy() @ lm.T, np.array([[1.0, 2.0j], [2.0j, 1.0]])[a][:, a])
+
+
+def test_option_types():
+    i = arr(np.eye(2))
+    b = arr([1.0, 2.0])
+    # A wrong type is a TypeError, a value outside the set a ValueError (conventions section 7).
+    for call in (
+        lambda: L.solve(i, b, structure=3),
+        lambda: L.qr(i, mode=1),
+        lambda: L.cholesky(i, output=None),
+        lambda: L.polar(i, side=0),
+        lambda: L.least_squares(i, b, method=b"qr"),
+        lambda: L.expm(i, structure=None),
+    ):
+        with pytest.raises(TypeError, match="expected a str"):
+            call()
+    with pytest.raises(ValueError, match='side must be "right" or "left", got "up"'):
+        L.polar(i, side="up")
+    with pytest.raises(ValueError, match="mode must be"):
+        L.qr(i, mode="full")
+    # Numbers: bools and fractions are not ints, and bools are not numbers.
+    with pytest.raises(TypeError, match="index_range"):
+        L.eig(i, structure="hermitian", index_range=("a", 2))
+    with pytest.raises(TypeError, match="index_range"):
+        L.eig(i, structure="hermitian", index_range=(0.7, 2.2))
+    with pytest.raises(TypeError, match="value_range"):
+        L.eig_tridiagonal(b, arr([0.5]), value_range=(True, 2.0))
+    with pytest.raises(TypeError, match="rtol"):
+        L.rank(i, rtol=True)
+    with pytest.raises(TypeError, match="'k'"):
+        L.trace(i, k=True)
+    with pytest.raises(TypeError, match="'n'"):
+        L.matrix_power(i, True)
+    with pytest.raises(TypeError, match="axis"):
+        L.cross(arr([1.0, 0.0, 0.0]), arr([0.0, 1.0, 0.0]), axis=False)
+    assert L.eig(i, structure="hermitian", index_range=(0, 1)).w.shape == (1,)
 
 
 def test_keyword_only_options():
@@ -306,7 +342,7 @@ def test_triangular_factors():
     lower = L.cholesky_update(c, v).to_numpy()
     upper = L.cholesky_update(u, v, structure="upper").to_numpy()
     assert np.allclose(upper, lower.T)
-    with pytest.raises(ValueError, match="unknown output"):
+    with pytest.raises(ValueError, match="output must be"):
         L.cholesky(arr(a), output="symmetric")
-    with pytest.raises(ValueError, match="not accepted"):
+    with pytest.raises(ValueError, match="structure must be"):
         L.cholesky_solve(c, b, structure="general")

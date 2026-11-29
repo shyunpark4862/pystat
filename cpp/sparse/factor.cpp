@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "base/error.hpp"
+#include "linalg/element.hpp"
 
 namespace pyst::sparse {
 
@@ -54,6 +55,18 @@ public:
         }
         ++pos_;
         return a.c_contiguous() ? a : a.copy();
+    }
+
+    /** The next array, which must be one-dimensional with dtype d, as a vector of V (the element
+     * type of d). */
+    template <class V>
+    std::vector<V> vector(DType d) {
+        NDArray a = next(d);
+        std::vector<V> v(static_cast<std::size_t>(a.size()));
+        if (!v.empty()) {
+            std::memcpy(v.data(), a.data(), v.size() * sizeof(V));
+        }
+        return v;
     }
 
     /** The value of the next array, which must hold one element of dtype d. */
@@ -137,8 +150,7 @@ std::vector<NDArray> LuParts::to_arrays() const {
 }
 
 LuParts LuParts::from_arrays(const std::vector<NDArray>& arrays, DType dtype) {
-    // States without the column order (seven arrays) take the analysis's.
-    Reader r(arrays, arrays.size() == 7 ? 7 : 8, "lu");
+    Reader r(arrays, 8, "lu");
     LuParts p;
     p.Lp = r.next(DType::Int64);
     p.Li = r.next(DType::Int32);
@@ -147,7 +159,7 @@ LuParts LuParts::from_arrays(const std::vector<NDArray>& arrays, DType dtype) {
     p.Ui = r.next(DType::Int32);
     p.Ux = r.next(dtype);
     p.pinv = r.next(DType::Int32);
-    p.q = arrays.size() == 7 ? NDArray::allocate(DType::Int32, {0}) : r.next(DType::Int32);
+    p.q = r.next(DType::Int32);
     return p;
 }
 
@@ -206,6 +218,49 @@ IncompleteCholeskyParts IncompleteCholeskyParts::from_arrays(const std::vector<N
     p.indices = r.next(DType::Int32);
     p.values = r.next(dtype);
     return p;
+}
+
+std::vector<NDArray> symbolic_to_arrays(const Symbolic& s) {
+    using linalg::detail::to_array;
+    return {to_array(s.perm, DType::Int32),
+            to_array(s.super, DType::Int64),
+            to_array(s.rows_ptr, DType::Int64),
+            to_array(s.rows, DType::Int32),
+            to_array(s.value_ptr, DType::Int64),
+            to_array(s.col_super, DType::Int32),
+            to_array(s.amap, DType::Int64),
+            to_array(s.aconj, DType::UInt8),
+            s.a_indptr,
+            s.a_indices,
+            to_array(s.sparent, DType::Int64),
+            to_array(s.lptr, DType::Int64),
+            to_array(s.lrow, DType::Int32),
+            to_array(s.lsrc, DType::Int64),
+            to_array(s.lconj, DType::UInt8)};
+}
+
+std::shared_ptr<Symbolic> symbolic_from_arrays(std::int64_t n, bool a_csr,
+                                               const std::vector<NDArray>& arrays) {
+    Reader r(arrays, 15, "symbolic analysis of a");
+    auto s = std::make_shared<Symbolic>();
+    s->n = n;
+    s->perm = r.vector<std::int32_t>(DType::Int32);
+    s->super = r.vector<std::int64_t>(DType::Int64);
+    s->rows_ptr = r.vector<std::int64_t>(DType::Int64);
+    s->rows = r.vector<std::int32_t>(DType::Int32);
+    s->value_ptr = r.vector<std::int64_t>(DType::Int64);
+    s->col_super = r.vector<std::int32_t>(DType::Int32);
+    s->amap = r.vector<std::int64_t>(DType::Int64);
+    s->aconj = r.vector<char>(DType::UInt8);
+    s->a_csr = a_csr;
+    s->a_indptr = r.next(DType::Int64);
+    s->a_indices = r.next(DType::Int32);
+    s->sparent = r.vector<std::int64_t>(DType::Int64);
+    s->lptr = r.vector<std::int64_t>(DType::Int64);
+    s->lrow = r.vector<std::int32_t>(DType::Int32);
+    s->lsrc = r.vector<std::int64_t>(DType::Int64);
+    s->lconj = r.vector<char>(DType::UInt8);
+    return s;
 }
 
 std::vector<NDArray> parts_to_arrays(const Factor& f) {

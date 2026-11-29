@@ -130,6 +130,16 @@ struct Factor {
     std::int64_t nnz() const;
 };
 
+/** The arrays of a symbolic analysis in the order of the saved state: perm, super, rows_ptr,
+ * rows, value_ptr, col_super, amap, aconj, a_indptr, a_indices, sparent, lptr, lrow, lsrc and
+ * lconj. */
+std::vector<NDArray> symbolic_to_arrays(const Symbolic& s);
+
+/** The symbolic analysis of order n from symbolic_to_arrays's arrays; ValueError when their
+ * number, dimensions or dtypes do not match. */
+std::shared_ptr<Symbolic> symbolic_from_arrays(std::int64_t n, bool a_csr,
+                                               const std::vector<NDArray>& arrays);
+
 /** The arrays of f's parts in the order of the saved state. */
 std::vector<NDArray> parts_to_arrays(const Factor& f);
 

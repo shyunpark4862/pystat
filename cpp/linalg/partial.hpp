@@ -3,7 +3,7 @@
  * @file
  * Truncated decompositions of large matrices given through products (docs/design/linalg.md
  * section 9): partial_eigh (thick-restart Lanczos), partial_eig (Krylov-Schur) and partial_svd
- * (Lanczos on the Hermitian dilation, or randomized range finding).
+ * (thick-restart Golub-Kahan-Lanczos bidiagonalization, or randomized range finding).
  */
 
 #pragma once
@@ -40,6 +40,9 @@ struct PartialResult {
     NDArray u; // left singular vectors (partial_svd)
     bool converged = false;
 };
+
+/** ValueError unless 1 <= k <= n (n the order, or the smaller dimension for partial_svd). */
+void check_k(std::int64_t k, std::int64_t n, const char* function);
 
 /** k eigenpairs of a Hermitian operator. */
 PartialResult partial_eigh(const Operator& a, const PartialOptions& o);

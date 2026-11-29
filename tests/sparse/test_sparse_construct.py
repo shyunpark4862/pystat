@@ -229,6 +229,10 @@ def test_errors(triplets):
         S.from_coordinates(list(r), pyst.asarray(c), pyst.asarray(v), (30, 20))
     with pytest.raises(ValueError, match="format"):
         S.from_dense(pyst.full((2, 2), 1.0), format="coo")
+    with pytest.raises(TypeError, match="expected a str for 'format'"):
+        S.from_dense(pyst.full((2, 2), 1.0), format=None)
+    with pytest.raises(TypeError, match="density"):
+        S.random((3, 3), True)
     with pytest.raises(ValueError, match="two-dimensional"):
         S.from_dense(pyst.full(3, 1.0))
     with pytest.raises(TypeError, match="SparseMatrix"):
