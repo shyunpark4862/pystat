@@ -62,8 +62,11 @@ transforms and the algorithm of each kernel.
 - **Radices.** Hard-coded butterflies for 2, 3, 4, 5, 7 and 8 (radix 8 is two radix-4 butterflies
   joined by the eighth roots of unity); 11 and 13 by a butterfly generated at compile time from
   the symmetric pairs a_t ± a_(r−t), which needs about r²/2 real multiplications per point instead
-  of 2r²; other primes up to 61 by the same pairs at run time. Factors are taken as 8s, then 4,
-  2, then odd primes in increasing order.
+  of 2r²; other primes up to 61 by the same pairs at run time. The power of two 2^e is taken as
+  8s and then a 4 or a 2, except that a trailing 8 · 2 becomes 4 · 4 with one radix-4 stage
+  first (4 · 8^(e/3 − 1) · 4: 7 to 16 % faster at 128, 1024, 8192 and 2¹⁹ points, up to 27 % for
+  the real transform of 2¹⁷; moving the 4 first for e mod 3 = 2 gave 0 to 10 % at short lengths
+  but lost 9 % at 2²⁰, so it is not done); then odd primes in increasing order.
 - **Vectorization.** The butterflies operate on clang vector types: one complex value per 128-bit
   register in double precision, two in single precision when the stride s is even. A twiddle is
   broadcast as (re w, re w) and (−im w, im w), so a complex product is two multiply-adds and one
