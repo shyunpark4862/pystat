@@ -15,6 +15,7 @@
 #include "special/batch.hpp"
 #include "special/complex_dd.hpp"
 #include "special/double_double.hpp"
+#include "special/kernels.hpp"
 #include "special/special.hpp"
 
 namespace pyst::special {
@@ -34,7 +35,7 @@ Complex lower(ComplexDd z) {
 
 /** m 2^e rounded once to complex float64. */
 Complex lower(ComplexDd m, int e) {
-    return {std::ldexp(to_double(m.re), e), std::ldexp(to_double(m.im), e)};
+    return {detail::scaled_to_double(m.re, e), detail::scaled_to_double(m.im, e)};
 }
 
 ComplexDd conj(ComplexDd z) {

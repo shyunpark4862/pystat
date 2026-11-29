@@ -10,6 +10,7 @@
 #include "special/approx.hpp"
 #include "special/batch.hpp"
 #include "special/double_double.hpp"
+#include "special/kernels.hpp"
 #include "special/special.hpp"
 
 namespace pyst::special {
@@ -66,13 +67,6 @@ DD airy_zeta(double t) {
     return sqrt_dd(DD{t, 0.0}) * t * 2.0 / 3.0;
 }
 
-/** e^z = m 2^e with m in double-double, for exponents beyond the double range. */
-DD exp_split(DD z, int& e) {
-    double k = std::nearbyint(z.hi / kLn2.hi);
-    e = static_cast<int>(k);
-    return exp_dd(z - kLn2 * k);
-}
-
 /** One of Ai, Ai', Bi, Bi' for x > 2 from the modified Bessel functions of orders 1/3 and 2/3:
  * Ai = (1/pi) sqrt(x/3) K_1/3, Ai' = -(x / (pi sqrt 3)) K_2/3,
  * Bi = sqrt(x/3) (2 I_1/3 + (sqrt 3 / pi) K_1/3), Bi' = (x / sqrt 3) (2 I_2/3 + (sqrt 3 / pi)
@@ -86,36 +80,66 @@ double airy_positive(double x, bool second, bool derivative) {
     double ks = bessel_k(nu, zeta.hi, true, false);
     int e = 0;
     if (!second) {
-        DD m = exp_split(-zeta, e);
+        DD m = detail::exp_split(-zeta, e);
         DD v = pre * kInvPiDd * ks * m;
-        return std::ldexp(derivative ? -to_double(v) : to_double(v), e);
+        return detail::scaled_to_double(derivative ? -v : v, e);
     }
     double is = bessel_i(nu, zeta.hi, true, false);
-    DD m = exp_split(zeta, e);
+    DD m = detail::exp_split(zeta, e);
     DD inner = DD{is, 0.0} * 2.0 + kSqrt3 * kInvPiDd * ks * exp_dd(zeta * -2.0);
-    return std::ldexp(to_double(pre * inner * m), e);
+    return detail::scaled_to_double(pre * inner * m, e);
 }
+
+/**
+ * zeta from which the double-double zeta of airy_zeta, with a relative error of about 2^-104,
+ * leaves the phase of Ai(-t) and Bi(-t) uncertain by more than about 2^-54 (t near 1.4e10; the
+ * error measured against Arb stays within 3 ULP of the envelope below it and reaches 20 ULP a
+ * decade above): no accurate reduction is possible beyond it, and the result is nan.
+ */
+constexpr double kAiryPhaseLimit = 0x1p50;
 
 /** Ai, Ai', Bi, Bi' at -t for t > 2 from J and Y of orders 1/3 and 2/3 at zeta:
  * Ai(-t) = (sqrt t / 2)(J_1/3 - Y_1/3 / sqrt 3), Bi(-t) = -(sqrt t / 2)(J_1/3 / sqrt 3 + Y_1/3),
  * Ai'(-t) = (t/2)(J_2/3 + Y_2/3 / sqrt 3), Bi'(-t) = (t/2)(J_2/3 / sqrt 3 - Y_2/3). */
 Airy airy_negative(double t) {
     DD zeta = airy_zeta(t);
+    if (!(zeta.hi < kAiryPhaseLimit)) {
+        return {{kNan, 0.0}, {kNan, 0.0}, {kNan, 0.0}, {kNan, 0.0}};
+    }
     double j1 = 0;
     double y1 = 0;
     double j2 = 0;
     double y2 = 0;
     bessel_jy(1.0 / 3.0, zeta.hi, j1, y1);
     bessel_jy(2.0 / 3.0, zeta.hi, j2, y2);
+    // The Bessel functions were evaluated at zeta.hi, not at zeta = zeta.hi + zeta.lo. Once zeta.lo
+    // is too large for a first-order correction, they are rotated instead: J + iY = M e^(i theta)
+    // with theta' = 1 + O(zeta^-2) and M' / M = O(1 / zeta), so shifting the argument by zeta.lo
+    // multiplies J + iY by e^(i zeta.lo) up to a relative zeta.lo / zeta, below 2^-53.
+    double delta = zeta.lo;
+    bool rotate = std::fabs(delta) > 0x1p-30;
+    if (rotate) {
+        double s = std::sin(delta);
+        double c = std::cos(delta);
+        auto turn = [&](double& j, double& y) {
+            double jr = std::fma(j, c, -y * s);
+            y = std::fma(y, c, j * s);
+            j = jr;
+        };
+        turn(j1, y1);
+        turn(j2, y2);
+    }
     DD half_root = sqrt_dd(DD{t, 0.0}) * 0.5;
     DD half_t{0.5 * t, 0.0};
     DD inv3 = DD{1.0, 0.0} / kSqrt3;
     Airy v{half_root * (DD{j1, 0.0} - inv3 * y1), half_t * (DD{j2, 0.0} + inv3 * y2),
            -(half_root * (inv3 * j1 + y1)), half_t * (inv3 * j2 - y2)};
-    // The Bessel functions were evaluated at zeta.hi, that is at t' = t - dt with
-    // dt = zeta.lo / sqrt t. First-order correction with d/dt Ai(-t) = -Ai'(-t) and
-    // d/dt Ai'(-t) = t Ai(-t), the same for Bi.
-    double dt = zeta.lo / std::sqrt(t);
+    if (rotate) {
+        return v;
+    }
+    // First-order correction in t' = t - dt with dt = zeta.lo / sqrt t, using
+    // d/dt Ai(-t) = -Ai'(-t) and d/dt Ai'(-t) = t Ai(-t), the same for Bi.
+    double dt = delta / std::sqrt(t);
     return {v.ai - v.aip * dt, v.aip + v.ai * (dt * t), v.bi - v.bip * dt, v.bip + v.bi * (dt * t)};
 }
 

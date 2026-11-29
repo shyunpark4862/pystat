@@ -72,7 +72,8 @@ void sincospi_dd(double x, DD& s, DD& c);
 /** atan2(y, x) in double-double. */
 DD atan2_dd(DD y, DD x);
 
-/** exp(z) = m 2^e: the modulus is carried as a binary exponent so that it never overflows. */
+/** exp(z) = m 2^e: the modulus is carried as a binary exponent so that it never overflows
+ * (detail::exp_split for the real part). */
 ComplexDd exp_split(ComplexDd z, int& e);
 
 /** The principal logarithm of z != 0. */

@@ -250,4 +250,31 @@ inline DD exp_ext_dd(DD a) {
     return {std::ldexp(to_double(y), static_cast<int>(n)), 0.0};
 }
 
+/**
+ * The float64 nearest to m 2^e: rounded once where 2^e is a normal number (the product of a
+ * float64 and a normal power of two rounds as ldexp does), by ldexp otherwise.
+ */
+inline double scaled_to_double(DD m, int e) {
+    double v = to_double(m);
+    if (e >= -1022 && e <= 1023) {
+        return v * std::bit_cast<double>(static_cast<std::uint64_t>(e + 1023) << 52U);
+    }
+    return std::ldexp(v, e);
+}
+
+/**
+ * e^z = m 2^e for exponents beyond the float64 range, m = exp_ext_dd(z - e log 2) within about
+ * 70 bits. From |e| = 2^20 on, e^z over- or underflows whatever finite factors multiply it: m is 1
+ * and e is +-2^20, so that the products of m stay finite and a nan or 0 never comes from inf * 0.
+ */
+inline DD exp_split(DD z, int& e) {
+    double k = std::nearbyint(z.hi / kLn2.hi);
+    if (!(std::fabs(k) < 0x1p20)) {
+        e = std::isnan(k) ? 0 : (k > 0 ? 1 << 20 : -(1 << 20));
+        return {std::isnan(k) ? k : 1.0, 0.0};
+    }
+    e = static_cast<int>(k);
+    return exp_ext_dd(z - kLn2 * k);
+}
+
 } // namespace pyst::special::detail

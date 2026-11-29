@@ -43,23 +43,8 @@ bool is_nonpositive_integer(double v) {
     return v <= 0 && v == std::nearbyint(v);
 }
 
-/** A value m 2^e with m in double-double, rounded once to double. */
-double scaled_to_double(DD m, int e) {
-    double v = to_double(m);
-    if (e >= -1022 && e <= 1023) {
-        // 2^e is a normal number, so the product rounds once, as ldexp does.
-        return v * std::bit_cast<double>(static_cast<std::uint64_t>(e + 1023) << 52U);
-    }
-    return std::ldexp(v, e);
-}
-
-/** e^z = m 2^e with m within about 70 bits (exp_ext_dd of the reduced argument). */
-DD exp_split(DD z, int& e) {
-    // Beyond 2^20 the result over- or underflows through m alone; the clamp keeps k an int.
-    double k = std::fmin(std::fmax(std::nearbyint(z.hi / kLn2.hi), -0x1p20), 0x1p20);
-    e = static_cast<int>(k);
-    return detail::exp_ext_dd(z - kLn2 * k);
-}
+using detail::exp_split;
+using detail::scaled_to_double;
 
 /**
  * Stops a series of decreasing terms once the bound t rho / (1 - rho) of its tail is below

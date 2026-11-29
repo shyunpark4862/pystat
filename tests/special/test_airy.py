@@ -6,6 +6,7 @@ import math
 import pytest
 
 import pystat as pyst
+from pystat.warnings import AccuracyWarning
 
 S = pyst.special
 
@@ -38,6 +39,17 @@ def test_zeros_and_limits():
     assert S.airy_ai(90.0) == pytest.approx(
         math.exp(-2 / 3 * 90.0**1.5) / (2 * math.sqrt(math.pi) * 90.0**0.25), rel=1e-3
     )
+
+
+def test_far_arguments():
+    with pyst.warnings.ignore(AccuracyWarning):
+        # The exponential factor over- or underflows; it never meets a 0 or inf as inf * 0.
+        assert S.airy_ai(1e30) == 0.0 and S.airy_ai(1e30, derivative=True) == 0.0
+        assert S.airy_bi(1e30) == math.inf and S.airy_bi(1e30, derivative=True) == math.inf
+        # Far left the phase is reduced exactly while the double-double zeta allows it
+        # (reference by Arb), and nan once it does not: never a value beyond the envelope.
+        assert abs(S.airy_ai(-1e9) - -0.0013987219649165895) < 1e-17
+        assert math.isnan(S.airy_ai(-1e30)) and math.isnan(S.airy_bi(-1e30, derivative=True))
 
 
 def test_arrays_and_float32():

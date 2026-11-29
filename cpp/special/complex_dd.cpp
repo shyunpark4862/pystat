@@ -9,6 +9,7 @@
 #include <cmath>
 
 #include "special/approx.hpp"
+#include "special/kernels.hpp"
 
 namespace pyst::special {
 
@@ -61,10 +62,19 @@ void sincos_dd(DD t, DD& s, DD& c) {
     DD half_pi = kPiDd * 0.5;
     double k = std::nearbyint(t.hi / half_pi.hi);
     DD r = t - half_pi * k;
+    // From |t| = 2^53 on, the rounding of t.hi / half_pi.hi can miss k by more than one: a second
+    // step reduces the remainder, and its quadrant is added to that of k (k itself may be too large
+    // for k + k2 to be exact).
+    double q = std::fmod(k, 4.0);
+    if (std::fabs(r.hi) > 0.8) {
+        double k2 = std::nearbyint(r.hi / half_pi.hi);
+        r = r - half_pi * k2;
+        q += k2;
+    }
     DD rs{0.0, 0.0};
     DD rc{0.0, 0.0};
     sincos_reduced(r, rs, rc);
-    quadrant(k, rs, rc, s, c);
+    quadrant(q, rs, rc, s, c);
 }
 
 void sincospi_dd(double x, DD& s, DD& c) {
@@ -92,9 +102,7 @@ DD atan2_dd(DD y, DD x) {
 }
 
 ComplexDd exp_split(ComplexDd z, int& e) {
-    double k = std::nearbyint(z.re.hi / kLn2.hi);
-    e = static_cast<int>(k);
-    DD m = exp_dd(z.re - kLn2 * k);
+    DD m = detail::exp_split(z.re, e);
     DD s{0.0, 0.0};
     DD c{0.0, 0.0};
     sincos_dd(z.im, s, c);

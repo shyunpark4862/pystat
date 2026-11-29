@@ -56,6 +56,19 @@ def test_error_functions():
     assert close(S.erfc(-1j * 2.0, scaled=True).real, math.exp(-4.0))
 
 
+def test_far_arguments():
+    with pyst.warnings.ignore(AccuracyWarning):
+        assert S.erf(1e12 + 1j) == 1 and S.erfc(1e12 + 1j) == 0
+        # exp(-z^2) overflows with a known phase, and stays a unit phase on the diagonal.
+        w = S.erf(1 + 1e12j)
+        assert math.isinf(w.real) and math.isinf(w.imag)
+        z = complex(1e8, 1e8)
+        assert close(S.erfc(z), cmath.exp(-z * z) / (z * math.sqrt(math.pi)), 1e-13)
+        assert abs(S.erf(complex(1e12, 1e12)) - 1) < 1e-12
+        g = S.gamma(1e50 + 1j)
+        assert math.isinf(g.real) and math.isinf(g.imag)
+
+
 def test_dtypes_and_real_axis():
     x = pyst.array([0.5 + 1j, -2.0 + 0.5j, 3.0 + 0j])
     assert S.gamma(x).dtype == pyst.complex128
