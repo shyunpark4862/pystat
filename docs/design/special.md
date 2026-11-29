@@ -406,17 +406,24 @@ function. Functions are added in dependency order; each section is written when 
   polynomials `u₀ … u₁₂` are generated in exact rationals by `tools/approx.py`; their thirteenth
   term is below 4·10⁻²¹ for ν ≥ 50.
 - Orders below 50, x ≥ max(30, ν²): Hankel's asymptotic expansions.
-- Otherwise ν = n + μ with |μ| ≤ 1/2: K_μ and K_(μ+1) from Temme's series for x < 1 and from
-  Steed's continued fraction in Thompson and Barnett's form for x ≥ 1, both accumulated in
-  double-double (the fraction's two sequences are rescaled against each other as they drift
-  apart); `I_(ν+1)/I_ν` from its continued fraction, the downward recurrence to μ, the
-  Wronskian `I K′ − I′ K = −1/x`, and the upward recurrence of K, both recurrences in
-  double-double. For x² ≤ 4(ν + 1) I is the power series with its positive terms instead, and
-  so it is up to x = 64 when K is not needed: its terms rise to about eˣ but never cancel, and in
-  double-double (ratios formed apart from the terms, a compensated sum, a tail bound of 10⁻²⁴)
-  a hundred of them cost less than the fraction, K and the Wronskian. Its prefix
-  `(x/2)^ν e⁻ˣ / Γ(ν + 1)` comes from `log_ext`, `lgamma_ext` and `exp_ext_dd`. `bessel_k`
-  computes no I.
+- Otherwise ν = n + μ with |μ| ≤ 1/2: K_μ and K_(μ+1) from Temme's series for x < 1,
+  accumulated in double-double, and from Steed's continued fraction in Thompson and Barnett's
+  form for x ≥ 1 in float64: its denominators run as the recurrence `B_i = b_i B_(i−1) +
+  a_i B_(i−2)` so that no division lies on the dependency chain, its two sequences are rescaled
+  against each other as they drift apart, and the sums of h and s are compensated (4 ULP, against
+  14 uncompensated). The upward recurrence of K runs in float64 with a first-order error term
+  (the exact errors of `μ + k`, of the quotient by x, of the product and the sum, carried by the
+  same recurrence). For I: `I_(ν+1)/I_ν` from its continued fraction, the downward recurrence to
+  μ and the Wronskian `I K′ − I′ K = −1/x`, in double-double. For x² ≤ 4(ν + 1) I is the power
+  series with its positive terms instead, and so it is up to x = 64 when K is not needed: its
+  terms rise to about eˣ but never cancel. Up to x = 64 the series runs in float64 with a
+  first-order error term: each ratio `(x²/4) / (k (ν + k))` with the exact errors of x²/4, the
+  denominator and the quotient, each product with its own, so that the absolute error of the
+  k-th term follows `e_k = r_k (e_(k−1) + t_(k−1) δ_k) + (product error)`; only the products of
+  the terms lie on the dependency chain, with one division per step, and the sum stops at a tail
+  below 2⁻⁶⁰. Its prefix `(x/2)^ν e⁻ˣ / Γ(ν + 1)` comes from `log_ext` and `exp_ext_dd`, with
+  Γ(ν + 1) from the float64 polynomial on [1, 8) below ν = 7 and from `lgamma_ext` above. The
+  results `m · 2ᵉ` are expanded with `exp_ext`. `bessel_k` computes no I.
   Below x = 0.01, where |μ log(x/2)| exceeds 1, the exponentials `(x/2)^∓μ`, cosh and sinh of
   Temme's series are formed in double-double (their rounded argument would cost up to 370 ULP
   for subnormal x).

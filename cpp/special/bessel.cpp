@@ -52,6 +52,9 @@ double expand(Wide w, double x, double sign) {
     if (w.m == 0 || !std::isfinite(w.m)) {
         return w.m;
     }
+    if (x == 0) {
+        return std::ldexp(w.m, static_cast<int>(std::fmax(std::fmin(w.e, 2000.0), -2200.0)));
+    }
     double j = std::nearbyint(sign * x / kLn2.hi);
     DD r = DD{sign * x, 0.0} - kLn2 * j;
     double total = w.e + j;
@@ -61,7 +64,8 @@ double expand(Wide w, double x, double sign) {
     if (total < -2200) {
         return std::copysign(0.0, w.m);
     }
-    return std::ldexp(w.m * to_double(exp_dd(r)), static_cast<int>(total));
+    // exp_ext's 70 bits leave the product with one rounding.
+    return std::ldexp(to_double(detail::exp_ext_dd(r) * w.m), static_cast<int>(total));
 }
 
 /** log |m 2^e| + sign x. */
@@ -128,55 +132,72 @@ void temme_series(double mu, double x, int shift, double& k0, double& k1) {
 }
 
 /**
- * e^x K_mu, e^x K_(mu+1) for |mu| <= 1/2 and x >= 2 by Steed's continued fraction (Thompson and
- * Barnett's form of Temme's method), in double-double.
+ * e^x K_mu, e^x K_(mu+1) for |mu| <= 1/2 and x >= 1 by Steed's continued fraction (Thompson and
+ * Barnett's form of Temme's method) in float64. The sums of h and s are compensated (two_sum,
+ * their errors added at the end), which keeps K_mu and K_(mu+1) within about 4 ULP; uncompensated
+ * they drift by up to 14 ULP over the 10 to 160 steps.
  */
 void steed_fraction(double mu, double x, double& k0, double& k1) {
-    DD b{2.0 * (1.0 + x), 0.0};
-    DD d = DD{1.0, 0.0} / b;
-    DD h = d;
-    DD delh = d;
-    DD q1{0.0, 0.0};
-    DD q2{1.0, 0.0};
-    DD a1 = DD{0.25, 0.0} - two_prod(mu, mu);
-    DD q = a1;
-    DD c = a1;
-    DD a = -a1;
-    DD s = DD{1.0, 0.0} + q * delh;
+    double b = 2.0 * (1.0 + x);
+    // d_i = 1 / (b_i + a_i d_(i-1)) is the ratio B_(i-1) / B_i of the denominators of the
+    // fraction, B_i = b_i B_(i-1) + a_i B_(i-2): the division then leaves the dependency chain.
+    double b_prev = 1.0;
+    double b_curr = b;
+    double d = 1.0 / b;
+    double h = d;
+    double h_error = 0;
+    double delh = d;
+    double q1 = 0;
+    double q2 = 1.0;
+    double a1 = std::fma(-mu, mu, 0.25);
+    double q = a1;
+    double c = a1;
+    double a = -a1;
+    double s = std::fma(q, delh, 1.0);
+    double s_error = 0;
     for (double i = 1; i < 100000; ++i) {
-        a = a - 2.0 * i;
-        c = -(a * c) / (i + 1.0);
-        DD qnew = (q1 - b * q2) / a;
+        a -= 2.0 * i;
+        c *= -a / (i + 1.0);
+        double qnew = std::fma(-b, q2, q1) * (1.0 / a);
         q1 = q2;
         q2 = qnew;
-        // c_i and q_i drift apart in magnitude (one grows as the other shrinks) while only their
-        // products enter, so they are rescaled oppositely.
-        if (std::fabs(c.hi) > 1e100) {
-            c = c * 1e-100;
-            q1 = q1 * 1e100;
-            q2 = q2 * 1e100;
+        if (std::fabs(c) > 1e100) {
+            c *= 1e-100;
+            q1 *= 1e100;
+            q2 *= 1e100;
             qnew = q2;
-        } else if (std::fabs(c.hi) < 1e-100 && c.hi != 0) {
-            c = c * 1e100;
-            q1 = q1 * 1e-100;
-            q2 = q2 * 1e-100;
+        } else if (std::fabs(c) < 1e-100 && c != 0) {
+            c *= 1e100;
+            q1 *= 1e-100;
+            q2 *= 1e-100;
             qnew = q2;
         }
-        q = q + c * qnew;
-        b = b + 2.0;
-        d = DD{1.0, 0.0} / (b + a * d);
-        delh = (b * d - 1.0) * delh;
-        h = h + delh;
-        DD dels = q * delh;
-        s = s + dels;
-        if (std::fabs(dels.hi / s.hi) < 1e-20) {
+        q = std::fma(c, qnew, q);
+        b += 2.0;
+        double b_next = std::fma(a, b_prev, b * b_curr);
+        d = b_curr / b_next;
+        b_prev = b_curr;
+        b_curr = b_next;
+        if (std::fabs(b_curr) > 1e200) {
+            b_prev *= 1e-200;
+            b_curr *= 1e-200;
+        }
+        delh = std::fma(b, d, -1.0) * delh;
+        DD hs = two_sum(h, delh);
+        h = hs.hi;
+        h_error += hs.lo;
+        double dels = q * delh;
+        DD ss = two_sum(s, dels);
+        s = ss.hi;
+        s_error += ss.lo;
+        if (std::fabs(dels) < 0x1p-60 * std::fabs(s)) {
             break;
         }
     }
-    DD root = sqrt_dd(DD{kPiDd.hi, kPiDd.lo} / (2.0 * x));
-    DD kk0 = root / s;
-    k0 = to_double(kk0);
-    k1 = to_double(kk0 * (two_sum(mu, 0.5) + x - a1 * h) / x);
+    s += s_error;
+    h += h_error;
+    k0 = std::sqrt(kPiDd.hi / (2.0 * x)) / s;
+    k1 = k0 * (((mu + 0.5) + x) - a1 * h) / x;
 }
 
 /** Arguments below which I and K come from small_argument_ik. */
@@ -223,10 +244,20 @@ void small_argument_ik(double nu, double x, Wide& is, Wide& ks) {
 /**
  * (x/2)^nu e^-x / Gamma(nu + 1) times s as a Wide value. For nu < 50 and x <= 64 the exponent is
  * below about 300 in size, so log_ext, lgamma_ext and exp_ext_dd (absolute errors near 1e-20)
- * keep it within 1e-18 relative.
+ * keep it within 1e-18 relative; below nu = 7, Gamma(nu + 1) comes from its float64 polynomial
+ * instead of the logarithm of a double-double product.
  */
 Wide series_prefix_times(double nu, double x, DD s) {
-    DD l = detail::log_ext(0.5 * x) * nu - lgamma_ext(two_sum(nu, 1.0)) - x;
+    DD power = detail::log_ext(0.5 * x) * nu - x;
+    if (nu < 7.0 && power.hi > -700.0) {
+        // Gamma(nu + 1) from the polynomial on [1, 8): Gamma(1 + nu) itself below 1 (the rounding
+        // of 1 + nu costs at most 0.3 ULP there), nu Gamma(nu) above, one rounding each.
+        double g = nu < 1.0 ? kGammaMid(1.0 + nu) : nu * kGammaMid(nu);
+        double e = std::floor(power.hi / kLn2.hi);
+        double m = to_double(detail::exp_ext_dd(power - kLn2 * e) * s) / g;
+        return normalized(m, e);
+    }
+    DD l = power - lgamma_ext(two_sum(nu, 1.0));
     double e = std::floor(l.hi / kLn2.hi);
     DD m = detail::exp_ext_dd(l - kLn2 * e) * s;
     return normalized(to_double(m), e);
@@ -255,49 +286,92 @@ Wide power_series_i(double nu, double x) {
 constexpr double kISeriesArgument = 64.0;
 
 /**
- * e^-x I_nu by the power series for x^2 > 4 (nu + 1) and x <= kISeriesArgument: its terms are
- * positive, so it has no cancellation however far they rise (to about e^x); they and their sum are
- * double-doubles, so that the 100-odd terms do not accumulate roundings, and the ratios
- * (x^2 / 4) / (k (nu + k)) are formed apart from the terms. It stops once the tail, below
- * t rho / (1 - rho) for the next ratio rho, is under 1e-24 of the sum. This replaces the
- * continued fraction of I_(nu+1) / I_nu, Temme's or Steed's K and the Wronskian.
+ * The sum of the power series of I_nu, sum (x^2/4)^k / (k! (nu + 1)_k), for
+ * x <= kISeriesArgument, in float64 with a first-order error term. Its terms are positive, so
+ * it has no cancellation however far they rise (to about e^x), but each term inherits the
+ * roundings of all the ratios before it. The ratio r_k = (x^2/4) / (k (nu + k)) is formed with
+ * the exact errors of x^2/4, of the denominator (two_prod, two_sum) and of the quotient (the
+ * residual of a fused multiply-add), and the product with its own; the absolute error e_k of the
+ * k-th term then follows e_k = r_k (e_(k-1) + t_(k-1) d_k) + (product error), d_k the relative
+ * error of r_k, and the sum adds sum e_k and the errors of its own additions at the end. Only the
+ * product of the terms lies on the dependency chain, and each step takes one division. It stops
+ * once the tail, below t rho / (1 - rho) for the next ratio rho, is under 2^-60 of the sum.
  */
-Wide wide_series_i(double nu, double x) {
+double series_i_sum(double nu, double x) {
     DD quarter = two_prod(0.5 * x, 0.5 * x);
-    DD term{1.0, 0.0};
-    DDAccumulator sum{1.0, 0.0};
+    double q = quarter.hi;
+    double inverse_q = 1.0 / q;
+    double q_error = quarter.lo * inverse_q;
+    double term = 1.0;
+    double sum = 1.0;
+    double error = 0.0;
+    double correction = 0.0;
     for (double k = 1; k < 1000; ++k) {
-        DD nk = two_sum(nu, k);
-        term = term * (quarter / (nk * k));
-        sum.add(term);
-        double rho = quarter.hi / ((k + 1.0) * (nk.hi + 1.0));
-        if (rho < 1 && term.hi * rho <= 1e-24 * (1 - rho) * sum.hi) {
+        DD p = two_prod(k, nu);
+        DD d = two_sum(k * k, p.hi);
+        double inverse_d = 1.0 / d.hi;
+        double ratio = q * inverse_d;
+        if (k > 1 && ratio < 1 && term * ratio <= 0x1p-60 * (1 - ratio) * sum) {
             break;
         }
+        // Relative error of the ratio: x^2/4 rounded, the quotient, the denominator rounded.
+        double relative =
+            std::fma(std::fma(-ratio, d.hi, q), inverse_q, q_error) - (d.lo + p.lo) * inverse_d;
+        double next = term * ratio;
+        error = std::fma(ratio, std::fma(term, relative, error), std::fma(term, ratio, -next));
+        term = next;
+        double total = sum + term;
+        correction += ((sum - total) + term) + error;
+        sum = total;
     }
-    return series_prefix_times(nu, x, sum.value());
+    return sum + correction;
 }
 
-/** e^x K_nu from e^x K_mu and e^x K_(mu+1), nu = n + mu, by the upward recurrence
- * K_(k+1) = (2k / x) K_k + K_(k-1) in double-double. */
+/** e^-x I_nu by the power series (series_i_sum) for x <= kISeriesArgument. */
+Wide wide_series_i(double nu, double x) {
+    return series_prefix_times(nu, x, DD{series_i_sum(nu, x), 0.0});
+}
+
+/**
+ * e^x K_nu from e^x K_mu and e^x K_(mu+1), nu = n + mu, by the upward recurrence
+ * K_(k+1) = (2 (mu + k) / x) K_k + K_(k-1) in float64 with a first-order error term: the factor
+ * 2 (mu + k) / x with the exact
+ * errors of mu + k and of the quotient, and the product and sum with theirs, give the absolute
+ * error of each new value, carried by the same recurrence. All terms are positive, so the result
+ * stays within about 1 ULP of the recurrence in exact arithmetic.
+ */
 Wide upward_k(double mu, double n, double x, double k0, double k1) {
     if (n == 0) {
         return normalized(k0, 0);
     }
-    DD km{k0, 0.0};
-    DD kp{k1, 0.0};
+    double inverse_x = 1.0 / x;
+    double km = k0;
+    double kp = k1;
+    double em = 0;
+    double ep = 0;
     double kscale = 0;
     for (double k = 1; k < n; ++k) {
-        DD next = (two_sum(mu, k) * 2.0) / x * kp + km;
+        DD sum = two_sum(mu, k);
+        double twice = 2.0 * sum.hi;
+        double f = twice * inverse_x;
+        double f_error = (std::fma(-f, x, twice) + 2.0 * sum.lo) * inverse_x;
+        double product = f * kp;
+        double product_error = std::fma(f, kp, -product);
+        DD next = two_sum(product, km);
+        double error = std::fma(f, ep, em) + std::fma(f_error, kp, product_error + next.lo);
         km = kp;
-        kp = next;
-        if (std::fabs(kp.hi) > 1e250) {
-            kp = kp * 0x1p-830;
-            km = km * 0x1p-830;
+        em = ep;
+        kp = next.hi;
+        ep = error;
+        if (kp > 1e250) {
+            kp *= 0x1p-830;
+            km *= 0x1p-830;
+            ep *= 0x1p-830;
+            em *= 0x1p-830;
             kscale += 830;
         }
     }
-    return normalized(to_double(kp), kscale);
+    return normalized(kp + ep, kscale);
 }
 
 /** e^-x I_nu (if want_i) and e^x K_nu (if want_k), nu >= 0, x > 0, as Wide values. */
