@@ -65,11 +65,11 @@ void sincos_dd(DD t, DD& s, DD& c) {
     // From |t| = 2^53 on, the rounding of t.hi / half_pi.hi can miss k by more than one: a second
     // step reduces the remainder, and its quadrant is added to that of k (k itself may be too large
     // for k + k2 to be exact).
-    double q = std::fmod(k, 4.0);
+    double q = k;
     if (std::fabs(r.hi) > 0.8) {
         double k2 = std::nearbyint(r.hi / half_pi.hi);
         r = r - half_pi * k2;
-        q += k2;
+        q = std::fmod(k, 4.0) + k2;
     }
     DD rs{0.0, 0.0};
     DD rc{0.0, 0.0};
