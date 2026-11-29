@@ -50,17 +50,32 @@ NDArray complex_axes(const NDArray& x, const AxesSpec& spec, Norm norm, bool inv
 NDArray real_to_complex(const NDArray& x, int axis, std::int64_t n, bool inverse, double factor,
                         DType real);
 
+/** Values below which a pass runs on the calling thread, and the fewest values of a parallel
+ * block: waking the pool costs 10 to 40 microseconds, the time of a pass over 2^14 to 2^16
+ * values. */
+inline constexpr std::int64_t kSerialValues = std::int64_t{1} << 15;
+inline constexpr std::int64_t kMinBlockValues = std::int64_t{1} << 13;
+
+/** Lines per parallel block: about four blocks per thread, each of kMinBlockValues to
+ * kBlockElements values (one block below kSerialValues values in all). */
+inline std::int64_t lines_per_block(std::int64_t count, std::int64_t values_per_line) {
+    std::int64_t v = std::max<std::int64_t>(values_per_line, 1);
+    if (count * v < kSerialValues) {
+        return std::max<std::int64_t>(count, 1);
+    }
+    std::int64_t threads = num_threads();
+    std::int64_t per = std::min((count + 4 * threads - 1) / (4 * threads), kBlockElements / v);
+    return std::max<std::int64_t>({per, (kMinBlockValues + v - 1) / v, 1});
+}
+
 /** Run f(row index) for every one of `count` rows, in parallel blocks of rows. Rows are
- * transformed independently, so the blocks may follow the thread count: about four per thread,
- * of at most kBlockElements values. */
+ * transformed independently, so the blocks may follow the thread count. */
 template <class F>
 void each_row(std::int64_t count, std::int64_t n, F f) {
     if (count == 0 || n == 0) {
         return;
     }
-    std::int64_t threads = num_threads();
-    std::int64_t per = std::max<std::int64_t>(
-        1, std::min((count + 4 * threads - 1) / (4 * threads), kBlockElements / n));
+    std::int64_t per = lines_per_block(count, n);
     std::int64_t blocks = (count + per - 1) / per;
     parallel_for(blocks, [&](std::int64_t b) {
         for (std::int64_t r = b * per; r < std::min(count, (b + 1) * per); ++r) {
@@ -135,9 +150,7 @@ void each_line_block(const Lines& g, std::int64_t width, std::int64_t n, F f) {
     }
     std::int64_t chunks = g.inner == 1 ? 1 : (g.inner + width - 1) / width;
     std::int64_t blocks = g.inner == 1 ? (g.outer + width - 1) / width : g.outer * chunks;
-    std::int64_t threads = num_threads();
-    std::int64_t per = std::max<std::int64_t>(
-        1, std::min((blocks + 4 * threads - 1) / (4 * threads), kBlockElements / (n * width)));
+    std::int64_t per = lines_per_block(blocks, n * width);
     std::int64_t groups = (blocks + per - 1) / per;
     parallel_for(groups, [&](std::int64_t group) {
         for (std::int64_t i = group * per; i < std::min(blocks, (group + 1) * per); ++i) {
