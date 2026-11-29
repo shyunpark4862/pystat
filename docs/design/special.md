@@ -511,11 +511,16 @@ function. Functions are added in dependency order; each section is written when 
   (p split once into an integer i, a fraction f and the low part l, so one fast two-sum gives
   the sum; a rounded `p + k` would repeat its rounding error in every term of a binade) with
   fused multiply-adds and one division, two ratios per NEON vector. Terms are carried as
-  unnormalized hi + lo (about 100 bits) instead of full double-double operations; the second
-  term of a pair comes from the first term of the pair before times the product of both ratios,
-  so one product per pair lies on the dependency chain, and the sum is the compensated
-  accumulator. The ratios of the next pair are formed one step ahead, so the tail test needs no
-  division. Values are carried as `m · 2ᵉ`.
+  unnormalized hi + lo (about 100 bits) instead of full double-double operations; the lanes hold
+  the terms k and k + 1 and advance by two through the product of two neighbouring ratios,
+  `t_(k+2) = t_k (r_k r_(k+1))`, each lane with its own compensated sum. Once the bound of the
+  remaining tail falls below 2⁻⁸ of the sum, the terms continue in plain float64 (ratios,
+  products and a separate sum), two steps per tail test: their rounding errors, a few ulp per
+  term, reach the result scaled by the weight of the tail. Values are carried as `m · 2ᵉ`.
+- **Domain test.** The many boxes of `hyp1f1` and `hyp2f1` are tested through a `BoxIndex`
+  built at compile time: each argument falls by a branch-free binary search into a cell of its
+  distinct bounds, each cell holds the mask of the boxes that contain it, and an element is
+  inside when the masks share a bit.
 - `hyp1f1(a, b, x)`: the series `Σ (a)ₖ/(b)ₖ xᵏ/k!`. For x < 0 Kummer's transformation
   `1F1(a; b; x) = eˣ 1F1(b − a; b; −x)` with `b − a` exact in double-double makes the terms of
   one sign for a ≤ b; `eˣ` comes from `exp_ext_dd` of the reduced argument as `m · 2ᵉ`. The

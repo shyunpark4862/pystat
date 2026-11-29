@@ -19,12 +19,13 @@
 namespace pyst::special::detail {
 
 /**
- * y[i] = f(x[0][i], ..., x[N - 1][i]) for i < n, counting the elements outside `domain`. The
- * arguments of an element are read before its result is written, so y may alias an argument.
+ * y[i] = f(x[0][i], ..., x[N - 1][i]) for i < n, counting the elements outside `domain` (an array
+ * of boxes or a BoxIndex). The arguments of an element are read before its result is written, so
+ * y may alias an argument.
  */
-template <std::size_t N, std::size_t M, class F>
-inline void batch(const std::array<Box<N>, M>& domain, F f, const std::array<const double*, N>& x,
-                  double* y, std::int64_t n, DomainCount& count) {
+template <std::size_t N, class Domain, class F>
+inline void batch(const Domain& domain, F f, const std::array<const double*, N>& x, double* y,
+                  std::int64_t n, DomainCount& count) {
     std::int64_t outside = 0;
     for (std::int64_t i = 0; i < n; ++i) {
         std::array<double, N> a;

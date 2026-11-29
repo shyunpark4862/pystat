@@ -5,6 +5,7 @@
  * section 14).
  */
 
+#include <bit>
 #include <cmath>
 #include <limits>
 
@@ -26,6 +27,13 @@ constexpr double kMaxTerms = 1e7;
 constexpr double kAsymptotic = 750.0;
 // Largest |lambda| h of a Taylor step of the hypergeometric equation (continued_2f1).
 constexpr double kStiffStep = 24.0;
+
+// The guaranteed domains hold many boxes; their indices test an element in a fixed number of
+// steps instead of box by box.
+constexpr auto kIndexHyp1f1 =
+    box_index<std::bit_ceil(distinct_bounds(kDomainHyp1f1))>(kDomainHyp1f1);
+constexpr auto kIndexHyp2f1 =
+    box_index<std::bit_ceil(distinct_bounds(kDomainHyp2f1))>(kDomainHyp2f1);
 
 bool is_nonpositive_integer(double v) {
     return v <= 0 && v == std::nearbyint(v);
@@ -75,10 +83,62 @@ inline void shift(const Shifted& p, float64x2_t k, float64x2_t& h, float64x2_t& 
     e = vaddq_f64(vsubq_f64(p.f, vsubq_f64(h, a)), p.l);
 }
 
-/** The product of two unnormalized hi + lo values, as hi + lo. */
-inline void lite_mul(double ah, double al, double bh, double bl, double& h, double& l) {
-    h = ah * bh;
-    l = std::fma(ah, bh, -h) + std::fma(ah, bl, al * bh);
+/**
+ * The weight below which the remaining terms of a series run in float64: their rounding errors,
+ * a few ulp per term and accumulating over the terms, reach the sum only scaled by it.
+ */
+constexpr double kFloatTail = 0x1p-8;
+
+/**
+ * The rest of lite_series in float64, from the lanes k = (j, j + 1) with the ratios r_j, r_(j+1)
+ * (hi parts) and the terms t_j, t_(j+1) as hi + lo, until the tail bound is below `room`. The rest
+ * of each lane, scaled by the relative error lo / hi of its term, is added to `sl`.
+ */
+template <bool Q>
+void float64_tail(const Shifted& sp, const Shifted& sq, const Shifted& sc, float64x2_t zh,
+                  float64x2_t k, float64x2_t rh, float64x2_t th, float64x2_t tl, double room,
+                  float64x2_t& sl) {
+    float64x2_t pf = vaddq_f64(sp.f, sp.l);
+    float64x2_t qf = vaddq_f64(sq.f, sq.l);
+    float64x2_t cf = vaddq_f64(sc.f, sc.l);
+    float64x2_t one = vdupq_n_f64(1.0);
+    float64x2_t two = vdupq_n_f64(2.0);
+    double az = std::fabs(vgetq_lane_f64(zh, 0));
+    float64x2_t sum = vdupq_n_f64(0.0);
+    float64x2_t t = th;
+    float64x2_t num;
+    float64x2_t den;
+    // One step: the next pair of ratios (0 where the series has ended, also at a pole of the
+    // denominator after its end) and of terms.
+    auto step = [&] {
+        k = vaddq_f64(k, two);
+        num = vmulq_f64(vaddq_f64(vaddq_f64(sp.i, k), pf), zh);
+        if constexpr (Q) {
+            num = vmulq_f64(num, vaddq_f64(vaddq_f64(sq.i, k), qf));
+        }
+        den = vmulq_f64(vaddq_f64(vaddq_f64(sc.i, k), cf), vaddq_f64(k, one));
+        float64x2_t q = vdivq_f64(num, den);
+        uint64x2_t end = vorrq_u64(vceqzq_f64(num), vceqzq_f64(den));
+        q = vbslq_f64(end, vdupq_n_f64(0.0), q);
+        t = vmulq_f64(t, vmulq_f64(rh, vextq_f64(rh, q, 1)));
+        sum = vaddq_f64(sum, t);
+        rh = q;
+    };
+    // Two steps per test of the tail bound.
+    for (double n = 0; n < kMaxTerms; n += 4) {
+        step();
+        step();
+        double at = std::fabs(vgetq_lane_f64(t, 1));
+        double n1 = std::fabs(vgetq_lane_f64(num, 1));
+        bool small = at * n1 <= room * (std::fabs(vgetq_lane_f64(den, 1)) - n1);
+        if constexpr (Q) {
+            small = small && at * az <= room * (1.0 - az);
+        }
+        if (small || vmaxvq_f64(vabsq_f64(t)) == 0) {
+            break;
+        }
+    }
+    sl = vaddq_f64(sl, vfmaq_f64(sum, sum, vdivq_f64(tl, th)));
 }
 
 /**
@@ -87,9 +147,9 @@ inline void lite_mul(double ah, double al, double bh, double bl, double& h, doub
  * converge. The term ratios N / D come in pairs, one per lane: N and D as hi + lo from the exact
  * sums p + k, q + k and c + k with fused multiply-adds, and the ratio from one division. Terms are
  * carried as unnormalized hi + lo, so each keeps about 100 bits at a fraction of the cost of
- * double-double operations; the second term of a pair comes from the first term of the pair
- * before and the product of both ratios, so one product per pair lies on the dependency chain.
- * The ratios of the next pair are formed one step ahead, so the tail test needs no division.
+ * double-double operations; each lane advances by two terms per step through the product of two
+ * neighbouring ratios. Once the rest of the series weighs below kFloatTail of the sum, the terms
+ * continue in float64 (float64_tail).
  */
 template <bool Q>
 bool lite_series(DD p, DD q, double c, DD z, double tail, DD& m, int& e) {
@@ -124,74 +184,97 @@ bool lite_series(DD p, DD q, double c, DD z, double tail, DD& m, int& e) {
         dh = vmulq_f64(ch, k1);
         dl = vsubq_f64(vmulq_f64(cl, k1), vfmsq_f64(dh, ch, k1));
     };
-    double th = 1.0;
-    double tl = 0.0;
-    DDAccumulator s{1.0, 0.0};
-    e = 0;
-    float64x2_t k = {0.0, 1.0};
-    float64x2_t two = vdupq_n_f64(2.0);
+    // The ratios r_k = N / D of a pair as hi + lo; a zero numerator gives exactly 0, also where
+    // a pole of the denominator follows the end of a terminating series.
     float64x2_t nh;
     float64x2_t nl;
     float64x2_t dh;
     float64x2_t dl;
-    ratio_parts(k, nh, nl, dh, dl);
-    for (double n = 0;; n += 2) {
+    auto ratios = [&](float64x2_t kk, float64x2_t& rh, float64x2_t& rl) {
+        ratio_parts(kk, nh, nl, dh, dl);
+        float64x2_t inv = vdivq_f64(one, dh);
+        rh = vmulq_f64(nh, inv);
+        rl = vmulq_f64(vaddq_f64(vfmsq_f64(nh, rh, dh), vfmsq_f64(nl, rh, dl)), inv);
+        uint64x2_t zero = vceqzq_f64(nh);
+        rh = vbslq_f64(zero, nh, rh);
+        rl = vbslq_f64(zero, nh, rl);
+    };
+    // The lanes hold the terms t_k and t_(k+1) for even k and advance by two each step:
+    // t_(k+2) = t_k (r_k r_(k+1)) and t_(k+3) = t_(k+1) (r_(k+1) r_(k+2)), so every product of
+    // the dependency chain serves two terms. Each lane keeps its own sum.
+    float64x2_t k = {0.0, 1.0};
+    float64x2_t two = vdupq_n_f64(2.0);
+    float64x2_t rh;
+    float64x2_t rl;
+    ratios(k, rh, rl);
+    float64x2_t th = vsetq_lane_f64(1.0, vdupq_laneq_f64(rh, 0), 0);
+    float64x2_t tl = vsetq_lane_f64(0.0, vdupq_laneq_f64(rl, 0), 0);
+    float64x2_t sh = th;
+    float64x2_t sl = tl;
+    e = 0;
+    bool more = vgetq_lane_f64(nh, 0) != 0 && vgetq_lane_f64(nh, 1) != 0;
+    for (double n = 2; more; n += 2) {
         if (n >= kMaxTerms) {
             return false;
         }
+        k = vaddq_f64(k, two);
+        float64x2_t qh;
+        float64x2_t ql;
+        ratios(k, qh, ql);
+        float64x2_t eh = vextq_f64(rh, qh, 1);
+        float64x2_t el = vextq_f64(rl, ql, 1);
+        float64x2_t ph = vmulq_f64(rh, eh);
+        float64x2_t pl =
+            vaddq_f64(vfmaq_f64(vnegq_f64(ph), rh, eh), vfmaq_f64(vmulq_f64(rl, eh), rh, el));
+        float64x2_t uh = vmulq_f64(th, ph);
+        tl = vaddq_f64(vfmaq_f64(vnegq_f64(uh), th, ph), vfmaq_f64(vmulq_f64(tl, ph), th, pl));
+        th = uh;
+        // Two-sum of each lane: the sums of one-signed terms keep about 100 bits.
+        float64x2_t s = vaddq_f64(sh, th);
+        float64x2_t bb = vsubq_f64(s, sh);
+        float64x2_t err = vaddq_f64(vsubq_f64(sh, vsubq_f64(s, bb)), vsubq_f64(th, bb));
+        sh = s;
+        sl = vaddq_f64(sl, vaddq_f64(err, tl));
+        rh = qh;
+        rl = ql;
+        // A zero ratio ends the series: every later term is zero.
         double n0 = vgetq_lane_f64(nh, 0);
         double n1 = vgetq_lane_f64(nh, 1);
         if (n0 == 0 || n1 == 0) {
-            // The series terminates within this pair: (p + k)(q + k) = 0 exactly.
-            if (n0 != 0) {
-                double r0h = n0 / vgetq_lane_f64(dh, 0);
-                double r0l = (std::fma(-r0h, vgetq_lane_f64(dh, 0), n0) +
-                              std::fma(-r0h, vgetq_lane_f64(dl, 0), vgetq_lane_f64(nl, 0))) /
-                             vgetq_lane_f64(dh, 0);
-                double t1h = 0;
-                double t1l = 0;
-                lite_mul(th, tl, r0h, r0l, t1h, t1l);
-                s.add({t1h, t1l});
+            break;
+        }
+        // The ratios after r_(k+3) approach |z| (2F1) or 0 (1F1) from either side, so the
+        // terms after t_(k+3) sum to at most t_(k+3) rho / (1 - rho) for the larger rho of r_(k+3)
+        // and |z|.
+        double total = std::fabs(vgetq_lane_f64(sh, 0) + vgetq_lane_f64(sh, 1));
+        double at = std::fabs(vgetq_lane_f64(th, 1));
+        double gap = std::fabs(vgetq_lane_f64(dh, 1)) - std::fabs(n1);
+        auto below = [&](double room) {
+            bool small = at * std::fabs(n1) <= room * gap;
+            if constexpr (Q) {
+                small = small && at * az <= room * (1.0 - az);
             }
+            return small;
+        };
+        if (below(tail * total)) {
             break;
         }
-        float64x2_t inv = vdivq_f64(one, dh);
-        float64x2_t rh = vmulq_f64(nh, inv);
-        float64x2_t rl = vmulq_f64(vaddq_f64(vfmsq_f64(nh, rh, dh), vfmsq_f64(nl, rh, dl)), inv);
-        double r0h = vgetq_lane_f64(rh, 0);
-        double r0l = vgetq_lane_f64(rl, 0);
-        double r1h = vgetq_lane_f64(rh, 1);
-        double r1l = vgetq_lane_f64(rl, 1);
-        double ph = 0;
-        double pl = 0;
-        lite_mul(r0h, r0l, r1h, r1l, ph, pl);
-        double t1h = 0;
-        double t1l = 0;
-        lite_mul(th, tl, r0h, r0l, t1h, t1l);
-        lite_mul(th, tl, ph, pl, th, tl);
-        s.add({t1h, t1l});
-        s.add({th, tl});
-        k = vaddq_f64(k, two);
-        ratio_parts(k, nh, nl, dh, dl);
-        // The ratios after the next one approach |z| (2F1) or 0 (1F1) from either side.
-        double an = std::fabs(vgetq_lane_f64(nh, 0));
-        double room = tail * std::fabs(s.hi);
-        double at = std::fabs(th);
-        bool done = at * an <= room * (std::fabs(vgetq_lane_f64(dh, 0)) - an);
-        if constexpr (Q) {
-            done = done && at * az <= room * (1.0 - az);
-        }
-        if (done) {
+        if (below(kFloatTail * total) && tail < kFloatTail) {
+            // The rest weighs below kFloatTail of the sum: float64 terms suffice.
+            float64_tail<Q>(sp, sq, sc, zh, k, rh, th, tl, tail * total, sl);
             break;
         }
-        if (std::fabs(s.hi) > 1e290) {
-            s.scale(0x1p-960);
-            th *= 0x1p-960;
-            tl *= 0x1p-960;
+        if (total > 1e290) {
+            float64x2_t f = vdupq_n_f64(0x1p-960);
+            sh = vmulq_f64(sh, f);
+            sl = vmulq_f64(sl, f);
+            th = vmulq_f64(th, f);
+            tl = vmulq_f64(tl, f);
             e += 960;
         }
     }
-    m = s.value();
+    DD hi = two_sum(vgetq_lane_f64(sh, 0), vgetq_lane_f64(sh, 1));
+    m = two_sum(hi.hi, hi.lo + (vgetq_lane_f64(sl, 0) + vgetq_lane_f64(sl, 1)));
     return std::isfinite(m.hi);
 }
 
@@ -534,14 +617,14 @@ double hyp2f1(double a, double b, double c, double x) {
 void hyp1f1(const double* a, const double* b, const double* x, double* y, std::int64_t n,
             DomainCount& count) {
     detail::batch<3>(
-        kDomainHyp1f1, [](double p, double q, double z) { return hyp1f1(p, q, z); }, {a, b, x}, y,
-        n, count);
+        kIndexHyp1f1, [](double p, double q, double z) { return hyp1f1(p, q, z); }, {a, b, x}, y, n,
+        count);
 }
 
 void hyp2f1(const double* a, const double* b, const double* c, const double* x, double* y,
             std::int64_t n, DomainCount& count) {
     detail::batch<4>(
-        kDomainHyp2f1, [](double p, double q, double r, double z) { return hyp2f1(p, q, r, z); },
+        kIndexHyp2f1, [](double p, double q, double r, double z) { return hyp2f1(p, q, r, z); },
         {a, b, c, x}, y, n, count);
 }
 
