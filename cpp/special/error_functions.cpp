@@ -18,7 +18,6 @@ namespace pyst::special {
 
 namespace {
 
-constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
 constexpr double kInvSqrtPi = 0x1.20dd750429b6dp-1; // 1 / sqrt(pi)
 
 /** exp(x^2) with x^2 split exactly, so that the result keeps its relative accuracy. */

@@ -20,7 +20,6 @@ namespace pyst::special {
 
 namespace {
 
-constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
 /** Iteration limit of the series and the continued fraction (about 9 sqrt(a) steps are needed). */
 constexpr int kMaxTerms = 2'000'000;
 

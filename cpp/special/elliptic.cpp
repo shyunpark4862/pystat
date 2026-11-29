@@ -20,7 +20,6 @@ namespace pyst::special {
 
 namespace {
 
-constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
 /** Duplication stops when the relative deviations are below this; the neglected series terms
  * are of sixth order, about 1e-19. */
 constexpr double kDeviation = 8e-4;

@@ -17,8 +17,6 @@ namespace pyst::special {
 
 namespace {
 
-constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
-
 std::uint64_t magnitude(std::int64_t a) {
     auto u = static_cast<std::uint64_t>(a);
     return a < 0 ? 0 - u : u;

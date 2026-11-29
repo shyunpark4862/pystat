@@ -20,7 +20,6 @@ namespace pyst::special {
 
 namespace {
 
-constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
 constexpr double kEuler = 0x1.2788cfc6fb619p-1;
 constexpr double kHalfPi = 0x1.921fb54442d18p0;
 constexpr double kPi = 0x1.921fb54442d18p1;

@@ -22,6 +22,12 @@
 
 namespace pyst::special::detail {
 
+/** A non-positive integer: a pole of Gamma, and a parameter at which a hypergeometric series
+ * terminates or has a pole. */
+inline bool is_pole(double x) {
+    return x <= 0 && std::isfinite(x) && x == std::floor(x);
+}
+
 /**
  * The piecewise polynomial f at t in [breaks[0], breaks[K]], with the piece chosen by counting
  * break points instead of a loop that exits on a comparison: the inputs of a vector of arguments
@@ -252,6 +258,11 @@ inline DD exp_ext_dd(DD a) {
         return {y.hi * scale, y.lo * scale};
     }
     return {std::ldexp(to_double(y), static_cast<int>(n)), 0.0};
+}
+
+/** log_ext of a double-double a > 0: the low part enters to first order. */
+inline DD log_ext(DD a) {
+    return log_ext(a.hi) + a.lo / a.hi;
 }
 
 /**

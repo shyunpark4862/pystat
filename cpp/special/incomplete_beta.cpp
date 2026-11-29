@@ -28,7 +28,6 @@ namespace pyst::special {
 
 namespace {
 
-constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
 constexpr int kMaxTerms = 2'000'000;
 /** Parameters a up to which 1 - I comes from complement_small_a for x <= 1/2 and b x <= 1. */
 constexpr double kSmallA = 1e-6;
@@ -214,23 +213,7 @@ struct Product {
     }
 };
 
-/** A sum of double-doubles: the high parts by two_sum, the low parts in float64. */
-struct Sum {
-    double hi = 0.0;
-    double lo = 0.0;
-
-    void add(DD v) {
-        DD s = two_sum(hi, v.hi);
-        hi = s.hi;
-        lo += s.lo + v.lo;
-    }
-};
-
-/** log z for z = hi + lo > 0 with about 70 bits. */
-DD log_ext(DD z) {
-    DD l = detail::log_ext(z.hi);
-    return {l.hi, l.lo + z.lo / z.hi};
-}
+using detail::log_ext;
 
 /**
  * The shift of log Gamma(z) = log Gamma(z + k) - log(z (z + 1) ... (z + k - 1)) to z + k in
@@ -347,7 +330,7 @@ inline DDPair stirling_part_pair(DDPair z) {
  * without the shift products, which multiply the exponential as their ratio.
  */
 struct BetaPart {
-    Sum log;
+    DDAccumulator log;
     Product num;
     Product den;
 };
@@ -374,7 +357,7 @@ BetaPart beta_part(double a, double b) {
  * is below about e^-700. `with_y` false leaves out y^b.
  */
 DD prefix_from(const BetaPart& part, double a, double b, DD x, DD y, double d, bool with_y) {
-    Sum l = part.log;
+    DDAccumulator l = part.log;
     Product den = part.den;
     den.multiply({d, 0.0});
     DD lx = log_ext(x);

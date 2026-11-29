@@ -17,8 +17,6 @@ namespace pyst::special {
 
 namespace {
 
-constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
-
 /** Ai, Ai', Bi and Bi' at one point. */
 struct Airy {
     DD ai;

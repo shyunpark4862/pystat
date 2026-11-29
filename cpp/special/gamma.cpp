@@ -24,7 +24,6 @@ namespace pyst::special {
 
 namespace {
 
-constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
 constexpr double kInvPi = 0x1.45f306dc9c883p-2;
 /** Above this argument Gamma overflows. */
 constexpr double kGammaOverflow = 171.62437695630272;
@@ -33,10 +32,7 @@ bool is_integer(double x) {
     return std::isfinite(x) && x == std::floor(x);
 }
 
-/** A pole of Gamma: zero or a negative integer. */
-bool is_pole(double x) {
-    return x <= 0 && is_integer(x);
-}
+using detail::is_pole;
 
 bool is_pole(DD z) {
     return z.lo == 0 && is_pole(z.hi);
@@ -108,10 +104,7 @@ DD lgamma_table(double x) {
     return {s.hi, s.lo + (l.lo + (e.lo + el))};
 }
 
-/** log_ext of a double-double a > 0: the low part enters to first order. */
-DD log_ext(DD a) {
-    return detail::log_ext(a.hi) + a.lo / a.hi;
-}
+using detail::log_ext;
 
 } // namespace
 

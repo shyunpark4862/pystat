@@ -24,7 +24,6 @@ namespace pyst::special {
 
 namespace {
 
-constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
 constexpr double kTwoOverSqrtPi = 0x1.20dd750429b6dp0;
 constexpr double kInvTwoPi = 0x1.45f306dc9c883p-3;
 constexpr DD kInvTwoPiDd{0x1.45f306dc9c883p-3, -0x1.6b01ec5417056p-57};
@@ -70,11 +69,7 @@ double erfcx_upper(double y) {
     if (!(y < 12.0)) {
         return erfcx(y);
     }
-    std::size_t k = 0;
-    for (std::size_t i = 1; i + 1 < kErfcx.breaks.size(); ++i) {
-        k += y >= kErfcx.breaks[i] ? 1 : 0;
-    }
-    return kErfcx.pieces[k](y);
+    return detail::piecewise(kErfcx, y);
 }
 
 /**

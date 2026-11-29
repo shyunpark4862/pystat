@@ -23,7 +23,6 @@ namespace pyst::special {
 
 namespace {
 
-constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
 constexpr double kMaxTerms = 1e7;
 // Beyond this |x| the exponentially small half of Kummer's asymptotic expansion is negligible.
 constexpr double kAsymptotic = 750.0;
@@ -39,9 +38,7 @@ constexpr auto kIndexHyp1f1 =
 constexpr auto kIndexHyp2f1 =
     box_index<std::bit_ceil(distinct_bounds(kDomainHyp2f1))>(kDomainHyp2f1);
 
-bool is_nonpositive_integer(double v) {
-    return v <= 0 && v == std::nearbyint(v);
-}
+using detail::is_pole;
 
 using detail::exp_split;
 using detail::scaled_to_double;
@@ -436,7 +433,7 @@ double hyp1f1_infinite(double a, double b, double x) {
     if (a == 0) {
         return 1.0;
     }
-    if (is_nonpositive_integer(a)) {
+    if (is_pole(a)) {
         // A polynomial of degree m = -a with leading coefficient (-1)^m / (b)_m.
         bool odd = std::fmod(-a, 2.0) != 0;
         double sign = odd ? -1.0 : 1.0;
@@ -472,8 +469,7 @@ constexpr double kBudgetedTail = 0x1p-56;
  */
 bool series_2f1(DD p, DD q, double c, DD z, DD& m, int& e) {
     double magnitude = 0;
-    bool terminating =
-        (is_nonpositive_integer(p.hi) && p.lo == 0) || (is_nonpositive_integer(q.hi) && q.lo == 0);
+    bool terminating = (is_pole(p.hi) && p.lo == 0) || (is_pole(q.hi) && q.lo == 0);
     if (!terminating) {
         double error = 0;
         if (!lite_series<true>(p, q, {c, 0.0}, z, kBudgetedTail, m, e, magnitude, true, &error)) {
@@ -675,8 +671,7 @@ bool connection_2f1(DD p, DD q, double c, DD w, DD& m, int& e) {
         DD a = t == 0 ? p : cp;
         DD b = t == 0 ? q : cq;
         DD den[2] = {t == 0 ? cp : p, t == 0 ? cq : q};
-        if ((is_nonpositive_integer(den[0].hi) && den[0].lo == 0) ||
-            (is_nonpositive_integer(den[1].hi) && den[1].lo == 0)) {
+        if ((is_pole(den[0].hi) && den[0].lo == 0) || (is_pole(den[1].hi) && den[1].lo == 0)) {
             continue;
         }
         DD sign_s = t == 0 ? s : -s;
@@ -722,8 +717,8 @@ bool connection_2f1(DD p, DD q, double c, DD w, DD& m, int& e) {
  * where z needs it.
  */
 bool gauss_2f1(DD p, DD q, double c, DD z, DD one_minus_x, bool reciprocal, DD& m, int& e) {
-    bool polynomial = is_nonpositive_integer(p.hi) && p.lo == 0;
-    polynomial = polynomial || (is_nonpositive_integer(q.hi) && q.lo == 0);
+    bool polynomial = is_pole(p.hi) && p.lo == 0;
+    polynomial = polynomial || (is_pole(q.hi) && q.lo == 0);
     if (!polynomial && z.hi >= kConnectionFrom) {
         DD w = reciprocal ? DD{1.0, 0.0} / one_minus_x : one_minus_x;
         if (connection_2f1(p, q, c, w, m, e)) {
@@ -744,8 +739,8 @@ double hyp1f1(double a, double b, double x) {
     }
     // At a pole b = -n the function is defined only when the series stops first, at a = -m
     // with m <= n.
-    bool terminating = is_nonpositive_integer(a);
-    if (is_nonpositive_integer(b) && !(terminating && a >= b)) {
+    bool terminating = is_pole(a);
+    if (is_pole(b) && !(terminating && a >= b)) {
         return kNan;
     }
     if (x == 0 || a == 0) {
@@ -808,14 +803,14 @@ double hyp2f1(double a, double b, double c, double x) {
     }
     // A polynomial when a or b is a non-positive integer: -m with the smaller m stops first.
     double stop = -kInf;
-    if (is_nonpositive_integer(a)) {
+    if (is_pole(a)) {
         stop = a;
     }
-    if (is_nonpositive_integer(b)) {
+    if (is_pole(b)) {
         stop = std::fmax(stop, b);
     }
     bool terminating = stop > -kInf;
-    if (is_nonpositive_integer(c) && !(terminating && stop >= c)) {
+    if (is_pole(c) && !(terminating && stop >= c)) {
         return kNan;
     }
     if (x == 0 || a == 0 || b == 0) {

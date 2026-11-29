@@ -19,7 +19,6 @@ namespace pyst::special {
 
 namespace {
 
-constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
 /** Orders from which the Debye expansion is used. */
 constexpr double kDebyeOrder = 50.0;
 

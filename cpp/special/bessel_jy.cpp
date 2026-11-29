@@ -21,8 +21,6 @@ namespace pyst::special {
 
 namespace {
 
-constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
-
 /**
  * Y_mu and Y_(mu+1) for |mu| <= 1/2 and 0 < x < 2 by Temme's series, in double-double:
  * Y_mu = -sum c_k g_k, Y_(mu+1) = -(2/x) sum c_k h_k with c_k = (-x^2/4)^k / k!,

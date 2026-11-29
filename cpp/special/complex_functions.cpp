@@ -23,7 +23,6 @@ namespace pyst::special {
 
 namespace {
 
-constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
 const Complex kComplexNan{kNan, kNan};
 
 ComplexDd lift(Complex z) {
@@ -160,7 +159,7 @@ ComplexDd lgamma_upper(DD x, double y) {
 }
 
 bool is_pole(double x, double y) {
-    return y == 0 && x <= 0 && x == std::nearbyint(x);
+    return y == 0 && detail::is_pole(x);
 }
 
 /** log Gamma(z) in double-double, with the conjugate symmetry for the lower half plane. */

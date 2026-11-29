@@ -23,6 +23,7 @@ struct Box {
 };
 
 inline constexpr double kInf = std::numeric_limits<double>::infinity();
+inline constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
 
 /** True when the arguments lie in some box. */
 template <std::size_t N, std::size_t M>
