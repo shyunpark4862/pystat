@@ -281,6 +281,36 @@ split = true
 value = "exp(1)"
 split = true
 
+# --- complete elliptic integrals ----------------------------------------------------------------
+
+# K(m) and E(m) for 0 <= m <= 7/8 (K = pi/2 2F1(1/2, 1/2; 1; m), E = pi/2 2F1(-1/2, 1/2; 1; m)).
+[elliptic_k_direct]
+f = "hypgeom_2f1(x, 0.5, 0.5, 1) * pi / 2"
+breaks = [0.0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.8125, 0.875]
+tolerance = 1e-18
+
+[elliptic_e_direct]
+f = "hypgeom_2f1(x, -0.5, 0.5, 1) * pi / 2"
+breaks = [0.0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.8125, 0.875]
+tolerance = 1e-18
+
+# Near m = 1, with p = 1 - m <= 1/8: K(m) = P(p) - log(p) K(p) / pi and
+# E(m) = P(p) - p log(p) Q(p) with Q(p) = (K(p) - E(p)) / (pi p); P and Q are analytic at p = 0.
+[elliptic_k_log]
+f = "hypgeom_2f1(1 - x, 0.5, 0.5, 1) * pi / 2 + log(x) * hypgeom_2f1(x, 0.5, 0.5, 1) / 2"
+breaks = [0.0, 0.0625, 0.125]
+tolerance = 1e-18
+
+[elliptic_e_log]
+f = "hypgeom_2f1(1 - x, -0.5, 0.5, 1) * pi / 2 + log(x) * (hypgeom_2f1(x, 0.5, 0.5, 1) - hypgeom_2f1(x, -0.5, 0.5, 1)) / 2"
+breaks = [0.0, 0.0625, 0.125]
+tolerance = 1e-18
+
+[elliptic_e_log_q]
+f = "(hypgeom_2f1(x, 0.5, 0.5, 1) - hypgeom_2f1(x, -0.5, 0.5, 1)) / (2 * x)"
+breaks = [0.0, 0.0625, 0.125]
+tolerance = 1e-18
+
 # --- Owen's T -----------------------------------------------------------------------------------
 
 # 20-point Gauss-Legendre nodes (decreasing, on (-1, 1)) and weights.

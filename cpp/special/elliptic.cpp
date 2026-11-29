@@ -13,6 +13,7 @@
 #include "special/approx.hpp"
 #include "special/batch.hpp"
 #include "special/double_double.hpp"
+#include "special/kernels.hpp"
 #include "special/special.hpp"
 
 namespace pyst::special {
@@ -255,37 +256,6 @@ double rj_wide(double x0, double y0, double z0, double p0) {
     add(tail, weight);
     // One rounding into the float64 range: overflow gives inf, a subnormal R_J its nearest value.
     return std::ldexp(to_double(sum), base);
-}
-
-/**
- * K(m) and E(m) for m < 1 as double-doubles, by the arithmetic-geometric mean:
- * K = pi / (2 AGM(1, sqrt(1 - m))), E = K (1 - sum_n 2^(n - 1) c_n^2) with c_0^2 = m.
- */
-void complete_ke_dd(double m, DD& k, DD& e) {
-    DD a{1.0, 0.0};
-    DD b = sqrt_dd(two_sum(1.0, -m));
-    DD sum{0.5 * m, 0.0}; // 2^-1 c_0^2
-    double weight = 0.5;
-    for (int i = 0; i < 60; ++i) {
-        DD c = (a - b) * 0.5;
-        if (std::fabs(c.hi) <= 1e-33 * a.hi) {
-            break;
-        }
-        DD next = (a + b) * 0.5;
-        b = sqrt_dd(a * b);
-        a = next;
-        weight *= 2.0;
-        sum = sum + c * c * weight;
-    }
-    k = kPiDd / (a.hi * 2.0) - kPiDd * (a.lo / (2.0 * a.hi * a.hi));
-    e = k * (DD{1.0, 0.0} - sum);
-}
-
-DD complete_k_dd(double m) {
-    DD k{0.0, 0.0};
-    DD e{0.0, 0.0};
-    complete_ke_dd(m, k, e);
-    return k;
 }
 
 /** phi = k pi + r with |r| <= pi / 2, r formed with pi as a double-double. */
@@ -550,6 +520,55 @@ double carlson_rg(double x, double y, double z) {
             (mid - lo) * (hi - mid) * carlson_rd(lo, hi, mid) / 3.0 + std::sqrt(lo * hi / mid));
 }
 
+namespace {
+
+/**
+ * K(m) (k = true) or E(m) for 0 <= m < 1 with p = 1 - m: the fits of K and E below m = 7/8, and
+ * above it the forms K = P(p) - log(p) K(p) / pi and E = P(p) - p log(p) Q(p), whose terms are
+ * positive, so that the logarithmic singularity at m = 1 costs no accuracy.
+ */
+double complete_unit(double m, double p, bool k) {
+    if (m < 0.875) {
+        return k ? detail::piecewise(kEllipticKDirect, m) : detail::piecewise(kEllipticEDirect, m);
+    }
+    double lp = -std::log(p);
+    if (k) {
+        return std::fma(lp * kInvPiDd.hi, detail::piecewise(kEllipticKDirect, p),
+                        detail::piecewise(kEllipticKLog, p));
+    }
+    return std::fma(lp * p, detail::piecewise(kEllipticELogQ, p),
+                    detail::piecewise(kEllipticELog, p));
+}
+
+/**
+ * K(m) or E(m) for finite m < 1 in float64. For m < 0 the imaginary-modulus transformation
+ * (DLMF 19.7.5) K(m) = K(m') / sqrt(1 - m), E(m) = sqrt(1 - m) E(m') with m' = -m / (1 - m)
+ * in [0, 1) and 1 - m' = 1 / (1 - m). The rounding of 1 - m = t + e enters the factor to first
+ * order, sqrt(t + e) = sqrt(t) (1 + e / (2t)), so that one reciprocal serves every step.
+ */
+double complete_float64(double m, bool k) {
+    if (m >= 0) {
+        return complete_unit(m, 1.0 - m, k);
+    }
+    DD t = two_sum(1.0, -m);
+    double p = 1.0 / t.hi;
+    // m' = -m p below 1/2, else 1 - p, which rounds less; the log form needs p itself.
+    double v = m > -1.0 ? complete_unit(-m * p, 0.5, k) : complete_unit(1.0 - p, p, k);
+    double half_e = 0.5 * t.lo * p;
+    if (k) {
+        double f = v * std::sqrt(p);
+        return std::fma(f, -half_e, f);
+    }
+    // E carries the tighter contract: v sqrt(t + e) with one rounding, the square root corrected
+    // by its residual t - s^2 (1/s = s p).
+    double r = std::sqrt(t.hi);
+    double correction = std::fma(-r, r, t.hi) * 0.5 * (r * p) + r * half_e;
+    DD f = two_prod(v, r);
+    return f.hi + std::fma(v, correction, f.lo);
+}
+
+} // namespace
+
 double elliptic_k(double m) {
     if (std::isnan(m) || m > 1) {
         return kNan;
@@ -560,11 +579,7 @@ double elliptic_k(double m) {
     if (m == -kInf) {
         return 0.0;
     }
-    if (m < -1e30) {
-        // AGM(1, sqrt(1 - m)) would overflow its square; K(m) = R_F(0, 1 - m, 1).
-        return carlson_rf(0.0, 1.0 - m, 1.0);
-    }
-    return to_double(complete_k_dd(m));
+    return complete_float64(m, true);
 }
 
 double elliptic_e(double m) {
@@ -577,13 +592,7 @@ double elliptic_e(double m) {
     if (m == -kInf) {
         return kInf;
     }
-    if (m < -1e30) {
-        return 2.0 * carlson_rg(0.0, 1.0 - m, 1.0);
-    }
-    DD k{0.0, 0.0};
-    DD e{0.0, 0.0};
-    complete_ke_dd(m, k, e);
-    return to_double(e);
+    return complete_float64(m, false);
 }
 
 double elliptic_pi(double n, double m) {

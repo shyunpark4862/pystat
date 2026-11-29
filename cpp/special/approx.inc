@@ -750,6 +750,63 @@ inline constexpr DoubleDouble kInvE{0x1.78b56362cef38p-2, -0x1.ca8a4270fadf5p-57
 // e_dd: exp(1)
 inline constexpr DoubleDouble kEDd{0x1.5bf0a8b145769p+1, 0x1.4d57ee2b1013ap-53};
 
+// elliptic_k_direct: hypgeom_2f1(x, 0.5, 0.5, 1) * pi / 2 with x = t; degree 16, relative error 3.91e-19 (6.37e-17 with float64 coefficients).
+inline constexpr Piecewise<8, 17> kEllipticKDirect{
+    {0.0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.8125, 0.875},
+    {{
+        {0.0625, 16.0, {0x1.98a3548c8ce59p+0, 0x1.b05d45e56807bp-6, 0x1.02b95020987e6p-10, 0x1.7ec8a3f513005p-15, 0x1.385b8bfc6cd97p-19, 0x1.0dbbe54471632p-23, 0x1.e3572985996b0p-28, 0x1.bc6a7e4471669p-32, 0x1.a08c67cc4c9f4p-36, 0x1.8c405d56234d0p-40, 0x1.7d673e52520aep-44, 0x1.72a45c0e8a2dep-48, 0x1.6b0e237dbfe46p-52, 0x1.65f87692756e2p-56, 0x1.630563ba66f1bp-60, 0x1.67d9a16638190p-64, 0x1.683f588ec746ep-68}},
+        {0.1875, 16.0, {0x1.a743a1454912fp+0, 0x1.fb6d592f18aa8p-6, 0x1.5c4c6e0ca2facp-10, 0x1.2870a39992a71p-14, 0x1.16a42724b8b9ap-18, 0x1.1553765f324adp-22, 0x1.1e78c759bef95p-26, 0x1.2fbedc943e063p-30, 0x1.48594a789019ep-34, 0x1.6845aeafed329p-38, 0x1.9000d842ac4a9p-42, 0x1.c068e601ba607p-46, 0x1.fab32bdd44b4cp-50, 0x1.2027ddda292fbp-53, 0x1.49b25b977e5bap-57, 0x1.83b8f3c266836p-61, 0x1.bfd4cb91c218bp-65}},
+        {0.3125, 16.0, {0x1.b8a56071cd680p+0, 0x1.317cc883fc2b2p-5, 0x1.ec49fb7ae9610p-10, 0x1.ed955f7ee30e5p-14, 0x1.11a41f4fe4e86p-17, 0x1.417a749af42bap-21, 0x1.88202fecf114ep-25, 0x1.eb0e99db6d87bp-29, 0x1.3985cd5f1668bp-32, 0x1.9665536c41b11p-36, 0x1.0a8b27a9dc782p-39, 0x1.6109608f8913ap-43, 0x1.d75c1d3c79f6bp-47, 0x1.3cacd34194607p-50, 0x1.ac22c5fa2f13fp-54, 0x1.2c2deb41ee4fdp-57, 0x1.99bb75a6f2407p-61}},
+        {0.4375, 16.0, {0x1.cdf13263761fcp+0, 0x1.7d35c342a9d0ap-5, 0x1.747597f29603bp-9, 0x1.c6c4844f08db3p-13, 0x1.3383b449b1604p-16, 0x1.b8f98cf7338a9p-20, 0x1.4867f807918bdp-23, 0x1.f6512240525b4p-27, 0x1.87c7f8f258e70p-30, 0x1.363844723fc98p-33, 0x1.f132364b1dd80p-37, 0x1.92555497b2ba8p-40, 0x1.4833cadb1dd7dp-43, 0x1.0d4ed6e18f426p-46, 0x1.bcee295a3961cp-50, 0x1.83596aa60969bp-53, 0x1.43199252d2d7dp-56}},
+        {0.5625, 16.0, {0x1.e936a05351becp+0, 0x1.f5d549f82b4d5p-5, 0x1.3836d4bb9cbbfp-8, 0x1.e81288856a642p-12, 0x1.a759ff2e813d4p-15, 0x1.85b42a85122e8p-18, 0x1.74c6732c0bc69p-21, 0x1.6e4877b1130c2p-24, 0x1.6f1b248a08474p-27, 0x1.759322432cab2p-30, 0x1.80c55392786f4p-33, 0x1.9037f9a7fd42fp-36, 0x1.a3a8a50fc57cep-39, 0x1.b9eb2a4329a7cp-42, 0x1.d5428885d60b1p-45, 0x1.0f32eddef5678p-47, 0x1.22e0368b1093fp-50}},
+        {0.6875, 16.0, {0x1.0756e85eaa95ap+1, 0x1.6921ae4fed5d0p-4, 0x1.36cce5e0f00fep-7, 0x1.5269fbb3b75e1p-10, 0x1.99df07bb3ecdfp-13, 0x1.07ae460ce1262p-15, 0x1.60bc44df8a0dfp-18, 0x1.e4daa20bc8bfdp-21, 0x1.53f6949ae60d4p-23, 0x1.e41d4ad2d4405p-26, 0x1.5ce928533e245p-28, 0x1.fc161069df07ap-31, 0x1.74d9286838debp-33, 0x1.108fa55d0441fp-35, 0x1.9510e09f68a32p-38, 0x1.641587e3d2255p-40, 0x1.0b7483fe2c51ap-42}},
+        {0.78125, 32.0, {0x1.1bb972ab67216p+1, 0x1.086bd76e6bef8p-4, 0x1.4157ce0a2f899p-8, 0x1.f19cf4c2a11c4p-12, 0x1.ad83c6d2ca631p-15, 0x1.8a357171938d4p-18, 0x1.7857e6bbd5af3p-21, 0x1.7145bc45c6a82p-24, 0x1.71b7576e530fep-27, 0x1.77ed5f9d6b84cp-30, 0x1.82f1e5180fe48p-33, 0x1.9244e6021bd58p-36, 0x1.a5a0155cc92b1p-39, 0x1.bbd3e690e599dp-42, 0x1.d7239eaa8193dp-45, 0x1.10338099d89e2p-47, 0x1.23e1fbb274f49p-50}},
+        {0.84375, 32.0, {0x1.2f623bbd9aea4p+1, 0x1.797dab2199ed6p-4, 0x1.3dfb378ccd533p-7, 0x1.577a7af364e38p-10, 0x1.9e5c0783cb68bp-13, 0x1.09f2e352dd4c4p-15, 0x1.633ac2508e5dcp-18, 0x1.e7c31af117015p-21, 0x1.55bb9ecc4df6ep-23, 0x1.e65703599dd64p-26, 0x1.5e58bc11160f9p-28, 0x1.fdfa7344c4b06p-31, 0x1.761dc5928937ap-33, 0x1.116a96a62405ap-35, 0x1.963e25c16c6f7p-38, 0x1.6506fa1d57dddp-40, 0x1.0c1e5342ea1cep-42}},
+    }},
+};
+
+// elliptic_e_direct: hypgeom_2f1(x, -0.5, 0.5, 1) * pi / 2 with x = t; degree 14, relative error 8.24e-19 (8.46e-17 with float64 coefficients).
+inline constexpr Piecewise<8, 15> kEllipticEDirect{
+    {0.0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.8125, 0.875},
+    {{
+        {0.0625, 16.0, {0x1.8bc3dacffca37p+0, -0x1.9bef37920843ep-6, -0x1.46e0e535fc3d4p-12, -0x1.216304acf15e8p-17, -0x1.50cde1ce54a3cp-22, -0x1.c3f0a3fd1458fp-27, -0x1.4b0b6b2c8080ep-31, -0x1.0168ca95650b1p-35, -0x1.a2035108f63f3p-40, -0x1.5ebd1d0bc0663p-44, -0x1.2df8e6cf09cecp-48, -0x1.096ca492159abp-52, -0x1.daab3a1046f5dp-57, -0x1.b3fef1f92403bp-61, -0x1.9069ac09f6eb5p-65}},
+        {0.1875, 16.0, {0x1.7e8dc75361c06p+0, -0x1.b23e6a144e1b6p-6, -0x1.864fa5e438508p-12, -0x1.8b2160ee0549bp-17, -0x1.07e97ac451dacp-21, -0x1.9731fda1a3822p-26, -0x1.5750a8902f807p-30, -0x1.3375cbf533781p-34, -0x1.1fa6248dbd8b3p-38, -0x1.162d362605f9ep-42, -0x1.141836f608be2p-46, -0x1.17ca4c79a1a80p-50, -0x1.207c4bf110b67p-54, -0x1.32dd178c6835dp-58, -0x1.450d237212b07p-62}},
+        {0.3125, 16.0, {0x1.709381629864cp+0, -0x1.cd3f2d2e2014cp-6, -0x1.df213f85e737ep-12, -0x1.1b9bd4fcc4313p-16, -0x1.bd0844095f685p-21, -0x1.942b8d093190ap-25, -0x1.91a1f45cf9f46p-29, -0x1.a83d9947b11f4p-33, -0x1.d45b5d9f848dap-37, -0x1.0b5279d647bbfp-40, -0x1.3942055ef04f2p-44, -0x1.76d4c0e74f02ap-48, -0x1.c870caddeaf6cp-52, -0x1.20a96b978b42dp-55, -0x1.693c6e50effb0p-59}},
+        {0.4375, 16.0, {0x1.61a7e7655a3c3p+0, -0x1.ef05e91bed34dp-6, -0x1.3198b3e62be9bp-11, -0x1.b49ba198403c3p-16, -0x1.9fbe47920198dp-20, -0x1.cb6f62a7a3ae2p-24, -0x1.1628fc2617fd7p-27, -0x1.66530c030ce40p-31, -0x1.e2b180682e78bp-35, -0x1.504af492f01edp-38, -0x1.e1271ab72d1d6p-42, -0x1.5f70df4671839p-45, -0x1.05571bc9692dap-48, -0x1.988aae8d05074p-52, -0x1.38586a1601e55p-55}},
+        {0.5625, 16.0, {0x1.51876358866b7p+0, -0x1.0da94ff6beccfp-5, -0x1.9cbff557dd560p-11, -0x1.752cac652069cp-15, -0x1.c50bc1605fc96p-19, -0x1.40346a124e59fp-22, -0x1.f0cd788de6333p-26, -0x1.9a6946cebdec0p-29, -0x1.62c302088890cp-32, -0x1.3d55ff9e74d7fp-35, -0x1.238c8ff2b0012p-38, -0x1.115053926e2e3p-41, -0x1.051a7037471eep-44, -0x1.0c80beb3a1456p-47, -0x1.07e911cdd8c27p-50}},
+        {0.6875, 16.0, {0x1.3fc2ca21829b8p+0, -0x1.2cf8c3cb60d13p-5, -0x1.3264cc3d6fefep-10, -0x1.7beebcae5116ep-14, -0x1.3f8abb41be42ep-17, -0x1.3a43e19b877ccp-20, -0x1.53f6a8205ed45p-23, -0x1.8819a18ef73bfp-26, -0x1.d98bbd9a1732ap-29, -0x1.2814b4523766dp-31, -0x1.7c5e3dcb0f540p-34, -0x1.f0b5b925068b5p-37, -0x1.4bd3ab1014ecap-39, -0x1.fae7df52e32bcp-42, -0x1.5cf61fe165556p-44}},
+        {0.78125, 32.0, {0x1.30e2da6f78e75p+0, -0x1.501488d62fd14p-6, -0x1.cdd3bb72e13b5p-12, -0x1.90a404f008ea3p-16, -0x1.dcb0418edec91p-20, -0x1.4d0b7d6cd5862p-23, -0x1.0075f0c979e71p-26, -0x1.a592cddbc40c3p-30, -0x1.6b0f3e3decceep-33, -0x1.43d7e1768babbp-36, -0x1.28dea8af55035p-39, -0x1.15ced9078676ep-42, -0x1.09021c271a821p-45, -0x1.10274e1a17704p-48, -0x1.0b397820a2056p-51}},
+        {0.84375, 32.0, {0x1.25dff7e9f8957p+0, -0x1.72d5ec8635a04p-6, -0x1.5184f684cc78dp-11, -0x1.927bb63f05d74p-15, -0x1.4c8d3714bdcbbp-18, -0x1.43e6881d659f8p-21, -0x1.5c496f0e3aa92p-24, -0x1.90130b8c5ec59p-27, -0x1.e1c606e1da205p-30, -0x1.2c917b8437508p-32, -0x1.817a8bbcc2f09p-35, -0x1.f6b6341461494p-38, -0x1.4f76d8e3b1f9bp-40, -0x1.ffe61e3e6390dp-43, -0x1.6021be7f97ecep-45}},
+    }},
+};
+
+// elliptic_k_log: hypgeom_2f1(1 - x, 0.5, 0.5, 1) * pi / 2 + log(x) * hypgeom_2f1(x, 0.5, 0.5, 1) / 2 with x = t; degree 8, relative error 3.39e-19 (2.87e-17 with float64 coefficients).
+inline constexpr Piecewise<2, 9> kEllipticKLog{
+    {0.0, 0.0625, 0.125},
+    {{
+        {0.03125, 32.0, {0x1.63abfa1fc2008p+0, 0x1.93a7e0b6b02f2p-9, 0x1.08eb39562e2a0p-15, 0x1.07a779a27f114p-21, 0x1.3ec81e7c707d4p-27, 0x1.af701689e40eep-33, 0x1.3a3af4a5b3a28p-38, 0x1.e2ba292dee882p-44, 0x1.80c5365e66a8ep-49}},
+        {0.09375, 32.0, {0x1.65482dddf31fep+0, 0x1.a506d6c87fbcdp-9, 0x1.23a5453751c83p-15, 0x1.34223b3b66349p-21, 0x1.8c8ae7703ac60p-27, 0x1.1e01408c2c8aep-32, 0x1.bc666bf79ae99p-38, 0x1.6c607acb67318p-43, 0x1.36144d96aacbfp-48}},
+    }},
+};
+
+// elliptic_e_log: hypgeom_2f1(1 - x, -0.5, 0.5, 1) * pi / 2 + log(x) * (hypgeom_2f1(x, 0.5, 0.5, 1) - hypgeom_2f1(x, -0.5, 0.5, 1)) / 2 with x = t; degree 8, relative error 4.99e-19 (8.99e-17 with float64 coefficients).
+inline constexpr Piecewise<2, 9> kEllipticELog{
+    {0.0, 0.0625, 0.125},
+    {{
+        {0.03125, 32.0, {0x1.038f3ecfb172cp+0, 0x1.c97c37425f017p-7, 0x1.e2afed0ae2b10p-15, 0x1.7e8588c83ae6fp-21, 0x1.a1513ab27db22p-27, 0x1.0a6046372e126p-32, 0x1.75b0fe91af821p-38, 0x1.1795dc7d4a8fep-43, 0x1.b5299ec615e08p-49}},
+        {0.09375, 32.0, {0x1.0ac4a832fc015p+0, 0x1.d1521e9293d02p-7, 0x1.04957c36ad851p-14, 0x1.b862b2981b2b3p-21, 0x1.006a1937081c6p-26, 0x1.5d9368624cc15p-32, 0x1.05ee8dde29740p-37, 0x1.a2d4cc913a4e9p-43, 0x1.5de2d9c94a463p-48}},
+    }},
+};
+
+// elliptic_e_log_q: (hypgeom_2f1(x, 0.5, 0.5, 1) - hypgeom_2f1(x, -0.5, 0.5, 1)) / (2 * x) with x = t; degree 9, relative error 2.73e-19 (8.06e-17 with float64 coefficients).
+inline constexpr Piecewise<2, 10> kEllipticELogQ{
+    {0.0, 0.0625, 0.125},
+    {{
+        {0.03125, 32.0, {0x1.030f59b5d9bbfp-2, 0x1.8f87b33378328p-9, 0x1.013ff838c76acp-14, 0x1.82cc39b94e603p-20, 0x1.3a2e3484f98d0p-25, 0x1.0b68c2e49ce8bp-30, 0x1.d5b7cdf1f3cefp-36, 0x1.a5f5498246e84p-41, 0x1.82607f85f0253p-46, 0x1.65c96b9ef7ddfp-51}},
+        {0.09375, 32.0, {0x1.0990f794dc60bp-2, 0x1.b21df5fcd8da1p-9, 0x1.298cb046a14c6p-14, 0x1.dd0f2c5ca1edbp-20, 0x1.9d8a251d4f3fdp-25, 0x1.77cfee51d18cbp-30, 0x1.6085bb3b283f7p-35, 0x1.524a456068507p-40, 0x1.4b0c66946ef1dp-45, 0x1.478d4e161de87p-50}},
+    }},
+};
+
 // gauss_legendre_nodes: gl_node(arb(20), k)
 inline constexpr std::array<double, 20> kGaussLegendreNodes{
     0x1.fc7b5a0c71ce0p-1,

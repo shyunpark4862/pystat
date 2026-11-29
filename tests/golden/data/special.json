@@ -864,13 +864,13 @@
  "elliptic_k": {
   "head": [
    {
-    "float": "0x1.921fb54442d18p+0"
+    "float": "0x1.921fb54442d19p+0"
    },
    {
     "float": "0x1.921fd62d0acf0p+0"
    },
    {
-    "float": "0x1.921ff715deeb2p+0"
+    "float": "0x1.921ff715deeb3p+0"
    },
    {
     "float": "0x1.922017febf25fp+0"
@@ -882,14 +882,14 @@
     "float": "0x1.922059d0a3f7cp+0"
    },
    {
-    "float": "0x1.92207ab9a88ecp+0"
+    "float": "0x1.92207ab9a88edp+0"
    },
    {
     "float": "0x1.92209ba2b944ap+0"
    }
   ],
   "ndarray": "float64",
-  "sha256": "66c264eff82a04a950f9b6fcd9789b39b4207e34295cb55de024b58eb16c3a7f",
+  "sha256": "45132172ac6cb575a08425407976faf21e1ac422bf2405b82f0ae7f387588f90",
   "shape": [
    200000
   ]
