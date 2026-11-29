@@ -319,9 +319,14 @@ function. Functions are added in dependency order; each section is written when 
   below 8·10⁻⁴, then the series of DLMF 19.36.1 and 19.36.2, whose neglected sixth-order terms
   are about 10⁻¹⁹. The deviations are formed from the original arguments,
   `A_m − x_m = 4⁻ᵐ (A₀ − x₀)`.
-- R_J runs its duplication in double-double (very unequal arguments need hundreds of steps) with
-  the terms `R_C(α, β)`, `α = (p (√x + √y + √z) + √(xyz))²`, `β = p (p + λ)²`, two positive
-  arguments; Carlson's later form `R_C(1, 1 + e)` cancels in `1 + e` when p is small. For p < 0
+- R_J sums the terms `R_C(α, β)`, `α = (p (√x + √y + √z) + √(xyz))²`, `β = p (p + λ)²`, two
+  positive arguments; Carlson's later form `R_C(1, 1 + e)` cancels in `1 + e` when p is small.
+  While the largest nonzero argument is at most 2²⁴ times the smallest, the duplication runs in
+  float64 with the terms summed with their rounding errors (`two_sum`), and once
+  `|1 − β/α| ≤ 1/16` the term is `F(1 − β/α)/√α`, `F(t) = Σ tᵏ/(2k + 1)` (14 terms), whose
+  rounded argument enters only to first order; the terms lie off the dependency chain of the
+  duplication. Beyond that spread, and for the principal value, the duplication runs in
+  double-double (very unequal arguments need hundreds of steps). For p < 0
   the principal value follows from R_J at `q = y + (z − y)(y − x)/(y − p) > 0` (x ≤ y ≤ z):
   `(y − p) R_J(p) = (q − y) R_J(q) − 3 R_F + 3 √y R_C(xz, pq)`, combined in double-double with
   R_F in double-double. Arguments beyond 2^±300 (up to 10⁶⁰⁰ apart) take a scaled form of the

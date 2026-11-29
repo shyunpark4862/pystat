@@ -102,26 +102,34 @@ DD rf_dd(double x0, double y0, double z0) {
     return DD{series, 0.0} / sqrt_dd(a);
 }
 
+/** F(t) = sum t^k / (2k + 1) for |t| <= 1/16 (14 terms, the first neglected below 1e-17), so that
+ * R_C(x, y) = F(1 - y/x) / sqrt(x): atanh(sqrt t) / sqrt t for t > 0, atan(sqrt -t) / sqrt -t for
+ * t < 0. */
+double rc_series(double t) {
+    static constexpr std::array<double, 14> kC = [] {
+        std::array<double, 14> c{};
+        for (std::size_t k = 0; k < c.size(); ++k) {
+            c[k] = 1.0 / static_cast<double>(2 * k + 1);
+        }
+        return c;
+    }();
+    return estrin(kC, t);
+}
+
+double rj_wide(double x0, double y0, double z0, double p0);
+
+/** Above this ratio of the largest to the smallest nonzero argument, the many duplication steps
+ * of R_J would accumulate more than 8 ULP in float64. */
+constexpr double kFloat64Spread = 0x1p24;
+
 /**
  * R_J for p > 0 by duplication in double-double, with the terms R_C(alpha_m, beta_m),
  * alpha = (p (sqrt x + sqrt y + sqrt z) + sqrt(x y z))^2 and beta = p (p + lambda)^2: two
  * positive arguments, where the form R_C(1, 1 + e) would cancel in 1 + e when p is small against
  * x, y, z. Double-double keeps the many steps needed for very unequal arguments from
- * accumulating roundings.
+ * accumulating roundings, and the principal value, whose terms cancel, from amplifying them.
  */
-double rj_wide(double x0, double y0, double z0, double p0);
-
-double rj_positive(double x0, double y0, double z0, double p0) {
-    // Arguments beyond 2^+-300 (zero apart) go to the scaled form, whose products cannot leave
-    // the float64 range.
-    double top = std::max({x0, y0, z0, p0});
-    double bottom = p0;
-    for (double v : {x0, y0, z0}) {
-        bottom = v > 0 ? std::min(bottom, v) : bottom;
-    }
-    if (top > 0x1p300 || bottom < 0x1p-300) {
-        return rj_wide(x0, y0, z0, p0);
-    }
+double rj_positive_dd(double x0, double y0, double z0, double p0) {
     DD x{x0, 0.0};
     DD y{y0, 0.0};
     DD z{z0, 0.0};
@@ -156,6 +164,74 @@ double rj_positive(double x0, double y0, double z0, double p0) {
     double vp = -(vx + vy + vz) / 2.0;
     double ah = to_double(a);
     return to_double(sum * 3.0 + power * std::pow(ah, -1.5) * series_rdj({vx, vy, vz, vp, vp}));
+}
+
+/**
+ * R_J for p > 0 by duplication in float64, with the terms R_C(alpha_m^2, beta_m),
+ * alpha = p (sqrt x + sqrt y + sqrt z) + sqrt(x y z) and beta = p (p + lambda)^2: two positive
+ * arguments, where the form R_C(1, 1 + e) would cancel in 1 + e when p is small against x, y, z.
+ * The ratio beta / alpha^2 tends to 1 as the arguments merge, so from |1 - beta / alpha^2| <= 1/16
+ * on the term is a short series in that difference, whose rounding enters only to first order. The
+ * terms are off the dependency chain of the duplication, so they overlap the next steps.
+ * `cancels` selects double-double, for the principal value.
+ */
+double rj_positive(double x0, double y0, double z0, double p0, bool cancels = false) {
+    // Arguments beyond 2^+-300 (zero apart) go to the scaled form, whose products cannot leave
+    // the float64 range.
+    double top = std::max({x0, y0, z0, p0});
+    double bottom = p0;
+    for (double v : {x0, y0, z0}) {
+        bottom = v > 0 ? std::min(bottom, v) : bottom;
+    }
+    if (top > 0x1p300 || bottom < 0x1p-300) {
+        return rj_wide(x0, y0, z0, p0);
+    }
+    // The principal value amplifies the error of R_J where its terms cancel.
+    if (cancels || top > kFloat64Spread * bottom) {
+        return rj_positive_dd(x0, y0, z0, p0);
+    }
+    double x = x0;
+    double y = y0;
+    double z = z0;
+    double p = p0;
+    // The terms are summed with their rounding errors (two_sum), which costs nothing on the
+    // dependency chain.
+    double sum = 0.0;
+    double carry = 0.0;
+    double power = 1.0; // 4^-m
+    double a = (x + y + z + 2.0 * p) / 5.0;
+    const double a0 = a;
+    double q =
+        std::max({std::fabs(a0 - x0), std::fabs(a0 - y0), std::fabs(a0 - z0), std::fabs(a0 - p0)}) /
+        kDeviation;
+    for (int m = 0; m < 400 && power * q >= std::fabs(a); ++m) {
+        double sx = std::sqrt(x);
+        double sy = std::sqrt(y);
+        double sz = std::sqrt(z);
+        double lambda = std::fma(sx, sy, std::fma(sx, sz, sy * sz));
+        double alpha = std::fma(p, sx + sy + sz, sx * sy * sz);
+        double beta = p + lambda;
+        double r = beta / alpha;
+        double t = std::fma(-p * r, r, 1.0);
+        double term =
+            std::fabs(t) <= 0.0625 ? rc_series(t) / alpha : rc(alpha * alpha, p * beta * beta);
+        DD next = two_sum(sum, term * power);
+        sum = next.hi;
+        carry += next.lo;
+        x = 0.25 * (x + lambda);
+        y = 0.25 * (y + lambda);
+        z = 0.25 * (z + lambda);
+        p = 0.25 * (p + lambda);
+        a = 0.25 * (a + lambda);
+        power *= 0.25;
+    }
+    // Deviations from the original arguments: A_m - x_m = 4^-m (A_0 - x_0).
+    double vx = (a0 - x0) * power / a;
+    double vy = (a0 - y0) * power / a;
+    double vz = (a0 - z0) * power / a;
+    double vp = -(vx + vy + vz) / 2.0;
+    double tail = power / (a * std::sqrt(a)) * series_rdj({vx, vy, vz, vp, vp});
+    return std::fma(3.0, sum, std::fma(3.0, carry, tail));
 }
 
 /** R_C(r^2, y) for r >= 0, y > 0 without forming r^2 outside the float64 range: R_C is
@@ -528,7 +604,7 @@ double carlson_rj(double x, double y, double z, double p) {
     double q = mid + (hi - mid) * (mid - lo) / (mid - p);
     // The three terms cancel for small |p|: R_F in double-double, the rest from their float64
     // values with the combination in double-double.
-    DD value = two_prod(q - mid, rj_positive(lo, mid, hi, q)) - rf_dd(lo, mid, hi) * 3.0 +
+    DD value = two_prod(q - mid, rj_positive(lo, mid, hi, q, true)) - rf_dd(lo, mid, hi) * 3.0 +
                two_prod(3.0 * std::sqrt(mid), rc(lo * hi, p * q));
     return to_double(value / (mid - p));
 }
