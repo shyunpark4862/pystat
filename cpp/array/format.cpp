@@ -13,6 +13,7 @@
 #include <cstring>
 #include <vector>
 
+#include "array/number_text.hpp"
 #include "array/string_heap.hpp"
 #include "base/assert.hpp"
 #include "base/error.hpp"
@@ -21,62 +22,11 @@ namespace pyst {
 
 namespace {
 
-/**
- * Python's float repr: shortest round-trip digits, fixed notation when the decimal exponent is in
- * [-4, 16), scientific otherwise with at least two exponent digits; integral values keep ".0".
- */
-std::string python_layout(const char* scientific) {
-    // `scientific` is "d[.ddd]e[+-]xx" from std::to_chars with chars_format::scientific.
-    std::string text(scientific);
-    bool negative = text[0] == '-';
-    if (negative) {
-        text.erase(0, 1);
-    }
-    std::size_t e = text.find('e');
-    std::string mantissa = text.substr(0, e);
-    int exponent = std::stoi(text.substr(e + 1));
-    std::string digits;
-    for (char c : mantissa) {
-        if (c != '.') {
-            digits += c;
-        }
-    }
-    std::string out;
-    if (exponent >= -4 && exponent < 16) {
-        if (exponent < 0) {
-            out = "0." + std::string(static_cast<std::size_t>(-exponent - 1), '0') + digits;
-        } else if (static_cast<int>(digits.size()) <= exponent + 1) {
-            out = digits +
-                  std::string(static_cast<std::size_t>(exponent + 1) - digits.size(), '0') + ".0";
-        } else {
-            out = digits.substr(0, static_cast<std::size_t>(exponent + 1)) + "." +
-                  digits.substr(static_cast<std::size_t>(exponent + 1));
-        }
-    } else {
-        out = digits.substr(0, 1);
-        if (digits.size() > 1) {
-            out += "." + digits.substr(1);
-        }
-        out += exponent < 0 ? "e-" : "e+";
-        int magnitude = std::abs(exponent);
-        out += (magnitude < 10 ? "0" : "") + std::to_string(magnitude);
-    }
-    return (negative ? "-" : "") + out;
-}
-
+/** Python's float repr of `value` (number_text). */
 template <class F>
 std::string format_floating(F value) {
-    if (std::isnan(value)) {
-        return "nan";
-    }
-    if (std::isinf(value)) {
-        return value > 0 ? "inf" : "-inf";
-    }
-    char buffer[64];
-    auto result =
-        std::to_chars(buffer, buffer + sizeof(buffer) - 1, value, std::chars_format::scientific);
-    *result.ptr = '\0';
-    return python_layout(buffer);
+    char text[detail::kRealText];
+    return std::string(text, detail::format_real(value, text));
 }
 
 template <class F>

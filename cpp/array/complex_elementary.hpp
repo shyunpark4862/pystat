@@ -23,6 +23,7 @@
 
 #include "array/loops.hpp"
 #include "array/real_math.hpp"
+#include "base/double_double.hpp"
 
 namespace pyst::detail {
 
@@ -43,9 +44,9 @@ inline bool finite(double x, double y) {
 
 /** a + b as a double-double {hi, lo} (Knuth's two-sum) plus a correction `extra` in lo. */
 inline void two_sum(double a, double b, double extra, double& hi, double& lo) {
-    hi = a + b;
-    double v = hi - a;
-    lo = ((a - (hi - v)) + (b - v)) + extra;
+    const DD s = ::pyst::two_sum(a, b);
+    hi = s.hi;
+    lo = s.lo + extra;
 }
 
 /**
@@ -67,8 +68,7 @@ inline double log_abs(double x, double y) {
     }
     double xl = std::fma(ax, ax, -xh);
     double yl = std::fma(ay, ay, -yh);
-    double v = s - xh;
-    double low = ((xh - (s - v)) + (yh - v)) + (xl + yl);
+    double low = ::pyst::two_sum(xh, yh).lo + (xl + yl);
     if (s >= 0.5 && s <= 2.0) {
         return 0.5 * std::log1p((s - 1.0) + low);
     }

@@ -28,6 +28,7 @@
 
 #include "array/complex_elementary.hpp"
 #include "array/real_math.hpp"
+#include "base/double_double.hpp"
 #include "base/double_double_lanes.hpp"
 
 namespace pyst::detail {
@@ -36,9 +37,6 @@ namespace complex_power {
 
 #include "array/power_table.inc"
 
-/** log 2 = kLn2Hi + kLn2Lo to a relative 2^-107 (mpmath at 200 bits). */
-inline constexpr double kLn2Hi = 0x1.62e42fefa39efp-1;
-inline constexpr double kLn2Lo = 0x1.abc9e3b39803fp-56;
 /** Integer exponents up to this magnitude take integer_kernel. */
 inline constexpr double kIntegerLimit = 64.0;
 
@@ -135,11 +133,11 @@ inline DDPair log_norm2(F2 ax, F2 ay, F2 offset) {
     F2 tail = r2 * rh * poly;
     F2 low = ((a.lo - h.lo) + tail) + rl * fma2(rh, rh - splat(1.0), splat(1.0));
     F2 kk = vcvtq_f64_s64(k) + offset;
-    DDPair kl = two_prod_pair(kk, splat(kLn2Hi));
+    DDPair kl = two_prod_pair(kk, splat(::pyst::kLn2.hi));
     // |k log 2| >= 0.69 > |log c| when k != 0, and |log c| > |r| beside the entry with c = 1.
     DDPair b = quick_two_sum_pair(kl.hi, log_hi);
     DDPair d = quick_two_sum_pair(b.hi, a.hi);
-    F2 rest = ((b.lo + d.lo) + (kl.lo + fma2(kk, splat(kLn2Lo), log_lo))) + low;
+    F2 rest = ((b.lo + d.lo) + (kl.lo + fma2(kk, splat(::pyst::kLn2.lo), log_lo))) + low;
     return quick_two_sum_pair(d.hi, rest);
 }
 
@@ -229,9 +227,9 @@ inline DDPair arg2(F2 x, F2 y, F2 ax, F2 ay) {
  * exponential function in IEEE floating-point arithmetic, ACM TOMS 15, 1989).
  */
 [[gnu::always_inline]] inline void exp_parts(DDPair r, F2& rh, F2& e_hi, F2& e_lo, int64x2_t& e) {
-    constexpr double kL1 = kLn2Hi / 128, kL2 = kLn2Lo / 128;
+    constexpr double kL1 = ::pyst::kLn2.hi / 128, kL2 = ::pyst::kLn2.lo / 128;
     rh = vminq_f64(vmaxq_f64(r.hi, splat(-1600.0)), splat(1600.0));
-    F2 kf = vrndnq_f64(rh * splat(128.0 / kLn2Hi));
+    F2 kf = vrndnq_f64(rh * splat(128.0 / ::pyst::kLn2.hi));
     DDPair pk = two_prod_pair(kf, splat(kL1));
     // rh - pk.hi is exact (Sterbenz); the low part, up to ulp(R) / 2, joins it before the
     // polynomial, so that only the product of exp(x) - 1 with a rounding error is dropped.
