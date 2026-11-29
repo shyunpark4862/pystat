@@ -269,6 +269,65 @@ struct TrueDivide {
     }
 };
 
+/**
+ * Floor quotients (Remainder false) or floor remainders of int32 and int64 over n elements, with
+ * steps of 0 or 1 element and nonzero divisors, by float64 division, which has a vector form
+ * where integer division has none. For |x| < 2^52 both operands convert exactly, and the rounding
+ * of x / y moves it by less than |x / y| 2^-53 < 1 / (2 |y|), while a quotient that is not an
+ * integer lies at least 1 / |y| from every integer: floor of the rounded quotient is the floor
+ * quotient. The remainder is x - q y in wrapping arithmetic. Elements of int64 blocks with a
+ * larger |x| take floor_div and floor_mod. Both give the values of floor_div and floor_mod,
+ * including the wrapped quotient of the most negative value by -1.
+ */
+template <bool Modulo, class T>
+void floor_division_block(const T* a, std::int64_t a_step, const T* b, std::int64_t b_step, T* out,
+                          std::int64_t n) {
+    constexpr std::int64_t kChunk = 256;
+    constexpr std::int64_t kExact = std::int64_t{1} << 52;
+    auto run = [&]<int A, int B>(std::int64_t start, std::int64_t m) {
+        const T* x = a + start * A;
+        const T* y = b + start * B;
+        T* r = out + start;
+        if constexpr (std::is_same_v<T, std::int64_t>) {
+            bool small = true;
+            for (std::int64_t i = 0; i < m; ++i) {
+                small &= x[i * A] > -kExact && x[i * A] < kExact;
+            }
+            if (!small) {
+                for (std::int64_t i = 0; i < m; ++i) {
+                    r[i] = Modulo ? floor_mod(x[i * A], y[i * B]) : floor_div(x[i * A], y[i * B]);
+                }
+                return;
+            }
+        }
+        for (std::int64_t i = 0; i < m; ++i) {
+            const T xi = x[i * A], yi = y[i * B];
+            const auto q = static_cast<std::int64_t>(
+                std::floor(static_cast<double>(xi) / static_cast<double>(yi)));
+            if constexpr (Modulo) {
+                r[i] =
+                    static_cast<T>(static_cast<std::uint64_t>(xi) -
+                                   static_cast<std::uint64_t>(q) * static_cast<std::uint64_t>(yi));
+            } else {
+                r[i] = static_cast<T>(q);
+            }
+        }
+    };
+    for (std::int64_t start = 0; start < n; start += kChunk) {
+        const std::int64_t m = std::min(kChunk, n - start);
+        if (a_step != 0 && b_step != 0) {
+            run.template operator()<1, 1>(start, m);
+        } else if (a_step == 0) {
+            run.template operator()<0, 1>(start, m);
+        } else {
+            run.template operator()<1, 0>(start, m);
+        }
+    }
+}
+
+template <class T>
+concept DivisionWord = std::is_same_v<T, std::int32_t> || std::is_same_v<T, std::int64_t>;
+
 struct FloorDivide {
     template <class T>
     T operator()(T x, T y) const {
@@ -277,6 +336,12 @@ struct FloorDivide {
         } else {
             return float_floor_div(x, y);
         }
+    }
+
+    template <DivisionWord T>
+    void block(const T* a, std::int64_t a_step, const T* b, std::int64_t b_step, T* out,
+               std::int64_t n) const {
+        floor_division_block<false>(a, a_step, b, b_step, out, n);
     }
 };
 
@@ -288,6 +353,12 @@ struct Remainder {
         } else {
             return float_mod(x, y);
         }
+    }
+
+    template <DivisionWord T>
+    void block(const T* a, std::int64_t a_step, const T* b, std::int64_t b_step, T* out,
+               std::int64_t n) const {
+        floor_division_block<true>(a, a_step, b, b_step, out, n);
     }
 };
 
