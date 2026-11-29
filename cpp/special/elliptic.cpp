@@ -258,6 +258,46 @@ double rj_wide(double x0, double y0, double z0, double p0) {
     return std::ldexp(to_double(sum), base);
 }
 
+/**
+ * K(m) and E(m) for m < 1 as double-doubles, by the arithmetic-geometric mean:
+ * K = pi / (2 AGM(1, sqrt(1 - m))), E = K (1 - sum_n 2^(n - 1) c_n^2) with c_0^2 = m.
+ */
+void complete_ke_dd(double m, DD& k, DD& e) {
+    DD a{1.0, 0.0};
+    DD b = sqrt_dd(two_sum(1.0, -m));
+    DD sum{0.5 * m, 0.0}; // 2^-1 c_0^2
+    double weight = 0.5;
+    for (int i = 0; i < 60; ++i) {
+        DD c = (a - b) * 0.5;
+        if (std::fabs(c.hi) <= 1e-33 * a.hi) {
+            break;
+        }
+        DD next = (a + b) * 0.5;
+        b = sqrt_dd(a * b);
+        a = next;
+        weight *= 2.0;
+        sum = sum + c * c * weight;
+    }
+    k = kPiDd / (a.hi * 2.0) - kPiDd * (a.lo / (2.0 * a.hi * a.hi));
+    e = k * (DD{1.0, 0.0} - sum);
+}
+
+/**
+ * K(m) (k = true) or E(m) for finite m < 1, correctly rounded in practice, for the incomplete
+ * integrals and Pi, which add multiples of it to other terms; the public complete integrals take
+ * the faster float64 kernel.
+ */
+double complete_accurate(double m, bool k) {
+    if (m < -1e30) {
+        // AGM(1, sqrt(1 - m)) would overflow its square; K(m) = R_F(0, 1 - m, 1).
+        return k ? carlson_rf(0.0, 1.0 - m, 1.0) : 2.0 * carlson_rg(0.0, 1.0 - m, 1.0);
+    }
+    DD kk{0.0, 0.0};
+    DD ee{0.0, 0.0};
+    complete_ke_dd(m, kk, ee);
+    return to_double(k ? kk : ee);
+}
+
 /** phi = k pi + r with |r| <= pi / 2, r formed with pi as a double-double. */
 double reduce_pi(double phi, double& k) {
     k = std::nearbyint(phi / kPiDd.hi);
@@ -610,7 +650,7 @@ double elliptic_pi(double n, double m) {
         // form below is the more accurate one (its negative term is then small).
         double p = 1.0 - n;
         double q = y / p;
-        return (elliptic_k(m) - n / 3.0 * q * carlson_rj(0.0, y, 1.0, q)) / p;
+        return (complete_accurate(m, true) - n / 3.0 * q * carlson_rj(0.0, y, 1.0, q)) / p;
     }
     if (n < 0 && (m >= 0 || 3.0 * n < 4.0 * m)) {
         // R_F(0, y, 1) + (n / 3) R_J(0, y, 1, 1 - n) cancels as n falls below -1. Carlson's
@@ -640,7 +680,7 @@ double elliptic_f(double phi, double m) {
         return kNan;
     }
     double value = s * carlson_rf(c * c, y, 1.0);
-    return k == 0 ? value : value + 2.0 * k * elliptic_k(m);
+    return k == 0 ? value : value + 2.0 * k * complete_accurate(m, true);
 }
 
 double elliptic_e_incomplete(double phi, double m) {
@@ -672,7 +712,7 @@ double elliptic_e_incomplete(double phi, double m) {
     if (s == 0) {
         value = r;
     }
-    return k == 0 ? value : value + 2.0 * k * elliptic_e(m);
+    return k == 0 ? value : value + 2.0 * k * complete_accurate(m, false);
 }
 
 double elliptic_pi_incomplete(double n, double phi, double m) {
