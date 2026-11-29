@@ -33,8 +33,6 @@ namespace {
 
 using namespace reduce_detail;
 
-using detail::visit;
-
 /** Accumulator of sums and products: int64 for integers, double precision for floating types. */
 template <class T>
 struct Acc {
@@ -1114,7 +1112,7 @@ NDArray reduce(Reduce op, const NDArray& x_in, const ReduceOptions& o, const std
     if (job.outputs > 0 && job.count == 0) {
         fill_identity(op, rd, job.target, job.outputs);
     } else if (job.outputs > 0) {
-        visit(x.dtype(), [&]<class T>() {
+        visit_numeric(x.dtype(), [&]<class T>() {
             switch (op) {
             case Reduce::Sum:
             case Reduce::Prod:
@@ -1194,7 +1192,7 @@ NDArray scan(Scan op, const NDArray& x_in, std::optional<int> axis, NanPolicy na
                                "abs(x)");
     }
     NDArray r = NDArray::allocate(rd, view.shape());
-    visit(x.dtype(), [&]<class T>() {
+    visit_numeric(x.dtype(), [&]<class T>() {
         if (nan == NanPolicy::Raise && (std::is_floating_point_v<T> || is_complex_v<T>)) {
             if (has_nan(c)) {
                 throw ValueError(

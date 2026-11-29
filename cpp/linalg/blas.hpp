@@ -17,7 +17,6 @@
 namespace pyst::linalg::blas {
 
 using lapack::Int;
-using lapack::kComplex;
 using lapack::Real;
 
 /** op(x) = x (`transpose` false), else xᵀ for real T and xᴴ for complex T. */
@@ -26,7 +25,7 @@ CBLAS_TRANSPOSE adjoint_if(bool transpose) {
     if (!transpose) {
         return CblasNoTrans;
     }
-    return kComplex<T> ? CblasConjTrans : CblasTrans;
+    return is_complex_v<T> ? CblasConjTrans : CblasTrans;
 }
 
 /** c = alpha op_a(a) op_b(b) + beta c, c of m x n and the inner dimension k. */

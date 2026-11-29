@@ -27,8 +27,6 @@ using linalg::detail::conj_of;
 using linalg::detail::is_complex;
 using linalg::detail::to_array;
 using linalg::detail::u;
-using linalg::detail::visit_float;
-using lp::kComplex;
 
 /** The LinAlgError of an exactly singular matrix, which logdet turns into a zero determinant. */
 class SingularError : public LinAlgError {
@@ -39,19 +37,6 @@ public:
 /** LinAlgError unless every stored value is finite: matrices that are factored must be finite
  * (conventions section 7). */
 void check_finite(const NDArray& values, const char* function);
-
-/** v in the (equal or wider) type B. */
-template <class B, class T>
-B widen(T v) {
-    using R = lp::Real<B>;
-    if constexpr (kComplex<B> && kComplex<T>) {
-        return B(static_cast<R>(v.real()), static_cast<R>(v.imag()));
-    } else if constexpr (kComplex<B>) {
-        return B(static_cast<R>(v), R(0));
-    } else {
-        return static_cast<B>(v);
-    }
-}
 
 /** The multifrontal LDL^H factorization of out.symbolic's matrix `a` into out's arrays. */
 void ldlt_numeric(Factor& out, const SparseMatrix& a, const char* function);

@@ -273,7 +273,7 @@ const BinaryLoop* comparison_for(Binary op, NanPolicy nan) {
 } // namespace
 
 const BinaryLoop* comparison_loop(Binary op, DType compute, NanPolicy nan) {
-    return visit(compute, [&]<class C>() { return comparison_for<C>(op, nan); });
+    return visit_numeric(compute, [&]<class C>() { return comparison_for<C>(op, nan); });
 }
 
 } // namespace pyst::detail

@@ -11,6 +11,9 @@
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <type_traits>
+
+#include "base/assert.hpp"
 
 namespace pyst {
 
@@ -200,5 +203,126 @@ struct Element<DType::String> {
 
 template <DType D>
 using element_t = typename Element<D>::type;
+
+/** Whether T is std::complex of a real type. */
+template <class T>
+inline constexpr bool is_complex_v = false;
+template <class T>
+inline constexpr bool is_complex_v<std::complex<T>> = true;
+
+/** The dtype whose elements have C++ type T (numeric dtypes). */
+template <class T>
+constexpr DType dtype_of() {
+    if constexpr (std::is_same_v<T, bool>) {
+        return DType::Bool;
+    } else if constexpr (std::is_same_v<T, std::uint8_t>) {
+        return DType::UInt8;
+    } else if constexpr (std::is_same_v<T, std::int32_t>) {
+        return DType::Int32;
+    } else if constexpr (std::is_same_v<T, std::int64_t>) {
+        return DType::Int64;
+    } else if constexpr (std::is_same_v<T, float>) {
+        return DType::Float32;
+    } else if constexpr (std::is_same_v<T, double>) {
+        return DType::Float64;
+    } else if constexpr (std::is_same_v<T, std::complex<float>>) {
+        return DType::Complex64;
+    } else {
+        static_assert(std::is_same_v<T, std::complex<double>>);
+        return DType::Complex128;
+    }
+}
+
+/**
+ * v in the equal or wider element type B, part by part (a real v becomes a complex B with a zero
+ * imaginary part).
+ */
+template <class B, class T>
+B widen(T v) {
+    if constexpr (is_complex_v<B>) {
+        using R = typename B::value_type;
+        if constexpr (is_complex_v<T>) {
+            return B(static_cast<R>(v.real()), static_cast<R>(v.imag()));
+        } else {
+            return B(static_cast<R>(v), R(0));
+        }
+    } else {
+        return static_cast<B>(v);
+    }
+}
+
+// Visitors from a dtype to its C++ element type: each calls f.template operator()<T>() and
+// returns what it returns.
+
+/**
+ * Visit the element type of a bool or numeric dtype.
+ *
+ * @pre d is not string (which would get complex128).
+ */
+template <class F>
+decltype(auto) visit_numeric(DType d, F&& f) {
+    switch (d) {
+    case DType::Bool:
+        return f.template operator()<bool>();
+    case DType::UInt8:
+        return f.template operator()<std::uint8_t>();
+    case DType::Int32:
+        return f.template operator()<std::int32_t>();
+    case DType::Int64:
+        return f.template operator()<std::int64_t>();
+    case DType::Float32:
+        return f.template operator()<float>();
+    case DType::Float64:
+        return f.template operator()<double>();
+    case DType::Complex64:
+        return f.template operator()<std::complex<float>>();
+    case DType::Complex128:
+    case DType::String:
+        break;
+    }
+    return f.template operator()<std::complex<double>>();
+}
+
+/**
+ * Visit the element type of a bool, integer or real dtype.
+ *
+ * @pre d is neither complex nor string (which would get double).
+ */
+template <class F>
+decltype(auto) visit_real(DType d, F&& f) {
+    switch (d) {
+    case DType::Bool:
+        return f.template operator()<bool>();
+    case DType::UInt8:
+        return f.template operator()<std::uint8_t>();
+    case DType::Int32:
+        return f.template operator()<std::int32_t>();
+    case DType::Int64:
+        return f.template operator()<std::int64_t>();
+    case DType::Float32:
+        return f.template operator()<float>();
+    default:
+        PYST_ASSERT(d == DType::Float64);
+        return f.template operator()<double>();
+    }
+}
+
+/**
+ * Visit the element type of a floating dtype (float32, float64, complex64, complex128); every
+ * other dtype gets double, the type its callers convert such input to first.
+ */
+template <class F>
+decltype(auto) visit_float(DType d, F&& f) {
+    switch (d) {
+    case DType::Float32:
+        return f.template operator()<float>();
+    case DType::Complex64:
+        return f.template operator()<std::complex<float>>();
+    case DType::Complex128:
+        return f.template operator()<std::complex<double>>();
+    default:
+        return f.template operator()<double>();
+    }
+}
 
 } // namespace pyst

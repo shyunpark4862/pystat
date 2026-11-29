@@ -566,7 +566,7 @@ void ldl(const NDArray& a_in, bool hermitian, NDArray& l, NDArray& dmat, NDArray
     perm = NDArray::allocate(DType::Int64, with_core(batch, {n}));
     std::int64_t count = shape_size(batch, name);
     visit_float(d, [&]<class T>() {
-        bool herm = hermitian && kComplex<T>;
+        bool herm = hermitian && is_complex_v<T>;
         auto adj = [&](T v) {
             return herm ? conj_of(v) : v;
         };

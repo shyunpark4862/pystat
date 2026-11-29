@@ -109,7 +109,7 @@ void solve_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_
                Int cols_all, Structure structure, bool transpose, bool unit, std::vector<T>& wa,
                std::vector<T>& wb, std::vector<Int>& ipiv, Conditioning& c) {
     const char* name = "solve";
-    constexpr bool complex = kComplex<T>;
+    constexpr bool complex = is_complex_v<T>;
     const T* src = matrix_at<T>(a, t, m);
     std::int64_t size = m * cols_all;
     bool whole = structure == Structure::General;
@@ -248,7 +248,7 @@ void inv_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_t 
              Structure structure, std::vector<T>& w, std::vector<Int>& ipiv, T* dst,
              Conditioning& c) {
     const char* name = "inv";
-    constexpr bool complex = kComplex<T>;
+    constexpr bool complex = is_complex_v<T>;
     const T* src = matrix_at<T>(a, t, n);
     load_transposed(a, t, n, w);
     Real<T> anorm = 0;
@@ -458,7 +458,7 @@ NDArray det(const NDArray& a_in) {
                 std::complex<double> mant = permutation_sign(ipiv);
                 long exponent = 0;
                 for (std::int64_t i = 0; i < n; ++i) {
-                    mant *= widen(w[static_cast<std::size_t>(i + i * n)]);
+                    mant *= widen<std::complex<double>>(w[static_cast<std::size_t>(i + i * n)]);
                     double size = std::max(std::fabs(mant.real()), std::fabs(mant.imag()));
                     int e = size == 0 ? 0 : std::ilogb(size);
                     mant = {std::ldexp(mant.real(), -e), std::ldexp(mant.imag(), -e)};
@@ -466,7 +466,7 @@ NDArray det(const NDArray& a_in) {
                 }
                 auto ex = static_cast<int>(std::clamp<long>(exponent, -20000, 20000));
                 std::complex<double> v{std::ldexp(mant.real(), ex), std::ldexp(mant.imag(), ex)};
-                if constexpr (kComplex<T>) {
+                if constexpr (is_complex_v<T>) {
                     o[t] = T(static_cast<Real<T>>(v.real()), static_cast<Real<T>>(v.imag()));
                 } else {
                     o[t] = static_cast<T>(v.real());
@@ -502,13 +502,14 @@ void logdet(const NDArray& a_in, NDArray& sign, NDArray& log_abs_det) {
                 std::complex<double> phase = permutation_sign(ipiv);
                 double sum = 0;
                 for (std::int64_t i = 0; i < n; ++i) {
-                    std::complex<double> u = widen(w[static_cast<std::size_t>(i + i * n)]);
+                    std::complex<double> u =
+                        widen<std::complex<double>>(w[static_cast<std::size_t>(i + i * n)]);
                     double mag = std::abs(u);
                     sum += std::log(mag);
                     phase *= u / mag;
                 }
                 l[t] = static_cast<Real<T>>(sum);
-                if constexpr (kComplex<T>) {
+                if constexpr (is_complex_v<T>) {
                     phase /= std::abs(phase);
                     s[t] =
                         T(static_cast<Real<T>>(phase.real()), static_cast<Real<T>>(phase.imag()));
@@ -707,7 +708,7 @@ NDArray cholesky(const NDArray& a_in, bool upper) {
     NDArray out = NDArray::allocate(d, a_in.shape());
     std::int64_t count = shape_size(batch, name);
     visit_float(d, [&]<class T>() {
-        if constexpr (!kComplex<T>) {
+        if constexpr (!is_complex_v<T>) {
             if (n <= kSmallCholesky) {
                 for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
                     for (std::int64_t t = lo; t < hi; ++t) {
@@ -863,9 +864,9 @@ NDArray trace(const NDArray& a_in, std::int64_t k) {
             // Summed in index order, in double precision for float32.
             std::complex<double> s = 0;
             for (std::int64_t i = std::max<std::int64_t>(0, -k); i < m && i + k < n; ++i) {
-                s += widen(src[t * m * n + i * n + i + k]);
+                s += widen<std::complex<double>>(src[t * m * n + i * n + i + k]);
             }
-            if constexpr (kComplex<T>) {
+            if constexpr (is_complex_v<T>) {
                 o[t] = T(static_cast<Real<T>>(s.real()), static_cast<Real<T>>(s.imag()));
             } else {
                 o[t] = static_cast<T>(s.real());

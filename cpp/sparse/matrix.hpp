@@ -59,29 +59,6 @@ struct SparseMatrix {
 std::vector<std::int64_t> scatter_blocks(const std::int64_t* indptr, std::int64_t lines,
                                          std::int64_t width);
 
-/** Run f.template operator()<T>() with T the element type of numeric dtype d. */
-template <class F>
-decltype(auto) visit_numeric(DType d, F&& f) {
-    switch (d) {
-    case DType::Bool:
-        return f.template operator()<bool>();
-    case DType::UInt8:
-        return f.template operator()<std::uint8_t>();
-    case DType::Int32:
-        return f.template operator()<std::int32_t>();
-    case DType::Int64:
-        return f.template operator()<std::int64_t>();
-    case DType::Float32:
-        return f.template operator()<float>();
-    case DType::Float64:
-        return f.template operator()<double>();
-    case DType::Complex64:
-        return f.template operator()<std::complex<float>>();
-    default:
-        return f.template operator()<std::complex<double>>();
-    }
-}
-
 /** Empty storage arrays (zeroed indptr) for a matrix of the given shape and nnz. */
 SparseMatrix allocate(std::int64_t rows, std::int64_t cols, bool csr, DType d, std::int64_t nnz);
 

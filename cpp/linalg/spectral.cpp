@@ -75,7 +75,7 @@ Int gees(Int n, T* a, T* vs, Int& sdim) {
     char sort = current_sort == SchurSort::None ? 'N' : 'S';
     std::size_t len = static_cast<std::size_t>(std::max<Int>(n, 1));
     std::vector<T> w(len);
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         return lapack::gees('V', sort, &select_complex<T>, n, a, n, sdim, w.data(),
                             static_cast<Real<T>*>(nullptr), vs, n);
     } else {
@@ -91,7 +91,7 @@ Int gges(Int n, T* a, T* b, T* vsl, T* vsr, Int& sdim) {
     std::size_t len = static_cast<std::size_t>(std::max<Int>(n, 1));
     std::vector<T> alpha(len);
     std::vector<T> beta(len);
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         return lapack::gges('V', sort, &select_complex_pencil<T>, n, a, n, b, n, sdim, alpha.data(),
                             static_cast<Real<T>*>(nullptr), beta.data(), vsl, n, vsr, n);
     } else {
@@ -551,7 +551,7 @@ void eig_tridiagonal(const NDArray& d_in, const NDArray& e_in, bool vectors, con
         return;
     }
     visit_float(d, [&]<class T>() {
-        if constexpr (!kComplex<T>) {
+        if constexpr (!is_complex_v<T>) {
             std::int64_t width = range.by_index ? range.last - range.first : n;
             std::vector<T> diag;
             std::vector<T> off;

@@ -358,7 +358,7 @@ const UnaryLoop* bool_unary(Unary op) {
 } // namespace
 
 const UnaryLoop* real_unary_loop(Unary op, DType compute) {
-    return visit(compute, [&]<class C>() -> const UnaryLoop* {
+    return visit_numeric(compute, [&]<class C>() -> const UnaryLoop* {
         if constexpr (std::is_floating_point_v<C>) {
             return float_unary<C>(op);
         } else if constexpr (is_int_v<C>) {

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
  * @file
- * Element types and scalar semantics shared by the kernels of cpp/array: type traits, the dtype
- * visitor, wrapping integer arithmetic, the nan test and the search for an element that matches
- * a predicate. Internal to cpp/array.
+ * Element types and scalar semantics shared by the kernels of cpp/array: type traits, wrapping
+ * integer arithmetic, the nan test and the search for an element that matches a predicate. Internal
+ * to cpp/array.
  */
 
 #pragma once
@@ -23,41 +23,7 @@
 namespace pyst::detail {
 
 template <class T>
-inline constexpr bool is_complex_v = false;
-template <class T>
-inline constexpr bool is_complex_v<std::complex<T>> = true;
-
-template <class T>
 inline constexpr bool is_int_v = std::is_integral_v<T> && !std::is_same_v<T, bool>;
-
-/**
- * Call `f.template operator()<T>()` with the C++ element type of `d`.
- *
- * @pre `d` is not `string` (which would get complex128).
- */
-template <class F>
-decltype(auto) visit(DType d, F&& f) {
-    switch (d) {
-    case DType::Bool:
-        return f.template operator()<bool>();
-    case DType::UInt8:
-        return f.template operator()<std::uint8_t>();
-    case DType::Int32:
-        return f.template operator()<std::int32_t>();
-    case DType::Int64:
-        return f.template operator()<std::int64_t>();
-    case DType::Float32:
-        return f.template operator()<float>();
-    case DType::Float64:
-        return f.template operator()<double>();
-    case DType::Complex64:
-        return f.template operator()<std::complex<float>>();
-    case DType::Complex128:
-    case DType::String:
-        break;
-    }
-    return f.template operator()<std::complex<double>>();
-}
 
 // ---------------------------------------------------------------------------------------------
 // Arithmetic that wraps for integers instead of overflowing (two's complement, conventions
@@ -116,7 +82,7 @@ bool is_nan(T v) {
  */
 template <class Pred>
 bool any_element(const NDArray& a, Pred pred) {
-    return visit(a.dtype(), [&]<class T>() {
+    return visit_numeric(a.dtype(), [&]<class T>() {
         constexpr std::int64_t kCost = 1;
         std::atomic<bool> found{false};
         strided_loop<1>(

@@ -25,9 +25,7 @@ namespace {
 
 using C = std::complex<double>;
 using linalg::detail::conj_of;
-using linalg::detail::dtype_of;
 using linalg::detail::is_complex;
-using linalg::detail::kComplex;
 using linalg::detail::u;
 
 /** y = op(x) for one vector; the lengths are those of the operator. */
@@ -104,13 +102,13 @@ double estimate(std::int64_t rows, std::int64_t n, const Product<T>& fwd, const 
         std::vector<T> s(y.size());
         for (std::size_t i = 0; i < y.size(); ++i) {
             double m = std::abs(y[i]);
-            if constexpr (kComplex<T>) {
+            if constexpr (is_complex_v<T>) {
                 s[i] = m == 0 ? T(1) : y[i] / m;
             } else {
                 s[i] = y[i] >= 0 ? 1.0 : -1.0;
             }
         }
-        if constexpr (!kComplex<T>) {
+        if constexpr (!is_complex_v<T>) {
             // Every column of s parallel to a column of the previous signs: no new information.
             if (!old_signs.empty()) {
                 bool all_parallel = true;
@@ -257,7 +255,7 @@ NDArray run(const linalg::Operator& a, const NDArray& b, double t0,
     std::int64_t k = b.ndim() == 2 ? b.shape()[1] : 1;
     linalg::LinearMap map = a.realize(d, a.has_adjoint);
     T mu{};
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         mu = shift.mu;
     } else {
         mu = shift.mu.real();

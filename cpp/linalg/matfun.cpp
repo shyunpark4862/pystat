@@ -769,7 +769,7 @@ enum class Function { Exp, Sqrt, Log };
 /** f(w) for a Hermitian matrix's real eigenvalue; nan where a real input has no real result. */
 template <class T>
 T apply_scalar(Function f, Real<T> w) {
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         switch (f) {
         case Function::Exp:
             return T(std::exp(w));
@@ -837,8 +837,8 @@ NDArray matrix_function(const NDArray& a_in, Function fn, bool hermitian) {
                     mul(n, fv.data(), vh.data(), result.data());
                 } else if (fn == Function::Exp) {
                     expm_one<T>(n, w, result, work);
-                } else if (fn == Function::Log && !kComplex<T>) {
-                    if constexpr (!kComplex<T>) {
+                } else if (fn == Function::Log && !is_complex_v<T>) {
+                    if constexpr (!is_complex_v<T>) {
                         // Real Schur form and the logarithm in real arithmetic. An eigenvalue on
                         // the negative real axis (a negative 1 x 1 block, or a 2 x 2 block whose
                         // pair is real to 64 ulp) leaves no real logarithm.
@@ -871,8 +871,8 @@ NDArray matrix_function(const NDArray& a_in, Function fn, bool hermitian) {
                             result = back_transform_real(n, z, log_quasi_triangular(n, w));
                         }
                     }
-                } else if (fn == Function::Sqrt && !kComplex<T>) {
-                    if constexpr (!kComplex<T>) {
+                } else if (fn == Function::Sqrt && !is_complex_v<T>) {
+                    if constexpr (!is_complex_v<T>) {
                         // Real Schur method: real arithmetic throughout. A negative 1 x 1 block is
                         // a negative real eigenvalue, which has no real square root.
                         Mat<T> z;
@@ -906,7 +906,7 @@ NDArray matrix_function(const NDArray& a_in, Function fn, bool hermitian) {
                     Mat<C> z;
                     complex_schur(n, tc, z, name, t, count);
                     bool no_real_result = false;
-                    if constexpr (!kComplex<T>) {
+                    if constexpr (!is_complex_v<T>) {
                         for (std::int64_t i = 0; i < n; ++i) {
                             C e = tc[static_cast<std::size_t>(i + i * n)];
                             double tiny =
@@ -927,7 +927,7 @@ NDArray matrix_function(const NDArray& a_in, Function fn, bool hermitian) {
                     Mat<C> back = back_transform(n, z, f);
                     result.resize(back.size());
                     for (std::size_t i = 0; i < back.size(); ++i) {
-                        if constexpr (kComplex<T>) {
+                        if constexpr (is_complex_v<T>) {
                             result[i] = back[i];
                         } else {
                             result[i] = no_real_result ? std::numeric_limits<T>::quiet_NaN()

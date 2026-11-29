@@ -281,7 +281,7 @@ void incomplete_numeric(Factor& out, const SparseMatrix& a_in, const char* funct
 void incomplete_solve(const Factor& f, NDArray& work, std::int64_t k, bool transpose) {
     visit_float(f.dtype, [&]<class T>() {
         visit_float(work.dtype(), [&]<class B>() {
-            if constexpr ((kComplex<B> || !kComplex<T>) &&
+            if constexpr ((is_complex_v<B> || !is_complex_v<T>) &&
                           sizeof(lp::Real<B>) >= sizeof(lp::Real<T>)) {
                 B* y = reinterpret_cast<B*>(work.data());
                 if (f.kind == FactorKind::IncompleteLu) {

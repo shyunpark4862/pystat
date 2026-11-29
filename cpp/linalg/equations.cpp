@@ -59,7 +59,7 @@ Dense<T> gemm(const Dense<T>& a, char opa, const Dense<T>& b, char opb, T alpha 
 
 template <class T>
 char adjoint_op() {
-    return kComplex<T> ? 'C' : 'T';
+    return is_complex_v<T> ? 'C' : 'T';
 }
 
 /** Schur form a = u t uᴴ (real quasi-triangular or complex triangular) in place; returns u. */
@@ -72,7 +72,7 @@ Dense<T> schur_in_place(Dense<T>& a, const char* function, std::int64_t t, std::
     }
     Int sdim = 0;
     std::vector<T> w(static_cast<std::size_t>(n));
-    std::vector<Real<T>> wi(kComplex<T> ? 0 : static_cast<std::size_t>(n));
+    std::vector<Real<T>> wi(is_complex_v<T> ? 0 : static_cast<std::size_t>(n));
     Int info =
         lapack::gees('V', 'N', nullptr, n, a.v.data(), n, sdim, w.data(), wi.data(), u.v.data(), n);
     if (info > 0) {
@@ -90,7 +90,7 @@ std::vector<std::complex<double>> schur_eigenvalues(const Dense<T>& t) {
     std::vector<std::complex<double>> out;
     out.reserve(static_cast<std::size_t>(n));
     for (std::int64_t k = 0; k < n;) {
-        if constexpr (!kComplex<T>) {
+        if constexpr (!is_complex_v<T>) {
             if (k + 1 < n && t(k + 1, k) != T(0)) {
                 auto a = static_cast<double>(t(k, k));
                 auto b = static_cast<double>(t(k, k + 1));
@@ -110,7 +110,7 @@ std::vector<std::complex<double>> schur_eigenvalues(const Dense<T>& t) {
                 continue;
             }
         }
-        out.push_back(widen(t(k, k)));
+        out.push_back(widen<std::complex<double>>(t(k, k)));
         ++k;
     }
     return out;
@@ -353,7 +353,7 @@ Dense<T> lyapunov_one(Dense<T> am, const Dense<T>& qm, bool discrete, Conditioni
     Dense<C> xc = gemm(gemm(u, 'N', y, 'N'), 'N', u, 'C');
     Dense<T> x(n, n);
     for (std::size_t i = 0; i < x.v.size(); ++i) {
-        if constexpr (kComplex<T>) {
+        if constexpr (is_complex_v<T>) {
             x.v[i] = xc.v[i];
         } else {
             x.v[i] = xc.v[i].real();
@@ -611,7 +611,7 @@ NDArray solve_riccati(const NDArray& a_in, const NDArray& b_in, const NDArray& q
                     NDArray qq;
                     NDArray zz;
                     NDArray cnt;
-                    qz(hn, jn, kComplex<T>,
+                    qz(hn, jn, is_complex_v<T>,
                        discrete ? SchurSort::InsideUnitCircle : SchurSort::LeftHalfPlane, aa, bb,
                        qq, zz, cnt);
                     if (*reinterpret_cast<const std::int64_t*>(cnt.data()) != m) {

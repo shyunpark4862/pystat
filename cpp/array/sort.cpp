@@ -762,33 +762,6 @@ void order_statistics_typed(const T* data, std::int64_t n, const std::int64_t* r
     }
 }
 
-template <class F>
-void visit_real(DType dtype, F&& f) {
-    switch (dtype) {
-    case DType::Bool:
-        f.template operator()<bool>();
-        return;
-    case DType::UInt8:
-        f.template operator()<std::uint8_t>();
-        return;
-    case DType::Int32:
-        f.template operator()<std::int32_t>();
-        return;
-    case DType::Int64:
-        f.template operator()<std::int64_t>();
-        return;
-    case DType::Float32:
-        f.template operator()<float>();
-        return;
-    case DType::Float64:
-        f.template operator()<double>();
-        return;
-    default:
-        throw TypeError("sort: radix sorting covers real dtypes only; sort complex and string "
-                        "arrays by comparison");
-    }
-}
-
 } // namespace
 
 bool radix_sortable(DType dtype) {

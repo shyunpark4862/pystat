@@ -43,10 +43,6 @@ NDArray as_contiguous(const NDArray& a, DType d) {
 /** Products of this much work (m n k) and more go to BLAS; smaller ones run the loops below. */
 constexpr std::int64_t kBlasWork = std::int64_t{1} << 12;
 
-template <class T>
-constexpr bool kIsComplex =
-    std::is_same_v<T, std::complex<double>> || std::is_same_v<T, std::complex<float>>;
-
 /**
  * The arithmetic of the product loops: integers wrap in unsigned arithmetic, like the integer
  * operators; complex values multiply by the textbook formula, as BLAS does.
@@ -68,7 +64,7 @@ struct Arith {
     static T store(W x) { return static_cast<T>(x); }
     static W add(W a, W b) { return static_cast<W>(a + b); }
     static W multiply(W a, W b) {
-        if constexpr (kIsComplex<T>) {
+        if constexpr (is_complex_v<T>) {
             return W(a.real() * b.real() - a.imag() * b.imag(),
                      a.real() * b.imag() + a.imag() * b.real());
         } else {
@@ -76,7 +72,7 @@ struct Arith {
         }
     }
     static W fma(W a, W b, W c) {
-        if constexpr (kIsComplex<T>) {
+        if constexpr (is_complex_v<T>) {
             return W(c.real() + (a.real() * b.real() - a.imag() * b.imag()),
                      c.imag() + (a.real() * b.imag() + a.imag() * b.real()));
         } else if constexpr (std::is_integral_v<T>) {

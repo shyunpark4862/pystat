@@ -101,10 +101,10 @@ void start_vector(const PartialOptions& o, std::int64_t n, T* v) {
         NDArray c = cast(o.v0.c_contiguous() ? o.v0 : o.v0.copy(), dtype_of<T>(), ignored);
         std::memcpy(v, c.data(), u(n) * sizeof(T));
     } else {
-        std::vector<double> z(u(kComplex<T> ? 2 * n : n));
+        std::vector<double> z(u(is_complex_v<T> ? 2 * n : n));
         random::fill_normal(o.draws, static_cast<std::int64_t>(z.size()), z.data());
         for (std::int64_t i = 0; i < n; ++i) {
-            if constexpr (kComplex<T>) {
+            if constexpr (is_complex_v<T>) {
                 v[i] = T(z[u(2 * i)], z[u(2 * i + 1)]);
             } else {
                 v[i] = z[u(i)];
@@ -849,11 +849,11 @@ PartialResult partial_svd(const Operator& a, const PartialOptions& o, const std:
             lapack::geqrf(m, c, y.data(), m, tau.data());
             lapack::orgqr(m, c, c, y.data(), m, tau.data());
         };
-        std::vector<double> z(u(kComplex<T> ? 2 * cols * l : cols * l));
+        std::vector<double> z(u(is_complex_v<T> ? 2 * cols * l : cols * l));
         random::fill_normal(o.draws, static_cast<std::int64_t>(z.size()), z.data());
         std::vector<T> omega(u(cols * l));
         for (std::int64_t i = 0; i < cols * l; ++i) {
-            if constexpr (kComplex<T>) {
+            if constexpr (is_complex_v<T>) {
                 omega[u(i)] = T(z[u(2 * i)], z[u(2 * i + 1)]);
             } else {
                 omega[u(i)] = z[u(i)];

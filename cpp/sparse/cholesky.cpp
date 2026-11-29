@@ -940,7 +940,7 @@ NDArray refine_ldlt(const Factor& f, const NDArray& b, NDArray x, bool transpose
     visit_float(f.dtype, [&]<class T>() {
         const T* av = reinterpret_cast<const T*>(std::get<LdltParts>(f.parts).a_values.data());
         visit_float(d, [&]<class B>() {
-            if constexpr ((kComplex<B> || !kComplex<T>) &&
+            if constexpr ((is_complex_v<B> || !is_complex_v<T>) &&
                           sizeof(lp::Real<B>) >= sizeof(lp::Real<T>)) {
                 using R = lp::Real<B>;
                 // y = a z (conj(a) z for the transposed solve) from the lower triangle.
@@ -1115,7 +1115,7 @@ NDArray solve_once(const Factor& f, const NDArray& b, bool transpose) {
             visit_float(d, [&]<class B>() {
                 B* w = reinterpret_cast<B*>(work.data());
                 // b's dtype is the promotion of the factor's, so B is never narrower than T.
-                if constexpr ((kComplex<B> || !kComplex<T>) &&
+                if constexpr ((is_complex_v<B> || !is_complex_v<T>) &&
                               sizeof(lp::Real<B>) >= sizeof(lp::Real<T>)) {
                     if (conjugate) {
                         for (std::int64_t i = 0; i < f.rows * k; ++i) {

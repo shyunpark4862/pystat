@@ -37,7 +37,6 @@
 
 namespace pyst::reduce_detail {
 
-using detail::is_complex_v;
 using detail::is_nan;
 using detail::wrap_add;
 using detail::wrap_mul;

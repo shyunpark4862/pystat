@@ -305,7 +305,7 @@ void lu_numeric(Factor& out, const SparseMatrix& a_in, const char* function) {
 void lu_solve(const Factor& f, NDArray& work, std::int64_t k, bool transpose) {
     visit_float(f.dtype, [&]<class T>() {
         visit_float(work.dtype(), [&]<class B>() {
-            if constexpr ((kComplex<B> || !kComplex<T>) &&
+            if constexpr ((is_complex_v<B> || !is_complex_v<T>) &&
                           sizeof(lp::Real<B>) >= sizeof(lp::Real<T>)) {
                 solve_typed<T, B>(f, reinterpret_cast<B*>(work.data()), k, transpose);
             }
@@ -327,7 +327,7 @@ void lu_logdet(const Factor& f, double& logabs, std::complex<double>& phase) {
             T d = Ux[Up[c + 1] - 1];
             double m = static_cast<double>(std::abs(d));
             logabs += std::log(m);
-            if constexpr (kComplex<T>) {
+            if constexpr (is_complex_v<T>) {
                 phase *= std::complex<double>(static_cast<double>(d.real()) / m,
                                               static_cast<double>(d.imag()) / m);
             } else {

@@ -15,6 +15,8 @@
 
 #include <Accelerate/Accelerate.h>
 
+#include "base/dtype.hpp"
+
 namespace pyst::linalg::lapack {
 
 using Int = __LAPACK_int;
@@ -29,9 +31,6 @@ struct RealOf<std::complex<T>> {
 };
 template <class T>
 using Real = typename RealOf<T>::type;
-
-template <class T>
-inline constexpr bool kComplex = !std::is_same_v<T, Real<T>>;
 
 /** A per-thread workspace of at least n elements, reused across calls (slot tells uses apart). */
 template <class U, int Slot = 0>
@@ -136,7 +135,7 @@ Int sytrf(bool hermitian, char uplo, Int n, T* a, Int lda, Int* ipiv) {
     Int lwork = -1;
     T query{};
     auto call = [&](T* work) {
-        if (kComplex<T> && hermitian) {
+        if (is_complex_v<T> && hermitian) {
             PYST_LAPACK_SYHE(sytrf, hetrf, &uplo, &n, a, &lda, ipiv, work, &lwork, &info);
         } else {
             PYST_LAPACK(sytrf, &uplo, &n, a, &lda, ipiv, work, &lwork, &info);
@@ -153,7 +152,7 @@ template <class T>
 Int sytrs(bool hermitian, char uplo, Int n, Int nrhs, const T* a, Int lda, const Int* ipiv, T* b,
           Int ldb) {
     Int info = 0;
-    if (kComplex<T> && hermitian) {
+    if (is_complex_v<T> && hermitian) {
         PYST_LAPACK_SYHE(sytrs, hetrs, &uplo, &n, &nrhs, a, &lda, ipiv, b, &ldb, &info);
     } else {
         PYST_LAPACK(sytrs, &uplo, &n, &nrhs, a, &lda, ipiv, b, &ldb, &info);
@@ -165,7 +164,7 @@ template <class T>
 Int sytri(bool hermitian, char uplo, Int n, T* a, Int lda, const Int* ipiv) {
     Int info = 0;
     T* work = workspace<T, 1>(std::max<Int>(1, 2 * n));
-    if (kComplex<T> && hermitian) {
+    if (is_complex_v<T> && hermitian) {
         PYST_LAPACK_SYHE(sytri, hetri, &uplo, &n, a, &lda, ipiv, work, &info);
     } else {
         PYST_LAPACK(sytri, &uplo, &n, a, &lda, ipiv, work, &info);
@@ -193,7 +192,7 @@ template <class T>
 Real<T> gecon(char norm, Int n, const T* a, Int lda, Real<T> anorm) {
     Int info = 0;
     Real<T> rcond = 0;
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         T* work = workspace<T, 1>(2 * n);
         Real<T>* rwork = workspace<Real<T>, 2>(2 * n);
         PYST_LAPACK(gecon, &norm, &n, a, &lda, &anorm, &rcond, work, rwork, &info);
@@ -210,7 +209,7 @@ template <class T>
 Real<T> pocon(char uplo, Int n, const T* a, Int lda, Real<T> anorm) {
     Int info = 0;
     Real<T> rcond = 0;
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         T* work = workspace<T, 1>(2 * n);
         Real<T>* rwork = workspace<Real<T>, 2>(n);
         PYST_LAPACK(pocon, &uplo, &n, a, &lda, &anorm, &rcond, work, rwork, &info);
@@ -228,7 +227,7 @@ Real<T> sycon(bool hermitian, char uplo, Int n, const T* a, Int lda, const Int* 
               Real<T> anorm) {
     Int info = 0;
     Real<T> rcond = 0;
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         T* work = workspace<T, 1>(2 * n);
         if (hermitian) {
             PYST_LAPACK_SYHE(sycon, hecon, &uplo, &n, a, &lda, ipiv, &anorm, &rcond, work, &info);
@@ -249,7 +248,7 @@ template <class T>
 Real<T> trcon(char norm, char uplo, char diag, Int n, const T* a, Int lda) {
     Int info = 0;
     Real<T> rcond = 0;
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         T* work = workspace<T, 1>(2 * n);
         Real<T>* rwork = workspace<Real<T>, 2>(n);
         PYST_LAPACK(trcon, &norm, &uplo, &diag, &n, a, &lda, &rcond, work, rwork, &info);
@@ -286,7 +285,7 @@ Int geqp3(Int m, Int n, T* a, Int lda, Int* jpvt, T* tau) {
     Int info = 0;
     Int lwork = -1;
     T q{};
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         Real<T>* rwork = workspace<Real<T>, 2>(2 * n);
         PYST_LAPACK(geqp3, &m, &n, a, &lda, jpvt, tau, &q, &lwork, rwork, &info);
         lwork = query_size(q);
@@ -339,7 +338,7 @@ Int gesdd(char jobz, Int m, Int n, T* a, Int lda, Real<T>* s, T* u, Int ldu, T* 
     thread_local char last_job = 0;
     thread_local Int last_lwork = 0;
     bool known = last_m == m && last_n == n && last_job == jobz && lda == m;
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         Int mx = std::max(m, n);
         Int lrwork =
             jobz == 'N' ? 7 * mn : std::max(5 * mn * mn + 5 * mn, 2 * mx * mn + 2 * mn * mn + mn);
@@ -379,7 +378,7 @@ Int gesvd(char job, Int m, Int n, T* a, Int lda, Real<T>* s, T* u, Int ldu, T* v
     Int info = 0;
     Int lwork = -1;
     T q{};
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         Real<T>* rwork = workspace<Real<T>, 2>(5 * std::min(m, n));
         PYST_LAPACK(gesvd, &job, &job, &m, &n, a, &lda, s, u, &ldu, vt, &ldvt, &q, &lwork, rwork,
                     &info);
@@ -409,7 +408,7 @@ Int syevr(char jobz, char range, Int n, T* a, Int lda, Real<T> vl, Real<T> vu, I
     Int liwork = -1;
     T q{};
     Int iq = 0;
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         Int lrwork = -1;
         Real<T> rq = 0;
         PYST_LAPACK_SYHE(syevr, heevr, &jobz, &range, &uplo, &n, a, &lda, &vl, &vu, &il, &iu,
@@ -447,7 +446,7 @@ Int sygvd(char jobz, Int n, T* a, Int lda, T* b, Int ldb, Real<T>* w) {
     Int liwork = -1;
     T q{};
     Int iq = 0;
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         Int lrwork = -1;
         Real<T> rq = 0;
         PYST_LAPACK_SYHE(sygvd, hegvd, &itype, &jobz, &uplo, &n, a, &lda, b, &ldb, w, &q, &lwork,
@@ -483,7 +482,7 @@ Int geev(char jobvr, Int n, T* a, Int lda, T* w_or_wr, Real<T>* wi, T* vr, Int l
     T vl{};
     Int lwork = -1;
     T q{};
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         Real<T>* rwork = workspace<Real<T>, 2>(2 * n);
         PYST_LAPACK(geev, &jobvl, &jobvr, &n, a, &lda, w_or_wr, &vl, &ldvl, vr, &ldvr, &q, &lwork,
                     rwork, &info);
@@ -513,7 +512,7 @@ Int ggev(char jobvr, Int n, T* a, Int lda, T* b, Int ldb, T* alpha, Real<T>* alp
     T vl{};
     Int lwork = -1;
     T q{};
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         Real<T>* rwork = workspace<Real<T>, 2>(8 * n);
         PYST_LAPACK(ggev, &jobvl, &jobvr, &n, a, &lda, b, &ldb, alpha, beta, &vl, &ldvl, vr, &ldvr,
                     &q, &lwork, rwork, &info);
@@ -540,7 +539,7 @@ Int gelsy(Int m, Int n, Int nrhs, T* a, Int lda, T* b, Int ldb, Int* jpvt, Real<
     Int info = 0;
     Int lwork = -1;
     T q{};
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         Real<T>* rwork = workspace<Real<T>, 2>(2 * n);
         PYST_LAPACK(gelsy, &m, &n, &nrhs, a, &lda, b, &ldb, jpvt, &rcond, &rank, &q, &lwork, rwork,
                     &info);
@@ -566,7 +565,7 @@ Int gelsd(Int m, Int n, Int nrhs, T* a, Int lda, T* b, Int ldb, Real<T>* s, Real
     Int lwork = -1;
     T q{};
     Int iq = 0;
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         Real<T> rq = 0;
         PYST_LAPACK(gelsd, &m, &n, &nrhs, a, &lda, b, &ldb, s, &rcond, &rank, &q, &lwork, &rq, &iq,
                     &info);
@@ -598,7 +597,7 @@ Int syevd(char jobz, Int n, T* a, Int lda, Real<T>* w) {
     Int liwork = -1;
     T q{};
     Int iq = 0;
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         Int lrwork = -1;
         Real<T> rq = 0;
         PYST_LAPACK_SYHE(syevd, heevd, &jobz, &uplo, &n, a, &lda, w, &q, &lwork, &rq, &lrwork, &iq,
@@ -643,7 +642,7 @@ Real<T> gbcon(Int n, Int kl, Int ku, const T* ab, Int ldab, const Int* ipiv, Rea
     Int info = 0;
     char norm = '1';
     Real<T> rcond = 0;
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         T* work = workspace<T, 1>(2 * n);
         Real<T>* rwork = workspace<Real<T>, 2>(n);
         PYST_LAPACK(gbcon, &norm, &n, &kl, &ku, ab, &ldab, ipiv, &anorm, &rcond, work, rwork,
@@ -680,7 +679,7 @@ Real<T> gtcon(Int n, const T* dl, const T* d, const T* du, const T* du2, const I
     char norm = '1';
     Real<T> rcond = 0;
     T* work = workspace<T, 1>(2 * n);
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         PYST_LAPACK(gtcon, &norm, &n, dl, d, du, du2, ipiv, &anorm, &rcond, work, &info);
     } else {
         Int* iwork = workspace<Int, 3>(n);
@@ -711,7 +710,7 @@ Real<T> pbcon(Int n, Int kd, const T* ab, Int ldab, Real<T> anorm) {
     Int info = 0;
     char uplo = 'L';
     Real<T> rcond = 0;
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         T* work = workspace<T, 1>(2 * n);
         Real<T>* rwork = workspace<Real<T>, 2>(n);
         PYST_LAPACK(pbcon, &uplo, &n, &kd, ab, &ldab, &anorm, &rcond, work, rwork, &info);
@@ -734,7 +733,7 @@ Int pttrf(Int n, Real<T>* d, T* e) {
 template <class T>
 Int pttrs(Int n, Int nrhs, const Real<T>* d, const T* e, T* b, Int ldb) {
     Int info = 0;
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         char uplo = 'L';
         PYST_LAPACK(pttrs, &uplo, &n, &nrhs, d, e, b, &ldb, &info);
     } else {
@@ -759,7 +758,7 @@ Int syev(char jobz, char uplo, Int n, T* a, Int lda, Real<T>* w) {
     Int info = 0;
     Int lwork = -1;
     T q{};
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         Real<T>* rwork = workspace<Real<T>, 2>(std::max<Int>(1, 3 * n - 2));
         PYST_LAPACK_SYHE(syev, heev, &jobz, &uplo, &n, a, &lda, w, &q, &lwork, rwork, &info);
         lwork = query_size(q);
@@ -787,7 +786,7 @@ Int gees(char jobvs, char sort, Select select, Int n, T* a, Int lda, Int& sdim, 
     Int lwork = -1;
     T q{};
     __LAPACK_bool* bwork = workspace<__LAPACK_bool, 5>(std::max<Int>(n, 1));
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         Real<T>* rwork = workspace<Real<T>, 2>(std::max<Int>(n, 1));
         PYST_LAPACK(gees, &jobvs, &sort, select, &n, a, &lda, &sdim, w, vs, &ldvs, &q, &lwork,
                     rwork, bwork, &info);
@@ -818,7 +817,7 @@ Int gges(char job, char sort, Select select, Int n, T* a, Int lda, T* b, Int ldb
     Int lwork = -1;
     T q{};
     __LAPACK_bool* bwork = workspace<__LAPACK_bool, 5>(std::max<Int>(n, 1));
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         Real<T>* rwork = workspace<Real<T>, 2>(8 * std::max<Int>(n, 1));
         PYST_LAPACK(gges, &job, &job, &sort, select, &n, a, &lda, b, &ldb, &sdim, alpha, beta, vsl,
                     &ldvsl, vsr, &ldvsr, &q, &lwork, rwork, bwork, &info);
@@ -841,7 +840,7 @@ Int gges(char job, char sort, Select select, Int n, T* a, Int lda, T* b, Int ldb
  * (trsen, job 'N', compq 'V'); m gets their count. */
 template <class T>
 Int trsen(const __LAPACK_bool* select, Int n, T* t, Int ldt, T* q, Int ldq, T* w, Int& m) {
-    static_assert(kComplex<T>, "trsen is wrapped for complex Schur forms only");
+    static_assert(is_complex_v<T>, "trsen is wrapped for complex Schur forms only");
     Int info = 0;
     char job = 'N';
     char compq = 'V';
@@ -858,7 +857,7 @@ Int trsen(const __LAPACK_bool* select, Int n, T* t, Int ldt, T* q, Int ldq, T* w
  * the n x n x. */
 template <class T>
 Int trevc(Int n, T* t, Int ldt, T* x, Int ldx) {
-    static_assert(kComplex<T>, "trevc is wrapped for complex triangular matrices only");
+    static_assert(is_complex_v<T>, "trevc is wrapped for complex triangular matrices only");
     Int info = 0;
     Int m = 0;
     char side = 'R';
@@ -887,7 +886,7 @@ Int trsyl3(char trana, char tranb, Int isgn, Int m, Int n, const T* a, Int lda, 
     Int info = 0;
     Int ldswork = -1;
     Real<T> query[2] = {0, 0};
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         PYST_LAPACK(trsyl3, &trana, &tranb, &isgn, &m, &n, a, &lda, b, &ldb, c, &ldc, &scale, query,
                     &ldswork, &info);
         ldswork = std::max<Int>(2, static_cast<Int>(query[0]));
@@ -951,7 +950,7 @@ Int orghr(Int n, Int ilo, Int ihi, T* a, Int lda, const T* tau) {
  * gets the eigenvalues, e (n - 1 entries) is destroyed. */
 template <class T>
 Int stevd(char jobz, Int n, T* d, T* e, T* z, Int ldz) {
-    static_assert(!kComplex<T>, "stevd takes a real tridiagonal matrix");
+    static_assert(!is_complex_v<T>, "stevd takes a real tridiagonal matrix");
     Int info = 0;
     Int lwork = -1;
     Int liwork = -1;
@@ -971,7 +970,7 @@ Int stevd(char jobz, Int n, T* d, T* e, T* z, Int ldz) {
 template <class T>
 Int stevr(char jobz, char range, Int n, T* d, T* e, T vl, T vu, Int il, Int iu, Int& found, T* w,
           T* z, Int ldz) {
-    static_assert(!kComplex<T>, "stevr takes a real tridiagonal matrix");
+    static_assert(!is_complex_v<T>, "stevr takes a real tridiagonal matrix");
     Int info = 0;
     T abstol = 0;
     Int* isuppz = workspace<Int, 4>(2 * std::max<Int>(1, n));

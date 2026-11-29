@@ -129,10 +129,9 @@ NDArray reduce_lines(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int64
     const T* v = reinterpret_cast<const T*>(a.data.data());
     const std::int64_t* p = a.ptr();
     const std::int32_t* ix = a.idx();
-    constexpr bool kComplex = requires(T z) { z.real(); };
-    constexpr bool kFloat = std::is_floating_point_v<T> || kComplex;
+    constexpr bool kFloat = std::is_floating_point_v<T> || is_complex_v<T>;
     using Acc =
-        std::conditional_t<kComplex, std::complex<double>,
+        std::conditional_t<is_complex_v<T>, std::complex<double>,
                            std::conditional_t<std::is_floating_point_v<T>, double, std::int64_t>>;
     bool omit = nan == NanPolicy::Omit;
     bool raise = nan == NanPolicy::Raise;
@@ -157,7 +156,7 @@ NDArray reduce_lines(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int64
             throw ValueError(name + ": the input is empty along the reduced axes; "
                                     "reduce over axes of nonzero length");
         }
-        using M = std::conditional_t<kComplex, std::complex<double>, double>;
+        using M = std::conditional_t<is_complex_v<T>, std::complex<double>, double>;
         std::vector<M> stats(static_cast<std::size_t>(lines));
         std::vector<Acc> sums(static_cast<std::size_t>(lines));
         each_line(lines, a.nnz(), [&](std::int64_t i) {
@@ -186,14 +185,14 @@ NDArray reduce_lines(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int64
                     return 0.0;
                 }
                 M d = static_cast<M>(v[t]) - mean;
-                if constexpr (kComplex) {
+                if constexpr (is_complex_v<T>) {
                     return std::norm(d);
                 } else {
                     return d * d;
                 }
             });
             double zeros = count - static_cast<double>(n - dropped);
-            if constexpr (kComplex) {
+            if constexpr (is_complex_v<T>) {
                 dev += zeros * std::norm(mean);
             } else {
                 dev += zeros * mean * mean;
@@ -206,16 +205,16 @@ NDArray reduce_lines(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int64
                              " observations, got " + std::to_string(width) +
                              "; pass a ddof below the number of observations");
         }
-        DType compute = !mean_like ? (kComplex                      ? DType::Complex128
+        DType compute = !mean_like ? (is_complex_v<T>               ? DType::Complex128
                                       : std::is_floating_point_v<T> ? DType::Float64
                                                                     : DType::Int64)
-                        : (kComplex && op == Reduce::Mean) ? DType::Complex128
-                                                           : DType::Float64;
+                        : (is_complex_v<T> && op == Reduce::Mean) ? DType::Complex128
+                                                                  : DType::Float64;
         result = NDArray::allocate(compute, {lines});
         for (std::int64_t i = 0; i < lines; ++i) {
             if (!mean_like) {
                 reinterpret_cast<Acc*>(result.data())[i] = sums[static_cast<std::size_t>(i)];
-            } else if constexpr (kComplex) {
+            } else if constexpr (is_complex_v<T>) {
                 if (op == Reduce::Mean) {
                     reinterpret_cast<std::complex<double>*>(result.data())[i] =
                         stats[static_cast<std::size_t>(i)];
@@ -317,8 +316,7 @@ NDArray reduce_lines(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int64
 template <class T>
 NDArray whole_moments(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int64_t ddof, DType out,
                       const std::string& name) {
-    constexpr bool kComplex = requires(T z) { z.real(); };
-    using M = std::conditional_t<kComplex, std::complex<double>, double>;
+    using M = std::conditional_t<is_complex_v<T>, std::complex<double>, double>;
     if (a.rows == 0 || a.cols == 0) {
         throw ValueError(name + ": the input is empty along the reduced axes; "
                                 "reduce over axes of nonzero length");
@@ -362,7 +360,7 @@ NDArray whole_moments(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int6
     M mean = total / count;
     NDArray result;
     if (op == Reduce::Mean) {
-        result = NDArray::allocate(kComplex ? DType::Complex128 : DType::Float64, {});
+        result = NDArray::allocate(is_complex_v<T> ? DType::Complex128 : DType::Float64, {});
         *reinterpret_cast<M*>(result.data()) = mean;
     } else {
         if (count - static_cast<double>(ddof) <= 0) {
@@ -372,7 +370,7 @@ NDArray whole_moments(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int6
                              "; pass a ddof below the number of observations");
         }
         auto square = [](M d) {
-            if constexpr (kComplex) {
+            if constexpr (is_complex_v<T>) {
                 return std::norm(d);
             } else {
                 return d * d;
@@ -432,9 +430,8 @@ struct Compensated {
 template <class T>
 NDArray cross_moments(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int64_t ddof, DType out,
                       const std::string& name) {
-    constexpr bool kComplex = requires(T z) { z.real(); };
-    constexpr bool kInt = !kComplex && !std::is_floating_point_v<T>;
-    using M = std::conditional_t<kComplex, std::complex<double>, double>;
+    constexpr bool kInt = !is_complex_v<T> && !std::is_floating_point_v<T>;
+    using M = std::conditional_t<is_complex_v<T>, std::complex<double>, double>;
     std::int64_t lines = a.major();
     std::int64_t width = a.minor();
     const T* v = reinterpret_cast<const T*>(a.data.data());
@@ -539,7 +536,7 @@ NDArray cross_moments(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int6
     }
     NDArray result;
     if (!mean_like) {
-        result = NDArray::allocate(kComplex ? DType::Complex128 : DType::Float64, {width});
+        result = NDArray::allocate(is_complex_v<T> ? DType::Complex128 : DType::Float64, {width});
         std::copy(total.begin(), total.end(), reinterpret_cast<M*>(result.data()));
     } else {
         std::vector<M> mean(static_cast<std::size_t>(width));
@@ -548,7 +545,8 @@ NDArray cross_moments(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int6
                 total[static_cast<std::size_t>(j)] / count[static_cast<std::size_t>(j)];
         }
         if (op == Reduce::Mean) {
-            result = NDArray::allocate(kComplex ? DType::Complex128 : DType::Float64, {width});
+            result =
+                NDArray::allocate(is_complex_v<T> ? DType::Complex128 : DType::Float64, {width});
             std::copy(mean.begin(), mean.end(), reinterpret_cast<M*>(result.data()));
         } else {
             if (static_cast<double>(lines - ddof) <= 0 && width > 0) {
@@ -557,7 +555,7 @@ NDArray cross_moments(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int6
                                  "; pass a ddof below the number of observations");
             }
             auto square = [](M d) -> M {
-                if constexpr (kComplex) {
+                if constexpr (is_complex_v<T>) {
                     return M(std::norm(d), 0);
                 } else {
                     return d * d;
@@ -575,7 +573,7 @@ NDArray cross_moments(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int6
                 auto ju = static_cast<std::size_t>(j);
                 M dev = combine(devs, j) + (count[ju] - stored[ju]) * square(mean[ju]);
                 double var;
-                if constexpr (kComplex) {
+                if constexpr (is_complex_v<T>) {
                     var = dev.real() / (count[ju] - static_cast<double>(ddof));
                 } else {
                     var = dev / (count[ju] - static_cast<double>(ddof));

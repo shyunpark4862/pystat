@@ -64,7 +64,7 @@ R<T> mag(T v) {
 
 template <class T>
 T real_part(T v) {
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         return T(v.real(), 0);
     } else {
         return v;
@@ -540,7 +540,7 @@ void solve_typed(const Factor& f, B* y, std::int64_t k) {
 void ldlt_solve(const Factor& f, NDArray& work, std::int64_t k) {
     visit_float(f.dtype, [&]<class T>() {
         visit_float(work.dtype(), [&]<class B>() {
-            if constexpr ((kComplex<B> || !kComplex<T>) &&
+            if constexpr ((is_complex_v<B> || !is_complex_v<T>) &&
                           sizeof(lp::Real<B>) >= sizeof(lp::Real<T>)) {
                 solve_typed<T, B>(f, reinterpret_cast<B*>(work.data()), k);
             }

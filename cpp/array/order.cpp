@@ -33,9 +33,7 @@ namespace pyst {
 
 namespace {
 
-using detail::is_complex_v;
 using detail::is_nan;
-using detail::visit;
 
 /** Strict ordering with nan last; `descending` reverses the order of non-nan values. */
 template <class T>
@@ -193,7 +191,7 @@ NDArray sort_numeric(const NDArray& x, int axis, bool descending) {
         });
         return restore(r.data, r.order);
     }
-    visit(x.dtype(), [&]<class T>() {
+    visit_numeric(x.dtype(), [&]<class T>() {
         T* p = reinterpret_cast<T*>(r.data.data());
         for_rows(r.rows, r.cols, [&](std::int64_t row) {
             T* q = p + row * r.cols;
@@ -235,7 +233,7 @@ NDArray argsort_numeric(std::span<const NDArray> keys, int axis, bool descending
         std::iota(idx, idx + first.cols, std::int64_t{0});
         auto less = [&](std::int64_t i, std::int64_t j) {
             for (const Rows& k : rows) {
-                int decided = visit(k.data.dtype(), [&]<class T>() -> int {
+                int decided = visit_numeric(k.data.dtype(), [&]<class T>() -> int {
                     const T* p = reinterpret_cast<const T*>(k.data.data()) + row * k.cols;
                     if (before(p[i], p[j], descending)) {
                         return 1;
@@ -273,7 +271,7 @@ NDArray partition_numeric(const NDArray& x, std::int64_t k, int axis, bool indic
         k += r.cols;
     }
     NDArray out = NDArray::allocate(indices ? DType::Int64 : x.dtype(), r.data.shape());
-    visit(x.dtype(), [&]<class T>() {
+    visit_numeric(x.dtype(), [&]<class T>() {
         const T* p = reinterpret_cast<const T*>(r.data.data());
         for_rows(r.rows, r.cols, [&](std::int64_t row) {
             const T* q = p + row * r.cols;
@@ -324,7 +322,7 @@ NDArray searchsorted_numeric(const NDArray& sorted, const NDArray& values, bool 
     NDArray v = cast(values, *joint, ignored);
     NDArray out = NDArray::allocate(DType::Int64, values.shape());
     auto* o = reinterpret_cast<std::int64_t*>(out.data());
-    visit(*joint, [&]<class T>() {
+    visit_numeric(*joint, [&]<class T>() {
         const T* a = reinterpret_cast<const T*>(s.data());
         const T* q = reinterpret_cast<const T*>(v.data());
         std::int64_t n = s.size();
@@ -363,7 +361,7 @@ Unique unique_numeric(const NDArray& x, bool first_order, bool positions, bool i
         // Values (and counts) alone: sort the copy and keep the first of each run of equal
         // values, which is the first in input order since the sort keeps equal values in order.
         sort_values(f.dtype(), f.data(), n, false);
-        visit(f.dtype(), [&]<class T>() {
+        visit_numeric(f.dtype(), [&]<class T>() {
             const T* p = reinterpret_cast<const T*>(f.data());
             std::int64_t groups = 0;
             for (std::int64_t k = 0; k < n; ++k) {
@@ -404,7 +402,7 @@ Unique unique_numeric(const NDArray& x, bool first_order, bool positions, bool i
     }
     std::vector<std::int64_t> order(static_cast<std::size_t>(n));
     std::iota(order.begin(), order.end(), std::int64_t{0});
-    visit(f.dtype(), [&]<class T>() {
+    visit_numeric(f.dtype(), [&]<class T>() {
         const T* p = reinterpret_cast<const T*>(f.data());
         if (radix_sortable(f.dtype())) {
             argsort_values(f.dtype(), p, n, false, order.data());
@@ -577,7 +575,7 @@ Intersection set_intersection(const NDArray& a, const NDArray& b) {
     Unique ua = unique_numeric(fa, false, true, false, false),
            ub = unique_numeric(fb, false, true, false, false);
     Intersection r;
-    visit(fa.dtype(), [&]<class T>() {
+    visit_numeric(fa.dtype(), [&]<class T>() {
         const T* p = reinterpret_cast<const T*>(ua.values.data());
         const T* q = reinterpret_cast<const T*>(ub.values.data());
         std::vector<slot_t<T>> common;
@@ -616,7 +614,7 @@ NDArray set_difference(const NDArray& a, const NDArray& b) {
     auto [fa, fb] = promoted_pair(x, y, "set_difference");
     NDArray u = unique_numeric(fa, false, false, false, false).values;
     NDArray out;
-    visit(fa.dtype(), [&]<class T>() {
+    visit_numeric(fa.dtype(), [&]<class T>() {
         std::vector<slot_t<T>> set = sorted_distinct<T>(fb);
         const T* p = reinterpret_cast<const T*>(u.data());
         std::vector<slot_t<T>> keep;
@@ -657,7 +655,7 @@ NDArray isin(const NDArray& x, const NDArray& values) {
                     reinterpret_cast<bool*>(out.data()));
         return out.reshaped(x.shape());
     }
-    visit(fa.dtype(), [&]<class T>() {
+    visit_numeric(fa.dtype(), [&]<class T>() {
         std::vector<slot_t<T>> set = sorted_distinct<T>(fb);
         const T* p = reinterpret_cast<const T*>(fa.data());
         bool* o = reinterpret_cast<bool*>(out.data());
@@ -693,7 +691,7 @@ NDArray hash_values(std::span<const NDArray> columns, std::int64_t seed) {
                 });
             continue;
         }
-        visit(c.dtype(), [&]<class T>() {
+        visit_numeric(c.dtype(), [&]<class T>() {
             const T* p = reinterpret_cast<const T*>(c.data());
             for (std::int64_t i = 0; i < n; ++i) {
                 o[i] = mix(o[i] ^ bits_of(p[i]));

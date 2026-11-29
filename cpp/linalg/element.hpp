@@ -2,8 +2,7 @@
 /**
  * @file
  * Element types and dtypes of the floating-point kernels shared by pystat.linalg and
- * pystat.sparse: dispatch from a dtype to its element type, conjugation, the real and complex
- * dtypes of a precision, and buffers to arrays.
+ * pystat.sparse: conjugation, the real and complex dtypes of a precision, and buffers to arrays.
  */
 
 #pragma once
@@ -21,7 +20,6 @@
 namespace pyst::linalg::detail {
 
 using lapack::Int;
-using lapack::kComplex;
 using lapack::Real;
 
 /** An index as a size, for subscripts of standard containers. */
@@ -29,41 +27,12 @@ inline std::size_t u(std::int64_t i) {
     return static_cast<std::size_t>(i);
 }
 
-/**
- * Call f.template operator()<T>() with T the element type of the floating dtype d; any other
- * dtype calls it with double (callers convert such input to float64 first).
- */
-template <class F>
-decltype(auto) visit_float(DType d, F&& f) {
-    switch (d) {
-    case DType::Float32:
-        return f.template operator()<float>();
-    case DType::Complex64:
-        return f.template operator()<std::complex<float>>();
-    case DType::Complex128:
-        return f.template operator()<std::complex<double>>();
-    default:
-        return f.template operator()<double>();
-    }
-}
-
-/** The dtype of the element type T (float, double or their complex types). */
-template <class T>
-constexpr DType dtype_of() {
-    if constexpr (std::is_same_v<T, float>) {
-        return DType::Float32;
-    } else if constexpr (std::is_same_v<T, double>) {
-        return DType::Float64;
-    } else if constexpr (std::is_same_v<T, std::complex<float>>) {
-        return DType::Complex64;
-    } else {
-        return DType::Complex128;
-    }
-}
+// The bindings name the visitor as linalg::detail::visit_float.
+using pyst::visit_float;
 
 template <class T>
 T conj_of(T v) {
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         return std::conj(v);
     } else {
         return v;
@@ -73,7 +42,7 @@ T conj_of(T v) {
 /** Conjugate n values in place (nothing for real types). */
 template <class T>
 void conjugate(T* v, std::int64_t n) {
-    if constexpr (kComplex<T>) {
+    if constexpr (is_complex_v<T>) {
         for (std::int64_t i = 0; i < n; ++i) {
             v[i] = std::conj(v[i]);
         }
@@ -85,7 +54,7 @@ template <class T>
 bool all_finite(const T* p, std::int64_t n) {
     using R = Real<T>;
     const R* r = reinterpret_cast<const R*>(p);
-    std::int64_t count = kComplex<T> ? 2 * n : n;
+    std::int64_t count = is_complex_v<T> ? 2 * n : n;
     bool bad = false;
     for (std::int64_t i = 0; i < count; ++i) {
         bad |= !(r[i] - r[i] == R(0));

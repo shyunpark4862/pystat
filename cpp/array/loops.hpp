@@ -24,29 +24,6 @@
 
 namespace pyst {
 
-/** The dtype whose elements have C++ type T (numeric dtypes). */
-template <class T>
-constexpr DType dtype_of() {
-    if constexpr (std::is_same_v<T, bool>) {
-        return DType::Bool;
-    } else if constexpr (std::is_same_v<T, std::uint8_t>) {
-        return DType::UInt8;
-    } else if constexpr (std::is_same_v<T, std::int32_t>) {
-        return DType::Int32;
-    } else if constexpr (std::is_same_v<T, std::int64_t>) {
-        return DType::Int64;
-    } else if constexpr (std::is_same_v<T, float>) {
-        return DType::Float32;
-    } else if constexpr (std::is_same_v<T, double>) {
-        return DType::Float64;
-    } else if constexpr (std::is_same_v<T, std::complex<float>>) {
-        return DType::Complex64;
-    } else {
-        static_assert(std::is_same_v<T, std::complex<double>>);
-        return DType::Complex128;
-    }
-}
-
 /**
  * The typed loops of one binary operation for one compute type and one result type, behind
  * type-erased pointers so that they fit a dispatch table. Every pointer computes the same

@@ -497,11 +497,11 @@ const BinaryLoop* function_for(Binary op) {
 } // namespace
 
 const BinaryLoop* arithmetic_loop(Binary op, DType compute) {
-    return visit(compute, [&]<class C>() { return arithmetic_for<C>(op); });
+    return visit_numeric(compute, [&]<class C>() { return arithmetic_for<C>(op); });
 }
 
 const BinaryLoop* function_loop(Binary op, DType compute) {
-    return visit(compute, [&]<class C>() { return function_for<C>(op); });
+    return visit_numeric(compute, [&]<class C>() { return function_for<C>(op); });
 }
 
 } // namespace pyst::detail

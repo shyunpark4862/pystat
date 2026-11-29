@@ -23,7 +23,7 @@ namespace pyst::linalg::detail {
 /** The accumulator of a product with values of type T. */
 template <class T>
 using Accumulator =
-    std::conditional_t<kComplex<T>, std::complex<double>,
+    std::conditional_t<is_complex_v<T>, std::complex<double>,
                        std::conditional_t<std::is_floating_point_v<T>, double, std::int64_t>>;
 
 /** acc + a b, wrapping for the 64-bit integer accumulator. */

@@ -402,7 +402,7 @@ void svd_one(const T* a, std::int64_t m, std::int64_t n, char job, Real<T>* s, T
     if (!all_finite(a, m * n)) {
         fail_not_finite(function, t, count);
     }
-    if constexpr (!kComplex<T>) {
+    if constexpr (!is_complex_v<T>) {
         if (k <= kSmallJacobiValues && std::max(m, n) <= 2 * kSmallJacobi) {
             if (job == 'N') {
                 small_svd<T>(a, std::max(m, n), k, wide ? 1 : n, wide ? n : 1, s, nullptr, 0,
@@ -570,7 +570,7 @@ double reduce_block(const T* v, std::int64_t n, Reduce kind) {
     std::array<double, 8> acc{};
     std::int64_t i = 0;
     auto value = [&](std::int64_t j) {
-        if constexpr (kComplex<T>) {
+        if constexpr (is_complex_v<T>) {
             double re = static_cast<double>(v[j].real());
             double im = static_cast<double>(v[j].imag());
             return kind == Reduce::Squares ? re * re + im * im : std::hypot(re, im);
@@ -584,7 +584,7 @@ double reduce_block(const T* v, std::int64_t n, Reduce kind) {
             return squares_neon(v, n);
         }
     }
-    if (kind == Reduce::Squares && !kComplex<T>) {
+    if (kind == Reduce::Squares && !is_complex_v<T>) {
         for (; i + 8 <= n; i += 8) {
             for (int l = 0; l < 8; ++l) {
                 double re = static_cast<double>(std::real(v[i + l]));
@@ -871,7 +871,7 @@ void eig(const NDArray& a_in, const NDArray* b_in, bool hermitian, bool vectors,
                 found = n;
                 if (b_in == nullptr) {
                     Int got = 0;
-                    if constexpr (!kComplex<T>) {
+                    if constexpr (!is_complex_v<T>) {
                         if (n > 0 && n <= (vectors ? kJacobiEigh : kJacobiEighValues) &&
                             !range.by_index && !range.by_value) {
                             small_jacobi(n, wa.data(), values.data(), vectors ? z.data() : nullptr);
@@ -1035,7 +1035,7 @@ void eig(const NDArray& a_in, const NDArray* b_in, bool hermitian, bool vectors,
                 for (std::int64_t j = 0; j < n; ++j) {
                     C value;
                     bool pair = false;
-                    if constexpr (kComplex<T>) {
+                    if constexpr (is_complex_v<T>) {
                         value = alpha[static_cast<std::size_t>(j)];
                     } else {
                         value = C(alpha[static_cast<std::size_t>(j)],
@@ -1057,7 +1057,7 @@ void eig(const NDArray& a_in, const NDArray* b_in, bool hermitian, bool vectors,
                     // Column j as complex; a real pair (j, j + 1) holds re and im of v_j, with
                     // v_(j+1) = conj(v_j).
                     for (std::int64_t i = 0; i < n; ++i) {
-                        if constexpr (kComplex<T>) {
+                        if constexpr (is_complex_v<T>) {
                             col[static_cast<std::size_t>(i)] =
                                 vr[static_cast<std::size_t>(i + j * n)];
                         } else if (pair) {

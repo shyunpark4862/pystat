@@ -88,7 +88,7 @@ T house(T* x, std::int64_t n, lp::Real<T>& beta) {
         sigma += std::norm(x[i]);
     }
     Rl a0 = std::abs(x[0]);
-    if (sigma == 0 && (!kComplex<T> || std::imag(x[0]) == 0)) {
+    if (sigma == 0 && (!is_complex_v<T> || std::imag(x[0]) == 0)) {
         beta = 0;
         return x[0];
     }
@@ -442,7 +442,7 @@ NDArray qr_solve(const Factor& f, const NDArray& b, DType d, bool transpose) {
     NDArray x = NDArray::allocate(d, b.ndim() == 2 ? Shape{out_rows, k} : Shape{out_rows});
     visit_float(f.dtype, [&]<class T>() {
         visit_float(d, [&]<class B>() {
-            if constexpr ((kComplex<B> || !kComplex<T>) &&
+            if constexpr ((is_complex_v<B> || !is_complex_v<T>) &&
                           sizeof(lp::Real<B>) >= sizeof(lp::Real<T>)) {
                 const B* bv = reinterpret_cast<const B*>(bc.data());
                 B* xv = reinterpret_cast<B*>(x.data());
@@ -474,7 +474,7 @@ void qr_logdet(const Factor& f, double& logabs, std::complex<double>& phase) {
             T dgl = Rx[Rp[j + 1] - 1];
             double mag = static_cast<double>(std::abs(dgl));
             logabs += std::log(mag);
-            if constexpr (kComplex<T>) {
+            if constexpr (is_complex_v<T>) {
                 phase *= std::complex<double>(static_cast<double>(dgl.real()) / mag,
                                               static_cast<double>(dgl.imag()) / mag);
             } else {

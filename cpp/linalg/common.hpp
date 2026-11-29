@@ -343,16 +343,6 @@ void store(const std::vector<T>& w, std::int64_t ld, std::int64_t t, std::int64_
     transpose_copy(w.data(), n, m, ld, dst, n);
 }
 
-/** v as a complex double, without implicit widening. */
-template <class T>
-std::complex<double> widen(T v) {
-    if constexpr (kComplex<T>) {
-        return {static_cast<double>(v.real()), static_cast<double>(v.imag())};
-    } else {
-        return {static_cast<double>(v), 0.0};
-    }
-}
-
 /** The message of non-finite input: matrix arguments that are factored or decomposed must be
  * finite (docs/design/linalg.md section 1). */
 [[noreturn]] inline void fail_not_finite(const char* function, std::int64_t t, std::int64_t count);
