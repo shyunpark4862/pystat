@@ -5,11 +5,15 @@
  * copysign, nextafter).
  */
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <type_traits>
+
+#include <arm_neon.h>
 
 #include "array/complex_elementary.hpp"
 #include "array/complex_power.hpp"
@@ -128,14 +132,124 @@ struct Subtract {
     }
 };
 
+/**
+ * (a + ib)(c + id) = (ac - bd) + i(ad + bc), each part with one fused multiply-add, so that it is
+ * within one ulp of the product's modulus. When both parts are nan, the product of C99 Annex G
+ * (which recovers infinities) replaces it.
+ */
+template <class P>
+std::complex<P> complex_multiply(std::complex<P> x, std::complex<P> y) {
+    const P a = x.real(), b = x.imag(), c = y.real(), d = y.imag();
+    const P re = std::fma(a, c, -(b * d));
+    const P im = std::fma(a, d, b * c);
+    if (std::isnan(re) && std::isnan(im)) [[unlikely]] {
+        return x * y;
+    }
+    return {re, im};
+}
+
+/**
+ * complex_multiply over n elements (steps of 0 or 1 element): chunks of products without
+ * branches, which the compiler vectorizes, then the Annex G product where both parts are nan.
+ */
+template <class P>
+void complex_multiply_block(const std::complex<P>* a, std::int64_t a_step, const std::complex<P>* b,
+                            std::int64_t b_step, std::complex<P>* out, std::int64_t n) {
+    constexpr std::int64_t kChunk = 256;
+    P local[2 * kChunk];
+    // Products go straight to `out` unless it is an operand, whose elements the Annex G pass
+    // may still need; then they go through a chunk on the stack.
+    const bool aliased = static_cast<const void*>(out) == static_cast<const void*>(a) ||
+                         static_cast<const void*>(out) == static_cast<const void*>(b);
+    auto run = [&]<int A, int B>(std::int64_t start, std::int64_t m) {
+        const P* x = reinterpret_cast<const P*>(a + start * A);
+        const P* y = reinterpret_cast<const P*>(b + start * B);
+        P* buffer = aliased ? local : reinterpret_cast<P*>(out + start);
+        int nans = 0;
+        std::int64_t i = 0;
+        // NEON: parts deinterleaved by the two-register loads and the same fused operations per
+        // lane. The running maximum is nan once some part is nan (NEON's maximum propagates
+        // nan); the Annex G pass then tests each element.
+        if constexpr (std::is_same_v<P, double>) {
+            float64x2_t seen = vdupq_n_f64(0.0);
+            for (; i + 2 <= m; i += 2) {
+                const float64x2x2_t u =
+                    A ? vld2q_f64(x + 2 * i) : float64x2x2_t{vdupq_n_f64(x[0]), vdupq_n_f64(x[1])};
+                const float64x2x2_t v =
+                    B ? vld2q_f64(y + 2 * i) : float64x2x2_t{vdupq_n_f64(y[0]), vdupq_n_f64(y[1])};
+                float64x2x2_t r;
+                r.val[0] = vfmaq_f64(vnegq_f64(vmulq_f64(u.val[1], v.val[1])), u.val[0], v.val[0]);
+                r.val[1] = vfmaq_f64(vmulq_f64(u.val[1], v.val[0]), u.val[0], v.val[1]);
+                vst2q_f64(buffer + 2 * i, r);
+                seen = vmaxq_f64(seen, vmaxq_f64(r.val[0], r.val[1]));
+            }
+            nans += std::isnan(vmaxvq_f64(seen)) ? 1 : 0;
+        } else {
+            float32x4_t seen = vdupq_n_f32(0.0F);
+            for (; i + 4 <= m; i += 4) {
+                const float32x4x2_t u =
+                    A ? vld2q_f32(x + 2 * i) : float32x4x2_t{vdupq_n_f32(x[0]), vdupq_n_f32(x[1])};
+                const float32x4x2_t v =
+                    B ? vld2q_f32(y + 2 * i) : float32x4x2_t{vdupq_n_f32(y[0]), vdupq_n_f32(y[1])};
+                float32x4x2_t r;
+                r.val[0] = vfmaq_f32(vnegq_f32(vmulq_f32(u.val[1], v.val[1])), u.val[0], v.val[0]);
+                r.val[1] = vfmaq_f32(vmulq_f32(u.val[1], v.val[0]), u.val[0], v.val[1]);
+                vst2q_f32(buffer + 2 * i, r);
+                seen = vmaxq_f32(seen, vmaxq_f32(r.val[0], r.val[1]));
+            }
+            nans += std::isnan(vmaxvq_f32(seen)) ? 1 : 0;
+        }
+        for (; i < m; ++i) {
+            const P xr = x[2 * i * A], xi = x[2 * i * A + 1];
+            const P yr = y[2 * i * B], yi = y[2 * i * B + 1];
+            const P re = std::fma(xr, yr, -(xi * yi));
+            const P im = std::fma(xr, yi, xi * yr);
+            buffer[2 * i] = re;
+            buffer[2 * i + 1] = im;
+            nans += static_cast<int>(re != re) & static_cast<int>(im != im);
+        }
+        if (nans != 0) {
+            for (std::int64_t j = 0; j < m; ++j) {
+                if (std::isnan(buffer[2 * j]) && std::isnan(buffer[2 * j + 1])) {
+                    const std::complex<P> r = a[(start + j) * A] * b[(start + j) * B];
+                    buffer[2 * j] = r.real();
+                    buffer[2 * j + 1] = r.imag();
+                }
+            }
+        }
+        if (aliased) {
+            std::memcpy(out + start, buffer, static_cast<std::size_t>(m) * sizeof(std::complex<P>));
+        }
+    };
+    for (std::int64_t start = 0; start < n; start += kChunk) {
+        const std::int64_t m = std::min(kChunk, n - start);
+        if (a_step != 0 && b_step != 0) {
+            run.template operator()<1, 1>(start, m);
+        } else if (a_step == 0) {
+            run.template operator()<0, 1>(start, m);
+        } else {
+            run.template operator()<1, 0>(start, m);
+        }
+    }
+}
+
 struct Multiply {
     template <class T>
     T operator()(T x, T y) const {
         if constexpr (is_int_v<T>) {
             return wrap_mul(x, y);
+        } else if constexpr (is_complex_v<T>) {
+            return complex_multiply(x, y);
         } else {
             return x * y;
         }
+    }
+
+    template <class T>
+        requires is_complex_v<T>
+    void block(const T* a, std::int64_t a_step, const T* b, std::int64_t b_step, T* out,
+               std::int64_t n) const {
+        complex_multiply_block(a, a_step, b, b_step, out, n);
     }
 };
 
