@@ -19,6 +19,7 @@
 #include <arm_neon.h>
 
 #include "array/iterate.hpp"
+#include "base/assert.hpp"
 #include "base/thread_pool.hpp"
 #include "linalg/blas.hpp"
 #include "linalg/common.hpp"
@@ -1462,23 +1463,22 @@ NDArray cond(const NDArray& a_in, MatrixOrd ord, bool estimate) {
 NDArray vector_norm(const NDArray& x_in, double p, const std::vector<int>& axes_in, bool all_axes,
                     bool keepdims) {
     const char* name = "vector_norm";
-    if (!(p > 0)) {
-        throw ValueError("vector_norm: ord must be positive; pass ord > 0, or ord=inf for the "
-                         "largest magnitude");
-    }
+    PYST_ASSERT(p > 0);
     int nd = x_in.ndim();
-    std::vector<char> reduced(static_cast<std::size_t>(nd), all_axes ? 1 : 0);
-    for (int ax : axes_in) {
-        int a = ax < 0 ? ax + nd : ax;
-        if (a < 0 || a >= nd) {
-            throw ValueError("vector_norm: axis " + std::to_string(ax) + " is out of range for " +
-                             std::to_string(nd) + " dimensions; pass an axis in -" +
-                             std::to_string(nd) + " .. " + std::to_string(nd - 1));
-        }
-        if (reduced[static_cast<std::size_t>(a)] != 0) {
-            throw ValueError("vector_norm: axis " + std::to_string(ax) +
-                             " is repeated; name each axis once");
-        }
+    DType d = compute_dtype(x_in.dtype(), name);
+    if (all_axes || static_cast<int>(axes_in.size()) == nd) {
+        // One norm of every element: the elements in C order, as a copy only when x is not
+        // C-contiguous or not of the compute dtype.
+        NDArray x = contiguous(x_in, x_in.shape(), d);
+        NDArray out = NDArray::allocate(real_dtype(d), {});
+        visit_float(d, [&]<class T>() {
+            *reinterpret_cast<Real<T>*>(out.data()) = static_cast<Real<T>>(
+                norm_of(reinterpret_cast<const T*>(x.data()), x.size(), p, true));
+        });
+        return keepdims ? out.reshaped(Shape(static_cast<std::size_t>(nd), 1)) : out;
+    }
+    std::vector<char> reduced(static_cast<std::size_t>(nd), 0);
+    for (int a : axes_in) {
         reduced[static_cast<std::size_t>(a)] = 1;
     }
     std::vector<int> order;
@@ -1500,8 +1500,12 @@ NDArray vector_norm(const NDArray& x_in, double p, const std::vector<int>& axes_
             length *= x_in.shape()[static_cast<std::size_t>(i)];
         }
     }
-    DType d = compute_dtype(x_in.dtype(), name);
-    NDArray moved = x_in.transposed(order);
+    // The reduced axes go last; when they are last already, x is read as it lies.
+    bool in_order = true;
+    for (int i = 0; i < nd; ++i) {
+        in_order = in_order && order[static_cast<std::size_t>(i)] == i;
+    }
+    NDArray moved = in_order ? x_in : x_in.transposed(order);
     NDArray x = contiguous(moved, moved.shape(), d);
     std::int64_t outer = shape_size(kept, name);
     NDArray out = NDArray::allocate(real_dtype(d), kept);

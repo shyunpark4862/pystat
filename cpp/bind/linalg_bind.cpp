@@ -704,26 +704,19 @@ void bind_linalg(nb::module_& parent) {
                                  "; pass for example 1, 2 or inf");
             }
             bool keep = bool_arg(keepdims, "vector_norm", "keepdims");
+            bool sparse_input = is_sparse(x);
+            const NDArray* dense = sparse_input ? nullptr : &array_arg(x, "vector_norm", "x");
+            // Normalized and distinct, as la::vector_norm requires.
             std::vector<int> axes;
             bool all = axis.is_none();
             if (!all) {
-                if (nb::isinstance<nb::tuple>(axis)) {
-                    for (nb::handle h : nb::borrow<nb::tuple>(axis)) {
-                        axes.push_back(static_cast<int>(index_arg(h, "vector_norm", "axis")));
-                    }
-                } else {
-                    axes.push_back(static_cast<int>(index_arg(axis, "vector_norm", "axis")));
-                }
+                axes = axes_arg(axis, dense != nullptr ? dense->ndim() : 2, "vector_norm");
             }
-            if (is_sparse(x)) {
+            if (sparse_input) {
                 const auto& sm = nb::cast<const sparse::SparseMatrix&>(x);
                 std::optional<int> ax;
-                if (!all) {
-                    std::vector<std::int64_t> raw(axes.begin(), axes.end());
-                    std::vector<int> n = normalize_axes(raw, 2, "vector_norm");
-                    if (n.size() == 1) {
-                        ax = n[0];
-                    }
+                if (axes.size() == 1) {
+                    ax = axes[0];
                 }
                 NDArray r = sparse::vector_norm(sm, p, ax);
                 if (keep) {
@@ -733,7 +726,7 @@ void bind_linalg(nb::module_& parent) {
                 }
                 return result(r);
             }
-            const NDArray& v = array_arg(x, "vector_norm", "x");
+            const NDArray& v = *dense;
             return result(
                 compute(v.size(), [&] { return la::vector_norm(v, p, axes, all, keep); }));
         },

@@ -100,7 +100,11 @@ enum class MatrixOrd { One, Two, Inf, Fro, Nuc };
 
 NDArray matrix_norm(const NDArray& a, MatrixOrd ord, bool keepdims);
 
-/** Vector p-norm over `axes` (all axes when empty); p = inf for the largest magnitude. */
+/**
+ * Vector p-norm over `axes`, or over all axes with `all_axes`; p = inf for the largest magnitude.
+ *
+ * @pre p > 0, and `axes` are distinct axes of x in the range 0 .. ndim - 1.
+ */
 NDArray vector_norm(const NDArray& x, double p, const std::vector<int>& axes, bool all_axes,
                     bool keepdims);
 
