@@ -341,11 +341,21 @@ void bind_shape(nb::module_& m) {
             if (count > kOnStack) {
                 many.reserve(static_cast<std::size_t>(count));
             }
+            // The arrays are borrowed from their objects, as the element-wise operators do.
+            auto part = [](PyObject* o) -> const NDArray& {
+                const NDArray* a = array_ptr(o);
+                if (a == nullptr) {
+                    throw TypeError("concat: expected pystat.ndarray items in 'arrays', got " +
+                                    std::string(nb::type_name(nb::handle(o).type()).c_str()) +
+                                    array_hint(o, "arrays"));
+                }
+                return *a;
+            };
             for (Py_ssize_t i = 0; i < count; ++i) {
                 if (count > kOnStack) {
-                    many.push_back(array_arg(item[i], "concat"));
+                    many.push_back(part(item[i]));
                 } else {
-                    few[static_cast<std::size_t>(i)] = array_arg(item[i], "concat");
+                    few[static_cast<std::size_t>(i)] = part(item[i]);
                 }
             }
             std::span<const NDArray> parts =
@@ -354,8 +364,8 @@ void bind_shape(nb::module_& m) {
                     : std::span<const NDArray>(few.data(), static_cast<std::size_t>(count));
             const std::int64_t ax = index_arg(axis, "concat", "axis");
             std::int64_t size = 0;
-            for (const NDArray& part : parts) {
-                size += part.size();
+            for (const NDArray& p : parts) {
+                size += p.size();
             }
             return to_python(maybe_without_gil(size, [&] { return concat(parts, ax, "concat"); }));
         },

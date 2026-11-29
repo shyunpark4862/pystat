@@ -724,12 +724,14 @@ CastLoop cast_loop(DType from, DType to) {
 namespace {
 
 /**
- * Convert the elements at `source` with byte strides `source_strides` (shaped like `target`) into
- * `target` with `kernel`, adding the changed and converted counts to `flags`. `contiguous` says
- * that the source elements, of `itemsize` bytes, are adjacent in the target's order.
+ * Convert the elements at `source` with the byte strides `source_strides()` returns (shaped like
+ * `target`) into `target` with `kernel`, adding the changed and converted counts to `flags`.
+ * `contiguous` says that the source elements, of `itemsize` bytes, are adjacent in the target's
+ * order; a single run then needs no strides.
  */
+template <class Strides>
 void run_cast(CastLoop kernel, const NDArray& target, const char* source, std::int64_t itemsize,
-              const Shape& source_strides, bool contiguous, WarningFlags& flags) {
+              const Strides& source_strides, bool contiguous, WarningFlags& flags) {
     const std::int64_t n = target.size();
     if (n > 0 && n <= block_elements(kCastCost) && contiguous && target.c_contiguous()) {
         // The one run strided_loop would make, without building the iteration.
@@ -740,7 +742,7 @@ void run_cast(CastLoop kernel, const NDArray& target, const char* source, std::i
     std::vector<std::int64_t> changed(
         static_cast<std::size_t>(loop_blocks_upper_bound(target.shape(), kCastCost)), 0);
     std::array<char*, 2> base{target.data(), const_cast<char*>(source)};
-    std::array<Shape, 2> strides{target.strides(), source_strides};
+    std::array<Shape, 2> strides{target.strides(), source_strides()};
     strided_loop<2>(
         target.shape(), base, strides,
         [&](std::int64_t block, std::array<char*, 2> p, std::array<std::int64_t, 2> s,
@@ -826,8 +828,9 @@ NDArray convert_foreign(ForeignType from, const char* data, const Shape& shape,
     }
     NDArray out = NDArray::allocate(foreign_target(from), shape);
     const std::int64_t before = flags.count(Warning::Cast);
-    run_cast(kernel, out, data, itemsize, strides, strides == contiguous_strides(shape, itemsize),
-             flags);
+    run_cast(
+        kernel, out, data, itemsize, [&] { return strides; },
+        strides == contiguous_strides(shape, itemsize), flags);
     if (flags.count(Warning::Cast) > before) {
         note_cast_loss(flags, CastLoss::Wrap);
     }
@@ -840,9 +843,10 @@ void cast_into(const NDArray& source, const NDArray& target, WarningFlags& flags
         return;
     }
     const std::int64_t before = flags.count(Warning::Cast);
-    run_cast(cast_loop(source.dtype(), target.dtype()), target, source.data(), source.itemsize(),
-             broadcast_strides(source, target.shape()),
-             source.shape() == target.shape() && source.c_contiguous(), flags);
+    run_cast(
+        cast_loop(source.dtype(), target.dtype()), target, source.data(), source.itemsize(),
+        [&] { return broadcast_strides(source, target.shape()); },
+        source.shape() == target.shape() && source.c_contiguous(), flags);
     if (flags.count(Warning::Cast) > before) {
         note_cast_loss(flags, source.dtype(), target.dtype());
     }
