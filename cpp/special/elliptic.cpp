@@ -173,7 +173,7 @@ double rj_positive_dd(double x0, double y0, double z0, double p0) {
  * The ratio beta / alpha^2 tends to 1 as the arguments merge, so from |1 - beta / alpha^2| <= 1/16
  * on the term is a short series in that difference, whose rounding enters only to first order. The
  * terms are off the dependency chain of the duplication, so they overlap the next steps.
- * `cancels` selects double-double, for the principal value.
+ * `cancels` selects double-double, for the principal value and for Pi.
  */
 double rj_positive(double x0, double y0, double z0, double p0, bool cancels = false) {
     // Arguments beyond 2^+-300 (zero apart) go to the scaled form, whose products cannot leave
@@ -685,6 +685,19 @@ double carlson_rj(double x, double y, double z, double p) {
     return to_double(value / (mid - p));
 }
 
+namespace {
+
+/** R_J with the double-double duplication for p > 0, for Legendre's Pi, whose contracts keep
+ * the accuracy of that duplication. */
+double rj_accurate(double x, double y, double z, double p) {
+    bool regular = p > 0 && std::isfinite(x) && std::isfinite(y) && std::isfinite(z) &&
+                   std::isfinite(p) && x >= 0 && y >= 0 && z >= 0 &&
+                   (x == 0) + (y == 0) + (z == 0) <= 1;
+    return regular ? rj_positive(x, y, z, p, true) : carlson_rj(x, y, z, p);
+}
+
+} // namespace
+
 double carlson_rg(double x, double y, double z) {
     if (std::isnan(x) || std::isnan(y) || std::isnan(z) || x < 0 || y < 0 || z < 0) {
         return kNan;
@@ -810,7 +823,7 @@ double elliptic_pi(double n, double m) {
         // form below is the more accurate one (its negative term is then small).
         double p = 1.0 - n;
         double q = y / p;
-        return (complete_accurate(m, true) - n / 3.0 * q * carlson_rj(0.0, y, 1.0, q)) / p;
+        return (complete_accurate(m, true) - n / 3.0 * q * rj_accurate(0.0, y, 1.0, q)) / p;
     }
     if (n < 0 && (m >= 0 || 3.0 * n < 4.0 * m)) {
         // R_F(0, y, 1) + (n / 3) R_J(0, y, 1, 1 - n) cancels as n falls below -1. Carlson's
@@ -821,10 +834,10 @@ double elliptic_pi(double n, double m) {
         // approaches 0, so the form is used while q > 1/4 (n < 4 m / 3), where it is the more
         // accurate of the two.
         double q = 1.0 - m / n;
-        return -m / (3.0 * n) * carlson_rj(0.0, y, 1.0, q) +
+        return -m / (3.0 * n) * rj_accurate(0.0, y, 1.0, q) +
                0.5 * kPiDd.hi / std::sqrt((1.0 - n) * q);
     }
-    return carlson_rf(0.0, y, 1.0) + n / 3.0 * carlson_rj(0.0, y, 1.0, 1.0 - n);
+    return carlson_rf(0.0, y, 1.0) + n / 3.0 * rj_accurate(0.0, y, 1.0, 1.0 - n);
 }
 
 double elliptic_f(double phi, double m) {
@@ -889,7 +902,7 @@ double elliptic_pi_incomplete(double n, double phi, double m) {
         return p == 0 ? kInf : kNan;
     }
     double value =
-        s * carlson_rf(c * c, y, 1.0) + n * s * s * s * carlson_rj(c * c, y, 1.0, p) / 3.0;
+        s * carlson_rf(c * c, y, 1.0) + n * s * s * s * rj_accurate(c * c, y, 1.0, p) / 3.0;
     if (s == 0) {
         value = r;
     }
