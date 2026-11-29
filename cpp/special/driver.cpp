@@ -185,10 +185,12 @@ NDArray without_overlap(const NDArray& arg, std::span<const NDArray> results) {
     return arg;
 }
 
-/** True when the run at p can be handed to a kernel as a double array. */
-bool direct(const char* p, std::int64_t step, DType d) {
-    return d == DType::Float64 && step == static_cast<std::int64_t>(sizeof(double)) &&
-           reinterpret_cast<std::uintptr_t>(p) % alignof(double) == 0;
+/**
+ * True when a run of elements of dtype `d`, `step` bytes apart, can be handed to a kernel as a
+ * double array: float64 without gaps. Every array is item-aligned, so the address needs no check.
+ */
+bool direct(std::int64_t step, DType d) {
+    return d == DType::Float64 && step == static_cast<std::int64_t>(sizeof(double));
 }
 
 std::int64_t sum(const SmallVector<std::int64_t, 8>& counts) {
@@ -238,7 +240,7 @@ bool evaluate_flat(const RealBatch& kernel, std::span<const NDArray* const> args
                 return false;
             }
         }
-        kind[i] = direct(a.data(), a.itemsize(), a.dtype()) ? kInPlace : kConverted;
+        kind[i] = direct(a.itemsize(), a.dtype()) ? kInPlace : kConverted;
     }
     for (const NDArray& r : results) {
         if (!r.c_contiguous()) {
@@ -266,7 +268,7 @@ bool evaluate_flat(const RealBatch& kernel, std::span<const NDArray* const> args
         for (std::size_t k = 0; k < K; ++k) {
             const NDArray& r = results[k];
             char* q = r.data() + start * r.itemsize();
-            y[k] = direct(q, r.itemsize(), r.dtype()) ? reinterpret_cast<double*>(q) : ys[k].data();
+            y[k] = direct(r.itemsize(), r.dtype()) ? reinterpret_cast<double*>(q) : ys[k].data();
         }
         kernel(x.data(), y.data(), m, count);
         for (std::size_t k = 0; k < K; ++k) {
@@ -323,7 +325,7 @@ WarningFlags evaluate_real(const RealBatch& kernel, std::span<const NDArray* con
                                     std::array<double*, K> y{};
                                     for (std::size_t i = 0; i < N; ++i) {
                                         const char* q = p[i] + start * step[i];
-                                        if (direct(q, step[i], dtypes[i])) {
+                                        if (direct(step[i], dtypes[i])) {
                                             x[i] = reinterpret_cast<const double*>(q);
                                         } else {
                                             load_real(q, step[i], dtypes[i], xs[i].data(), m);
@@ -332,7 +334,7 @@ WarningFlags evaluate_real(const RealBatch& kernel, std::span<const NDArray* con
                                     }
                                     for (std::size_t k = 0; k < K; ++k) {
                                         char* q = p[N + k] + start * step[N + k];
-                                        y[k] = direct(q, step[N + k], dtypes[N + k])
+                                        y[k] = direct(step[N + k], dtypes[N + k])
                                                    ? reinterpret_cast<double*>(q)
                                                    : ys[k].data();
                                     }
