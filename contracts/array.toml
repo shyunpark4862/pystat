@@ -4009,14 +4009,15 @@ tolerance = 1.0
 # the bounds hold with D(n) of the full length n and sums, counts and order statistics of the
 # values that are not nan (about a tenth of the data are nan in the tests).
 #
-# @ calls Accelerate's BLAS for floating-point dtypes: |c - c_ref| <= gamma_k sum_p |a_p| |b_p|
+# @ calls Accelerate's BLAS for floating-point products of m n k >= 4096 and accumulates smaller
+# ones in order with fused multiply-adds: |c - c_ref| <= gamma_k sum_p |a_p| |b_p|
 # for an inner extent k (Higham, Accuracy and Stability of Numerical Algorithms, 2nd ed. 2002,
 # section 3.5), measured with u = 2^-53 or 2^-24 of the dtype (the accumulation is in that
 # precision) over k = 1 to 1000 and normal, nearly cancelling and wide data (float64 only); complex
 # products are measured per part against the moduli, and their extra rounding of each product
-# shows. einsum accumulates every float dtype in float64, one product of m operands at a time:
-# k terms and m - 1 roundings of each product. Integer products of both are exact (they wrap
-# like the integer operators).
+# shows. einsum accumulates every float dtype in float64: one or two operands as sums and matrix
+# products like @, more operands one product of m operands at a time: k terms and m - 1 roundings
+# of each product. Integer products of both are exact (they wrap like the integer operators).
 
 [arange]
 function = "pystat.arange"

@@ -78,3 +78,47 @@ def test_einsum():
     ) == [5.0]
     with pytest.raises(ValueError, match="extents"):
         pyst.einsum("ij,ij", (pyst.zeros((2, 2)), pyst.zeros((2, 3))))
+
+
+EINSUM_FORMS = [
+    ("ij,jk->ki", [(30, 40), (40, 50)]),
+    ("ij,ij->i", [(7, 9), (7, 9)]),
+    ("ij,ji->ij", [(7, 9), (9, 7)]),
+    ("ijk->kj", [(3, 6, 5)]),
+    ("i,j->ji", [(3,), (4,)]),
+    ("j,ij->i", [(40,), (30, 40)]),
+    ("bij,bjk->bki", [(10, 4, 3), (10, 3, 5)]),
+    ("bij,bjk->ik", [(10, 4, 3), (10, 3, 5)]),
+    ("abc,cbd->ad", [(3, 4, 5), (5, 4, 6)]),
+    ("ij,kl->ijkl", [(3, 4), (5, 2)]),
+    ("ii->i", [(40, 40)]),
+    ("ijk,jl,kl->i", [(2, 6, 7), (6, 5), (7, 5)]),
+    ("ij,jk->ik", [(3, 0), (0, 5)]),
+    ("ij,jk->ik", [(70, 80), (80, 90)]),
+]
+
+
+@pytest.mark.parametrize("dtype", ["float64", "float32", "int64", "uint8", "complex128"])
+@pytest.mark.parametrize(("subscripts", "shapes"), EINSUM_FORMS)
+def test_einsum_forms(dtype, subscripts, shapes):
+    # Every plan (reductions, batched products, loops, the general odometer) on row-major and
+    # transposed operands.
+    g = np.random.default_rng(len(subscripts))
+    ops = []
+    for s in shapes:
+        a = g.integers(0 if dtype == "uint8" else -3, 4, s).astype(dtype)
+        if dtype == "complex128":
+            a = a + 1j * g.integers(-3, 4, s)
+        ops.append(a)
+    wide = "complex128" if dtype == "complex128" else "float64" if "float" in dtype else "int64"
+    want = np.einsum(subscripts, *[o.astype(wide) for o in ops])
+    for flipped in (False, True):
+        given = [
+            pyst.asarray(np.ascontiguousarray(o.T)).T if flipped and o.ndim > 1 else pyst.asarray(o)
+            for o in ops
+        ]
+        got = pyst.einsum(subscripts, given)
+        assert np.array_equal(got.to_numpy(), want)
+        assert got.dtype.name == (
+            dtype if dtype in ("float32", "float64", "complex128") else "int64"
+        )
