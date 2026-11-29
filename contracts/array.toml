@@ -860,7 +860,9 @@ sweep_points = 10000
 # operator x ** y, with integer exponents for negative bases.
 #
 # tan has its own float64 kernel (cpp/array/real_math.hpp): within 1 ULP below 2^30 and 2 ULP
-# above, where it divides the platform's sin by its cos. The other functions are the platform's
+# above, where it divides the platform's sin by its cos. tanh has its own vectorized kernels: in
+# float64 with a corrected quotient (1 ULP), and in float32 arithmetic for float32 (2 ULP). sin and
+# cos of float32 are evaluated in float64 and rounded once. The other functions are the platform's
 # (in contiguous loops their vector versions).
 
 [exp]
@@ -1557,7 +1559,7 @@ reference = "arb"
 expression = "tanh(x)"
 inputs = ["x"]
 tolerance_ulp = 1
-tolerance_ulp_float32 = 1
+tolerance_ulp_float32 = 2
 
 [[tanh.domain]]
 x = [-1.7976931348623157e+308, 1.7976931348623157e+308]

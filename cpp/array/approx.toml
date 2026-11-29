@@ -16,4 +16,11 @@ tolerance = 1e-19
 [expm1_tail]
 f = "hypgeom_1f1(x, 1, 3) / 2"
 breaks = [-0.35, 0.36]
-tolerance = 1e-19
+tolerance = 1e-17
+
+# expm1(r) = r + r^2 P(r) for |r| <= ln 2 / 2, P as in expm1_tail, to the accuracy of float32
+# arithmetic (the coefficients are rounded to float32 in the kernel).
+[expm1_tail_f32]
+f = "hypgeom_1f1(x, 1, 3) / 2"
+breaks = [-0.35, 0.36]
+tolerance = 5e-8

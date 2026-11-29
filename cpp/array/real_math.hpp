@@ -8,9 +8,13 @@
 
 #pragma once
 
+#include <array>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+
+#include <arm_neon.h>
 
 #include "base/polynomial.hpp"
 
@@ -185,40 +189,124 @@ inline constexpr double kLn2Lo = 0x1.cf79abc9e3b3ap-40;
 /** From this magnitude on, tanh rounds to 1 in float32. */
 inline constexpr double kF32TanhLimit = 9.1;
 
+/** 1 / ln 2 rounded to float64. */
+inline constexpr double kInvLn2 = 0x1.71547652b82fep0;
+
+/** 1.5 2^52 + 1023: fma(y, kInvLn2, kExpShift) rounds y / ln 2 to an integer m, whose bits m +
+ * 1023 then fill the low mantissa bits, so that shifting them by 52 gives the bits of 2^m. */
+inline constexpr double kExpShift = 0x1.8p52 + 1023.0;
+
+/** |x| limited to `limit` for the branch-free tanh kernels: infinities become `limit`, where tanh
+ * already rounds to 1, and nan stays nan, so that no lane needs a separate pass. */
+inline double tanh_argument(double x, double limit) {
+    const double a = std::fabs(x);
+    return a > limit ? limit : a;
+}
+
+/** 2^m for the integer m = sh - kExpShift, from the bits of sh (no integer conversion, so that
+ * nan lanes are harmless). */
+inline double exp2_from_shift(double sh) {
+    return std::bit_cast<double>(std::bit_cast<std::uint64_t>(sh) << 52);
+}
+
+/** 1.5 2^23 + 127: as kExpShift for float32, the bits of 2^m after a shift by 23. */
+inline constexpr float kExpShiftF32 = 0x1.8p23F + 127.0F;
+
+/** ln 2 = kLn2HiF32 + kLn2LoF32; kLn2HiF32 has 16 bits, so that m kLn2HiF32 is exact for m <
+ * 2^8 (mpmath at 100 bits). */
+inline constexpr float kLn2HiF32 = 0x1.62e4p-1F;
+inline constexpr float kLn2LoF32 = 0x1.7f7d1cp-20F;
+
+/** The coefficients of kExpm1TailF32 rounded to float32. */
+inline constexpr auto kExpm1TailF32Coefficients = [] {
+    std::array<float, kExpm1TailF32.pieces[0].c.size()> c{};
+    for (std::size_t i = 0; i < c.size(); ++i) {
+        c[i] = static_cast<float>(kExpm1TailF32.pieces[0].c[i]);
+    }
+    return c;
+}();
+inline constexpr float kExpm1TailF32Scale = static_cast<float>(kExpm1TailF32.pieces[0].scale);
+inline constexpr float kExpm1TailF32Offset =
+    static_cast<float>(-kExpm1TailF32.pieces[0].mid * kExpm1TailF32.pieces[0].scale);
+
 /**
- * tanh(x) for float32 arguments with |x| < kF32TanhLimit: E / (E + 2) with E = expm1(2 |x|) =
- * 2^m expm1(t) + (2^m - 1), where t = 2 |x| - m ln 2 lies in [-ln 2 / 2, ln 2 / 2] and expm1(t)
- * is its Taylor polynomial to t^8 (error below 3e-10 relative). Both terms of E are of one sign
- * for m >= 1 up to a factor of 2.5, so the sum loses at most two bits.
+ * tanh(x) for float32 in float32 arithmetic: E / (E + 2) with E = expm1(2 |x|) = 2^m expm1(r) +
+ * (2^m - 1), where r = 2 |x| - m ln 2 lies in [-ln 2 / 2, ln 2 / 2] (2 |x| - m kLn2HiF32 is exact)
+ * and expm1(r) = r + r^2 P(r) with P from tools/approx.py (kExpm1TailF32). Both terms of E are of
+ * one sign for m >= 1 up to a factor of 2.5, so the sum loses at most two bits; |x| is limited to
+ * kF32TanhLimit (infinities give 1, nan stays nan), so that no lane needs a separate pass. The
+ * roundings of r, expm1(r), E, E + 2 and the quotient stay within 2 float32 ulps (1.38 over the
+ * sweeps of contracts/array.toml).
  */
-inline double tanh_f32_reduced(double x) {
-    const double y = 2.0 * std::fabs(x);
-    const double m = std::nearbyint(y * 0x1.71547652b82fep0);
-    const double t = std::fma(-m, kLn2Lo, std::fma(-m, kLn2Hi, y));
-    double p = 1.0 / 40320.0;
-    p = std::fma(p, t, 1.0 / 5040.0);
-    p = std::fma(p, t, 1.0 / 720.0);
-    p = std::fma(p, t, 1.0 / 120.0);
-    p = std::fma(p, t, 1.0 / 24.0);
-    p = std::fma(p, t, 1.0 / 6.0);
-    p = std::fma(p, t, 0.5);
-    const double em1 = std::fma(p * t, t, t);
-    // 2^m from its bits; m is at most 27 here.
-    const auto bits = static_cast<std::uint64_t>(static_cast<std::int64_t>(m) + 1023) << 52;
-    const double scale = std::bit_cast<double>(bits);
-    const double e = std::fma(scale, em1, scale - 1.0);
-    return std::copysign(e / (e + 2.0), x);
+inline float tanh_f32(float x) {
+    const float limit = static_cast<float>(kF32TanhLimit);
+    const float a = std::fabs(x) > limit ? limit : std::fabs(x);
+    const float y = a + a;
+    const float sh = std::fma(y, static_cast<float>(kInvLn2), kExpShiftF32);
+    const float m = sh - kExpShiftF32;
+    const float r = std::fma(-m, kLn2LoF32, std::fma(-m, kLn2HiF32, y));
+    const auto& c = kExpm1TailF32Coefficients;
+    const float t = std::fma(r, kExpm1TailF32Scale, kExpm1TailF32Offset);
+    float p = c.back();
+    for (std::size_t i = c.size() - 1; i-- > 0;) {
+        p = std::fma(p, t, c[i]);
+    }
+    const float em = std::fma(r, r * p, r);
+    const float scale = std::bit_cast<float>(std::bit_cast<std::uint32_t>(sh) << 23);
+    const float e = std::fma(scale, em, scale - 1.0F);
+    const float dh = e + 2.0F;
+    const float dl = (std::fmax(e, 2.0F) - dh) + std::fmin(e, 2.0F);
+    const float inverse = 1.0F / dh;
+    const float q0 = e * inverse;
+    const float residual = std::fma(-q0, dl, std::fma(-q0, dh, e));
+    return std::copysign(std::fma(residual, inverse, q0), x);
+}
+
+/** tanh_f32 of four lanes, with the same operations in the same order. */
+inline float32x4_t tanh_f32(float32x4_t x) {
+    const float32x4_t limit = vdupq_n_f32(static_cast<float>(kF32TanhLimit));
+    const float32x4_t shift = vdupq_n_f32(kExpShiftF32);
+    const float32x4_t one = vdupq_n_f32(1.0F);
+    const auto& c = kExpm1TailF32Coefficients;
+    float32x4_t a = vabsq_f32(x);
+    a = vbslq_f32(vcgtq_f32(a, limit), limit, a);
+    const float32x4_t y = vaddq_f32(a, a);
+    const float32x4_t sh = vfmaq_f32(shift, y, vdupq_n_f32(static_cast<float>(kInvLn2)));
+    const float32x4_t m = vsubq_f32(sh, shift);
+    float32x4_t r = vfmsq_f32(y, m, vdupq_n_f32(kLn2HiF32));
+    r = vfmsq_f32(r, m, vdupq_n_f32(kLn2LoF32));
+    const float32x4_t t =
+        vfmaq_f32(vdupq_n_f32(kExpm1TailF32Offset), r, vdupq_n_f32(kExpm1TailF32Scale));
+    float32x4_t p = vdupq_n_f32(c.back());
+    for (std::size_t i = c.size() - 1; i-- > 0;) {
+        p = vfmaq_f32(vdupq_n_f32(c[i]), p, t);
+    }
+    const float32x4_t em = vfmaq_f32(r, r, vmulq_f32(r, p));
+    const float32x4_t scale = vreinterpretq_f32_u32(vshlq_n_u32(vreinterpretq_u32_f32(sh), 23));
+    const float32x4_t e = vfmaq_f32(vsubq_f32(scale, one), scale, em);
+    const float32x4_t two = vdupq_n_f32(2.0F);
+    const float32x4_t dh = vaddq_f32(e, two);
+    const float32x4_t dl = vaddq_f32(vsubq_f32(vmaxnmq_f32(e, two), dh), vminnmq_f32(e, two));
+    const float32x4_t inverse = vdivq_f32(one, dh);
+    const float32x4_t q0 = vmulq_f32(e, inverse);
+    const float32x4_t residual = vfmsq_f32(vfmsq_f32(e, q0, dh), q0, dl);
+    return vbslq_f32(vdupq_n_u32(0x80000000U), x, vfmaq_f32(q0, residual, inverse));
 }
 
 struct TanhF32 {
-    float operator()(float v) const { return rare(v) ? slow(v) : fast(v); }
-    float fast(float v) const {
-        const double x = static_cast<double>(v);
-        const double a = std::fabs(x) < kF32TanhLimit ? x : 0.0;
-        return static_cast<float>(tanh_f32_reduced(a));
+    float operator()(float v) const { return tanh_f32(v); }
+    void block(const float* x, float* out, std::int64_t n) const {
+        std::int64_t i = 0;
+        for (; i + 8 <= n; i += 8) {
+            const float32x4_t v0 = vld1q_f32(x + i);
+            const float32x4_t v1 = vld1q_f32(x + i + 4);
+            vst1q_f32(out + i, tanh_f32(v0));
+            vst1q_f32(out + i + 4, tanh_f32(v1));
+        }
+        for (; i < n; ++i) {
+            out[i] = tanh_f32(x[i]);
+        }
     }
-    bool rare(float v) const { return !(std::fabs(static_cast<double>(v)) < kF32TanhLimit); }
-    float slow(float v) const { return std::isnan(v) ? v : std::copysign(1.0F, v); }
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -227,12 +315,9 @@ struct TanhF32 {
 /** From this magnitude on, tanh(x) is +-1 in float64 (1 - tanh x < 2^-54 from 19.07 on). */
 inline constexpr double kF64TanhLimit = 20.0;
 
-/** 1 / ln 2 rounded to float64. */
-inline constexpr double kInvLn2 = 0x1.71547652b82fep0;
-
 /**
- * tanh(x) for float64 |x| < kF64TanhLimit: E / (E + 2) with E = expm1(2 |x|) (positive, so the
- * quotient cancels nothing).
+ * tanh(x) for float64, with |x| limited to kF64TanhLimit (tanh_argument): E / (E + 2) with E =
+ * expm1(2 |x|) (positive, so the quotient cancels nothing).
  *
  * y = 2 |x| = m ln 2 + r with m = round(y / ln 2) and |r| <= ln 2 / 2: y - m kLn2Hi is exact (m
  * kLn2Hi has at most 41 bits), and m kLn2Lo is subtracted with one rounding. expm1(r) = r + r^2
@@ -242,17 +327,16 @@ inline constexpr double kInvLn2 = 0x1.71547652b82fep0;
  * so that the division and E + 2 add no error. What remains are the roundings of r, expm1(r) and
  * E: within 1 ulp over the sweeps of contracts/array.toml.
  */
-inline double tanh_f64_reduced(double x) {
-    const double a = std::fabs(x);
-    const double y = a + a;
-    const double m = std::nearbyint(y * kInvLn2);
+inline double tanh_f64(double x) {
+    const double y = 2.0 * tanh_argument(x, kF64TanhLimit);
+    const double sh = std::fma(y, kInvLn2, kExpShift);
+    const double m = sh - kExpShift;
     const double r = std::fma(-m, kLn2Lo, std::fma(-m, kLn2Hi, y));
-    const auto& piece = kExpm1Tail.pieces[0];
+    constexpr const auto& piece = kExpm1Tail.pieces[0];
     const double s = std::fma(r, piece.scale, -piece.mid * piece.scale);
-    const double h = r * Polynomial<12>{0.0, 1.0, piece.c}(s);
+    const double h = r * Polynomial<piece.c.size()>{0.0, 1.0, piece.c}(s);
     const double em = std::fma(r, h, r);
-    const auto bits = static_cast<std::uint64_t>(static_cast<std::int64_t>(m) + 1023) << 52;
-    const double scale = std::bit_cast<double>(bits);
+    const double scale = exp2_from_shift(sh);
     const double e = std::fma(scale, em, scale - 1.0);
     const double dh = e + 2.0;
     const double dl = (std::fmax(e, 2.0) - dh) + std::fmin(e, 2.0);
@@ -262,14 +346,51 @@ inline double tanh_f64_reduced(double x) {
     return std::copysign(std::fma(residual, inverse, q0), x);
 }
 
-struct TanhF64 {
-    double operator()(double v) const { return rare(v) ? slow(v) : fast(v); }
-    double fast(double v) const {
-        // Arguments outside the kernel's range take the value of 0 here and are replaced.
-        return tanh_f64_reduced(std::fabs(v) < kF64TanhLimit ? v : 0.0);
+/** tanh_f64 of two lanes, with the same operations in the same order. */
+inline float64x2_t tanh_f64(float64x2_t x) {
+    const float64x2_t limit = vdupq_n_f64(kF64TanhLimit);
+    const float64x2_t shift = vdupq_n_f64(kExpShift);
+    const float64x2_t one = vdupq_n_f64(1.0);
+    const float64x2_t two = vdupq_n_f64(2.0);
+    constexpr const auto& piece = kExpm1Tail.pieces[0];
+    float64x2_t a = vabsq_f64(x);
+    a = vbslq_f64(vcgtq_f64(a, limit), limit, a);
+    const float64x2_t y = vmulq_f64(two, a);
+    const float64x2_t sh = vfmaq_f64(shift, y, vdupq_n_f64(kInvLn2));
+    const float64x2_t m = vsubq_f64(sh, shift);
+    float64x2_t r = vfmsq_f64(y, m, vdupq_n_f64(kLn2Hi));
+    r = vfmsq_f64(r, m, vdupq_n_f64(kLn2Lo));
+    const float64x2_t s =
+        vfmaq_f64(vdupq_n_f64(-piece.mid * piece.scale), r, vdupq_n_f64(piece.scale));
+    float64x2_t p = vdupq_n_f64(piece.c.back());
+    for (std::size_t i = piece.c.size() - 1; i-- > 0;) {
+        p = vfmaq_f64(vdupq_n_f64(piece.c[i]), p, s);
     }
-    bool rare(double v) const { return !(std::fabs(v) < kF64TanhLimit); }
-    double slow(double v) const { return std::isnan(v) ? v : std::copysign(1.0, v); }
+    const float64x2_t em = vfmaq_f64(r, r, vmulq_f64(r, p));
+    const float64x2_t scale = vreinterpretq_f64_u64(vshlq_n_u64(vreinterpretq_u64_f64(sh), 52));
+    const float64x2_t e = vfmaq_f64(vsubq_f64(scale, one), scale, em);
+    const float64x2_t dh = vaddq_f64(e, two);
+    const float64x2_t dl = vaddq_f64(vsubq_f64(vmaxnmq_f64(e, two), dh), vminnmq_f64(e, two));
+    const float64x2_t inverse = vdivq_f64(one, dh);
+    const float64x2_t q0 = vmulq_f64(e, inverse);
+    const float64x2_t residual = vfmsq_f64(vfmsq_f64(e, q0, dh), q0, dl);
+    return vbslq_f64(vdupq_n_u64(0x8000000000000000), x, vfmaq_f64(q0, residual, inverse));
+}
+
+struct TanhF64 {
+    double operator()(double v) const { return tanh_f64(v); }
+    void block(const double* x, double* out, std::int64_t n) const {
+        std::int64_t i = 0;
+        for (; i + 4 <= n; i += 4) {
+            const float64x2_t v0 = vld1q_f64(x + i);
+            const float64x2_t v1 = vld1q_f64(x + i + 2);
+            vst1q_f64(out + i, tanh_f64(v0));
+            vst1q_f64(out + i + 2, tanh_f64(v1));
+        }
+        for (; i < n; ++i) {
+            out[i] = tanh_f64(x[i]);
+        }
+    }
 };
 
 } // namespace pyst::detail

@@ -226,13 +226,25 @@ concept HasFastBlock = requires(const Op op, const C* x, R* out, std::int64_t n)
     { op.fast_block(x, out, n) } -> std::same_as<bool>;
 };
 
+/**
+ * A unary operation that evaluates several elements at once with vector intrinsics provides
+ * `block(x, out, n)`: out[i] = op(x[i]) for every i, with the same values as `operator()` element
+ * by element and with out allowed to be the very same elements as x. The dense loops then hand it
+ * their whole run.
+ */
+template <class Op, class C, class R>
+concept HasUnaryBlock =
+    requires(const Op op, const C* x, R* out, std::int64_t n) { op.block(x, out, n); };
+
 /** Elements of the input that unary_into keeps while it overwrites them. */
 inline constexpr std::int64_t kRareBlock = 256;
 
 template <class C, class R, class Op>
 void unary_contiguous(const C* x, R* out, std::int64_t n) {
     const Op op{};
-    if constexpr (HasRareCases<Op, C>) {
+    if constexpr (HasUnaryBlock<Op, C, R>) {
+        op.block(x, out, n);
+    } else if constexpr (HasRareCases<Op, C>) {
         bool any = false;
         if constexpr (HasFastBlock<Op, C, R>) {
             any = op.fast_block(x, out, n);
@@ -259,7 +271,9 @@ void unary_contiguous(const C* x, R* out, std::int64_t n) {
 template <class C, class Op>
 void unary_into(C* x, std::int64_t n) {
     const Op op{};
-    if constexpr (HasRareCases<Op, C>) {
+    if constexpr (HasUnaryBlock<Op, C, C>) {
+        op.block(x, x, n);
+    } else if constexpr (HasRareCases<Op, C>) {
         C kept[kRareBlock];
         for (std::int64_t start = 0; start < n; start += kRareBlock) {
             std::int64_t m = std::min(kRareBlock, n - start);
