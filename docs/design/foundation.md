@@ -137,24 +137,54 @@ so each one names the measurement that confirms it in step 6 of the layer cycle.
 ## 6. The call path
 
 Measured in P1: a scalar call through the binding library costs about 40 ns, against about 31 ns
-for the interpreter's own built-in functions. Small calls decide comparisons for small inputs.
-nanobind 3 functions are vectorcall entries themselves: a call with one float argument costs
-about 22 ns, against 19 ns for `math.erf`, so functions keep nanobind's entry and the work goes
-into what runs behind it.
+for the interpreter's own built-in functions. Small calls decide comparisons for small inputs, so
+public functions do not go through the binding library's dispatch: each one is a CPython built-in
+with the fast-call convention, registered by one registrar (`def` and `def_method` in
+`cpp/bind/call.hpp`).
 
-- Functions are bound with nanobind. The ndarray operators, comparisons, indexing, assignment,
-  `len` and the properties `shape`, `dtype`, `ndim`, `size` and `T` are type slots and C getters
-  of the ndarray type, which CPython calls directly instead of looking up a special method.
+- `def(m, name, body, nb::arg(...)..., nb::kw_only(), nb::arg(...) = default..., doc)` takes the
+  parameter annotations of the binding library and a body that receives every argument as an
+  `nb::handle`, None included. The registrar builds the text signature
+  (`sum(x, *, axis=None, keepdims=False, nan='propagate', out=None)`) that `inspect.signature` and
+  `help` show, and keeps the defaults as Python objects. `def_method` defines methods of the C++
+  classes (`ndarray.astype`, `SparseMatrix.asformat`) the same way.
+- One argument reader serves every function. A call with exactly the positional arguments and no
+  keywords copies them and the defaults of the options and runs the body; any other call is read
+  by name (interned keywords by pointer, others by value), and every mismatch raises `TypeError`
+  in the format of conventions section 7: `sum: unknown keyword argument 'axs'; did you mean
+  'axis'?`, `sum: takes 1 positional argument, got 2; options are keyword-only, for example
+  axis=None`, `hypot: missing argument 'b'; pass a value for 'b'`.
+- The body reads its arguments with the readers of `cpp/bind/convert.hpp` (`array_arg`,
+  `bool_arg`, `float_arg`, `index_arg`, `choice_arg`, `nan_arg`, `axis_arg`, `axes_arg`,
+  `out_arg`, `tolerance_arg`, `count_arg`, `dtype_arg`, `shape_arg`, `generator_arg`), so a wrong
+  type gets the pystat message and a bool is never read as a number. Results go through
+  `result_object`: an array of shape `()` becomes a Python scalar.
+- A function may carry a fast path, a template argument of its entry that sees the call before the
+  reader: the element-wise functions compute one Python float (or complex, or two floats) with the
+  float64 loop on one element, and `special.erf` a float inside its guaranteed domain with its
+  kernel. Each gives the bits of the general path and declines everything else (arrays, other
+  types, values that warn), which then takes the general path. Registrations with the same fast
+  path share a table of entries; the others take one of a fixed set of general entries, because
+  CPython passes a built-in nothing but `self` to tell registrations apart, and `self` stays null
+  so that functions print, pickle and document as ordinary built-ins.
+- The ndarray operators, comparisons, indexing, assignment, `len` and the properties `shape`,
+  `dtype`, `ndim`, `size` and `T` are type slots and C getters of the ndarray type, which CPython
+  calls directly instead of looking up a special method.
 - Python numbers are computed without an array: the number is read into an element on the stack,
   and `unary_element` and `binary_element` run the same strided loop with zero steps and the
   same cast on load that a zero-dimensional array runs, so results, dtypes, warnings and errors
   are those of the array path. A number that is an operand of an array operation enters the
   kernel as a borrowed zero-dimensional array over that element.
-- Arrays are borrowed from their Python objects, never copied, and results move into instances
-  of the ndarray type, which nanobind keeps in a pool. A new array costs one allocation, its
-  buffer (section 1).
+- Arrays are borrowed from their Python objects (`array_ptr`, `array_arg`), never copied, and
+  results move into instances of the ndarray type, which nanobind keeps in a pool. A new array
+  costs one allocation, its buffer (section 1).
 - Kernels allocate nothing else on the small-call path: shapes, strides and axis lists are small
   vectors, and `parallel_for` takes a reference to its body.
+- Kernels release the GIL through one helper, `maybe_without_gil(work, body)`, when the work
+  reaches 2^14 element passes (section 5); dense linear algebra counts 16 passes per input
+  element. A Python error raised by a callback while the GIL is released is raised again once it
+  is held.
+- Warnings are emitted only by `emit_warnings`, after the kernel returns.
 - Argument checks (no implicit array coercion, dtype checks, frame acceptance) happen in C++.
   There is no Python wrapper around compute functions. The binding files hold the argument checks
   only; the computation is in the kernels of the module (for the array core `cpp/array`, where

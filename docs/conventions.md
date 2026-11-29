@@ -170,7 +170,7 @@ external arrays are taken in, and in promotion.
 
 **Rejected with `TypeError`** (the message says how to convert)
 - Lists, tuples, ranges, generators and objects of other libraries as data arguments, for example
-  `TypeError: mean() expected pystat.ndarray for 'x', got list; convert with pyst.array(x)`.
+  `TypeError: mean: expected a pystat.ndarray for 'x', got list; convert with pyst.array(x)`.
 - Lists for numeric options: write `q=pyst.array([0.25, 0.75])`, not `q=[0.25, 0.75]`. A scalar
   `q=0.5` is fine.
 - Shape guessing: a one-dimensional design matrix is an error, not a single column. Inputs are
