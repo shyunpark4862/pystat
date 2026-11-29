@@ -197,6 +197,12 @@ def indexing_cases():
     chain = ",".join(f"{a}{b}" for a, b in zip("abcdefgh", "bcdefghi", strict=True)) + "->ai"
     yield "einsum eight operands", lambda: pyst.einsum(chain, tuple(m * (1 + t) for t in range(8)))
     yield "einsum trace", lambda: pyst.einsum("iij,jk->k", (x[:, :2, :2] * 0.1 + m[:2, :2], m[:2]))
+    yield (
+        "einsum ellipsis",
+        lambda: pyst.einsum(
+            "...ij,...jk->...ik", (x[:, :2, :2] * 1.0, m[:2, :3].reshape((1, 2, 3)))
+        ),
+    )
 
 
 def _scatter(x, key, value):

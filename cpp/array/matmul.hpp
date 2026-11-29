@@ -23,8 +23,10 @@ namespace pyst {
 NDArray matmul(const NDArray& a, const NDArray& b);
 
 /**
- * Sum of products over the indices that `subscripts` contracts, as in "ij,jk->ik". Without "->"
- * the output indices are those that occur once, in alphabetical order.
+ * Sum of products over the indices that `subscripts` contracts, as in "ij,jk->ik". A term's
+ * "..." stands for the axes its letters do not name; these broadcast across operands, aligned at
+ * the right, and the output's "..." places them. Without "->" the output is the broadcast axes,
+ * then the indices that occur once, in alphabetical order.
  */
 NDArray einsum(const std::string& subscripts, const std::vector<NDArray>& operands);
 

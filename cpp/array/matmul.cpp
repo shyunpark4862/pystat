@@ -15,6 +15,8 @@
 #include <cstring>
 #include <limits>
 #include <string>
+#include <string_view>
+#include <vector>
 
 #include <Accelerate/Accelerate.h>
 
@@ -865,6 +867,113 @@ NDArray contract_terms(std::vector<Term> terms, const std::string& output,
     return in_order(node_terms.back(), output);
 }
 
+/** The position of the "..." of `term`, or npos without one; any other '.' is an error. */
+std::size_t ellipsis_at(const std::string& term) {
+    const std::size_t at = term.find("...");
+    const auto dots = std::count(term.begin(), term.end(), '.');
+    if (dots != 0 && (dots != 3 || at == std::string::npos)) {
+        throw ValueError("einsum: '" + term +
+                         "' holds a '.' outside an ellipsis; write '...' at most once per term");
+    }
+    return at;
+}
+
+/**
+ * Replaces each "..." of the terms and the output by letters no subscript uses, one per
+ * broadcast axis, and returns those letters. A term's "..." stands for the operand's axes that
+ * its letters do not name; these axes are aligned at the right across operands and broadcast as
+ * in element-wise operations: an axis of extent 1 against a longer one is dropped from its
+ * operand (a view), so every remaining letter has one extent. The output's "..." takes every
+ * broadcast axis; without "->" the output starts with them.
+ */
+std::string expand_ellipses(std::vector<Term>& terms, std::string& output, bool explicit_output) {
+    std::vector<std::size_t> at(terms.size());
+    std::vector<std::size_t> own(terms.size(), 0);
+    std::size_t count = 0;
+    for (std::size_t t = 0; t < terms.size(); ++t) {
+        const std::string& term = terms[t].letters;
+        at[t] = ellipsis_at(term);
+        if (at[t] == std::string::npos) {
+            continue;
+        }
+        const auto ndim = static_cast<std::size_t>(terms[t].array.ndim());
+        if (ndim + 3 < term.size()) {
+            throw ValueError("einsum: term '" + term + "' names more axes than an operand with " +
+                             std::to_string(ndim) +
+                             " dimensions has; write one letter per named axis");
+        }
+        own[t] = ndim + 3 - term.size();
+        count = std::max(count, own[t]);
+    }
+    const std::size_t output_at = explicit_output ? ellipsis_at(output) : std::string::npos;
+    if (explicit_output && output_at == std::string::npos && count > 0) {
+        throw ValueError("einsum: the operands have axes under '...' but the output has no "
+                         "'...'; write '...' in the output where they go");
+    }
+    // The broadcast extent of each axis: 1 unless an operand has another extent there.
+    Shape extent(count, 1);
+    for (std::size_t t = 0; t < terms.size(); ++t) {
+        for (std::size_t j = 0; j < own[t]; ++j) {
+            const std::int64_t e = terms[t].array.shape()[at[t] + j];
+            std::int64_t& b = extent[count - own[t] + j];
+            if (e != 1 && b != 1 && e != b) {
+                throw ValueError("einsum: axes under '...' have extents " + std::to_string(b) +
+                                 " and " + std::to_string(e) +
+                                 " that do not broadcast; give them equal extents or extent 1");
+            }
+            b = e == 1 ? b : e;
+        }
+    }
+    std::string letters;
+    for (char c : std::string_view("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")) {
+        if (letters.size() == count) {
+            break;
+        }
+        bool used = output.find(c) != std::string::npos;
+        for (const Term& t : terms) {
+            used = used || t.letters.find(c) != std::string::npos;
+        }
+        if (!used) {
+            letters += c;
+        }
+    }
+    if (letters.size() < count) {
+        throw ValueError("einsum: the axes under '...' need " + std::to_string(count) +
+                         " letters that no subscript uses, but " + std::to_string(letters.size()) +
+                         " are left; name some of these axes with letters");
+    }
+    for (std::size_t t = 0; t < terms.size(); ++t) {
+        if (at[t] == std::string::npos) {
+            continue;
+        }
+        Term& term = terms[t];
+        const NDArray& a = term.array;
+        std::string named;
+        Shape shape, strides;
+        for (std::size_t d = 0; d < static_cast<std::size_t>(a.ndim()); ++d) {
+            if (d >= at[t] && d < at[t] + own[t]) {
+                const std::size_t j = count - own[t] + (d - at[t]);
+                if (a.shape()[d] == 1 && extent[j] != 1) {
+                    continue;
+                }
+                named += letters[j];
+            } else {
+                named += term.letters[d < at[t] ? d : d - own[t] + 3];
+            }
+            shape.push_back(a.shape()[d]);
+            strides.push_back(a.strides()[d]);
+        }
+        if (static_cast<int>(shape.size()) != a.ndim()) {
+            term.array = a.with_geometry(a.offset(), shape, strides);
+        }
+        term.letters = std::move(named);
+    }
+    if (output_at != std::string::npos) {
+        output.replace(output_at, 3, letters);
+    }
+    return letters;
+}
+
 } // namespace
 
 NDArray einsum(const std::string& subscripts, const std::vector<NDArray>& operands) {
@@ -873,10 +982,6 @@ NDArray einsum(const std::string& subscripts, const std::vector<NDArray>& operan
         if (c != ' ') {
             spec += c;
         }
-    }
-    if (spec.find("...") != std::string::npos) {
-        // TODO: ellipsis subscripts follow with the einsum contraction planner.
-        throw ValueError("einsum: '...' is not available yet; name every axis");
     }
     std::string inputs = spec, output;
     bool explicit_output = false;
@@ -900,15 +1005,22 @@ NDArray einsum(const std::string& subscripts, const std::vector<NDArray>& operan
                          std::to_string(operands.size()) +
                          " operands; give one comma-separated term per operand");
     }
+    for (std::size_t t = 0; t < terms.size(); ++t) {
+        terms[t].array = operands[t];
+    }
+    std::string broadcast;
+    if (spec.find('.') != std::string::npos) {
+        broadcast = expand_ellipses(terms, output, explicit_output);
+    }
     std::array<std::int64_t, 128> extent;
     extent.fill(-1);
     std::array<int, 128> occurrences{};
     for (std::size_t t = 0; t < terms.size(); ++t) {
         const std::string& term = terms[t].letters;
-        terms[t].array = operands[t];
-        if (static_cast<int>(term.size()) != operands[t].ndim()) {
+        const NDArray& op = terms[t].array;
+        if (static_cast<int>(term.size()) != op.ndim()) {
             throw ValueError("einsum: term '" + term + "' does not match an operand with " +
-                             std::to_string(operands[t].ndim()) +
+                             std::to_string(op.ndim()) +
                              " dimensions; write one letter per axis of the operand");
         }
         for (std::size_t d = 0; d < term.size(); ++d) {
@@ -919,7 +1031,7 @@ NDArray einsum(const std::string& subscripts, const std::vector<NDArray>& operan
                     "for example \"ij,jk->ik\"");
             }
             auto ci = static_cast<std::size_t>(c);
-            std::int64_t e = operands[t].shape()[d];
+            std::int64_t e = op.shape()[d];
             if (extent[ci] >= 0 && extent[ci] != e) {
                 throw ValueError(std::string("einsum: index '") + c + "' has extents " +
                                  std::to_string(extent[ci]) + " and " + std::to_string(e) +
@@ -930,8 +1042,9 @@ NDArray einsum(const std::string& subscripts, const std::vector<NDArray>& operan
         }
     }
     if (!explicit_output) {
+        output = broadcast;
         for (std::size_t c = 0; c < 128; ++c) {
-            if (occurrences[c] == 1) {
+            if (occurrences[c] == 1 && broadcast.find(static_cast<char>(c)) == std::string::npos) {
                 output += static_cast<char>(c);
             }
         }

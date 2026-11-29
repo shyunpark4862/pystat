@@ -39,6 +39,15 @@ def test_einsum_validation():
         pyst.einsum("ij->ii", (pyst.zeros((2, 2)),))
     with pytest.raises(TypeError, match="numeric"):
         pyst.einsum("i->", (pyst.array(["a"]),))
+    m = pyst.zeros((2, 3))
+    with pytest.raises(ValueError, match="output has no '...'"):
+        pyst.einsum("...i->i", (m,))
+    with pytest.raises(ValueError, match="outside an ellipsis"):
+        pyst.einsum("..i", (m,))
+    with pytest.raises(ValueError, match="do not broadcast"):
+        pyst.einsum("...,...", (m, pyst.zeros((3, 3))))
+    with pytest.raises(ValueError, match="names more axes"):
+        pyst.einsum("ijk...", (m,))
 
 
 def test_out_overlapping_the_input():

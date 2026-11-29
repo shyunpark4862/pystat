@@ -2127,6 +2127,52 @@
    20
   ]
  },
+ "einsum ellipsis": {
+  "ndarray": "float64",
+  "shape": [
+   2,
+   2,
+   3
+  ],
+  "values": [
+   {
+    "float": "-0x1.ccabf32afccacp-1"
+   },
+   {
+    "float": "-0x1.ca1af286bca1bp-1"
+   },
+   {
+    "float": "-0x1.c789f1e27c78ap-1"
+   },
+   {
+    "float": "-0x1.0ff5bbfd6eff6p+3"
+   },
+   {
+    "float": "-0x1.0e842ba10ae84p+3"
+   },
+   {
+    "float": "-0x1.0d129b44a6d13p+3"
+   },
+   {
+    "float": "-0x1.7b25dac976b26p+4"
+   },
+   {
+    "float": "-0x1.7924924924924p+4"
+   },
+   {
+    "float": "-0x1.772349c8d2723p+4"
+   },
+   {
+    "float": "-0x1.f4bb592ed64bbp+4"
+   },
+   {
+    "float": "-0x1.f215d08574216p+4"
+   },
+   {
+    "float": "-0x1.ef7047dc11f70p+4"
+   }
+  ]
+ },
  "einsum three operands": {
   "ndarray": "float64",
   "shape": [

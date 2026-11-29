@@ -593,7 +593,8 @@ void bind_elementwise(nb::module_& m) {
         },
         nb::arg("subscripts"), nb::arg("operands"),
         "Sum of products over contracted indices, written as subscripts such as \"ij,jk->ik\". "
-        "Several operands are contracted two at a time in the order of least work.");
+        "\"...\" stands for the unnamed axes, which broadcast across operands. Several operands "
+        "are contracted two at a time in the order of least work.");
     // x rounded to a multiple of 10^k (k >= 1), ties to even, on the exact binary value: the
     // exact decimal expansion is rounded as text and read back, as Python's round() does.
     auto round_to_tens = [](double x, std::int64_t k) {
