@@ -37,11 +37,13 @@ void fill_uniform(const Draws& d, std::int64_t n, double* out);
 void fill_uniform(const Draws& d, std::int64_t n, float* out);
 
 /**
- * Integers in [low, high) for elements 0 .. n; `low[i * low_step]` and `high[i * high_step]`
- * give element i's bounds (steps are 0 or 1). The caller checks that low < high everywhere.
+ * Integers in [low, high) for elements 0 .. n, written as T (int64, int32 or uint8);
+ * `low[i * low_step]` and `high[i * high_step]` give element i's bounds (steps are 0 or 1). The
+ * caller checks that low < high everywhere and that the values fit in T.
  */
+template <class T>
 void fill_integers(const Draws& d, std::int64_t n, const std::int64_t* low, std::int64_t low_step,
-                   const std::int64_t* high, std::int64_t high_step, std::int64_t* out);
+                   const std::int64_t* high, std::int64_t high_step, T* out);
 
 /** An unbiased integer in [0, range) for element i whose word 0 is `word0` (range >= 1). */
 std::uint64_t bounded(const Draws& d, std::uint64_t i, std::uint64_t word0, std::uint64_t range);

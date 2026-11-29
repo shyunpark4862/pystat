@@ -17,26 +17,82 @@ using Key = std::array<std::uint64_t, 2>;
 /** A 256-bit Philox counter, or one output block of four words. */
 using Block = std::array<std::uint64_t, 4>;
 
-/** The Philox4x64-10 block function. */
-inline Block philox(Block c, Key k) {
-    constexpr std::uint64_t kM0 = 0xD2E7470EE14C6C93ULL;
-    constexpr std::uint64_t kM1 = 0xCA5A826395121157ULL;
-    constexpr std::uint64_t kW0 = 0x9E3779B97F4A7C15ULL;
-    constexpr std::uint64_t kW1 = 0xBB67AE8584CAA73BULL;
+namespace detail {
+
+inline constexpr std::uint64_t kPhiloxM0 = 0xD2E7470EE14C6C93ULL;
+inline constexpr std::uint64_t kPhiloxM1 = 0xCA5A826395121157ULL;
+inline constexpr std::uint64_t kPhiloxW0 = 0x9E3779B97F4A7C15ULL;
+inline constexpr std::uint64_t kPhiloxW1 = 0xBB67AE8584CAA73BULL;
+
+/**
+ * Philox4x64-10 on L independent counters at once, words kept in scalars rather than arrays so
+ * that they stay in registers. With L > 1 the rounds of different counters interleave and the
+ * loop is bound by the multiplier's throughput instead of the latency of one chain of rounds.
+ * Always inlined: as a call, the words would pass through memory.
+ */
+template <int L>
+[[gnu::always_inline]] inline void philox_lanes(std::uint64_t (&c0)[L], std::uint64_t (&c1)[L],
+                                                std::uint64_t (&c2)[L], std::uint64_t (&c3)[L],
+                                                Key k) {
+    std::uint64_t k0 = k[0], k1 = k[1];
     for (int round = 0; round < 10; ++round) {
         if (round > 0) {
-            k[0] += kW0;
-            k[1] += kW1;
+            k0 += kPhiloxW0;
+            k1 += kPhiloxW1;
         }
-        unsigned __int128 p0 = static_cast<unsigned __int128>(kM0) * c[0];
-        unsigned __int128 p1 = static_cast<unsigned __int128>(kM1) * c[2];
-        auto hi0 = static_cast<std::uint64_t>(p0 >> 64U);
-        auto lo0 = static_cast<std::uint64_t>(p0);
-        auto hi1 = static_cast<std::uint64_t>(p1 >> 64U);
-        auto lo1 = static_cast<std::uint64_t>(p1);
-        c = {hi1 ^ c[1] ^ k[0], lo1, hi0 ^ c[3] ^ k[1], lo0};
+        for (int l = 0; l < L; ++l) {
+            unsigned __int128 p0 = static_cast<unsigned __int128>(kPhiloxM0) * c0[l];
+            unsigned __int128 p1 = static_cast<unsigned __int128>(kPhiloxM1) * c2[l];
+            std::uint64_t n0 = static_cast<std::uint64_t>(p1 >> 64U) ^ c1[l] ^ k0;
+            std::uint64_t n2 = static_cast<std::uint64_t>(p0 >> 64U) ^ c3[l] ^ k1;
+            c1[l] = static_cast<std::uint64_t>(p1);
+            c3[l] = static_cast<std::uint64_t>(p0);
+            c0[l] = n0;
+            c2[l] = n2;
+        }
     }
-    return c;
+}
+
+} // namespace detail
+
+/** The Philox4x64-10 block function. */
+inline Block philox(Block c, Key k) {
+    std::uint64_t c0[1] = {c[0]}, c1[1] = {c[1]}, c2[1] = {c[2]}, c3[1] = {c[3]};
+    detail::philox_lanes<1>(c0, c1, c2, c3, k);
+    return {c0[0], c1[0], c2[0], c3[0]};
+}
+
+/**
+ * Blocks `(draw, first + b, position, stream)` for b in [0, count), written as four words each
+ * to out[4 b .. 4 b + 4): four counters at a time.
+ */
+inline void philox_blocks(Key k, std::uint64_t draw, std::uint64_t first, std::int64_t count,
+                          std::uint64_t position, std::uint64_t stream, std::uint64_t* out) {
+    constexpr int kLanes = 4;
+    std::int64_t b = 0;
+    for (; b + kLanes <= count; b += kLanes) {
+        std::uint64_t c0[kLanes], c1[kLanes], c2[kLanes], c3[kLanes];
+        for (int l = 0; l < kLanes; ++l) {
+            c0[l] = draw;
+            c1[l] = first + static_cast<std::uint64_t>(b + l);
+            c2[l] = position;
+            c3[l] = stream;
+        }
+        detail::philox_lanes<kLanes>(c0, c1, c2, c3, k);
+        for (int l = 0; l < kLanes; ++l) {
+            std::uint64_t* o = out + 4 * (b + l);
+            o[0] = c0[l];
+            o[1] = c1[l];
+            o[2] = c2[l];
+            o[3] = c3[l];
+        }
+    }
+    for (; b < count; ++b) {
+        Block r = philox({draw, first + static_cast<std::uint64_t>(b), position, stream}, k);
+        for (int w = 0; w < 4; ++w) {
+            out[4 * b + w] = r[static_cast<std::size_t>(w)];
+        }
+    }
 }
 
 /** Where a call draws from: the key, the call's reserved position and a stream number. */
@@ -66,13 +122,10 @@ struct Draws {
             out[k] = first(start + static_cast<std::uint64_t>(k));
             ++k;
         }
-        for (; k + 4 <= n; k += 4) {
-            Block b = block(0, (start + static_cast<std::uint64_t>(k)) >> 2U);
-            out[k] = b[0];
-            out[k + 1] = b[1];
-            out[k + 2] = b[2];
-            out[k + 3] = b[3];
-        }
+        std::int64_t whole = (n - k) / 4;
+        philox_blocks(key, 0, (start + static_cast<std::uint64_t>(k)) >> 2U, whole, position,
+                      stream, out + k);
+        k += 4 * whole;
         for (; k < n; ++k) {
             out[k] = first(start + static_cast<std::uint64_t>(k));
         }

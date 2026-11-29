@@ -5,6 +5,7 @@
  */
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <cmath>
 #include <cstring>
@@ -188,37 +189,62 @@ NDArray broadcast_to(const NDArray& a, const Shape& shape) {
     return out;
 }
 
-/** The array of int64 values `v` converted to `d` (values are known to fit). */
-NDArray narrowed(const NDArray& v, DType d) {
-    if (d == DType::Int64) {
-        return v;
-    }
-    NDArray out = NDArray::allocate(d, v.shape());
-    const auto* s = reinterpret_cast<const std::int64_t*>(v.data());
-    for (std::int64_t i = 0; i < v.size(); ++i) {
-        if (d == DType::UInt8) {
-            reinterpret_cast<std::uint8_t*>(out.data())[i] = static_cast<std::uint8_t>(s[i]);
-        } else {
-            reinterpret_cast<std::int32_t*>(out.data())[i] = static_cast<std::int32_t>(s[i]);
+/** Rows of `a` (along axis 0) at `rows`, giving shape `lead + a.shape[1:]`. */
+/**
+ * Copy `count` units of `size` bytes from src[idx[k] * size] to dst[k * size]: typed copies for
+ * the common sizes, memcpy otherwise; in parallel blocks when there are many (each unit is
+ * written once, so the blocks do not change the result).
+ */
+void gather_units(char* dst, const char* src, const std::int64_t* idx, std::int64_t count,
+                  std::int64_t size) {
+    auto range = [&](std::int64_t lo, std::int64_t hi) {
+        auto typed = [&]<class U>() {
+            auto* d = reinterpret_cast<U*>(dst);
+            const auto* s = reinterpret_cast<const U*>(src);
+            for (std::int64_t k = lo; k < hi; ++k) {
+                std::memcpy(d + k, s + idx[k], sizeof(U));
+            }
+        };
+        switch (size) {
+        case 1:
+            typed.template operator()<std::uint8_t>();
+            return;
+        case 4:
+            typed.template operator()<std::uint32_t>();
+            return;
+        case 8:
+            typed.template operator()<std::uint64_t>();
+            return;
+        case 16:
+            typed.template operator()<std::array<std::uint64_t, 2>>();
+            return;
+        default:
+            for (std::int64_t k = lo; k < hi; ++k) {
+                std::memcpy(dst + k * size, src + idx[k] * size, static_cast<std::size_t>(size));
+            }
         }
+    };
+    std::int64_t per =
+        std::max<std::int64_t>(1, kBlockElements * 8 / std::max<std::int64_t>(size, 1));
+    if (count <= per || count * size < kSerialElements * 8) {
+        range(0, count);
+        return;
     }
-    return out;
+    parallel_for((count + per - 1) / per,
+                 [&](std::int64_t b) { range(b * per, std::min(count, (b + 1) * per)); });
 }
 
 /** Rows of `a` (along axis 0) at `rows`, giving shape `lead + a.shape[1:]`. */
 NDArray take_rows(const NDArray& a, const std::int64_t* rows, std::int64_t count,
                   const Shape& lead) {
-    NDArray c = a.copy();
+    NDArray c = a.c_contiguous() ? a : a.copy();
     Shape shape = lead;
     shape.insert(shape.end(), a.shape().begin() + 1, a.shape().end());
     NDArray out = NDArray::allocate(a.dtype(), shape);
     out.share_strings(c);
     std::int64_t extent = a.shape()[0];
     std::int64_t row_bytes = extent == 0 ? 0 : c.size() / extent * c.itemsize();
-    for (std::int64_t k = 0; k < count; ++k) {
-        std::memcpy(out.data() + k * row_bytes, c.data() + rows[k] * row_bytes,
-                    static_cast<std::size_t>(row_bytes));
-    }
+    gather_units(out.data(), c.data(), rows, count, row_bytes);
     return out;
 }
 
@@ -269,16 +295,19 @@ nb::object integers(nb::handle low, nb::handle high, nb::handle shape, nb::handl
                          "given by 'shape'; pass a shape whose trailing extents match "
                          "theirs, or shape=None for their broadcast shape");
     }
-    NDArray lb = broadcast_to(lo, target);
-    NDArray hb = broadcast_to(hi, target);
+    // Scalar bounds are read with step 0; arrays are broadcast to the result's shape.
+    bool scalar_bounds = lo.ndim() == 0 && hi.ndim() == 0;
+    NDArray lb = scalar_bounds ? lo : broadcast_to(lo, target);
+    NDArray hb = scalar_bounds ? hi : broadcast_to(hi, target);
     std::int64_t n = s ? shape_size(target, name) : 1;
-    std::int64_t ls = lb.size() == 1 && lb.ndim() == 0 ? 0 : 1;
-    std::int64_t hs = hb.size() == 1 && hb.ndim() == 0 ? 0 : 1;
+    std::int64_t ls = scalar_bounds || (lb.size() == 1 && lb.ndim() == 0) ? 0 : 1;
+    std::int64_t hs = scalar_bounds || (hb.size() == 1 && hb.ndim() == 0) ? 0 : 1;
     const auto* lp = reinterpret_cast<const std::int64_t*>(lb.data());
     const auto* hp = reinterpret_cast<const std::int64_t*>(hb.data());
     std::int64_t min = d == DType::UInt8 ? 0 : d == DType::Int32 ? INT32_MIN : INT64_MIN;
     std::int64_t max = d == DType::UInt8 ? 255 : d == DType::Int32 ? INT32_MAX : INT64_MAX;
-    for (std::int64_t i = 0; i < n; ++i) {
+    std::int64_t checked = ls == 0 && hs == 0 ? std::min<std::int64_t>(n, 1) : n;
+    for (std::int64_t i = 0; i < checked; ++i) {
         std::int64_t a = lp[i * ls];
         std::int64_t b = hp[i * hs];
         if (a >= b) {
@@ -299,15 +328,20 @@ nb::object integers(nb::handle low, nb::handle high, nb::handle shape, nb::handl
         return nb::int_(
             static_cast<std::int64_t>(base + random::bounded(draws, 0, draws.first(0), range)));
     }
-    NDArray out = NDArray::allocate(DType::Int64, *s);
+    NDArray out = NDArray::allocate(d, *s);
     run(n, [&] {
-        random::fill_integers(draws, n, lp, ls, hp, hs,
-                              reinterpret_cast<std::int64_t*>(out.data()));
+        if (d == DType::Int64) {
+            random::fill_integers(draws, n, lp, ls, hp, hs,
+                                  reinterpret_cast<std::int64_t*>(out.data()));
+        } else if (d == DType::Int32) {
+            random::fill_integers(draws, n, lp, ls, hp, hs,
+                                  reinterpret_cast<std::int32_t*>(out.data()));
+        } else {
+            random::fill_integers(draws, n, lp, ls, hp, hs,
+                                  reinterpret_cast<std::uint8_t*>(out.data()));
+        }
     });
-    if (!s) {
-        return first_to_python(out);
-    }
-    return nb::cast(narrowed(out, d));
+    return nb::cast(out);
 }
 
 NDArray permutation(nb::handle x, nb::handle axis, nb::handle independent, nb::handle rng) {
@@ -336,7 +370,13 @@ NDArray permutation(nb::handle x, nb::handle axis, nb::handle independent, nb::h
     if (each) {
         order.push_back(ax);
     }
-    NDArray moved = a.transposed(order).copy();
+    bool identity = true;
+    for (std::size_t k = 0; k < order.size(); ++k) {
+        identity = identity && order[k] == static_cast<int>(k);
+    }
+    // The permuted axis is moved first (or last for independent lanes); C-contiguous input in
+    // that order is read in place.
+    NDArray moved = identity && a.c_contiguous() ? a : a.transposed(order).copy();
     std::int64_t n = a.shape()[static_cast<std::size_t>(ax)];
     std::int64_t lanes = n == 0 ? 0 : a.size() / n;
     std::int64_t item = a.itemsize();
@@ -347,12 +387,7 @@ NDArray permutation(nb::handle x, nb::handle axis, nb::handle independent, nb::h
         if (!each) {
             std::vector<std::int64_t> idx(static_cast<std::size_t>(n));
             random::random_order(draws, 0, n, idx.data());
-            std::int64_t row = lanes * item;
-            for (std::int64_t k = 0; k < n; ++k) {
-                std::memcpy(out.data() + k * row,
-                            moved.data() + idx[static_cast<std::size_t>(k)] * row,
-                            static_cast<std::size_t>(row));
-            }
+            gather_units(out.data(), moved.data(), idx.data(), n, lanes * item);
             return;
         }
         std::int64_t per = std::max<std::int64_t>(1, kBlockElements / std::max<std::int64_t>(1, n));
@@ -361,15 +396,14 @@ NDArray permutation(nb::handle x, nb::handle axis, nb::handle independent, nb::h
             std::int64_t last = std::min(lanes, (blk + 1) * per);
             for (std::int64_t lane = blk * per; lane < last; ++lane) {
                 random::random_order(draws, static_cast<std::uint64_t>(lane * n), n, idx.data());
-                const char* src = moved.data() + lane * n * item;
-                char* dst = out.data() + lane * n * item;
-                for (std::int64_t k = 0; k < n; ++k) {
-                    std::memcpy(dst + k * item, src + idx[static_cast<std::size_t>(k)] * item,
-                                static_cast<std::size_t>(item));
-                }
+                gather_units(out.data() + lane * n * item, moved.data() + lane * n * item,
+                             idx.data(), n, item);
             }
         });
     });
+    if (identity) {
+        return out;
+    }
     std::vector<int> inverse(order.size());
     for (std::size_t k = 0; k < order.size(); ++k) {
         inverse[static_cast<std::size_t>(order[k])] = static_cast<int>(k);

@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <numeric>
 #include <utility>
 
@@ -36,8 +37,6 @@ void each_element(const Draws& d, std::int64_t n, Body body) {
         }
     });
 }
-
-using Keyed = std::pair<std::uint64_t, std::int64_t>;
 
 /** A set of non-negative integers with room for `capacity` of them (open addressing). */
 class TakenSet {
@@ -71,57 +70,74 @@ private:
     std::size_t mask_ = 0;
 };
 
-/** Sort by (key, index). The order is total, so the result does not depend on the method. */
-void sort_keyed(std::vector<Keyed>& v) {
-    auto n = static_cast<std::int64_t>(v.size());
-    if (n < kSerialElements) {
-        std::sort(v.begin(), v.end());
-        return;
+/** The number of bits b with 2^b >= n (0 for n <= 1). */
+int ceil_log2(std::uint64_t n) {
+    int b = 0;
+    while (b < 63 && (std::uint64_t{1} << static_cast<unsigned>(b)) < n) {
+        ++b;
     }
-    // Distribute by the leading key bits (keys are uniform, so buckets are small), then sort
-    // each bucket; buckets are independent and are sorted in parallel.
-    int bits = 1;
-    while (bits < 24 && (std::int64_t{1} << (bits + 3)) < n) {
-        ++bits;
-    }
-    std::size_t buckets = std::size_t{1} << static_cast<unsigned>(bits);
-    unsigned shift = 64U - static_cast<unsigned>(bits);
-    std::vector<std::int64_t> start(buckets + 1, 0);
-    for (const Keyed& e : v) {
-        ++start[(e.first >> shift) + 1];
-    }
-    for (std::size_t b = 0; b < buckets; ++b) {
-        start[b + 1] += start[b];
-    }
-    std::vector<Keyed> out(v.size());
-    std::vector<std::int64_t> fill(start.begin(), start.end() - 1);
-    for (const Keyed& e : v) {
-        out[static_cast<std::size_t>(fill[e.first >> shift]++)] = e;
-    }
-    constexpr std::size_t kBucketsPerTask = 256;
-    parallel_for(static_cast<std::int64_t>((buckets + kBucketsPerTask - 1) / kBucketsPerTask),
-                 [&](std::int64_t t) {
-                     std::size_t first = static_cast<std::size_t>(t) * kBucketsPerTask;
-                     std::size_t last = std::min(buckets, first + kBucketsPerTask);
-                     std::sort(out.begin() + start[first], out.begin() + start[last]);
-                 });
-    v = std::move(out);
+    return b;
 }
 
-std::vector<Keyed> keys_of(const Draws& d, std::uint64_t start, std::int64_t n) {
-    std::vector<Keyed> v(static_cast<std::size_t>(n));
-    for_blocks(n, [&](std::int64_t begin, std::int64_t end) {
-        std::array<std::uint64_t, kWordChunk> words{};
-        for (std::int64_t s = begin; s < end; s += kWordChunk) {
-            std::int64_t m = std::min(kWordChunk, end - s);
-            d.fill_first(start + static_cast<std::uint64_t>(s), m, words.data());
-            for (std::int64_t k = 0; k < m; ++k) {
-                v[static_cast<std::size_t>(s + k)] = {words[static_cast<std::size_t>(k)], s + k};
+/** A key and the index of its element. */
+struct Keyed {
+    std::uint64_t key;
+    std::int64_t index;
+};
+
+/**
+ * Order m keyed items by (key, index) with one counting pass and an insertion pass.
+ *
+ * The keys are uniform, so after their `skip` leading bits (equal within the items) the next
+ * ceil(log2 m) bits spread them over about one item per bucket: a stable counting sort by those
+ * bits leaves only items of the same bucket out of order, which an insertion pass over the whole
+ * range puts right in expected O(m). Both passes are stable and the input comes in increasing
+ * index order, so comparing keys alone gives the order by (key, index). `item(t)` gives input
+ * item t; the indices in order go to `out`. `sorted` and `count` are scratch space.
+ */
+template <class Item>
+void bucket_order(std::int64_t m, unsigned skip, Item item, Keyed* sorted, std::int64_t* out,
+                  std::vector<std::uint32_t>& count) {
+    int bits = ceil_log2(static_cast<std::uint64_t>(m));
+    if (static_cast<unsigned>(bits) + skip > 64U) {
+        bits = static_cast<int>(64U - skip);
+    }
+    std::size_t buckets = std::size_t{1} << static_cast<unsigned>(bits);
+    // Bucket of a key: its `bits` bits after the leading `skip` (shifts below 64 only).
+    auto bucket = [&](std::uint64_t k) -> std::size_t {
+        return bits == 0
+                   ? 0
+                   : static_cast<std::size_t>((k << skip) >> (64U - static_cast<unsigned>(bits)));
+    };
+    count.assign(buckets + 1, 0);
+    for (std::int64_t t = 0; t < m; ++t) {
+        ++count[bucket(item(t).key) + 1];
+    }
+    for (std::size_t q = 0; q < buckets; ++q) {
+        count[q + 1] += count[q];
+    }
+    for (std::int64_t t = 0; t < m; ++t) {
+        Keyed e = item(t);
+        sorted[count[bucket(e.key)]++] = e;
+    }
+    for (std::int64_t t = 1; t < m; ++t) {
+        if (sorted[t].key < sorted[t - 1].key) {
+            Keyed e = sorted[t];
+            std::int64_t u = t;
+            while (u > 0 && e.key < sorted[u - 1].key) {
+                sorted[u] = sorted[u - 1];
+                --u;
             }
+            sorted[u] = e;
         }
-    });
-    return v;
+    }
+    for (std::int64_t t = 0; t < m; ++t) {
+        out[t] = sorted[t].index;
+    }
 }
+
+/** Leading key bits of the parallel first pass of random_order. */
+constexpr unsigned kTopBits = 10;
 
 // The 256-layer ziggurat tables of the normal and exponential densities (unnormalized,
 // decreasing on x >= 0): edges x, densities y = f(x) and layer heights y[i + 1] - y[i]. They are
@@ -185,22 +201,92 @@ std::uint64_t bounded(const Draws& d, std::uint64_t i, std::uint64_t word0, std:
     return static_cast<std::uint64_t>(m >> 64U);
 }
 
+template <class T>
 void fill_integers(const Draws& d, std::int64_t n, const std::int64_t* low, std::int64_t low_step,
-                   const std::int64_t* high, std::int64_t high_step, std::int64_t* out) {
+                   const std::int64_t* high, std::int64_t high_step, T* out) {
+    if (low_step == 0 && high_step == 0) {
+        // One range for every element: the bounds stay in registers.
+        auto lo = static_cast<std::uint64_t>(*low);
+        std::uint64_t range = static_cast<std::uint64_t>(*high) - lo;
+        each_element(d, n, [&](std::int64_t i, std::uint64_t w) {
+            out[i] = static_cast<T>(static_cast<std::int64_t>(
+                lo + bounded(d, static_cast<std::uint64_t>(i), w, range)));
+        });
+        return;
+    }
     each_element(d, n, [&](std::int64_t i, std::uint64_t w) {
         auto lo = static_cast<std::uint64_t>(low[i * low_step]);
         std::uint64_t range = static_cast<std::uint64_t>(high[i * high_step]) - lo;
-        out[i] =
-            static_cast<std::int64_t>(lo + bounded(d, static_cast<std::uint64_t>(i), w, range));
+        out[i] = static_cast<T>(
+            static_cast<std::int64_t>(lo + bounded(d, static_cast<std::uint64_t>(i), w, range)));
     });
 }
 
+template void fill_integers(const Draws&, std::int64_t, const std::int64_t*, std::int64_t,
+                            const std::int64_t*, std::int64_t, std::int64_t*);
+template void fill_integers(const Draws&, std::int64_t, const std::int64_t*, std::int64_t,
+                            const std::int64_t*, std::int64_t, std::int32_t*);
+template void fill_integers(const Draws&, std::int64_t, const std::int64_t*, std::int64_t,
+                            const std::int64_t*, std::int64_t, std::uint8_t*);
+
 void random_order(const Draws& d, std::uint64_t start, std::int64_t n, std::int64_t* out) {
-    std::vector<Keyed> v = keys_of(d, start, n);
-    sort_keyed(v);
-    for (std::int64_t k = 0; k < n; ++k) {
-        out[k] = v[static_cast<std::size_t>(k)].second;
+    if (n <= 0) {
+        return;
     }
+    auto un = static_cast<std::size_t>(n);
+    auto keys = std::make_unique_for_overwrite<std::uint64_t[]>(un);
+    for_blocks(n, [&](std::int64_t begin, std::int64_t end) {
+        d.fill_first(start + static_cast<std::uint64_t>(begin), end - begin, keys.get() + begin);
+    });
+    auto sorted = std::make_unique_for_overwrite<Keyed[]>(un);
+    if (n < 2 * kBlockElements) {
+        std::vector<std::uint32_t> count;
+        bucket_order(
+            n, 0, [&](std::int64_t t) { return Keyed{keys[static_cast<std::size_t>(t)], t}; },
+            sorted.get(), out, count);
+        return;
+    }
+    // Large orders: the leading kTopBits bits split the items into independent parts (per-block
+    // histograms, so the stable scatter runs in parallel), and each part is ordered on its own.
+    std::int64_t blocks = (n + kBlockElements - 1) / kBlockElements;
+    std::size_t parts = std::size_t{1} << kTopBits;
+    std::vector<std::int64_t> offset(static_cast<std::size_t>(blocks) * parts, 0);
+    parallel_for(blocks, [&](std::int64_t blk) {
+        std::int64_t* h = offset.data() + static_cast<std::size_t>(blk) * parts;
+        for (std::int64_t t = blk * kBlockElements; t < std::min(n, (blk + 1) * kBlockElements);
+             ++t) {
+            ++h[keys[static_cast<std::size_t>(t)] >> (64U - kTopBits)];
+        }
+    });
+    std::vector<std::int64_t> part_start(parts + 1, 0);
+    std::int64_t total = 0;
+    for (std::size_t q = 0; q < parts; ++q) {
+        part_start[q] = total;
+        for (std::int64_t blk = 0; blk < blocks; ++blk) {
+            std::int64_t& c = offset[static_cast<std::size_t>(blk) * parts + q];
+            std::int64_t here = c;
+            c = total;
+            total += here;
+        }
+    }
+    part_start[parts] = total;
+    auto split = std::make_unique_for_overwrite<Keyed[]>(un);
+    parallel_for(blocks, [&](std::int64_t blk) {
+        std::int64_t* at = offset.data() + static_cast<std::size_t>(blk) * parts;
+        for (std::int64_t t = blk * kBlockElements; t < std::min(n, (blk + 1) * kBlockElements);
+             ++t) {
+            std::uint64_t k = keys[static_cast<std::size_t>(t)];
+            split[static_cast<std::size_t>(at[k >> (64U - kTopBits)]++)] = {k, t};
+        }
+    });
+    parallel_for(static_cast<std::int64_t>(parts), [&](std::int64_t q) {
+        std::int64_t lo = part_start[static_cast<std::size_t>(q)];
+        std::int64_t m = part_start[static_cast<std::size_t>(q) + 1] - lo;
+        std::vector<std::uint32_t> count;
+        bucket_order(
+            m, kTopBits, [&](std::int64_t t) { return split[static_cast<std::size_t>(lo + t)]; },
+            sorted.get() + lo, out + lo, count);
+    });
 }
 
 void random_order_prefix(const Draws& d, std::int64_t n, std::int64_t k, std::int64_t* out) {

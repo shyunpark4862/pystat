@@ -8,10 +8,13 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <vector>
 
+#include "array/iterate.hpp"
+#include "base/thread_pool.hpp"
 #include "random/sample.hpp"
 
 namespace pyst::random {
@@ -125,6 +128,46 @@ double ratio(unsigned __int128 r, unsigned __int128 p) {
     return std::ldexp(static_cast<double>(m), -53 - shift);
 }
 
+/**
+ * The correctly rounded value of r / p for 0 < r < p < 2^74, as ratio(r, p), from an
+ * approximate quotient corrected by the exact remainder: with the candidate M 2^e
+ * (2^52 <= M < 2^53), D = r 2^-e - M p is exact in 128 bits (|D| is a few p, M p < 2^127), and
+ * M moves to the nearest multiple, ties to even. `inverse` is 1 / p rounded; the quotient
+ * r · inverse from r split into two doubles is within a few units of the last place. A
+ * candidate that would leave its binade, or a quotient below 2^-74, takes the exact division.
+ */
+double ratio_fast(unsigned __int128 r, unsigned __int128 p, double inverse) {
+    using I128 = __int128;
+    double rd = static_cast<double>(static_cast<std::uint64_t>(r >> 64U)) * 0x1.0p64 +
+                static_cast<double>(static_cast<std::uint64_t>(r));
+    auto bits = std::bit_cast<std::uint64_t>(rd * inverse);
+    auto biased = static_cast<int>(bits >> 52U);
+    // q = M 2^e with e = biased - 1075; 53 <= -e <= 126 keeps r 2^-e below 2^128.
+    int shift = 1075 - biased;
+    if (shift < 53 || shift > 126) {
+        return ratio(r, p);
+    }
+    std::uint64_t m = (bits & ((std::uint64_t{1} << 52U) - 1)) | (std::uint64_t{1} << 52U);
+    I128 d = static_cast<I128>(r << static_cast<unsigned>(shift)) - static_cast<I128>(m * p);
+    auto ip = static_cast<I128>(p);
+    for (int step = 0; step < 4; ++step) {
+        if (2 * d > ip || (2 * d == ip && (m & 1U) != 0)) {
+            ++m;
+            d -= ip;
+        } else if (2 * d < -ip || (2 * d == -ip && (m & 1U) != 0)) {
+            --m;
+            d += ip;
+        } else {
+            if (m < (std::uint64_t{1} << 52U) || m >= (std::uint64_t{1} << 53U)) {
+                return ratio(r, p);
+            }
+            return std::bit_cast<double>((static_cast<std::uint64_t>(biased) << 52U) |
+                                         (m & ((std::uint64_t{1} << 52U) - 1)));
+        }
+    }
+    return ratio(r, p);
+}
+
 /** Rows handled by one parallel task of the discrepancy's double sum. */
 constexpr std::int64_t kRowsPerTask = 16;
 
@@ -158,30 +201,75 @@ void halton(std::int64_t n, std::int64_t dim, std::int64_t start, const Draws* d
             }
         }
     }
-    for_blocks(n * dim, [&](std::int64_t begin, std::int64_t end) {
-        for (std::int64_t e = begin; e < end; ++e) {
-            std::int64_t i = e / dim;
-            auto ud = static_cast<std::size_t>(e % dim);
+    // contribution[d][j b + v]: the value of digit v at position j, as the integer
+    // pi_{d,j}(v) b^(J - 1 - j); a point's numerator is the sum over its digits.
+    std::vector<std::vector<U128>> contribution(static_cast<std::size_t>(dim));
+    for (std::int64_t d = 0; d < dim; ++d) {
+        auto ud = static_cast<std::size_t>(d);
+        std::uint64_t b = base[ud];
+        const std::vector<U128>& pw = power[ud];
+        std::size_t digits = pw.size() - 1;
+        contribution[ud].resize(digits * b);
+        for (std::size_t j = 0; j < digits; ++j) {
+            for (std::uint64_t v = 0; v < b; ++v) {
+                std::uint64_t digit = draws != nullptr ? perm[ud][j * b + v] : v;
+                contribution[ud][j * b + v] = static_cast<U128>(digit) * pw[digits - 1 - j];
+            }
+        }
+    }
+    // Blocks of consecutive points: the digits of a block's first index are taken by division,
+    // later points add one to them as an odometer (a carry into position j has probability
+    // b^-j) and update the numerator by the changed contributions only. The numerator is exact,
+    // so the split into blocks does not change any value.
+    std::int64_t per = std::max<std::int64_t>(1, kBlockElements / std::max<std::int64_t>(dim, 1));
+    std::int64_t blocks = (n + per - 1) / per;
+    auto block = [&](std::int64_t blk) {
+        std::int64_t i0 = blk * per;
+        std::int64_t i1 = std::min(n, i0 + per);
+        std::vector<std::uint64_t> a;
+        for (std::int64_t d = 0; d < dim; ++d) {
+            auto ud = static_cast<std::size_t>(d);
             std::uint64_t b = base[ud];
             const std::vector<U128>& pw = power[ud];
+            const U128* c = contribution[ud].data();
             std::size_t digits = pw.size() - 1;
-            auto k = static_cast<std::uint64_t>(start + i);
+            U128 p = pw[digits];
+            bool exact = p < (U128{1} << 74U);
+            double pd = static_cast<double>(p);
+            double inverse = 1.0 / pd;
+            a.assign(digits, 0);
+            auto k = static_cast<std::uint64_t>(start + i0);
             U128 r = 0;
             for (std::size_t j = 0; j < digits; ++j) {
-                std::uint64_t a = k % b;
+                a[j] = k % b;
                 k /= b;
-                std::uint64_t digit = draws != nullptr ? perm[ud][j * b + a] : a;
-                r += static_cast<U128>(digit) * pw[digits - 1 - j];
-                if (k == 0 && draws == nullptr) {
-                    break;
+                r += c[j * b + a[j]];
+            }
+            for (std::int64_t i = i0; i < i1; ++i) {
+                double x = exact ? (r == 0 ? 0.0 : ratio_fast(r, p, inverse))
+                                 : static_cast<double>(r) / pd;
+                out[i * dim + d] = std::min(x, kBelowOne);
+                // Indices past b^J wrap, as the digits beyond position J are not read.
+                for (std::size_t j = 0; j < digits; ++j) {
+                    std::uint64_t v = a[j] + 1;
+                    if (v < b) {
+                        r += c[j * b + v] - c[j * b + v - 1];
+                        a[j] = v;
+                        break;
+                    }
+                    r += c[j * b] - c[j * b + b - 1];
+                    a[j] = 0;
                 }
             }
-            double x = pw[digits] < (U128{1} << 74U)
-                           ? ratio(r, pw[digits])
-                           : static_cast<double>(r) / static_cast<double>(pw[digits]);
-            out[e] = std::min(x, kBelowOne);
         }
-    });
+    };
+    if (n * dim < kSerialElements) {
+        for (std::int64_t blk = 0; blk < blocks; ++blk) {
+            block(blk);
+        }
+    } else {
+        parallel_for(blocks, block);
+    }
 }
 
 std::int64_t sobol_max_dim() {
@@ -239,13 +327,21 @@ void latin_hypercube(std::int64_t n, std::int64_t dim, bool centered, const Draw
         auto first = static_cast<std::uint64_t>(d * n);
         random_order(draws, first, n, order.data());
         for_blocks(n, [&](std::int64_t begin, std::int64_t end) {
-            for (std::int64_t i = begin; i < end; ++i) {
-                double u = centered
-                               ? 0.5
-                               : unit_double(offsets.first(first + static_cast<std::uint64_t>(i)));
-                double x = (static_cast<double>(order[static_cast<std::size_t>(i)]) + u) /
-                           static_cast<double>(n);
-                out[i * dim + d] = std::min(x, kBelowOne);
+            // The offsets' words in chunks: four elements share a block (design section 2).
+            constexpr std::int64_t kChunk = 1024;
+            std::array<std::uint64_t, kChunk> words{};
+            for (std::int64_t s = begin; s < end; s += kChunk) {
+                std::int64_t m = std::min(kChunk, end - s);
+                if (!centered) {
+                    offsets.fill_first(first + static_cast<std::uint64_t>(s), m, words.data());
+                }
+                for (std::int64_t t = 0; t < m; ++t) {
+                    std::int64_t i = s + t;
+                    double u = centered ? 0.5 : unit_double(words[static_cast<std::size_t>(t)]);
+                    double x = (static_cast<double>(order[static_cast<std::size_t>(i)]) + u) /
+                               static_cast<double>(n);
+                    out[i * dim + d] = std::min(x, kBelowOne);
+                }
             }
         });
     }
