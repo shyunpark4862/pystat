@@ -178,7 +178,9 @@ function. Functions are added in dependency order; each section is written when 
   second pass, so that the two dependency chains overlap across elements.
 - `polygamma(0, x)` (digamma): `(x − x₀) P(x)` around the positive zero `x₀` (stored as a
   double-double, so `x − x₀` keeps its relative accuracy), polynomials on [2, 10), the asymptotic
-  series beyond, `ψ(x + 1) − 1/x` below 1 and the reflection `ψ(1 − x) − π cot(πx)` for x < 0.
+  series beyond (9 terms: the next is below 3·10⁻¹⁹ of the result), `ψ(x + 1) − 1/x` below 1
+  with the shift selected without a branch, and the reflection `ψ(1 − x) − π cot(πx)` for x < 0.
+  The positive path is inlined into the batched loop.
   For n ≥ 1, `(−1)ⁿ⁺¹ n! ζ(n + 1, x)`, shifted to positive x by the recurrence (`nan` where that takes more than 10⁷ terms).
   On the negative axis digamma has a zero between every two poles; its contract there divides the
   error by the condition number `|x ψ′(x) / ψ(x)|`.

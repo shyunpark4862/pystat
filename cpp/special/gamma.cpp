@@ -705,7 +705,39 @@ double reciprocal_gamma(double x) {
     return reciprocal_gamma_inline(x);
 }
 
-double digamma(double x) {
+namespace {
+
+/** Terms of the asymptotic series of digamma from 10 on: the next is below 3e-19 of the result. */
+constexpr std::size_t kDigammaTerms = 9;
+
+/**
+ * Digamma for finite x > 0: psi(x + 1) - 1 / x below 1, with the shift selected without a
+ * branch; (x - x0) P(x) around the zero x0 up to 2, the fits up to 10, and the asymptotic series
+ * beyond.
+ */
+[[gnu::always_inline]] inline double digamma_positive(double x) {
+    bool small = x < 1.0;
+    double y = small ? x + 1.0 : x;
+    double shift = small ? 1.0 / x : 0.0;
+    double v = 0;
+    if (y < 2.0) {
+        double d = (y - kDigammaRoot.hi) - kDigammaRoot.lo;
+        v = d * detail::piecewise(kDigammaNearRoot, y);
+    } else if (y < 10.0) {
+        v = detail::piecewise_indexed<kDigammaMid>(y);
+    } else {
+        double w2 = 1.0 / (y * y);
+        double series = kDigammaSeries[kDigammaTerms - 1];
+        for (std::size_t k = kDigammaTerms - 1; k-- > 0;) {
+            series = std::fma(series, w2, kDigammaSeries[k]);
+        }
+        v = std::log(y) - 0.5 / y - series * w2;
+    }
+    return v - shift;
+}
+
+/** Digamma outside 0 < x < inf: the special values and the reflection, out of line. */
+[[gnu::noinline]] double digamma_rest(double x) {
     if (std::isnan(x) || x == kInf) {
         return x;
     }
@@ -715,29 +747,21 @@ double digamma(double x) {
     if (x == 0) {
         return -std::copysign(kInf, x);
     }
-    if (x < 0) {
-        if (is_pole(x)) {
-            return kNan;
-        }
-        // Reflection: psi(x) = psi(1 - x) - pi cot(pi x).
-        return digamma(1.0 - x) - kPiDd.hi * cospi(x) / sinpi(x);
+    if (is_pole(x)) {
+        return kNan;
     }
-    if (x < 1.0) {
-        return digamma(x + 1.0) - 1.0 / x;
-    }
-    if (x < 2.0) {
-        double d = (x - kDigammaRoot.hi) - kDigammaRoot.lo;
-        return d * detail::piecewise(kDigammaNearRoot, x);
-    }
-    if (x < 10.0) {
-        return detail::piecewise_indexed<kDigammaMid>(x);
-    }
-    double w2 = 1.0 / (x * x);
-    double series = kDigammaSeries[kDigammaSeries.size() - 1];
-    for (std::size_t k = kDigammaSeries.size() - 1; k-- > 0;) {
-        series = std::fma(series, w2, kDigammaSeries[k]);
-    }
-    return std::log(x) - 0.5 / x - series * w2;
+    // Reflection: psi(x) = psi(1 - x) - pi cot(pi x).
+    return digamma_positive(1.0 - x) - kPiDd.hi * cospi(x) / sinpi(x);
+}
+
+[[gnu::always_inline]] inline double digamma_inline(double x) {
+    return x > 0 && x < kInf ? digamma_positive(x) : digamma_rest(x);
+}
+
+} // namespace
+
+double digamma(double x) {
+    return digamma_inline(x);
 }
 
 double polygamma(double n, double x) {
@@ -745,7 +769,7 @@ double polygamma(double n, double x) {
         return kNan;
     }
     if (n == 0) {
-        return digamma(x);
+        return digamma_inline(x);
     }
     if (x == -kInf) {
         return kNan;
@@ -1163,8 +1187,11 @@ void reciprocal_gamma(const double* x, double* y, std::int64_t n, DomainCount& c
 void polygamma(const double* order, const double* x, double* y, std::int64_t n,
                DomainCount& count) {
     detail::batch<2>(
-        kDomainPolygamma, [](double a, double b) { return polygamma(a, b); }, {order, x}, y, n,
-        count);
+        kDomainPolygamma,
+        [](double a, double b) {
+            return a == 0 && b > 0 && b < kInf ? digamma_positive(b) : polygamma(a, b);
+        },
+        {order, x}, y, n, count);
 }
 
 void zeta(const double* s, const double* q, double* y, std::int64_t n, DomainCount& count) {
