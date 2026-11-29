@@ -294,10 +294,17 @@ function. Functions are added in dependency order; each section is written when 
   double-double), `eˣ/x · P(x)` up to 64 and the asymptotic series `eˣ/x Σ n!/xⁿ` (22 terms)
   beyond, with `eˣ/x` in double-double above 700. For x < 0, `−E₁(−x)`.
 - `en(n, x)`: `E₀ = e⁻ˣ/x`; E₁ by `−γ − log x + x P(x)` below 1/2, `e⁻ˣ/x · P(x)` up to 64 and
-  its asymptotic series; for n ≥ 2 the power series in double-double for x ≤ 1, and for x ≤ 8
-  when n ≤ 64 (it cancels by at most `e^(2x) (x + n)`, 2²⁹, where the fraction would need about
-  130/x double-double steps), and the continued fraction (modified Lentz, double-double) above,
-  times `e⁻ˣ` with one rounding.
+  its asymptotic series. For 2 ≤ n ≤ 64 with x ≤ 1 or n − 1 ≥ e x, the forward recurrence
+  `E_(k+1) = (e⁻ˣ − x E_k)/k` from E₁ in float64: a relative error of E_k reaches E_n times about
+  `∏ x/j` over k ≤ j < n, at most 1 from j ≥ x on and below 1 for the whole chain where
+  `x^(n−1)/(n−1)! ≤ (e x/(n − 1))^(n−1) ≤ 1`. Otherwise, for 1 < x < 700, the continued
+  fraction of `eˣ E_n` evaluated backward in float64 as the ratio of the solutions of its
+  three-term recurrence (one fused multiply-add per term on the dependency chain, powers of two
+  keep the values in range), with the number of terms from a table in half octaves of x: the most
+  any order up to 1000 needs for a truncation error below 5·10⁻¹⁸ (119 terms just above x = 1,
+  11 from 64 on). Orders above 64 with x ≤ 1 take the power series in double-double (it cancels by
+  at most `e^(2x) (x + n)`), and x ≥ 700 the continued fraction by the modified Lentz method in
+  double-double, times `e⁻ˣ` with one rounding.
 - `si`, `ci`: `x P(x²)` and `γ + log x + x² P(x²)` below 2; from 2 on the auxiliary functions,
   `Si = π/2 − f cos x − g sin x` and `Ci = f sin x − g cos x`, with `x f` and `x² g` fitted up to
   64 and their asymptotic series beyond. Starting at 2 keeps the zero of Ci at 3.38 out of the

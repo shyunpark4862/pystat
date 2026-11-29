@@ -1100,7 +1100,7 @@ function = "pystat.special.en"
 reference = "arb"
 expression = "expint(x, n)"
 inputs = ["n", "x"]
-tolerance_ulp = 1
+tolerance_ulp = 2
 
 [[en.domain]]
 n = [0.0, 1.0]

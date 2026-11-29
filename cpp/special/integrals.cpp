@@ -4,6 +4,7 @@
  * Exponential, sine, cosine and Fresnel integrals (docs/design/special.md section 8).
  */
 
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -34,11 +35,6 @@ double factorial_series(double u, bool alternating) {
     return r;
 }
 
-/** The power series of E_n serves x up to kSeriesX for orders up to kSeriesN (and every order for
- * x <= 1). */
-constexpr double kSeriesX = 8.0;
-constexpr double kSeriesN = 64.0;
-
 /** E1(x) for x > 0. */
 double e1(double x) {
     if (x < 0.5) {
@@ -55,10 +51,65 @@ double e1(double x) {
 }
 
 /**
- * E_n(x) for integer n >= 2 and 0 < x <= kSeriesX: the power series, in double-double. Its terms
- * reach about e^x while E_n is about e^-x / (x + n), so it cancels by at most e^(2x) (x + n),
- * 2^29 at x = 8 and n = 64, far inside double-double. The factors -x / i do not depend on the
- * terms, so one product and one compensated addition lie on the dependency chain.
+ * E_n(x) for integer n >= 2 by the forward recurrence E_(k+1) = (e^-x - x E_k) / k from E_0 and E_1
+ * in float64. A relative error in E_k reaches E_n multiplied by about prod_(k <= j < n) x / j,
+ * which is at most 1 for k >= x and below 1 for the whole chain where x^(n-1) / (n-1)! <= 1, so
+ * the roundings stay near one ULP each and are damped as k passes x.
+ */
+double en_recurrence(double n, double x) {
+    double ex = std::exp(-x);
+    double e = e1(x);
+    for (double k = 1; k < n; ++k) {
+        e = std::fma(-x, e, ex) / k;
+    }
+    return e;
+}
+
+/**
+ * e^x E_n(x) for integer n >= 1 and 1 < x < 700: the continued fraction
+ * 1 / (b_0 + a_1 / (b_1 + a_2 / (b_2 + ...))), b_k = x + n + 2k, a_k = -k (n - 1 + k), evaluated
+ * backward over a fixed number of terms as the ratio y_1 / y_0 of y_k = b_k y_(k+1) + a_(k+1)
+ * y_(k+2) (y_m = 1, y_(m+1) = 0): one fused multiply-add on the dependency chain per term, and
+ * within about 1.6 ULP in float64. The number of terms comes from kFractionTerms; powers of two
+ * keep y in range.
+ */
+double en_fraction_scaled(double n, double x) {
+    // The most terms any order from 1 to 1000 needs for a truncation error below 5e-18, measured
+    // against 40-digit evaluations at the lower end of x in [2^(j/2), 2^((j+1)/2)), plus one; from
+    // x = 64 on, 11 terms serve.
+    constexpr std::array<int, 13> kFractionTerms{119, 88, 66, 50, 39, 31, 25,
+                                                 21,  18, 15, 14, 12, 11};
+    auto j = static_cast<std::size_t>(std::fmin(std::floor(2.0 * std::log2(x)), 12.0));
+    int m = kFractionTerms[j];
+    double y2 = 0.0;
+    double y1 = 1.0;
+    for (int k = m - 1; k >= 0; --k) {
+        double kd = static_cast<double>(k);
+        double y = std::fma(x + (n + 2.0 * kd), y1, -((kd + 1.0) * (n + kd)) * y2);
+        y2 = y1;
+        y1 = y;
+        if ((k & 7) == 0) {
+            double scale = std::ldexp(1.0, -std::ilogb(y1));
+            y1 *= scale;
+            y2 *= scale;
+        }
+    }
+    return y2 / y1;
+}
+
+/** Whether the forward recurrence serves E_n(x): x <= 1 (x^(n-1)/(n-1)! <= 1 for every n) or
+ * n - 1 >= e x, where (e x / (n - 1))^(n - 1) bounds it by 1; orders up to kRecurrenceN. */
+constexpr double kRecurrenceN = 64.0;
+bool en_recurrence_serves(double n, double x) {
+    constexpr double kE = 0x1.5bf0a8b145769p1;
+    return n <= kRecurrenceN && (x <= 1.0 || n - 1.0 >= kE * x);
+}
+
+/**
+ * E_n(x) for integer n > kRecurrenceN and 0 < x <= 1: the power series, in double-double. Its
+ * terms reach about e^x while E_n is about e^-x / (x + n), so it cancels by at most
+ * e^(2x) (x + n). The factors -x / i do not depend on the terms, so one product and one
+ * compensated addition lie on the dependency chain.
  */
 double en_series(double n, double x) {
     DD first = DD{1.0, 0.0} / (n - 1.0);
@@ -84,7 +135,8 @@ double en_series(double n, double x) {
     return to_double(sum.value());
 }
 
-/** E_n(x) for integer n >= 1 and x > 1: the continued fraction (modified Lentz, double-double). */
+/** E_n(x) for integer n >= 1 and x >= 700: the continued fraction (modified Lentz,
+ * double-double), with e^-x applied through logarithms below the normal range. */
 double en_fraction(double n, double x) {
     DD one{1.0, 0.0};
     DD b = DD{x, 0.0} + n;
@@ -227,12 +279,13 @@ double en(double n, double x) {
     if (x == 0) {
         return 1.0 / (n - 1.0);
     }
-    // The fraction needs about 130 / x steps of double-double divisions, the series a few dozen
-    // cheaper terms.
-    if (x <= 1.0 || (x <= kSeriesX && n <= kSeriesN)) {
-        return en_series(n, x);
+    if (en_recurrence_serves(n, x)) {
+        return en_recurrence(n, x);
     }
-    return en_fraction(n, x);
+    if (x > 1.0 && x < 700.0) {
+        return std::exp(-x) * en_fraction_scaled(n, x);
+    }
+    return x <= 1.0 ? en_series(n, x) : en_fraction(n, x);
 }
 
 double si(double x) {
