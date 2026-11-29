@@ -6,6 +6,10 @@
 
 #include "strings/column.hpp"
 
+#include <string>
+
+#include "base/error.hpp"
+
 namespace pyst::strings {
 
 Column::Column(const NDArray& a) {
@@ -20,6 +24,32 @@ Column::Column(const NDArray& a) {
         for (std::string_view b : blocks) {
             blocks_.push_back(b.data());
         }
+    }
+}
+
+Column broadcast_column(const NDArray& a, const Shape& shape, std::int64_t n) {
+    if (a.size() == 1) {
+        Column c(a);
+        c.broadcast_to(n);
+        return c;
+    }
+    if (a.shape() == shape) {
+        return Column(a);
+    }
+    return Column(a.with_geometry(a.offset(), shape, broadcast_strides(a, shape)));
+}
+
+void string_too_long(const char* name) {
+    throw ValueError(std::string(name) +
+                     ": a result string would be longer than 4 GiB, the longest a string can be; "
+                     "make the inputs or the requested lengths smaller");
+}
+
+void check_indexed(std::int64_t n, const char* name) {
+    if (n > kMaxIndexed) {
+        throw ValueError(std::string(name) + ": string arrays of more than 2^32 - 1 elements are "
+                                             "not supported; work on smaller parts and combine "
+                                             "the results");
     }
 }
 

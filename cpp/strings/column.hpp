@@ -8,7 +8,8 @@
  * element count only; each block appends its long strings to its own heap block through a
  * StringAppender, so the heap layout is the same for every thread count. An output may adopt the
  * heap blocks of an input, so that strings that are unchanged or are substrings of an input string
- * are stored as elements only, without copying their bytes.
+ * are stored as elements only, without copying their bytes. The block loops, stable partitions
+ * and running counts here are the parallel building blocks of every kernel of the module.
  */
 
 #pragma once
@@ -50,7 +51,9 @@ public:
         if (e.length <= kInlineBytes) {
             return reinterpret_cast<const char*>(&e) + 4;
         }
-        return blocks_.empty() ? heap_->view(e).data() : blocks_[e.buffer] + e.offset;
+        // A block the snapshot lacks was appended after it (by an assignment into the input from
+        // another thread); the heap's directory has it.
+        return e.buffer < blocks_.size() ? blocks_[e.buffer] + e.offset : heap_->view(e).data();
     }
 
     /** The string of `e`, an element of this column (or one on its heap). */
@@ -161,6 +164,45 @@ inline StringElement inline_element(const char* p, std::size_t length) {
 }
 
 /**
+ * A column of `a` broadcast to `shape`, which has `n` elements: one element at every position when
+ * `a` has one element, a strided view of `a` copied to C order otherwise. The caller has checked
+ * that `a` broadcasts to `shape`.
+ */
+Column broadcast_column(const NDArray& a, const Shape& shape, std::int64_t n);
+
+/** Longest string of a result: element lengths are 32-bit. */
+inline constexpr std::size_t kMaxStringBytes = 0xffffffff;
+
+/** @throws ValueError naming `name`: a result string would exceed kMaxStringBytes. */
+[[noreturn]] void string_too_long(const char* name);
+
+/**
+ * The byte length `base + count * unit` of one result string of `name`, checked before any byte
+ * is written.
+ *
+ * @throws ValueError when it exceeds kMaxStringBytes (or 64 bits).
+ */
+inline std::size_t result_length(const char* name, std::size_t base, std::size_t count,
+                                 std::size_t unit) {
+    std::size_t extra = 0;
+    std::size_t total = 0;
+    if (__builtin_mul_overflow(count, unit, &extra) ||
+        __builtin_add_overflow(base, extra, &total) || total > kMaxStringBytes) [[unlikely]] {
+        string_too_long(name);
+    }
+    return total;
+}
+
+/**
+ * Most elements of the kernels that number elements or distinct values with 32-bit integers
+ * (sorting, distinct values, membership).
+ */
+inline constexpr std::int64_t kMaxIndexed = 0xffffffff;
+
+/** @throws ValueError naming `name` when `n` exceeds kMaxIndexed. */
+void check_indexed(std::int64_t n, const char* name);
+
+/**
  * A new C-contiguous string array whose elements are not initialized, with an empty heap of its
  * own.
  */
@@ -212,6 +254,79 @@ void for_blocks(std::int64_t n, std::int64_t block, F&& f, std::int64_t serial =
         return;
     }
     parallel_for(blocks, run);
+}
+
+/**
+ * Stable partition of elements 0 .. n into `parts` parts in two passes over blocks of `per`
+ * elements: `first(i)` gives the part of element i in the first pass (and may store what it
+ * computed), `again(i)` gives it once more in the second, where `place(i, position)` puts element
+ * i at its position. Parts follow each other in order and keep the element order inside, so the
+ * positions do not depend on the thread count. Returns the start of every part and then n.
+ *
+ * @pre n <= kMaxIndexed (positions are counted in 32 bits).
+ */
+template <class First, class Again, class Place>
+std::vector<std::size_t> partition(std::int64_t n, std::int64_t per, std::size_t parts,
+                                   First&& first, Again&& again, Place&& place) {
+    std::int64_t blocks = block_count(n, per);
+    // Per block and part: first the count, then the next position.
+    std::vector<std::uint32_t> next(static_cast<std::size_t>(blocks) * parts, 0);
+    for_blocks(n, per, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
+        std::uint32_t* h = next.data() + static_cast<std::size_t>(b) * parts;
+        for (std::int64_t i = begin; i < end; ++i) {
+            ++h[first(i)];
+        }
+    });
+    // Part-major, then block order.
+    std::vector<std::size_t> starts(parts + 1, 0);
+    std::size_t at = 0;
+    for (std::size_t p = 0; p < parts; ++p) {
+        starts[p] = at;
+        for (std::int64_t b = 0; b < blocks; ++b) {
+            std::uint32_t& slot = next[static_cast<std::size_t>(b) * parts + p];
+            std::uint32_t count = slot;
+            slot = static_cast<std::uint32_t>(at);
+            at += count;
+        }
+    }
+    starts[parts] = at;
+    for_blocks(n, per, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
+        std::uint32_t* h = next.data() + static_cast<std::size_t>(b) * parts;
+        for (std::int64_t i = begin; i < end; ++i) {
+            place(i, h[again(i)]++);
+        }
+    });
+    return starts;
+}
+
+/**
+ * A running count of the elements 0 .. n for which `flag(i)` holds, by blocks of `per` elements:
+ * counts per block and their running sum, then `ready(total)` with the number of flagged
+ * elements, then `visit(i, k)` for every element i with k the number of flagged elements up to
+ * and including i. The counts do not depend on the thread count.
+ */
+template <class Flag, class Ready, class Visit>
+void running_count(std::int64_t n, std::int64_t per, Flag&& flag, Ready&& ready, Visit&& visit) {
+    std::int64_t blocks = block_count(n, per);
+    std::vector<std::int64_t> before(static_cast<std::size_t>(blocks) + 1, 0);
+    for_blocks(n, per, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
+        std::int64_t d = 0;
+        for (std::int64_t i = begin; i < end; ++i) {
+            d += flag(i) ? 1 : 0;
+        }
+        before[static_cast<std::size_t>(b) + 1] = d;
+    });
+    for (std::size_t b = 0; b < static_cast<std::size_t>(blocks); ++b) {
+        before[b + 1] += before[b];
+    }
+    ready(before.back());
+    for_blocks(n, per, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
+        std::int64_t k = before[static_cast<std::size_t>(b)];
+        for (std::int64_t i = begin; i < end; ++i) {
+            k += flag(i) ? 1 : 0;
+            visit(i, k);
+        }
+    });
 }
 
 /**

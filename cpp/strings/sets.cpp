@@ -14,7 +14,6 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
-#include <numeric>
 #include <vector>
 
 #include "base/thread_pool.hpp"
@@ -66,6 +65,7 @@ std::uint32_t find_or_add(std::vector<Slot>& table, std::uint64_t h, const Strin
 } // namespace
 
 NDArray isin(const NDArray& x, const NDArray& values) {
+    check_indexed(values.size(), "isin");
     Column c(x.reshaped({x.size()}));
     Column v(values.reshaped({values.size()}));
     const StringElement* ve = v.elements();
@@ -121,9 +121,10 @@ Distinct first_unique(const NDArray& x) {
     std::int64_t n = c.size();
     const StringElement* e = c.elements();
     const StringHeap* heap = c.heap();
+    check_indexed(n, "unique");
     Distinct u;
     u.inverse.resize(static_cast<std::size_t>(n));
-    if (n < (std::int64_t{1} << 15)) {
+    if (n < kSerialValues) {
         std::vector<Slot> table = make_table(static_cast<std::size_t>(n));
         std::vector<std::int64_t>& firsts = u.first_index;
         for (std::int64_t i = 0; i < n; ++i) {
@@ -141,44 +142,27 @@ Distinct first_unique(const NDArray& x) {
     // copied together so that each partition reads its members sequentially.
     constexpr int kPartBits = 8;
     constexpr std::size_t kParts = std::size_t{1} << kPartBits;
-    std::vector<std::uint64_t> hashes(static_cast<std::size_t>(n));
-    std::int64_t per = std::max<std::int64_t>(kValueBlock, (n + 63) / 64);
-    std::int64_t blocks = block_count(n, per);
-    std::vector<std::uint32_t> counts(static_cast<std::size_t>(blocks) * kParts, 0);
-    for_blocks(n, per, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
-        std::uint32_t* h = counts.data() + static_cast<std::size_t>(b) * kParts;
-        for (std::int64_t i = begin; i < end; ++i) {
-            std::uint64_t v = hash_element(e[i], heap);
-            hashes[static_cast<std::size_t>(i)] = v;
-            ++h[v >> (64 - kPartBits)];
-        }
-    });
-    std::vector<std::size_t> starts(kParts + 1);
-    std::size_t at = 0;
-    for (std::size_t p = 0; p < kParts; ++p) {
-        starts[p] = at;
-        for (std::int64_t b = 0; b < blocks; ++b) {
-            std::uint32_t& slot = counts[static_cast<std::size_t>(b) * kParts + p];
-            std::uint32_t k = slot;
-            slot = static_cast<std::uint32_t>(at);
-            at += k;
-        }
-    }
-    starts[kParts] = at;
     struct Member {
         StringElement element;
         std::uint64_t hash;
         std::uint32_t index;
         std::uint32_t id; ///< Distinct value within the partition.
     };
+    std::vector<std::uint64_t> hashes(static_cast<std::size_t>(n));
     std::vector<Member> members(static_cast<std::size_t>(n));
-    for_blocks(n, per, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
-        std::uint32_t* h = counts.data() + static_cast<std::size_t>(b) * kParts;
-        for (std::int64_t i = begin; i < end; ++i) {
-            std::uint64_t v = hashes[static_cast<std::size_t>(i)];
-            members[h[v >> (64 - kPartBits)]++] = {e[i], v, static_cast<std::uint32_t>(i), 0};
-        }
-    });
+    std::int64_t per = std::max<std::int64_t>(kValueBlock, (n + 63) / 64);
+    std::vector<std::size_t> starts = partition(
+        n, per, kParts,
+        [&](std::int64_t i) {
+            std::uint64_t v = hash_element(e[i], heap);
+            hashes[static_cast<std::size_t>(i)] = v;
+            return v >> (64 - kPartBits);
+        },
+        [&](std::int64_t i) { return hashes[static_cast<std::size_t>(i)] >> (64 - kPartBits); },
+        [&](std::int64_t i, std::uint32_t at) {
+            members[at] = {e[i], hashes[static_cast<std::size_t>(i)], static_cast<std::uint32_t>(i),
+                           0};
+        });
     // Distinct values of each partition: the id of every member, and the first position and
     // count of each id.
     std::vector<std::vector<std::uint32_t>> part_firsts(kParts), part_counts(kParts);
@@ -219,30 +203,19 @@ Distinct first_unique(const NDArray& x) {
         }
     });
     // Global ids in order of first appearance: a running count of the first positions.
-    std::vector<std::int64_t> before(static_cast<std::size_t>(blocks) + 1, 0);
-    for_blocks(n, per, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
-        std::int64_t d = 0;
-        for (std::int64_t i = begin; i < end; ++i) {
-            d += is_first[static_cast<std::size_t>(i)];
-        }
-        before[static_cast<std::size_t>(b) + 1] = d;
-    });
-    std::partial_sum(before.begin(), before.end(), before.begin());
-    auto distinct = static_cast<std::size_t>(before.back());
-    u.first_index.resize(distinct);
-    u.counts.resize(distinct);
-    // The global id of every first position.
     std::vector<std::uint32_t> id_at(static_cast<std::size_t>(n));
-    for_blocks(n, per, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
-        std::int64_t g = before[static_cast<std::size_t>(b)];
-        for (std::int64_t i = begin; i < end; ++i) {
+    running_count(
+        n, per, [&](std::int64_t i) { return is_first[static_cast<std::size_t>(i)] != 0; },
+        [&](std::int64_t distinct) {
+            u.first_index.resize(static_cast<std::size_t>(distinct));
+            u.counts.resize(static_cast<std::size_t>(distinct));
+        },
+        [&](std::int64_t i, std::int64_t k) {
             if (is_first[static_cast<std::size_t>(i)] != 0) {
-                u.first_index[static_cast<std::size_t>(g)] = i;
-                id_at[static_cast<std::size_t>(i)] = static_cast<std::uint32_t>(g);
-                ++g;
+                u.first_index[static_cast<std::size_t>(k - 1)] = i;
+                id_at[static_cast<std::size_t>(i)] = static_cast<std::uint32_t>(k - 1);
             }
-        }
-    });
+        });
     // Each partition's ids as global ids, then the code of every member.
     parallel_for(static_cast<std::int64_t>(kParts), [&](std::int64_t p) {
         const std::vector<std::uint32_t>& firsts = part_firsts[static_cast<std::size_t>(p)];

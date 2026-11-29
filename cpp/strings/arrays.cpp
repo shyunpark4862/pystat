@@ -236,18 +236,7 @@ void equal_to_scalar(const Column& x, const StringElement& s, const StringHeap* 
 void compare(Binary op, const NDArray& a, const NDArray& b, const NDArray& r) {
     NDArray target = r.c_contiguous() ? r : NDArray::allocate(DType::Bool, r.shape());
     std::int64_t n = r.size();
-    auto column = [&](const NDArray& x) {
-        if (x.size() == 1) {
-            Column c(x);
-            c.broadcast_to(n);
-            return c;
-        }
-        if (x.shape() == r.shape()) {
-            return Column(x);
-        }
-        return Column(x.with_geometry(x.offset(), r.shape(), broadcast_strides(x, r.shape())));
-    };
-    Column ca = column(a), cb = column(b);
+    Column ca = broadcast_column(a, r.shape(), n), cb = broadcast_column(b, r.shape(), n);
     if (ca.broadcast() && !cb.broadcast()) {
         std::swap(ca, cb);
         op = mirrored(op);

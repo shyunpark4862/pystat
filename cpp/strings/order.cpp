@@ -14,7 +14,6 @@
 
 #include <algorithm>
 #include <cstring>
-#include <numeric>
 #include <vector>
 
 #include "base/error.hpp"
@@ -151,10 +150,7 @@ struct Sorted {
 /** The entries of `c` in sorted order. */
 Sorted sorted_entries(const Column& c) {
     std::int64_t n = c.size();
-    if (n > std::int64_t{0xffffffff}) {
-        throw ValueError("sort: string arrays of more than 2^32 elements cannot be sorted; sort "
-                         "smaller parts and merge them");
-    }
+    check_indexed(n, "sort");
     const StringElement* e = c.elements();
     const StringHeap* heap = c.heap();
     Sorted out;
@@ -173,39 +169,20 @@ Sorted sorted_entries(const Column& c) {
         sort_bucket(a, same, static_cast<std::size_t>(n), e, heap, stack, scratch, tmp);
         return out;
     }
-    // Counting pass by the top 16 bits of the key, in at most 16 blocks of the input.
+    // Distributed by the top 16 bits of the key, in at most 16 blocks of the input.
     std::int64_t per = std::max<std::int64_t>(kValueBlock, (n + 15) / 16);
-    std::int64_t blocks = block_count(n, per);
     std::vector<std::uint64_t> keys(static_cast<std::size_t>(n));
-    std::vector<std::uint32_t> counts(static_cast<std::size_t>(blocks) * kBuckets, 0);
-    for_blocks(n, per, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
-        std::uint32_t* h = counts.data() + static_cast<std::size_t>(b) * kBuckets;
-        for (std::int64_t i = begin; i < end; ++i) {
+    std::vector<std::size_t> starts = partition(
+        n, per, kBuckets,
+        [&](std::int64_t i) {
             std::uint64_t k = sort_key(e[i], heap, 0);
             keys[static_cast<std::size_t>(i)] = k;
-            ++h[k >> (64 - kBits)];
-        }
-    });
-    // Offsets: bucket-major, then block order, so each bucket keeps increasing indices.
-    std::vector<std::size_t> starts(kBuckets + 1, 0);
-    std::size_t at = 0;
-    for (std::size_t k = 0; k < kBuckets; ++k) {
-        starts[k] = at;
-        for (std::int64_t b = 0; b < blocks; ++b) {
-            std::uint32_t& slot = counts[static_cast<std::size_t>(b) * kBuckets + k];
-            std::uint32_t count = slot;
-            slot = static_cast<std::uint32_t>(at);
-            at += count;
-        }
-    }
-    starts[kBuckets] = at;
-    for_blocks(n, per, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
-        std::uint32_t* h = counts.data() + static_cast<std::size_t>(b) * kBuckets;
-        for (std::int64_t i = begin; i < end; ++i) {
-            std::uint64_t k = keys[static_cast<std::size_t>(i)];
-            a[h[k >> (64 - kBits)]++] = {k, static_cast<std::uint32_t>(i), e[i].length};
-        }
-    });
+            return k >> (64 - kBits);
+        },
+        [&](std::int64_t i) { return keys[static_cast<std::size_t>(i)] >> (64 - kBits); },
+        [&](std::int64_t i, std::uint32_t at) {
+            a[at] = {keys[static_cast<std::size_t>(i)], static_cast<std::uint32_t>(i), e[i].length};
+        });
     // Buckets in groups of about n / 256 entries, sorted in parallel.
     std::vector<std::size_t> group_start{0};
     std::size_t target = std::max<std::size_t>(static_cast<std::size_t>(n) / 256, 4096);
@@ -270,25 +247,13 @@ NDArray ranks(const NDArray& x) {
     std::int64_t n = c.size();
     NDArray out = NDArray::allocate(DType::Int64, x.shape());
     auto* o = reinterpret_cast<std::int64_t*>(out.data());
-    // Distinct strings per block of the sorted order, then their running sum.
-    std::int64_t blocks = block_count(n, kValueBlock);
-    std::vector<std::int64_t> first(static_cast<std::size_t>(blocks) + 1, 0);
-    for_blocks(n, kValueBlock, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
-        std::int64_t d = 0;
-        for (std::int64_t k = begin; k < end; ++k) {
-            d += same[static_cast<std::size_t>(k)] == 0 ? 1 : 0;
-        }
-        first[static_cast<std::size_t>(b) + 1] = d;
-    });
-    std::partial_sum(first.begin(), first.end(), first.begin());
-    for_blocks(n, kValueBlock, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
-        std::int64_t r = first[static_cast<std::size_t>(b)] - 1;
-        for (std::int64_t k = begin; k < end; ++k) {
-            const Entry& v = a[static_cast<std::size_t>(k)];
-            r += same[static_cast<std::size_t>(k)] == 0 ? 1 : 0;
-            o[v.index] = r;
-        }
-    });
+    // The rank of a string is the number of distinct strings up to it in the sorted order.
+    running_count(
+        n, kValueBlock, [&](std::int64_t k) { return same[static_cast<std::size_t>(k)] == 0; },
+        [](std::int64_t) {},
+        [&](std::int64_t k, std::int64_t distinct) {
+            o[a[static_cast<std::size_t>(k)].index] = distinct - 1;
+        });
     return out;
 }
 

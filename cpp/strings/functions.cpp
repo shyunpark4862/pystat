@@ -52,14 +52,7 @@ std::vector<Column> broadcast_columns(const std::vector<NDArray>& args, Shape& s
     std::vector<Column> cols;
     cols.reserve(args.size());
     for (const NDArray& a : args) {
-        if (a.size() == 1) {
-            cols.emplace_back(a);
-            cols.back().broadcast_to(n);
-        } else if (a.shape() == shape) {
-            cols.emplace_back(a);
-        } else {
-            cols.emplace_back(a.with_geometry(a.offset(), shape, broadcast_strides(a, shape)));
-        }
+        cols.push_back(broadcast_column(a, shape, n));
     }
     return cols;
 }
@@ -161,9 +154,9 @@ std::vector<utf8proc_int32_t>& utf32_scratch() {
 
 /**
  * utf8proc's decomposition with `options` followed by its re-encoding (what utf8proc_map does),
- * into the per-thread scratch; returns the UTF-8 bytes.
+ * into the per-thread scratch; returns the UTF-8 bytes. Errors name the function `name`.
  */
-std::string_view utf8proc_apply(std::string_view s, int options) {
+std::string_view utf8proc_apply(std::string_view s, int options, const char* name) {
     std::vector<utf8proc_int32_t>& buffer = utf32_scratch();
     const auto* p = reinterpret_cast<const utf8proc_uint8_t*>(s.data());
     auto len = static_cast<utf8proc_ssize_t>(s.size());
@@ -182,7 +175,8 @@ std::string_view utf8proc_apply(std::string_view s, int options) {
         n = utf8proc_reencode(buffer.data(), n, static_cast<unsigned>(options));
     }
     if (n < 0) {
-        throw ValueError(std::string("strings: ") + utf8proc_errmsg(n));
+        throw ValueError(std::string(name) + ": Unicode mapping failed (" + utf8proc_errmsg(n) +
+                         "); split the text into shorter strings");
     }
     return {reinterpret_cast<const char*>(buffer.data()), static_cast<std::size_t>(n)};
 }
@@ -244,7 +238,7 @@ StringElement map_case_element(StringAppender& app, std::int64_t b, const String
         return app.commit(b, s.size());
     }
     if constexpr (Map == CaseMap::Fold) {
-        std::string_view folded = utf8proc_apply(s, UTF8PROC_STABLE | UTF8PROC_CASEFOLD);
+        std::string_view folded = utf8proc_apply(s, UTF8PROC_STABLE | UTF8PROC_CASEFOLD, "lower");
         char* w = app.scratch(b, folded.size());
         std::memcpy(w, folded.data(), folded.size());
         return result_or_same(app, b, e, s, w, folded.size(), adopted);
@@ -399,7 +393,7 @@ NDArray normalize(const NDArray& x, int options) {
         if (element_is_ascii(e, s.data())) {
             return keep_substring(app, b, e, s.data(), s.data(), s.size(), adopt != nullptr);
         }
-        std::string_view r = utf8proc_apply(s, options);
+        std::string_view r = utf8proc_apply(s, options, "normalize");
         char* w = app.scratch(b, r.size());
         std::memcpy(w, r.data(), r.size());
         return result_or_same(app, b, e, s, w, r.size(), adopt != nullptr);
@@ -468,7 +462,7 @@ NDArray pad(const NDArray& x, std::int64_t width, Side side, std::string_view un
         auto missing = static_cast<std::size_t>(width - n);
         std::size_t before = side == Side::Left ? missing : side == Side::Right ? 0 : missing / 2;
         std::size_t u = unit.size();
-        std::size_t total = e.length + missing * u;
+        std::size_t total = result_length("pad", e.length, missing, u);
         char* w = app.scratch(b, total);
         char* p = w;
         if (u == 1) {
@@ -700,7 +694,8 @@ NDArray replace(const std::vector<NDArray>& args, std::int64_t limit) {
              at = f.find(s, e.length, at + old.size())) {
             ++hits;
         }
-        std::size_t total = e.length - hits * old.size() + hits * repl.size();
+        std::size_t total =
+            result_length("replace", e.length - hits * old.size(), hits, repl.size());
         char* w = app.scratch(b, total);
         char* p = w;
         std::size_t from = 0;
@@ -727,11 +722,11 @@ NDArray concat(const std::vector<NDArray>& args, std::string_view separator) {
     NDArray out = new_strings(shape);
     std::size_t sep = separator.size();
     fill_strings(out, nullptr, [&](StringAppender& app, std::int64_t b, std::int64_t i) {
-        std::size_t total = 0;
+        std::size_t parts = 0;
         for (const Column& c : cols) {
-            total += c[i].length;
+            parts += c[i].length;
         }
-        total += sep * (cols.size() - 1);
+        std::size_t total = result_length("concat", parts, cols.size() - 1, sep);
         char* w = app.scratch(b, total + kCopySlack);
         char* p = w;
         for (std::size_t k = 0; k < cols.size(); ++k) {
@@ -907,13 +902,13 @@ NDArray join(const NDArray& values, const NDArray& offsets, std::string_view sep
     const StringHeap* heap = col.heap();
     std::size_t sep = separator.size();
     fill_strings(out, nullptr, [&](StringAppender& app, std::int64_t b, std::int64_t i) {
-        std::size_t total = 0;
+        std::size_t parts = 0;
         for (std::int64_t k = o[i]; k < o[i + 1]; ++k) {
-            total += col[k].length;
+            parts += col[k].length;
         }
-        if (o[i + 1] > o[i]) {
-            total += sep * static_cast<std::size_t>(o[i + 1] - o[i] - 1);
-        }
+        std::size_t total =
+            result_length("join", parts,
+                          o[i + 1] > o[i] ? static_cast<std::size_t>(o[i + 1] - o[i] - 1) : 0, sep);
         char* w = app.scratch(b, total + kCopySlack);
         char* p = w;
         for (std::int64_t k = o[i]; k < o[i + 1]; ++k) {

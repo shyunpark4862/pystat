@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """pystat.strings: element-wise text functions with Unicode semantics from utf8proc."""
 
+import threading
 import unicodedata
 
 import numpy as np
@@ -72,6 +73,74 @@ def test_split_and_join_are_inverse():
     assert values(parts) == ["a", "", "b"]
     parts, _ = S.split(pyst.array(["a,b,c"]), separator=",", max_splits=1)
     assert values(parts) == ["a", "b,c"]
+
+
+def test_too_long_results_are_rejected_before_writing():
+    # Each result would exceed the 4 GiB limit of one string; the check comes before the bytes
+    # are written, so these return at once without touching that much memory.
+    with pytest.raises(ValueError, match="pad: a result string would be longer than 4 GiB"):
+        S.pad(pyst.array(["ab"]), 2**62 + 3, value="\U0001f600")
+    with pytest.raises(ValueError, match="pad: a result string would be longer than 4 GiB"):
+        S.pad(pyst.array(["ab"]), 2**33)
+    with pytest.raises(ValueError, match="replace: a result string"):
+        S.replace(pyst.array(["a" * 2**16]), "a", "b" * (2**16 + 1))
+    with pytest.raises(ValueError, match="join: a result string"):
+        S.join(pyst.array([""] * (2**20 + 1)), pyst.array([0, 2**20 + 1]), separator="s" * 2**12)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda x: S.length(x, unit=1),
+        lambda x: S.normalize(x, form=None),
+        lambda x: S.strip(x, side=1),
+        lambda x: S.pad(x, 3, side=b"left"),
+        lambda x: S.pad(x, 3, value=0),
+        lambda x: S.concat([x, x], separator=1),
+        lambda x: S.split(x, separator=3),
+        lambda x: S.join(*S.split(x), separator=1),
+    ],
+)
+def test_option_of_the_wrong_type_is_a_type_error(call):
+    with pytest.raises(TypeError, match=r"^\w+: '\w+' must be a str, got \w+; pass a str"):
+        call(pyst.array(["a b"]))
+
+
+def test_argument_errors_name_the_function_and_parameter():
+    with pytest.raises(TypeError, match=r"^concat: 'arrays' must be"):
+        S.concat([pyst.array(["a"]), 1])
+    with pytest.raises(TypeError, match=r"^concat: "):
+        S.concat(pyst.array(["a"]))
+    with pytest.raises(TypeError, match="join: offsets must be an int64 array, got dtype int32"):
+        S.join(pyst.array(["a"]), pyst.array([0, 1], dtype="int32"))
+    with pytest.raises(ValueError, match="join: offsets must be one-dimensional"):
+        S.join(pyst.array(["a"]), pyst.array([[0, 1]]))
+
+
+def test_kernels_read_strings_assigned_while_they_run():
+    # Assignment from another thread appends heap blocks after a kernel took its snapshot of the
+    # input's blocks (a string this long takes a block of its own); the kernel reads strings in
+    # those blocks through the heap.
+    x = pyst.array([f"a string long enough for the heap {k}" for k in range(200_000)])
+    long = "é" * 300_000
+    stop = threading.Event()
+
+    def assign():
+        for k in range(200):
+            if stop.is_set():
+                return
+            x[(k * 7919) % x.size] = long
+
+    worker = threading.Thread(target=assign)
+    worker.start()
+    try:
+        while worker.is_alive():
+            lengths = S.length(x)
+            S.upper(x)
+    finally:
+        stop.set()
+        worker.join()
+    assert set(np.unique(np.asarray(lengths))) <= {35, 36, 37, 38, 39, 40, 41, 300_000}
 
 
 THREADS = (1, 3, 10)

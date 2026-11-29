@@ -47,6 +47,17 @@ NDArray text_arg(nb::handle value, const char* name, const char* parameter) {
                     nb::type_name(value.type()).c_str() + array_hint(value, parameter));
 }
 
+/** A str option, or TypeError naming the function `name` and the option. */
+std::string str_option(nb::handle value, const char* name, const char* parameter,
+                       const char* example) {
+    if (scalar_kind(value) != PyScalar::Str) {
+        throw TypeError(std::string(name) + ": '" + parameter + "' must be a str, got " +
+                        nb::type_name(value.type()).c_str() + "; pass a str, for example " +
+                        parameter + "=" + example);
+    }
+    return nb::cast<std::string>(value);
+}
+
 std::vector<utf8proc_int32_t> code_points(std::string_view s) {
     std::vector<utf8proc_int32_t> out;
     const auto* p = reinterpret_cast<const utf8proc_uint8_t*>(s.data());
@@ -98,7 +109,8 @@ void bind_strings(nb::module_& parent) {
 
     m.def(
         "length",
-        [](nb::handle x, const std::string& unit) {
+        [](nb::handle x, nb::handle unit_value) {
+            std::string unit = str_option(unit_value, "length", "unit", "\"bytes\"");
             if (unit != "code_points" && unit != "bytes") {
                 throw ValueError("length: unit must be \"code_points\" or \"bytes\", got \"" +
                                  unit + "\"; pass unit=\"code_points\" or unit=\"bytes\"");
@@ -106,7 +118,7 @@ void bind_strings(nb::module_& parent) {
             NDArray a = text_arg(x, "length", "x");
             return run(a.size(), [&] { return strings::length(a, unit == "bytes"); });
         },
-        nb::arg("x"), nb::kw_only(), nb::arg("unit") = "code_points",
+        nb::arg("x"), nb::kw_only(), nb::arg("unit").none() = "code_points",
         "Length of each string in code points (or bytes of UTF-8).");
 
     m.def(
@@ -134,7 +146,8 @@ void bind_strings(nb::module_& parent) {
 
     m.def(
         "normalize",
-        [](nb::handle x, const std::string& form) {
+        [](nb::handle x, nb::handle form_value) {
+            std::string form = str_option(form_value, "normalize", "form", "\"NFC\"");
             int options = UTF8PROC_STABLE;
             if (form == "NFC") {
                 options |= UTF8PROC_COMPOSE;
@@ -152,11 +165,12 @@ void bind_strings(nb::module_& parent) {
             NDArray a = text_arg(x, "normalize", "x");
             return run(a.size(), [&] { return strings::normalize(a, options); });
         },
-        nb::arg("x"), nb::kw_only(), nb::arg("form") = "NFC", "Unicode normalization form.");
+        nb::arg("x"), nb::kw_only(), nb::arg("form").none() = "NFC", "Unicode normalization form.");
 
     m.def(
         "strip",
-        [](nb::handle x, nb::handle chars, const std::string& side) {
+        [](nb::handle x, nb::handle chars, nb::handle side_value) {
+            std::string side = str_option(side_value, "strip", "side", "\"left\"");
             if (side != "both" && side != "left" && side != "right") {
                 throw ValueError("strip: side must be \"both\", \"left\" or \"right\", got \"" +
                                  side + "\"; pass one of these, for example side=\"left\"");
@@ -173,13 +187,15 @@ void bind_strings(nb::module_& parent) {
             bool left = side != "right", right = side != "left";
             return run(a.size(), [&] { return strings::strip(a, set, left, right); });
         },
-        nb::arg("x"), nb::kw_only(), nb::arg("chars") = nb::none(), nb::arg("side") = "both",
+        nb::arg("x"), nb::kw_only(), nb::arg("chars") = nb::none(), nb::arg("side").none() = "both",
         "Remove white space (or the given characters) from one or both ends.");
 
     m.def(
         "pad",
-        [](nb::handle x, nb::handle width_value, const std::string& side, const std::string& fill) {
-            std::int64_t width = index_arg(width_value, "pad", "length");
+        [](nb::handle x, nb::handle length_value, nb::handle side_value, nb::handle fill_value) {
+            std::int64_t width = index_arg(length_value, "pad", "length");
+            std::string side = str_option(side_value, "pad", "side", "\"right\"");
+            std::string fill = str_option(fill_value, "pad", "value", "\"0\"");
             if (side != "both" && side != "left" && side != "right") {
                 throw ValueError("pad: side must be \"left\", \"right\" or \"both\", got \"" +
                                  side + "\"; pass one of these, for example side=\"right\"");
@@ -194,9 +210,9 @@ void bind_strings(nb::module_& parent) {
                                                     : strings::Side::Both;
             return run(a.size(), [&] { return strings::pad(a, width, where, fill); });
         },
-        nb::arg("x"), nb::arg("length"), nb::kw_only(), nb::arg("side") = "left",
-        nb::arg("value") = " ",
-        "Pad to at least `width` code points; side=\"left\" pads before the text.");
+        nb::arg("x"), nb::arg("length"), nb::kw_only(), nb::arg("side").none() = "left",
+        nb::arg("value").none() = " ",
+        "Pad to at least `length` code points; side=\"left\" pads before the text.");
 
     m.def(
         "contains",
@@ -253,7 +269,7 @@ void bind_strings(nb::module_& parent) {
         },
         nb::arg("x"), nb::arg("old"), nb::arg("new"), nb::kw_only(),
         nb::arg("max_replacements") = nb::none(),
-        "Replace occurrences of `old` with `new`, at most `count` times when given.");
+        "Replace occurrences of `old` with `new`, at most `max_replacements` times when given.");
 
     m.def(
         "slice",
@@ -273,11 +289,12 @@ void bind_strings(nb::module_& parent) {
 
     m.def(
         "concat",
-        [](nb::handle arrays_value, const std::string& sep) {
-            nb::tuple xs = sequence_arg(arrays_value, "strings.concat", "arrays");
+        [](nb::handle arrays_value, nb::handle separator_value) {
+            nb::tuple xs = sequence_arg(arrays_value, "concat", "arrays");
+            std::string sep = str_option(separator_value, "concat", "separator", "\", \"");
             std::vector<NDArray> args;
             for (nb::handle h : xs) {
-                args.push_back(text_arg(h, "concat", "xs"));
+                args.push_back(text_arg(h, "concat", "arrays"));
             }
             if (args.empty()) {
                 throw ValueError("concat: needs at least one array; pass a non-empty list of "
@@ -285,7 +302,7 @@ void bind_strings(nb::module_& parent) {
             }
             return run(joint_size(args), [&] { return strings::concat(args, sep); });
         },
-        nb::arg("arrays"), nb::kw_only(), nb::arg("separator") = "",
+        nb::arg("arrays"), nb::kw_only(), nb::arg("separator").none() = "",
         "Element-wise concatenation of the strings of several arrays (a list or tuple), with "
         "`separator` between the parts.");
 
@@ -299,7 +316,7 @@ void bind_strings(nb::module_& parent) {
             }
             std::optional<std::string> sep;
             if (!sep_value.is_none()) {
-                sep = nb::cast<std::string>(sep_value);
+                sep = str_option(sep_value, "split", "separator", "\",\"");
                 if (sep->empty()) {
                     throw ValueError(
                         "split: separator must not be empty; leave it out to split at whitespace");
@@ -314,26 +331,32 @@ void bind_strings(nb::module_& parent) {
         nb::arg("x"), nb::kw_only(), nb::arg("separator") = nb::none(),
         nb::arg("max_splits") = nb::none(),
         "Split each string; returns (values, offsets): the parts of string i are "
-        "values[offsets[i]:offsets[i + 1]]. Without sep, runs of white space separate parts.");
+        "values[offsets[i]:offsets[i + 1]]. Without `separator`, runs of white space separate "
+        "parts.");
 
     m.def(
         "join",
-        [](nb::handle values_value, nb::handle offsets_value, const std::string& sep) {
+        [](nb::handle values_value, nb::handle offsets_value, nb::handle separator_value) {
             NDArray values = text_arg(values_value, "join", "values");
             if (!nb::isinstance<NDArray>(offsets_value)) {
                 throw TypeError("join: offsets must be an int64 array; pass the offsets "
                                 "returned by pyst.strings.split");
             }
             NDArray offsets = nb::cast<NDArray>(offsets_value);
-            if (offsets.dtype() != DType::Int64 || offsets.ndim() != 1 || offsets.size() < 1) {
-                throw ValueError(
-                    "join: offsets must be a one-dimensional int64 array with at "
-                    "least one entry; pass the offsets returned by pyst.strings.split");
+            if (offsets.dtype() != DType::Int64) {
+                throw TypeError("join: offsets must be an int64 array, got dtype " +
+                                std::string(info(offsets.dtype()).name) +
+                                "; pass the offsets returned by pyst.strings.split");
             }
+            if (offsets.ndim() != 1 || offsets.size() < 1) {
+                throw ValueError("join: offsets must be one-dimensional with at least one entry; "
+                                 "pass the offsets returned by pyst.strings.split");
+            }
+            std::string sep = str_option(separator_value, "join", "separator", "\" \"");
             return maybe_without_gil(values.size(),
                                      [&] { return strings::join(values, offsets, sep); });
         },
-        nb::arg("values"), nb::arg("offsets"), nb::kw_only(), nb::arg("separator") = "",
+        nb::arg("values"), nb::arg("offsets"), nb::kw_only(), nb::arg("separator").none() = "",
         "Join segments values[offsets[i]:offsets[i + 1]] into one string each, the inverse of "
         "split.");
 
