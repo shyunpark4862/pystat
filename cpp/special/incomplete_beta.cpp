@@ -7,10 +7,14 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <utility>
+
+#include <arm_neon.h>
 
 #include "special/approx.hpp"
 #include "special/batch.hpp"
@@ -285,6 +289,126 @@ struct Shift {
 constexpr double kFastLow = 1e-3;
 constexpr double kFastHigh = 1e5;
 
+/** Two double-doubles in the lanes of NEON vectors, for the log Gamma parts of a and b. */
+struct DDPair {
+    float64x2_t hi;
+    float64x2_t lo;
+};
+
+inline DDPair two_sum_pair(float64x2_t a, float64x2_t b) {
+    float64x2_t s = vaddq_f64(a, b);
+    float64x2_t v = vsubq_f64(s, a);
+    return {s, vaddq_f64(vsubq_f64(a, vsubq_f64(s, v)), vsubq_f64(b, v))};
+}
+
+inline DDPair quick_two_sum_pair(float64x2_t a, float64x2_t b) {
+    float64x2_t s = vaddq_f64(a, b);
+    return {s, vsubq_f64(b, vsubq_f64(s, a))};
+}
+
+inline DDPair two_prod_pair(float64x2_t a, float64x2_t b) {
+    float64x2_t p = vmulq_f64(a, b);
+    return {p, vfmaq_f64(vnegq_f64(p), a, b)};
+}
+
+/** The product of the double-doubles of the lanes, as operator* of two DD. */
+inline DDPair multiply_pair(DDPair a, DDPair b) {
+    DDPair p = two_prod_pair(a.hi, b.hi);
+    return quick_two_sum_pair(
+        p.hi, vaddq_f64(p.lo, vaddq_f64(vmulq_f64(a.hi, b.lo), vmulq_f64(a.lo, b.hi))));
+}
+
+/** Product::multiply in both lanes. */
+inline void multiply_product(DDPair& product, DDPair f) {
+    float64x2_t p = vmulq_f64(product.hi, f.hi);
+    float64x2_t e = vfmaq_f64(vnegq_f64(p), product.hi, f.hi);
+    product.lo = vaddq_f64(e, vaddq_f64(vmulq_f64(product.lo, f.hi), vmulq_f64(product.hi, f.lo)));
+    product.hi = p;
+}
+
+/** detail::log_ext for the normal positive numbers of both lanes, in the same operations. */
+inline DDPair log_ext_pair(float64x2_t x) {
+    uint64x2_t bits = vreinterpretq_u64_f64(x);
+    float64x2_t e =
+        vcvtq_f64_s64(vsubq_s64(vreinterpretq_s64_u64(vshrq_n_u64(bits, 52)), vdupq_n_s64(1023)));
+    uint64x2_t index = vandq_u64(vshrq_n_u64(bits, 45), vdupq_n_u64(127));
+    auto i0 = static_cast<std::size_t>(vgetq_lane_u64(index, 0));
+    auto i1 = static_cast<std::size_t>(vgetq_lane_u64(index, 1));
+    float64x2_t c = {kLogTableC[i0], kLogTableC[i1]};
+    float64x2_t table_hi = {kLogTableHi[i0], kLogTableHi[i1]};
+    float64x2_t table_lo = {kLogTableLo[i0], kLogTableLo[i1]};
+    float64x2_t m = vreinterpretq_f64_u64(vorrq_u64(
+        vandq_u64(bits, vdupq_n_u64(0x000fffffffffffffULL)), vdupq_n_u64(0x3ff0000000000000ULL)));
+    float64x2_t r = vfmaq_f64(vdupq_n_f64(-1.0), m, c);
+    auto step = [&](float64x2_t acc, double k) {
+        return vfmaq_f64(vdupq_n_f64(k), r, acc);
+    };
+    float64x2_t q = step(vdupq_n_f64(1.0 / 9.0), -1.0 / 8.0);
+    q = step(q, 1.0 / 7.0);
+    q = step(q, -1.0 / 6.0);
+    q = step(q, 1.0 / 5.0);
+    q = step(q, -1.0 / 4.0);
+    q = step(q, 1.0 / 3.0);
+    q = step(q, -0.5);
+    q = vmulq_f64(q, vmulq_f64(r, r));
+    DDPair a = two_prod_pair(e, vdupq_n_f64(kLn2.hi));
+    DDPair b = two_sum_pair(a.hi, table_hi);
+    DDPair u = two_sum_pair(b.hi, r);
+    float64x2_t low =
+        vaddq_f64(vaddq_f64(vfmaq_f64(a.lo, e, vdupq_n_f64(kLn2.lo)), vaddq_f64(b.lo, table_lo)),
+                  vaddq_f64(u.lo, q));
+    return quick_two_sum_pair(u.hi, low);
+}
+
+/** shift_up of two float64 arguments, one per lane. */
+struct ShiftPair {
+    DDPair product;
+    float64x2_t k;
+    DDPair shifted;
+};
+
+inline ShiftPair shift_up_pair(float64x2_t z) {
+    float64x2_t one = vdupq_n_f64(1.0);
+    float64x2_t zero = vdupq_n_f64(0.0);
+    float64x2_t eight = vdupq_n_f64(8.0);
+    uint64x2_t small = vcltq_f64(z, eight);
+    float64x2_t n = vrndmq_f64(z);
+    float64x2_t f = vsubq_f64(z, n);
+    float64x2_t first = vbslq_f64(small, n, eight);
+    ShiftPair r{{one, zero}, vsubq_f64(eight, first), {z, zero}};
+    if ((vgetq_lane_u64(small, 0) | vgetq_lane_u64(small, 1)) == 0) {
+        return r;
+    }
+    for (int j = 0; j < 8; ++j) {
+        float64x2_t m = vdupq_n_f64(static_cast<double>(j));
+        float64x2_t s = vaddq_f64(m, f);
+        float64x2_t lo = vsubq_f64(f, vsubq_f64(s, m));
+        uint64x2_t take = vcgeq_f64(m, first);
+        multiply_product(r.product, {vbslq_f64(take, s, one), vbslq_f64(take, lo, zero)});
+    }
+    float64x2_t top = vaddq_f64(eight, f);
+    r.shifted = {vbslq_f64(small, top, z),
+                 vbslq_f64(small, vsubq_f64(f, vsubq_f64(top, eight)), zero)};
+    return r;
+}
+
+/** stirling_part of both lanes. */
+inline DDPair stirling_part_pair(DDPair z) {
+    const auto& poly = kStirlingScaled.pieces[0];
+    float64x2_t w = vdivq_f64(vdupq_n_f64(1.0), z.hi);
+    float64x2_t s =
+        vmulq_f64(vsubq_f64(vmulq_f64(w, w), vdupq_n_f64(poly.mid)), vdupq_n_f64(poly.scale));
+    float64x2_t p = vdupq_n_f64(poly.c[poly.c.size() - 1]);
+    for (std::size_t i = poly.c.size() - 1; i-- > 0;) {
+        p = vfmaq_f64(vdupq_n_f64(poly.c[i]), p, s);
+    }
+    float64x2_t mu = vmulq_f64(w, p);
+    DDPair lz = log_ext_pair(z.hi);
+    lz.lo = vfmaq_f64(lz.lo, z.lo, w);
+    DDPair l = multiply_pair(lz, {vsubq_f64(z.hi, vdupq_n_f64(0.5)), z.lo});
+    return {l.hi, vaddq_f64(l.lo, mu)};
+}
+
 /**
  * The part of the prefix that depends on a and b alone: -log B(a, b) from Stirling's series after
  * the upward shifts of a, b and a + b to [8, 9) (the terms -z cancel up to the integer shifts),
@@ -298,17 +422,17 @@ struct BetaPart {
 
 BetaPart beta_part(double a, double b) {
     DD s = two_sum(a, b);
-    Shift ha = shift_up({a, 0.0});
-    Shift hb = shift_up({b, 0.0});
+    ShiftPair h = shift_up_pair(float64x2_t{a, b});
     Shift hs = shift_up(s);
+    DDPair st = stirling_part_pair(h.shifted);
     BetaPart r;
-    r.num = ha.product;
-    r.num.multiply({hb.product.hi, hb.product.lo});
+    r.num = {vgetq_lane_f64(h.product.hi, 0), vgetq_lane_f64(h.product.lo, 0)};
+    r.num.multiply({vgetq_lane_f64(h.product.hi, 1), vgetq_lane_f64(h.product.lo, 1)});
     r.den = hs.product;
     r.log.add(stirling_part(hs.shifted));
-    r.log.add(-stirling_part(ha.shifted));
-    r.log.add(-stirling_part(hb.shifted));
-    r.log.add({(ha.k + hb.k) - hs.k, 0.0});
+    r.log.add({-vgetq_lane_f64(st.hi, 0), -vgetq_lane_f64(st.lo, 0)});
+    r.log.add({-vgetq_lane_f64(st.hi, 1), -vgetq_lane_f64(st.lo, 1)});
+    r.log.add({(vgetq_lane_f64(h.k, 0) + vgetq_lane_f64(h.k, 1)) - hs.k, 0.0});
     r.log.add(-kHalfLogTwoPi);
     return r;
 }
@@ -408,8 +532,10 @@ double fraction_f64(double a, double b, double x, double y, double lambda, int l
         coefficient(k);
         double al = alpha[static_cast<std::size_t>(k)];
         double be = beta_[static_cast<std::size_t>(k)];
-        double a2 = std::fma(al, an, be * anp1);
-        double b2 = std::fma(al, bn, be * bnp1);
+        // The older convergents enter through the product, so that one fused multiply-add per
+        // step lies on the dependency chain.
+        double a2 = std::fma(be, anp1, al * an);
+        double b2 = std::fma(be, bnp1, al * bn);
         an = anp1;
         bn = bnp1;
         anp1 = a2;
@@ -423,11 +549,13 @@ double fraction_f64(double a, double b, double x, double y, double lambda, int l
             }
         }
         if ((k & 3) == 0) {
-            double inv = 1.0 / b2;
-            an *= inv;
-            bn *= inv;
-            anp1 *= inv;
-            bnp1 = 1.0;
+            // Rescaled by the power of two that brings b2 into [1, 2): exact, and no division.
+            auto e = (std::bit_cast<std::uint64_t>(b2) >> 52U) & 0x7ffU;
+            double scale = std::bit_cast<double>((0x7feULL - e) << 52U);
+            an *= scale;
+            bn *= scale;
+            anp1 *= scale;
+            bnp1 *= scale;
         }
     }
     if (steps == 0) {
