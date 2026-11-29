@@ -968,7 +968,7 @@
  "cholesky solve transpose": {
   "head": [
    {
-    "float": "0x1.dbcdd2de49e2cp-1"
+    "float": "0x1.dbcdd2de49e2dp-1"
    },
    {
     "float": "0x1.8a0e2c325d349p+0"
@@ -993,7 +993,7 @@
    }
   ],
   "ndarray": "float64",
-  "sha256": "a5946c59d42a180b7b02c7cac432a50cedaf8ad16f5444ed4de5b0bcac853d57",
+  "sha256": "76b783201b934b5e4d823e20ad256cf29723dd1ca3db27cb48250676d40a4bb5",
   "shape": [
    14400
   ]

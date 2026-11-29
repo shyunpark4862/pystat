@@ -9,6 +9,7 @@
  */
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <cstring>
@@ -759,6 +760,15 @@ void solve_one(const Symbolic& s, const T* L, B* x) {
         std::int64_t below = nrow - ncol;
         const T* Lq = L + s.value_ptr[u(q)];
         B* x1 = x + f;
+        if (ncol == 1) {
+            // A single column updates the rows below directly, without the gathered vector.
+            B v = x1[0] / widen<B>(Lq[0]);
+            x1[0] = v;
+            for (std::int64_t r = 0; r < below; ++r) {
+                x[rq[1 + r]] -= widen<B>(Lq[1 + r]) * v;
+            }
+            continue;
+        }
         t.assign(u(below), B{});
         for (std::int64_t j = 0; j < ncol; ++j) {
             const T* lj = Lq + j * nrow;
@@ -783,6 +793,25 @@ void solve_one(const Symbolic& s, const T* L, B* x) {
         std::int64_t below = nrow - ncol;
         const T* Lq = L + s.value_ptr[u(q)];
         B* x1 = x + f;
+        if (ncol == 1) {
+            // A single column reads the rows below in place instead of gathering them first.
+            const T* l2 = Lq + 1;
+            const std::int32_t* r2 = rq + 1;
+            B a0{}, a1{}, a2{}, a3{};
+            std::int64_t r = 0;
+            for (; r + 4 <= below; r += 4) {
+                a0 += widen<B>(conj_of(l2[r])) * x[r2[r]];
+                a1 += widen<B>(conj_of(l2[r + 1])) * x[r2[r + 1]];
+                a2 += widen<B>(conj_of(l2[r + 2])) * x[r2[r + 2]];
+                a3 += widen<B>(conj_of(l2[r + 3])) * x[r2[r + 3]];
+            }
+            for (; r < below; ++r) {
+                a0 += widen<B>(conj_of(l2[r])) * x[r2[r]];
+            }
+            B a = (a0 + a1) + (a2 + a3);
+            x1[0] = (x1[0] - a) / widen<B>(Lq[0]);
+            continue;
+        }
         t.resize(u(below));
         for (std::int64_t r = 0; r < below; ++r) {
             t[u(r)] = x[rq[ncol + r]];
@@ -882,6 +911,34 @@ DType solve_dtype(DType factor, DType b) {
 namespace {
 
 NDArray solve_once(const Factor& f, const NDArray& b, bool transpose);
+
+/** Rows of `bytes` bytes: to[i] = from[perm[i]], or to[perm[i]] = from[i] when `scatter`. */
+void permute_rows(char* to, const char* from, const std::int32_t* perm, std::int64_t n,
+                  std::int64_t bytes, bool scatter) {
+    auto rows = [&]<class W>() {
+        auto* t = reinterpret_cast<W*>(to);
+        const auto* f = reinterpret_cast<const W*>(from);
+        for (std::int64_t i = 0; i < n; ++i) {
+            if (scatter) {
+                t[perm[i]] = f[i];
+            } else {
+                t[i] = f[perm[i]];
+            }
+        }
+    };
+    if (bytes == 8) {
+        rows.template operator()<std::uint64_t>();
+    } else if (bytes == 16) {
+        rows.template operator()<std::array<std::uint64_t, 2>>();
+    } else if (bytes == 4) {
+        rows.template operator()<std::uint32_t>();
+    } else {
+        for (std::int64_t i = 0; i < n; ++i) {
+            std::int64_t a = scatter ? perm[i] : i, b = scatter ? i : perm[i];
+            std::memcpy(to + a * bytes, from + b * bytes, static_cast<std::size_t>(bytes));
+        }
+    }
+}
 
 /**
  * Iterative refinement of an LDL^T solution: the threshold pivoting (u = 0.01) can leave a
@@ -1052,10 +1109,7 @@ NDArray solve_once(const Factor& f, const NDArray& b, bool transpose) {
         }
         return x;
     }
-    for (std::int64_t i = 0; i < f.rows; ++i) {
-        std::memcpy(work.data() + i * k * item, bc.data() + s.perm[u(i)] * k * item,
-                    static_cast<std::size_t>(k * item));
-    }
+    permute_rows(work.data(), bc.data(), s.perm.data(), f.rows, k * item, false);
     bool conjugate = transpose && (d == DType::Complex64 || d == DType::Complex128);
     if (f.kind == FactorKind::IncompleteLu || f.kind == FactorKind::IncompleteCholesky) {
         bool hermitian = f.kind == FactorKind::IncompleteCholesky;
@@ -1096,10 +1150,7 @@ NDArray solve_once(const Factor& f, const NDArray& b, bool transpose) {
                 }
             });
         });
-    for (std::int64_t i = 0; i < f.rows; ++i) {
-        std::memcpy(x.data() + s.perm[u(i)] * k * item, work.data() + i * k * item,
-                    static_cast<std::size_t>(k * item));
-    }
+    permute_rows(x.data(), work.data(), s.perm.data(), f.rows, k * item, true);
     return x;
 }
 
