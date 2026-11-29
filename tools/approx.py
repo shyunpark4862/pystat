@@ -26,6 +26,9 @@ polynomials of an analytic function (``f``: ``erfcx`` or ``rgamma``) over the sq
 side ``step`` that tile ``x`` by ``y`` in the complex plane: on each cell the polynomial is in
 s = (z - centre) * 2 / step with ``terms`` coefficients, and the reported error bounds the
 neglected tail on the cell relative to the smallest |f| at its centre and corners.
+An entry with ``kind = "temme_gamma"`` is the table of the coefficients c_k(eta) of Temme's
+uniform expansion of the incomplete gamma function as power series in eta, each truncated
+where its terms stay below ``threshold`` for |eta| <= ``eta`` and a >= ``a_min``.
 
 ``--check`` exits with status 1 when the committed file differs from what the specification gives.
 """
@@ -250,6 +253,94 @@ def _complex_taylor(name: str, entry: dict) -> tuple[str, float]:
     return text, worst
 
 
+def _series_mul(p: list, q: list, n: int) -> list:
+    from fractions import Fraction
+
+    r = [Fraction(0)] * n
+    for i, a in enumerate(p[:n]):
+        if a:
+            for j, b in enumerate(q[: n - i]):
+                r[i + j] += a * b
+    return r
+
+
+def _temme_gamma(name: str, entry: dict) -> str:
+    """Temme's coefficients (DLMF 8.12.8, 8.12.9) exactly in rationals, then rounded:
+    c_0 = 1/(lambda - 1) - 1/eta and c_k = c_(k-1)'(eta) / eta + (-1)^k g_k / (lambda - 1), with
+    eta^2 / 2 = lambda - 1 - log lambda and g_k the coefficients of Stirling's series of Gamma."""
+    from fractions import Fraction
+    from math import comb, factorial
+
+    rows = entry["terms"]
+    n = 2 * rows + 30
+    # eta = mu sqrt(2 (mu - log1p mu) / mu^2), mu = lambda - 1; the square root of a series with
+    # constant term 1 term by term.
+    inner = [Fraction(2 * (-1) ** k, k + 2) for k in range(n)]
+    root = [Fraction(1)] + [Fraction(0)] * (n - 1)
+    for k in range(1, n):
+        root[k] = (inner[k] - sum(root[j] * root[k - j] for j in range(1, k))) / 2
+    eta_of_mu = [Fraction(0)] + root[: n - 1]
+    # Reversion: mu(eta), term by term from eta(mu(eta)) = eta.
+    mu = [Fraction(0), Fraction(1)] + [Fraction(0)] * (n - 2)
+    for k in range(2, n):
+        composed = [Fraction(0)] * (k + 1)
+        power = [Fraction(1)] + [Fraction(0)] * k
+        for j in range(1, k + 1):
+            power = _series_mul(power, mu, k + 1)
+            composed = [c + eta_of_mu[j] * v for c, v in zip(composed, power, strict=True)]
+        mu[k] = -composed[k]
+    # 1 / mu = (1 / eta) / (mu / eta): inv[j] is the coefficient of eta^(j - 1).
+    ratio = mu[1:]
+    inv = [Fraction(1)] + [Fraction(0)] * (n - 2)
+    for k in range(1, n - 1):
+        inv[k] = -sum(ratio[j] * inv[k - j] for j in range(1, k + 1))
+    # Stirling's coefficients g_k: the exponential of sum B_2j / (2j (2j - 1)) w^(2j - 1).
+    bern = [Fraction(1)]
+    for k in range(1, 2 * rows + 2):
+        bern.append(-sum(comb(k + 1, j) * bern[j] for j in range(k)) / (k + 1))
+    log_series = [Fraction(0)] * (rows + 1)
+    for j in range(1, rows + 1):
+        if 2 * j - 1 <= rows:
+            log_series[2 * j - 1] = bern[2 * j] / (2 * j * (2 * j - 1))
+    g = [Fraction(1)] + [Fraction(0)] * rows
+    term = [Fraction(1)] + [Fraction(0)] * rows
+    for k in range(1, rows + 1):
+        term = _series_mul(term, log_series, rows + 1)
+        g = [a + b / factorial(k) for a, b in zip(g, term, strict=True)]
+    coefficients = [inv[1:]]
+    for k in range(1, rows):
+        c = coefficients[-1]
+        derivative = [i * c[i] for i in range(1, len(c))]
+        if derivative[0] + (-1) ** k * g[k] != 0:
+            raise ArithmeticError(f"{name}: c_{k} is not analytic at eta = 0")
+        coefficients.append(
+            [derivative[i + 1] + (-1) ** k * g[k] * inv[i + 1] for i in range(len(derivative) - 2)]
+        )
+    eta, a_min, threshold = float(entry["eta"]), float(entry["a_min"]), float(entry["threshold"])
+    lengths = []
+    for k, c in enumerate(coefficients):
+        size = 0
+        for i, v in enumerate(c):
+            if abs(float(v)) * eta**i / a_min**k > threshold:
+                size = i + 1
+        if size >= len(c):
+            raise ArithmeticError(f"{name}: c_{k} needs more terms")
+        lengths.append(size)
+    width = max(lengths)
+    table = []
+    for size, c in zip(lengths, coefficients, strict=True):
+        values = [float(v) for v in c[:size]] + [0.0] * (width - size)
+        table.append("    {" + ", ".join(v.hex() for v in values) + "},")
+    kind = f"std::array<std::array<double, {width}>, {rows}>"
+    sizes = ", ".join(str(v) for v in lengths)
+    return (
+        f"// {name}: Temme's c_k(eta), coefficients of eta^0 .. eta^{width - 1}, for |eta| <= {eta}"
+        f" and a >= {a_min}.\n"
+        f"inline constexpr {kind} {_ident(name)}{{{{\n" + "\n".join(table) + "\n}};\n"
+        f"inline constexpr std::array<int, {rows}> {_ident(name)}Sizes{{{sizes}}};\n"
+    )
+
+
 def _ident(name: str) -> str:
     return "k" + "".join(part.capitalize() for part in name.split("_"))
 
@@ -292,6 +383,9 @@ def _render(spec_path: object) -> str:
             text, worst = _complex_taylor(name, entry)
             print(f"{name}: tail {worst:.2e}", file=sys.stderr)
             parts.append(text)
+            continue
+        if entry.get("kind") == "temme_gamma":
+            parts.append(_temme_gamma(name, entry))
             continue
         text, degree, worst = _generate(name, entry)
         print(f"{name}: degree {degree}, relative error {worst:.2e}", file=sys.stderr)

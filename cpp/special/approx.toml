@@ -528,3 +528,21 @@ terms = 20
 [erf_maclaurin]
 values = "2 / sqrt(pi) * (1 - 2 * (k - 2 * floor(k / 2))) / (gamma(k + 1) * (2 * k + 1))"
 k = [0, 18]
+
+# --- incomplete gamma: Temme's uniform expansion ---------------------------------------------------
+
+# c_0 .. c_12 for a >= 20 and |lambda - 1| <= 0.4 (|eta| <= 0.4715); the first omitted term is
+# below 1e-18.
+[temme_gamma_c]
+kind = "temme_gamma"
+terms = 13
+eta = 0.4715
+a_min = 20.0
+threshold = 1e-19
+
+# (mu - log1p(mu)) / mu^2, so that eta^2 / 2 = lambda - 1 - log lambda keeps its relative accuracy
+# as mu = lambda - 1 approaches 0.
+[log1pmx_ratio]
+f = "(x - log(1 + x)) / (x * x)"
+breaks = [-0.40625, -0.1875, 0.0, 0.1875, 0.40625]
+tolerance = 1e-18
