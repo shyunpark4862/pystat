@@ -13,6 +13,8 @@
 #include "array/cast.hpp"
 #include "array/indexing.hpp"
 #include "base/error.hpp"
+#include "base/small_vector.hpp"
+#include "bind/bindings.hpp"
 #include "bind/convert.hpp"
 
 namespace pyst::bind {
@@ -37,7 +39,8 @@ NDArray as_int64(const NDArray& a) {
 }
 
 Selection plan(const NDArray& a, nb::handle key, const char* function) {
-    std::vector<nb::handle> parts;
+    // Keys are short: neither list allocates for keys of up to eight parts and axes.
+    SmallVector<nb::handle, 8> parts;
     if (PyTuple_Check(key.ptr())) {
         for (nb::handle h : nb::borrow<nb::tuple>(key)) {
             parts.push_back(h);
@@ -47,9 +50,8 @@ Selection plan(const NDArray& a, nb::handle key, const char* function) {
     }
     int consumed = 0;
     for (nb::handle h : parts) {
-        if (nb::isinstance<NDArray>(h)) {
-            NDArray idx = nb::cast<NDArray>(h);
-            consumed += idx.dtype() == DType::Bool ? idx.ndim() : 1;
+        if (const NDArray* idx = array_ptr(h)) {
+            consumed += idx->dtype() == DType::Bool ? idx->ndim() : 1;
         } else if (h.ptr() != Py_Ellipsis && !h.is_none()) {
             ++consumed;
         }
@@ -64,7 +66,7 @@ Selection plan(const NDArray& a, nb::handle key, const char* function) {
     }
     Selection s;
     s.offset = a.offset();
-    std::vector<Axis> axes;
+    SmallVector<Axis, 8> axes;
     std::size_t axis = 0;
     for (nb::handle h : parts) {
         PyObject* o = h.ptr();
@@ -84,8 +86,8 @@ Selection plan(const NDArray& a, nb::handle key, const char* function) {
             s.offset += start * a.strides()[axis];
             axes.push_back({step * a.strides()[axis], n, -1});
             ++axis;
-        } else if (nb::isinstance<NDArray>(h)) {
-            NDArray idx = nb::cast<NDArray>(h);
+        } else if (const NDArray* index = array_ptr(h)) {
+            const NDArray& idx = *index;
             if (idx.dtype() == DType::Bool) {
                 for (int d = 0; d < idx.ndim(); ++d) {
                     if (idx.shape()[static_cast<std::size_t>(d)] !=
@@ -181,15 +183,71 @@ Selection plan(const NDArray& a, nb::handle key, const char* function) {
 /** Above this many selected elements the kernels run without the GIL. */
 constexpr std::int64_t kReleaseElements = std::int64_t{1} << 15;
 
+/** At most this many positions take the direct path of a vector indexed by one int64 array. */
+constexpr std::int64_t kDirectElements = 4096;
+
+/**
+ * The int64 index array that alone indexes the vector `a` with few enough positions for the
+ * direct path, or null. The direct path gives what the Selection kernels give, serially.
+ */
+const NDArray* direct_index(const NDArray& a, nb::handle key) {
+    const NDArray* idx = array_ptr(key);
+    if (idx == nullptr || a.ndim() != 1 || idx->dtype() != DType::Int64 || !idx->c_contiguous() ||
+        idx->size() > kDirectElements) {
+        return nullptr;
+    }
+    return idx;
+}
+
+/** The first index of `idx` outside [-extent, extent), in order. */
+IndexFault direct_fault(const std::int64_t* idx, std::int64_t n, std::int64_t extent) {
+    bool bad = false;
+    for (std::int64_t k = 0; k < n; ++k) {
+        bad |= idx[k] < -extent || idx[k] >= extent;
+    }
+    if (!bad) {
+        return {};
+    }
+    for (std::int64_t k = 0;; ++k) {
+        if (idx[k] < -extent || idx[k] >= extent) {
+            return {true, idx[k], extent};
+        }
+    }
+}
+
+/** Call `f` with an empty value of the unsigned type of `itemsize` bytes, or false. */
+template <class F>
+bool with_item(std::int64_t itemsize, F&& f) {
+    struct Item16 {
+        std::uint64_t lo, hi;
+    };
+    switch (itemsize) {
+    case 1:
+        f(std::uint8_t{});
+        return true;
+    case 4:
+        f(std::uint32_t{});
+        return true;
+    case 8:
+        f(std::uint64_t{});
+        return true;
+    case 16:
+        f(Item16{});
+        return true;
+    default:
+        return false;
+    }
+}
+
 } // namespace
 
 bool has_array_index(nb::handle key) {
-    if (nb::isinstance<NDArray>(key)) {
+    if (array_ptr(key) != nullptr) {
         return true;
     }
     if (PyTuple_Check(key.ptr())) {
         for (nb::handle h : nb::borrow<nb::tuple>(key)) {
-            if (nb::isinstance<NDArray>(h)) {
+            if (array_ptr(h) != nullptr) {
                 return true;
             }
         }
@@ -198,6 +256,27 @@ bool has_array_index(nb::handle key) {
 }
 
 NDArray gather(const NDArray& a, nb::handle key) {
+    if (const NDArray* index = direct_index(a, key)) {
+        const auto* idx = reinterpret_cast<const std::int64_t*>(index->data());
+        const std::int64_t n = index->size(), extent = a.shape()[0], stride = a.strides()[0];
+        IndexFault fault = direct_fault(idx, n, extent);
+        if (fault.found) {
+            raise_fault(fault, "__getitem__");
+        }
+        NDArray out = NDArray::allocate(a.dtype(), index->shape());
+        out.share_strings(a);
+        const char* origin = a.data();
+        char* dst = out.data();
+        if (with_item(a.itemsize(), [&]<class T>(T) {
+                for (std::int64_t k = 0; k < n; ++k) {
+                    std::int64_t i = idx[k] < 0 ? idx[k] + extent : idx[k];
+                    std::memcpy(dst + k * static_cast<std::int64_t>(sizeof(T)), origin + i * stride,
+                                sizeof(T));
+                }
+            })) {
+            return out;
+        }
+    }
     Selection s = plan(a, key, "__getitem__");
     NDArray out = NDArray::allocate(a.dtype(), s.result_shape());
     out.share_strings(a);
@@ -220,16 +299,19 @@ void scatter(const NDArray& a, nb::handle key, nb::handle value) {
         throw ValueError("assignment: the array is read-only; assign into a writeable copy made "
                          "with x.copy()");
     }
-    Selection s = plan(a, key, "assignment");
+    const NDArray* direct = direct_index(a, key);
+    Selection s = direct != nullptr ? Selection{} : plan(a, key, "assignment");
     WarningFlags flags;
     // The value is used where it lies when it already has the result's layout; a single element
     // is written to every selected position without a temporary of the result's size.
     NDArray source;
+    ScalarElement element;
+    bool on_stack = false;
     bool scalar = false;
     std::int64_t selected = 0;
-    if (nb::isinstance<NDArray>(value)) {
-        NDArray v = nb::cast<NDArray>(value);
-        Shape result = s.result_shape();
+    if (const NDArray* value_array = array_ptr(value)) {
+        const NDArray& v = *value_array;
+        Shape result = direct != nullptr ? direct->shape() : s.result_shape();
         if (broadcast_shapes(v.shape(), result, "assignment") != result) {
             throw ValueError("assignment: a value of this shape cannot fill the selection; give "
                              "a value whose shape broadcasts to the selected shape");
@@ -254,6 +336,14 @@ void scatter(const NDArray& a, nb::handle key, nb::handle value) {
             source.share_strings(a);
             cast_into(v, source, flags);
         }
+    } else if (a.dtype() != DType::String && scalar_kind(value) != PyScalar::None) {
+        // A number is read into an element on the stack.
+        scalar_element(value, a.dtype(), flags, "assignment", element);
+        on_stack = true;
+        flags.total = 1;
+        scalar = true;
+        // Counting a mask's selection would cost a pass; the array's size bounds the work.
+        selected = a.size();
     } else if (scalar_kind(value) != PyScalar::None) {
         NDArray one = scalar_array(value, a.dtype(), flags, "assignment");
         source = NDArray::allocate(a.dtype(), {1});
@@ -268,12 +358,35 @@ void scatter(const NDArray& a, nb::handle key, nb::handle value) {
                         "pyst.array(value)");
     }
     char* base = static_cast<char*>(a.buffer()->data());
+    const char* data = on_stack ? element.bytes : source.data();
+    if (direct != nullptr) {
+        // Bounds first, so that nothing is written when an index is outside the axis; then the
+        // positions in order, so that the last of repeated positions wins.
+        const auto* idx = reinterpret_cast<const std::int64_t*>(direct->data());
+        const std::int64_t n = direct->size(), extent = a.shape()[0], stride = a.strides()[0];
+        IndexFault fault = direct_fault(idx, n, extent);
+        if (fault.found) {
+            raise_fault(fault, "assignment");
+        }
+        char* origin = a.data();
+        if (with_item(a.itemsize(), [&]<class T>(T) {
+                const std::int64_t step = scalar ? 0 : static_cast<std::int64_t>(sizeof(T));
+                for (std::int64_t k = 0; k < n; ++k) {
+                    std::int64_t i = idx[k] < 0 ? idx[k] + extent : idx[k];
+                    std::memcpy(origin + i * stride, data + k * step, sizeof(T));
+                }
+            })) {
+            emit_cast_warning("assignment", flags);
+            return;
+        }
+        s = plan(a, key, "assignment");
+    }
     IndexFault fault;
     if (selected >= kReleaseElements) {
         nb::gil_scoped_release released;
-        fault = s.scatter(base, source.data(), scalar, a.itemsize());
+        fault = s.scatter(base, data, scalar, a.itemsize());
     } else {
-        fault = s.scatter(base, source.data(), scalar, a.itemsize());
+        fault = s.scatter(base, data, scalar, a.itemsize());
     }
     if (fault.found) {
         raise_fault(fault, "assignment");

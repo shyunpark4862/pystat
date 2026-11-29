@@ -258,7 +258,8 @@ struct Blocks {
 };
 
 /** The first fault in block order. */
-IndexFault first_fault(const std::vector<IndexFault>& faults) {
+template <class Faults>
+IndexFault first_fault(const Faults& faults) {
     for (const IndexFault& f : faults) {
         if (f.found) {
             return f;
@@ -381,7 +382,19 @@ std::pair<std::int64_t, std::int64_t> lane_range(std::int64_t lane, std::int64_t
 template <class T>
 void take_loop(char* out, const char* origin, const std::int64_t* idx, std::int64_t first,
                std::int64_t last, std::int64_t extent, std::int64_t stride, IndexFault& f) {
+    // Random reads of a source larger than the caches wait on memory; prefetching the element
+    // kPrefetch positions ahead keeps more of them in flight. Only valid indices are prefetched.
+    // Sources that fit the caches lose by the extra work.
+    constexpr std::int64_t kPrefetch = 32;
+    constexpr std::int64_t kPrefetchBytes = std::int64_t{8} << 20;
+    const bool far = extent * (stride < 0 ? -stride : stride) > kPrefetchBytes;
     for (std::int64_t b = first; b < last; ++b) {
+        if (far && b + kPrefetch < last) {
+            std::int64_t p = idx[b + kPrefetch];
+            if (static_cast<std::uint64_t>(p) < static_cast<std::uint64_t>(extent)) {
+                __builtin_prefetch(origin + p * stride);
+            }
+        }
         std::int64_t i = idx[b];
         if (!normalize(i, extent)) [[unlikely]] {
             note(f, idx[b], extent);
@@ -495,7 +508,13 @@ const Shape& Selection::index_shape() {
     if (shaped_) {
         return index_shape_;
     }
-    mask_starts_.assign(indices.size(), {});
+    // Only masks have running counts; integer indices leave the list empty.
+    for (std::size_t k = 0; k < indices.size(); ++k) {
+        if (indices[k].mask) {
+            mask_starts_.assign(indices.size(), {});
+            break;
+        }
+    }
     Shape joint;
     for (std::size_t k = 0; k < indices.size(); ++k) {
         const SelectionIndex& ix = indices[k];
@@ -580,7 +599,7 @@ struct IndexOffsets {
     IndexFault fault;
 };
 
-IndexOffsets index_offsets(const std::vector<SelectionIndex>& indices,
+IndexOffsets index_offsets(const SelectionIndices& indices,
                            const std::vector<std::vector<std::int64_t>>& mask_starts,
                            const Shape& joint, std::int64_t count, std::int64_t inner,
                            std::int64_t mask_block) {
@@ -705,7 +724,7 @@ IndexFault Selection::gather(const char* base, char* out, std::int64_t item) {
         const std::int64_t extent = ix.extent;
         const std::int64_t stride = ix.stride;
         Blocks blocks(index_count_, inner, in.splittable());
-        std::vector<IndexFault> faults(static_cast<std::size_t>(blocks.count));
+        SmallVector<IndexFault, 16> faults(static_cast<std::size_t>(blocks.count));
         with_word(item, [&]<class T>(T) {
             blocks.run([&](std::int64_t block, std::int64_t first, std::int64_t last,
                            std::int64_t j0, std::int64_t j1) {
@@ -832,7 +851,7 @@ IndexFault Selection::scatter(char* base, const char* value, bool scalar, std::i
         const std::int64_t stride = ix.stride;
         // Bounds first, so that nothing is written when an index is outside its axis.
         Blocks check(count, 1, false);
-        std::vector<char> bad(static_cast<std::size_t>(check.count), 0);
+        SmallVector<char, 64> bad(static_cast<std::size_t>(check.count), 0);
         check.run([&](std::int64_t block, std::int64_t first, std::int64_t last, std::int64_t,
                       std::int64_t) {
             bad[static_cast<std::size_t>(block)] = !in_bounds(idx + first, last - first, extent);

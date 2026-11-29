@@ -9,7 +9,10 @@
 
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "array/ndarray.hpp"
@@ -27,6 +30,35 @@ struct SelectionIndex {
     std::int64_t stride = 0;
     /** Mask: byte strides of the indexed axes, whose extents are the mask's shape. */
     Shape mask_strides;
+};
+
+/**
+ * The indices of a selection in key order. The first two live inside the object, so the common
+ * key of one or two index arrays allocates nothing.
+ */
+class SelectionIndices {
+public:
+    std::size_t size() const { return size_; }
+    SelectionIndex& operator[](std::size_t k) {
+        return k < kInline ? inline_[k] : more_[k - kInline];
+    }
+    const SelectionIndex& operator[](std::size_t k) const {
+        return k < kInline ? inline_[k] : more_[k - kInline];
+    }
+    void push_back(SelectionIndex&& ix) {
+        if (size_ < kInline) {
+            inline_[size_] = std::move(ix);
+        } else {
+            more_.push_back(std::move(ix));
+        }
+        ++size_;
+    }
+
+private:
+    static constexpr std::size_t kInline = 2;
+    std::array<SelectionIndex, kInline> inline_;
+    std::vector<SelectionIndex> more_;
+    std::size_t size_ = 0;
 };
 
 /** An index value outside its axis: the first one in the order of the result. */
@@ -49,8 +81,8 @@ public:
     std::int64_t offset = 0; ///< Byte offset of the first element after the basic parts.
     Shape outer_shape;       ///< Full axes in front of the index shape.
     Shape outer_strides;
-    std::vector<SelectionIndex> indices; ///< In the order of the key.
-    Shape inner_shape;                   ///< Full axes after the index shape.
+    SelectionIndices indices; ///< In the order of the key.
+    Shape inner_shape;        ///< Full axes after the index shape.
     Shape inner_strides;
 
     /**
