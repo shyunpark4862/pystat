@@ -175,7 +175,7 @@ function. Functions are added in dependency order; each section is written when 
 - `polygamma(0, x)` (digamma): `(x − x₀) P(x)` around the positive zero `x₀` (stored as a
   double-double, so `x − x₀` keeps its relative accuracy), polynomials on [2, 10), the asymptotic
   series beyond, `ψ(x + 1) − 1/x` below 1 and the reflection `ψ(1 − x) − π cot(πx)` for x < 0.
-  For n ≥ 1, `(−1)ⁿ⁺¹ n! ζ(n + 1, x)`, shifted to positive x by the recurrence.
+  For n ≥ 1, `(−1)ⁿ⁺¹ n! ζ(n + 1, x)`, shifted to positive x by the recurrence (`nan` where that takes more than 10⁷ terms).
   On the negative axis digamma has a zero between every two poles; its contract there divides the
   error by the condition number `|x ψ′(x) / ψ(x)|`.
 - `zeta(s, q)`: Euler–Maclaurin summation with direct terms up to `a ≥ 8.5 + 0.36 s` (each
@@ -567,7 +567,8 @@ function. Functions are added in dependency order; each section is written when 
   like `e^(λt)` with `z w λ² + B λ − pq = 0`, `B = c − (p + q + 1) z`; a Taylor step of length h
   sums terms up to `e^(|λ| h)`, with alternating signs when λ < 0, so steps are held to
   `|λ| h ≤ 24`. With parameters in the hundreds this takes up to a few thousand steps near
-  x = 1 (about 1 to 3 ms) instead of returning `nan` or wrong values.
+  x = 1 (about 1 to 3 ms) instead of returning `nan` or wrong values. Far outside the domain
+  (c of 10²⁰, say) the steps would number billions; beyond 10⁵ steps the result is `nan`.
 - From z = 3/4 on (z the argument of the chosen form), the connection formula at `w = 1 − z`
   (DLMF 15.8.4), with `s = c − p − q`,
   `Γ(c)Γ(s)/(Γ(c − p)Γ(c − q)) 2F1(p, q; 1 − s; w) + wˢ Γ(c)Γ(−s)/(Γ(p)Γ(q)) 2F1(c − p, c − q; 1 + s; w)`,

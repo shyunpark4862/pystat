@@ -28,6 +28,8 @@ constexpr double kMaxTerms = 1e7;
 constexpr double kAsymptotic = 750.0;
 // Largest |lambda| h of a Taylor step of the hypergeometric equation (continued_2f1).
 constexpr double kStiffStep = 24.0;
+// The most Taylor steps of continued_2f1 before it gives up.
+constexpr int kMaxTaylorSteps = 100000;
 
 // The guaranteed domains hold many boxes; their indices test an element in a fixed number of
 // steps instead of box by box.
@@ -47,7 +49,8 @@ double scaled_to_double(DD m, int e) {
 
 /** e^z = m 2^e with m within about 70 bits (exp_ext_dd of the reduced argument). */
 DD exp_split(DD z, int& e) {
-    double k = std::nearbyint(z.hi / kLn2.hi);
+    // Beyond 2^20 the result over- or underflows through m alone; the clamp keeps k an int.
+    double k = std::fmin(std::fmax(std::nearbyint(z.hi / kLn2.hi), -0x1p20), 0x1p20);
     e = static_cast<int>(k);
     return detail::exp_ext_dd(z - kLn2 * k);
 }
@@ -166,6 +169,9 @@ bool lite_series(DD p, DD q, DD c, DD z, double tail, DD& m, int& e, double& mag
     // The tail bound holds once every factor p + k, q + k and c + k is past its sign change, so
     // no test ends the series before.
     double settled = std::fmax(std::fmax(-p.hi, Q ? -q.hi : 0.0), -c.hi) + 2.0;
+    if (!(settled < kMaxTerms)) {
+        return false;
+    }
     // N = (p + k)(q + k) z and D = (c + k)(k + 1) as hi + lo, for the two k of a pair.
     auto ratio_parts = [&](float64x2_t k, float64x2_t& nh, float64x2_t& nl, float64x2_t& dh,
                            float64x2_t& dl) {
@@ -273,6 +279,9 @@ bool lite_series(DD p, DD q, DD c, DD z, double tail, DD& m, int& e, double& mag
             float64_tail<Q>(sp, sq, sc, zh, k, rh, th, tl, tail * total, sl, ab);
             break;
         }
+        if (!std::isfinite(total)) {
+            return false;
+        }
         if (total > 1e290) {
             float64x2_t f = vdupq_n_f64(0x1p-960);
             sh = vmulq_f64(sh, f);
@@ -325,9 +334,9 @@ double hyp1f1_infinite(double a, double b, double x) {
         // A polynomial of degree m = -a with leading coefficient (-1)^m / (b)_m.
         bool odd = std::fmod(-a, 2.0) != 0;
         double sign = odd ? -1.0 : 1.0;
-        for (double k = 0; k < -a; ++k) {
-            sign *= (b + k < 0) ? -1.0 : 1.0;
-        }
+        // (b)_m has one negative factor b + k for each k < min(m, -b).
+        double negative = b < 0 ? std::fmin(-a, std::ceil(-b)) : 0.0;
+        sign *= std::fmod(negative, 2.0) != 0 ? -1.0 : 1.0;
         return (x < 0 && odd ? -sign : sign) * kInf;
     }
     if (x > 0) {
@@ -371,6 +380,9 @@ bool series_2f1_derivative(DD p, DD q, double c, double z0, DD& g, DD& gp, int& 
             gp = sd.value() / z0;
             return true;
         }
+        if (!std::isfinite(s.hi) || e > (1 << 20) || e < -(1 << 20)) {
+            return false;
+        }
         if (std::fabs(s.hi) > 1e290) {
             s.scale(0x1p-960);
             t = t * 0x1p-960;
@@ -404,7 +416,12 @@ bool continued_2f1(DD p, DD q, double c, DD w_target, DD& m, int& e) {
     DD rhs = pq * std::ldexp(1.0, -e);
     DD w{0.25, 0.0};
     DD pq1 = p + q + 1.0;
-    while ((w - w_target).hi > 0) {
+    // Inside the guaranteed domain a few thousand steps suffice; far outside it (c of 1e20, say)
+    // the stiff steps would take billions, so the step count is bounded.
+    for (int steps = 0; (w - w_target).hi > 0; ++steps) {
+        if (steps == kMaxTaylorSteps) {
+            return false;
+        }
         DD h = w * 0.5;
         DD z0 = DD{1.0, 0.0} - w;
         // Locally K behaves like e^(lambda t) with z0 w lambda^2 + B lambda - p q = 0,
@@ -469,7 +486,8 @@ bool continued_2f1(DD p, DD q, double c, DD w_target, DD& m, int& e) {
             rhs = rhs * std::ldexp(1.0, -shift);
             e += shift;
         }
-        if (!std::isfinite(g.hi) || !std::isfinite(gp.hi)) {
+        // Beyond 2^20 in the exponent the value is far outside the float64 range.
+        if (!std::isfinite(g.hi) || !std::isfinite(gp.hi) || e > (1 << 20) || e < -(1 << 20)) {
             return false;
         }
     }

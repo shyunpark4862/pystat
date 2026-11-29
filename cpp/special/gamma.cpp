@@ -714,6 +714,10 @@ double polygamma(double n, double x) {
     }
     // Shift to x + m > 0: psi^(n)(x) = psi^(n)(x + m) + (-1)^(n + 1) n! sum (x + j)^-(n + 1).
     double m = std::ceil(-x);
+    // The shift costs one term per unit of -x; beyond 10^7 the sum is not attempted.
+    if (m > 1e7) {
+        return kNan;
+    }
     double sum = 0;
     for (double j = 0; j < m; ++j) {
         sum += std::pow(x + j, -(n + 1.0));
