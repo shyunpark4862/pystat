@@ -8,8 +8,9 @@
  * element count only; each block appends its long strings to its own heap block through a
  * StringAppender, so the heap layout is the same for every thread count. An output may adopt the
  * heap blocks of an input, so that strings that are unchanged or are substrings of an input string
- * are stored as elements only, without copying their bytes. The block loops, stable partitions
- * and running counts here are the parallel building blocks of every kernel of the module.
+ * are stored as elements only, without copying their bytes. The stable partitions and running
+ * counts here, with parallel_blocks of base/thread_pool.hpp, are the parallel building blocks of
+ * every kernel of the module.
  */
 
 #pragma once
@@ -227,34 +228,12 @@ inline std::int64_t block_count(std::int64_t n, std::int64_t block) {
 }
 
 /**
- * Elements below which a loop runs on the calling thread: waking the pool costs about 10
- * microseconds, the time of some 10^4 to 10^5 elements of the string kernels.
+ * Elements below which a loop of kernels of about a nanosecond per element or less runs on the
+ * calling thread (kSerialElements for the others).
  */
-inline constexpr std::int64_t kSerialValues = std::int64_t{1} << 15;
-/** The same for kernels of about a nanosecond per element or less. */
 inline constexpr std::int64_t kSerialCheap = std::int64_t{1} << 17;
 /** The same for kernels that make strings. */
 inline constexpr std::int64_t kSerialStrings = std::int64_t{1} << 12;
-
-/**
- * Run `f(b, begin, end)` over consecutive blocks of `block` elements, in parallel from `serial`
- * elements on. The blocks depend on `n` and `block` only.
- */
-template <class F>
-void for_blocks(std::int64_t n, std::int64_t block, F&& f, std::int64_t serial = kSerialValues) {
-    std::int64_t blocks = block_count(n, block);
-    auto run = [&](std::int64_t b) {
-        std::int64_t begin = b * block;
-        f(b, begin, std::min(n, begin + block));
-    };
-    if (n < serial) {
-        for (std::int64_t b = 0; b < blocks; ++b) {
-            run(b);
-        }
-        return;
-    }
-    parallel_for(blocks, run);
-}
 
 /**
  * Stable partition of elements 0 .. n into `parts` parts in two passes over blocks of `per`
@@ -271,7 +250,7 @@ std::vector<std::size_t> partition(std::int64_t n, std::int64_t per, std::size_t
     std::int64_t blocks = block_count(n, per);
     // Per block and part: first the count, then the next position.
     std::vector<std::uint32_t> next(static_cast<std::size_t>(blocks) * parts, 0);
-    for_blocks(n, per, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
+    parallel_blocks(n, per, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
         std::uint32_t* h = next.data() + static_cast<std::size_t>(b) * parts;
         for (std::int64_t i = begin; i < end; ++i) {
             ++h[first(i)];
@@ -290,7 +269,7 @@ std::vector<std::size_t> partition(std::int64_t n, std::int64_t per, std::size_t
         }
     }
     starts[parts] = at;
-    for_blocks(n, per, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
+    parallel_blocks(n, per, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
         std::uint32_t* h = next.data() + static_cast<std::size_t>(b) * parts;
         for (std::int64_t i = begin; i < end; ++i) {
             place(i, h[again(i)]++);
@@ -309,7 +288,7 @@ template <class Flag, class Ready, class Visit>
 void running_count(std::int64_t n, std::int64_t per, Flag&& flag, Ready&& ready, Visit&& visit) {
     std::int64_t blocks = block_count(n, per);
     std::vector<std::int64_t> before(static_cast<std::size_t>(blocks) + 1, 0);
-    for_blocks(n, per, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
+    parallel_blocks(n, per, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
         std::int64_t d = 0;
         for (std::int64_t i = begin; i < end; ++i) {
             d += flag(i) ? 1 : 0;
@@ -320,7 +299,7 @@ void running_count(std::int64_t n, std::int64_t per, Flag&& flag, Ready&& ready,
         before[b + 1] += before[b];
     }
     ready(before.back());
-    for_blocks(n, per, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
+    parallel_blocks(n, per, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
         std::int64_t k = before[static_cast<std::size_t>(b)];
         for (std::int64_t i = begin; i < end; ++i) {
             k += flag(i) ? 1 : 0;
@@ -343,7 +322,7 @@ void fill_strings(NDArray& out, const StringHeap* adopt, F&& f) {
     }
     auto* o = reinterpret_cast<StringElement*>(out.data());
     StringAppender appender(heap, block_count(n, kStringBlock));
-    for_blocks(
+    parallel_blocks(
         n, kStringBlock,
         [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
             for (std::int64_t i = begin; i < end; ++i) {

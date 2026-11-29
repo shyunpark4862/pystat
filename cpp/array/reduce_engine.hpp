@@ -415,7 +415,7 @@ void run_pass(const Source<Policy::kOperands>& src, int axis, const Policy& poli
     std::int64_t tile =
         std::max<std::int64_t>(16, tile_bytes / static_cast<std::int64_t>(sizeof(P)));
     if (total >= kSerialElements && num_threads() > 1) {
-        std::int64_t want = 4 * num_threads();
+        std::int64_t want = independent_blocks(4);
         while (tile > 16 && n_outer * ((n_lanes + tile - 1) / tile) * chunks < want) {
             tile /= 2;
         }

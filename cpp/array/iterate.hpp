@@ -15,12 +15,6 @@
 
 namespace pyst {
 
-/** Elements per block of the cheapest loops. Blocks depend on the data, never on threads. */
-inline constexpr std::int64_t kBlockElements = std::int64_t{1} << 16;
-
-/** Below this many elements the hand-written parallel loops of other modules run serially. */
-inline constexpr std::int64_t kSerialElements = std::int64_t{1} << 15;
-
 /**
  * Work of one block, in units of the cheapest element operation (an addition). A loop whose
  * elements cost `cost` units each gets blocks of kBlockWork / cost elements.
@@ -216,12 +210,14 @@ template <class Body>
 void for_rows(std::int64_t rows, std::int64_t cols, Body&& body) {
     const std::int64_t per =
         std::max<std::int64_t>(1, kSerialElements / std::max<std::int64_t>(1, cols));
-    parallel_for((rows + per - 1) / per, [&](std::int64_t b) {
-        const std::int64_t last = std::min(rows, (b + 1) * per);
-        for (std::int64_t row = b * per; row < last; ++row) {
-            body(row);
-        }
-    });
+    parallel_blocks(
+        rows, per,
+        [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+            for (std::int64_t row = begin; row < end; ++row) {
+                body(row);
+            }
+        },
+        0);
 }
 
 /**

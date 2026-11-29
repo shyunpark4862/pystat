@@ -24,29 +24,6 @@ namespace pyst::sparse {
 
 namespace {
 
-/** Run f(line) for every major line, in parallel blocks of about kBlockElements stored values
- * plus lines; each line is handled by one thread, so results do not depend on the split. */
-template <class F>
-void each_line(std::int64_t lines, std::int64_t nnz, F f) {
-    if (lines == 0) {
-        return;
-    }
-    std::int64_t work = nnz + lines;
-    if (work < kSerialElements) {
-        for (std::int64_t i = 0; i < lines; ++i) {
-            f(i);
-        }
-        return;
-    }
-    std::int64_t per = std::max<std::int64_t>(1, kBlockElements * lines / work);
-    std::int64_t blocks = (lines + per - 1) / per;
-    parallel_for(blocks, [&](std::int64_t b) {
-        for (std::int64_t i = b * per; i < std::min(lines, (b + 1) * per); ++i) {
-            f(i);
-        }
-    });
-}
-
 /** A one-dimensional integer array as contiguous int64. */
 NDArray int64_array(const NDArray& x, const char* function, const char* name) {
     if (x.ndim() != 1) {
@@ -154,7 +131,7 @@ SparseMatrix asformat(const SparseMatrix& a, bool csr) {
     if (nnz + old_lines >= kSerialElements) {
         blocks = std::clamp<std::int64_t>(
             std::min({nnz / kBlockElements, nnz / std::max<std::int64_t>(lines, 1),
-                      static_cast<std::int64_t>(num_threads())}),
+                      independent_blocks(1)}),
             1, 64);
     }
     std::vector<std::int64_t> bounds(static_cast<std::size_t>(blocks + 1));
@@ -287,7 +264,7 @@ SparseMatrix from_coordinates(const NDArray& rows_in, const NDArray& cols_in,
         }
     }
     std::vector<std::int64_t> distinct(static_cast<std::size_t>(lines + 1), 0);
-    each_line(lines, k, [&](std::int64_t i) {
+    parallel_lines(lines, k, [&](std::int64_t i) {
         auto first = entries.begin() + start[static_cast<std::size_t>(i)];
         auto last = entries.begin() + start[static_cast<std::size_t>(i + 1)];
         std::sort(first, last, [](const Entry& x, const Entry& y) {
@@ -308,7 +285,7 @@ SparseMatrix from_coordinates(const NDArray& rows_in, const NDArray& cols_in,
         std::copy(distinct.begin(), distinct.end(), as<std::int64_t>(out.indptr));
         T* data = as<T>(out.data);
         auto* idx = as<std::int32_t>(out.indices);
-        each_line(lines, k, [&](std::int64_t i) {
+        parallel_lines(lines, k, [&](std::int64_t i) {
             std::int64_t q = distinct[static_cast<std::size_t>(i)] - 1;
             std::int64_t from = start[static_cast<std::size_t>(i)];
             for (std::int64_t t = from; t < start[static_cast<std::size_t>(i + 1)]; ++t) {
@@ -420,7 +397,7 @@ SparseMatrix from_dense(const NDArray& x_in, bool csr) {
     return visit_numeric(x.dtype(), [&]<class T>() {
         const T* v = as<T>(x);
         std::vector<std::int64_t> count(static_cast<std::size_t>(lines + 1), 0);
-        each_line(lines, lines * width, [&](std::int64_t i) {
+        parallel_lines(lines, lines * width, [&](std::int64_t i) {
             std::int64_t c = 0;
             for (std::int64_t j = 0; j < width; ++j) {
                 c += v[i * width + j] != T(0) ? 1 : 0;
@@ -432,7 +409,7 @@ SparseMatrix from_dense(const NDArray& x_in, bool csr) {
         std::copy(count.begin(), count.end(), as<std::int64_t>(out.indptr));
         T* data = as<T>(out.data);
         auto* idx = as<std::int32_t>(out.indices);
-        each_line(lines, lines * width, [&](std::int64_t i) {
+        parallel_lines(lines, lines * width, [&](std::int64_t i) {
             std::int64_t q = count[static_cast<std::size_t>(i)];
             for (std::int64_t j = 0; j < width; ++j) {
                 T value = v[i * width + j];
@@ -458,7 +435,7 @@ NDArray to_dense(const SparseMatrix& a) {
         const std::int32_t* ix = a.idx();
         std::int64_t n = a.cols;
         if (a.csr) {
-            each_line(a.rows, a.nnz() + a.rows * n, [&](std::int64_t i) {
+            parallel_lines(a.rows, a.nnz() + a.rows * n, [&](std::int64_t i) {
                 std::fill(o + i * n, o + (i + 1) * n, T(0));
                 for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
                     o[i * n + ix[t]] = data[t];
@@ -466,9 +443,9 @@ NDArray to_dense(const SparseMatrix& a) {
             });
             return;
         }
-        each_line(a.rows, a.rows * n,
-                  [&](std::int64_t i) { std::fill(o + i * n, o + (i + 1) * n, T(0)); });
-        each_line(a.cols, a.nnz(), [&](std::int64_t j) {
+        parallel_lines(a.rows, a.rows * n,
+                       [&](std::int64_t i) { std::fill(o + i * n, o + (i + 1) * n, T(0)); });
+        parallel_lines(a.cols, a.nnz(), [&](std::int64_t j) {
             for (std::int64_t t = p[j]; t < p[j + 1]; ++t) {
                 o[static_cast<std::int64_t>(ix[t]) * n + j] = data[t];
             }
@@ -486,7 +463,7 @@ void coordinates(const SparseMatrix& a, NDArray& rows, NDArray& cols, NDArray& v
     std::int64_t* minor = as<std::int64_t>(a.csr ? cols : rows);
     const std::int64_t* p = a.ptr();
     const std::int32_t* ix = a.idx();
-    each_line(a.major(), nnz, [&](std::int64_t i) {
+    parallel_lines(a.major(), nnz, [&](std::int64_t i) {
         for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
             major[t] = i;
             minor[t] = ix[t];
@@ -550,7 +527,7 @@ SparseMatrix from_diagonals(const NDArray& diagonals_in, const NDArray& offsets_
         std::copy(count.begin(), count.end(), as<std::int64_t>(out.indptr));
         T* data = as<T>(out.data);
         auto* idx = as<std::int32_t>(out.indices);
-        each_line(m, count.back(), [&](std::int64_t i) {
+        parallel_lines(m, count.back(), [&](std::int64_t i) {
             std::int64_t q = count[static_cast<std::size_t>(i)];
             for (std::int64_t s = 0; s < k; ++s) {
                 std::int64_t t = order[static_cast<std::size_t>(s)];

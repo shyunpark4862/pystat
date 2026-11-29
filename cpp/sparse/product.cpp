@@ -27,7 +27,6 @@ namespace pyst::sparse {
 
 namespace {
 
-using linalg::detail::each_line;
 using linalg::detail::madd;
 
 /** The dtype of the dense product of dtypes a and b. */
@@ -78,7 +77,7 @@ void csr_times(const SparseMatrix& a, const C* v, const C* x, std::int64_t k, C*
         linalg::detail::csr_matvec(a.rows, p, ix, v, x, y);
         return;
     }
-    each_line(a.rows, a.nnz() * k, [&](std::int64_t i) {
+    parallel_lines(a.rows, a.nnz() * k, [&](std::int64_t i) {
         C* out = y + i * k;
         std::int64_t c0 = 0;
         if constexpr (std::is_same_v<C, double>) {
@@ -145,7 +144,7 @@ void csc_times(const SparseMatrix& a, const C* v, const C* x, std::int64_t k, C*
             }
         }
     });
-    each_line(size, size * blocks, [&](std::int64_t e) {
+    parallel_lines(size, size * blocks, [&](std::int64_t e) {
         C s{};
         for (std::int64_t b = 0; b < blocks; ++b) {
             s = add(s, buf[b * size + e]);

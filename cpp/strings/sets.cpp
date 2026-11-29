@@ -89,7 +89,7 @@ NDArray isin(const NDArray& x, const NDArray& values) {
     NDArray out = NDArray::allocate(DType::Bool, x.shape());
     bool* o = reinterpret_cast<bool*>(out.data());
     std::size_t mask = table.size() - 1;
-    for_blocks(
+    parallel_blocks(
         c.size(), kValueBlock,
         [&](std::int64_t, std::int64_t begin, std::int64_t end) {
             for (std::int64_t i = begin; i < end; ++i) {
@@ -124,7 +124,7 @@ Distinct first_unique(const NDArray& x) {
     check_indexed(n, "unique");
     Distinct u;
     u.inverse.resize(static_cast<std::size_t>(n));
-    if (n < kSerialValues) {
+    if (n < kSerialElements) {
         std::vector<Slot> table = make_table(static_cast<std::size_t>(n));
         std::vector<std::int64_t>& firsts = u.first_index;
         for (std::int64_t i = 0; i < n; ++i) {

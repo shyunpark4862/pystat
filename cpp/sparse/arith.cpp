@@ -24,26 +24,6 @@ namespace pyst::sparse {
 
 namespace {
 
-template <class F>
-void each_line(std::int64_t lines, std::int64_t nnz, F f) {
-    if (lines == 0) {
-        return;
-    }
-    std::int64_t work = nnz + lines;
-    if (work < kSerialElements) {
-        for (std::int64_t i = 0; i < lines; ++i) {
-            f(i);
-        }
-        return;
-    }
-    std::int64_t per = std::max<std::int64_t>(1, kBlockElements * lines / work);
-    parallel_for((lines + per - 1) / per, [&](std::int64_t b) {
-        for (std::int64_t i = b * per; i < std::min(lines, (b + 1) * per); ++i) {
-            f(i);
-        }
-    });
-}
-
 /** Values of `bytes` bytes as an unsigned type or an array of words: copies keep every bit, and
  * the zero of every dtype is all bits zero. */
 template <int Bytes>
@@ -208,7 +188,7 @@ void merge_group(const SparseMatrix& a, const SparseMatrix& b,
 template <class F>
 void each_line_group(std::int64_t lines, std::int64_t nnz, F f) {
     std::int64_t groups = (lines + kMergeLanes - 1) / kMergeLanes;
-    each_line(groups, nnz, [&](std::int64_t g) {
+    parallel_lines(groups, nnz, [&](std::int64_t g) {
         std::int64_t first = g * kMergeLanes;
         f(first, static_cast<int>(std::min<std::int64_t>(kMergeLanes, lines - first)));
     });
@@ -371,7 +351,7 @@ NDArray gather(const SparseMatrix& a, const NDArray& x, const char* function) {
     const std::int32_t* ix = a.idx();
     std::int64_t major_step = a.csr ? step[0] : step[1];
     std::int64_t minor_step = a.csr ? step[1] : step[0];
-    each_line(a.major(), a.nnz(), [&](std::int64_t i) {
+    parallel_lines(a.major(), a.nnz(), [&](std::int64_t i) {
         for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
             std::memcpy(dst + t * item, src + i * major_step + ix[t] * minor_step,
                         static_cast<std::size_t>(item));

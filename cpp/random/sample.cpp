@@ -206,7 +206,7 @@ void random_order(const Draws& d, std::uint64_t start, std::int64_t n, std::int6
     }
     auto un = static_cast<std::size_t>(n);
     auto keys = std::make_unique_for_overwrite<std::uint64_t[]>(un);
-    for_blocks(n, [&](std::int64_t begin, std::int64_t end) {
+    parallel_blocks(n, kBlockElements, [&](std::int64_t, std::int64_t begin, std::int64_t end) {
         d.fill_first(start + static_cast<std::uint64_t>(begin), end - begin, keys.get() + begin);
     });
     auto sorted = std::make_unique_for_overwrite<Keyed[]>(un);

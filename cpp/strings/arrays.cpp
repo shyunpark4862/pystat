@@ -166,7 +166,7 @@ void ordered(const Column& a, const Column& b, bool* o, std::int64_t begin, std:
 
 /** o[i] = a[i] op b[i] over blocks of the columns, for an ordering `op`. */
 void ordered_blocks(Binary op, const Column& a, const Column& b, bool* o, std::int64_t n) {
-    for_blocks(
+    parallel_blocks(
         n, kValueBlock,
         [&](std::int64_t, std::int64_t begin, std::int64_t end) {
             switch (op) {
@@ -195,7 +195,7 @@ void equal_to_scalar(const Column& x, const StringElement& s, const StringHeap* 
     std::uint64_t sh = head_of(s), st = tail_of(s);
     bool inline_scalar = s.length <= kInlineBytes;
     std::string_view sv = string_of(s, hs);
-    for_blocks(
+    parallel_blocks(
         x.size(), kValueBlock,
         [&](std::int64_t, std::int64_t begin, std::int64_t end) {
             std::int64_t i = begin;
@@ -256,7 +256,7 @@ void compare(Binary op, const NDArray& a, const NDArray& b, const NDArray& r) {
         }
     } else if (op == Binary::Equal || op == Binary::NotEqual) {
         bool invert = op == Binary::NotEqual;
-        for_blocks(
+        parallel_blocks(
             n, kValueBlock,
             [&](std::int64_t, std::int64_t begin, std::int64_t end) {
                 for (std::int64_t i = begin; i < end; ++i) {

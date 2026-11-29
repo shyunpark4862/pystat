@@ -32,26 +32,6 @@ namespace pyst::sparse {
 
 namespace {
 
-template <class F>
-void each_line(std::int64_t lines, std::int64_t nnz, F f) {
-    if (lines == 0) {
-        return;
-    }
-    std::int64_t work = nnz + lines;
-    if (work < kSerialElements) {
-        for (std::int64_t i = 0; i < lines; ++i) {
-            f(i);
-        }
-        return;
-    }
-    std::int64_t per = std::max<std::int64_t>(1, kBlockElements * lines / work);
-    parallel_for((lines + per - 1) / per, [&](std::int64_t b) {
-        for (std::int64_t i = b * per; i < std::min(lines, (b + 1) * per); ++i) {
-            f(i);
-        }
-    });
-}
-
 /** memcpy in parallel pieces of 1 MiB. */
 void copy_bytes(char* dst, const char* src, std::int64_t bytes) {
     constexpr std::int64_t kPiece = std::int64_t{1} << 20;
@@ -81,8 +61,8 @@ SparseMatrix build(std::int64_t rows, std::int64_t cols, bool csr, DType d,
     std::partial_sum(counts.begin(), counts.end(), counts.begin());
     SparseMatrix out = allocate(rows, cols, csr, d, counts.back());
     std::copy(counts.begin(), counts.end(), ptr_of(out));
-    each_line(lines, work,
-              [&](std::int64_t i) { fill(out, i, counts[static_cast<std::size_t>(i)]); });
+    parallel_lines(lines, work,
+                   [&](std::int64_t i) { fill(out, i, counts[static_cast<std::size_t>(i)]); });
     return out;
 }
 
@@ -209,7 +189,7 @@ SparseMatrix select_minor(const SparseMatrix& a, const std::vector<std::int64_t>
         }
     }
     std::vector<std::int64_t> counts(static_cast<std::size_t>(a.major() + 1), 0);
-    each_line(a.major(), a.nnz(), [&](std::int64_t i) {
+    parallel_lines(a.major(), a.nnz(), [&](std::int64_t i) {
         std::int64_t c = 0;
         const std::int32_t* first = start.data();
         std::int64_t t_end = p[i + 1];
@@ -231,7 +211,7 @@ SparseMatrix select_minor(const SparseMatrix& a, const std::vector<std::int64_t>
     with_value_bits(item, [&]<class V>() {
         const V* src = reinterpret_cast<const V*>(a.data.data());
         V* od = reinterpret_cast<V*>(out.data.data());
-        each_line(a.major(), nnz, [&](std::int64_t i) {
+        parallel_lines(a.major(), nnz, [&](std::int64_t i) {
             // Locals, so that the stores below cannot be taken to change them.
             const std::int32_t* first = start.data();
             const std::int32_t* target = targets.data();
@@ -358,7 +338,7 @@ std::vector<double> line_norms(const SparseMatrix& a, double ord) {
     visit_numeric(a.dtype(), [&]<class T>() {
         const T* v = reinterpret_cast<const T*>(a.data.data());
         const std::int64_t* p = a.ptr();
-        each_line(a.major(), a.nnz(), [&](std::int64_t i) {
+        parallel_lines(a.major(), a.nnz(), [&](std::int64_t i) {
             out[static_cast<std::size_t>(i)] = line_norm(v, p[i], p[i + 1], ord);
         });
     });
@@ -577,7 +557,7 @@ SparseMatrix triangle(const SparseMatrix& a, std::int64_t k, bool lower) {
         return lower ? j - i <= k : j - i >= k;
     };
     std::vector<std::int64_t> counts(static_cast<std::size_t>(a.major() + 1), 0);
-    each_line(a.major(), a.nnz(), [&](std::int64_t i) {
+    parallel_lines(a.major(), a.nnz(), [&](std::int64_t i) {
         std::int64_t c = 0;
         for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
             c += keep(i, t) ? 1 : 0;
@@ -605,7 +585,7 @@ NDArray diagonal(const SparseMatrix& a, std::int64_t k) {
     std::int64_t item = a.data.itemsize();
     const std::int64_t* p = a.ptr();
     const std::int32_t* ix = a.idx();
-    each_line(len, len, [&](std::int64_t s) {
+    parallel_lines(len, len, [&](std::int64_t s) {
         std::int64_t i = k >= 0 ? s : s - k;
         std::int64_t j = k >= 0 ? s + k : s;
         std::int64_t line = a.csr ? i : j;

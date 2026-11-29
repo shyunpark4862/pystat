@@ -32,7 +32,7 @@ constexpr std::int64_t kSplitLength = std::int64_t{1} << 15;
  * points at ten threads take 49 instead of 75 us with 8 at least). The blocks only distribute
  * the work. */
 std::int64_t split_width(std::int64_t groups, std::int64_t cap) {
-    std::int64_t want = 4 * static_cast<std::int64_t>(num_threads());
+    std::int64_t want = independent_blocks(4);
     std::int64_t w = cap;
     while (w > 2 && (groups + w - 1) / w < want) {
         w /= 2;

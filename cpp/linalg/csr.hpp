@@ -38,32 +38,6 @@ inline C madd(C acc, C a, C b) {
     }
 }
 
-/**
- * f(i) for each of `lines` independent lines whose total work is about `work_items`: serially
- * below `serial`, otherwise in blocks of about `block` in parallel. Every line is computed by
- * the same code either way, so the bits do not depend on the thread count.
- */
-template <class F>
-void each_line(std::int64_t lines, std::int64_t work_items, F f,
-               std::int64_t serial = kSerialElements, std::int64_t block = kBlockElements) {
-    if (lines == 0) {
-        return;
-    }
-    std::int64_t work = work_items + lines;
-    if (work < serial) {
-        for (std::int64_t i = 0; i < lines; ++i) {
-            f(i);
-        }
-        return;
-    }
-    std::int64_t per = std::max<std::int64_t>(1, block * lines / work);
-    parallel_for((lines + per - 1) / per, [&](std::int64_t b) {
-        for (std::int64_t i = b * per; i < std::min(lines, (b + 1) * per); ++i) {
-            f(i);
-        }
-    });
-}
-
 /** A matrix-vector product runs serially below this many stored values plus rows, and in
  * parallel blocks of about kCsrBlock: smaller blocks than other line loops, because Krylov
  * methods call it on matrices of only 10⁴ to 10⁵ entries (measured with GMRES and BiCGSTAB). */
@@ -79,7 +53,7 @@ template <bool Conj = false, class T>
 void csr_matvec(std::int64_t rows, const std::int64_t* p, const std::int32_t* ix, const T* v,
                 const T* x, T* y) {
     using C = Accumulator<T>;
-    each_line(
+    parallel_lines(
         rows, p[rows],
         [&](std::int64_t i) {
             C s{};

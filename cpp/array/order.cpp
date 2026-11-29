@@ -678,17 +678,18 @@ NDArray hash_values(std::span<const NDArray> columns, std::int64_t seed) {
         if (c.dtype() == DType::String) {
             const auto* e = reinterpret_cast<const StringElement*>(c.data());
             const StringHeap* heap = c.strings().get();
-            strings::for_blocks(
-                n, strings::kValueBlock, [&](std::int64_t, std::int64_t begin, std::int64_t end) {
-                    for (std::int64_t i = begin; i < end; ++i) {
-                        // FNV-1a over the UTF-8 bytes, then the common mixing.
-                        std::uint64_t h = 0xcbf29ce484222325ULL;
-                        for (char ch : string_of(e[i], heap)) {
-                            h = (h ^ static_cast<unsigned char>(ch)) * 0x100000001b3ULL;
-                        }
-                        o[i] = mix(o[i] ^ h);
-                    }
-                });
+            // Blocks of 2^13 strings, as in the value kernels of pyst.strings.
+            parallel_blocks(n, std::int64_t{1} << 13,
+                            [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+                                for (std::int64_t i = begin; i < end; ++i) {
+                                    // FNV-1a over the UTF-8 bytes, then the common mixing.
+                                    std::uint64_t h = 0xcbf29ce484222325ULL;
+                                    for (char ch : string_of(e[i], heap)) {
+                                        h = (h ^ static_cast<unsigned char>(ch)) * 0x100000001b3ULL;
+                                    }
+                                    o[i] = mix(o[i] ^ h);
+                                }
+                            });
             continue;
         }
         visit_numeric(c.dtype(), [&]<class T>() {

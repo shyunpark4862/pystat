@@ -76,10 +76,10 @@ inline StringElement keep_substring(StringAppender& app, std::int64_t b, const S
 
 /** Values of type T from `f(i)`, in blocks. */
 template <class T, class F>
-NDArray values_of(const Shape& shape, DType dtype, F&& f, std::int64_t serial = kSerialValues) {
+NDArray values_of(const Shape& shape, DType dtype, F&& f, std::int64_t serial = kSerialElements) {
     NDArray out = NDArray::allocate(dtype, shape);
     auto* o = reinterpret_cast<T*>(out.data());
-    for_blocks(
+    parallel_blocks(
         out.size(), kValueBlock,
         [&](std::int64_t, std::int64_t begin, std::int64_t end) {
             for (std::int64_t i = begin; i < end; ++i) {
@@ -349,24 +349,25 @@ NDArray length(const NDArray& x, bool bytes) {
     }
     NDArray out = NDArray::allocate(DType::Int64, x.shape());
     auto* o = reinterpret_cast<std::int64_t*>(out.data());
-    for_blocks(out.size(), kValueBlock, [&](std::int64_t, std::int64_t begin, std::int64_t end) {
-        // Every element as if inline, without branches, noting the long ones; then the long
-        // ones from the heap. Mixed lengths would otherwise mispredict a branch per element.
-        std::uint32_t longs[kValueBlock];
-        std::size_t k = 0;
-        for (std::int64_t i = begin; i < end; ++i) {
-            std::uint64_t lo, hi;
-            inline_words(e[i], lo, hi);
-            o[i] = static_cast<std::int64_t>(e[i].length) - continuation_count(lo) -
-                   continuation_count(hi);
-            longs[k] = static_cast<std::uint32_t>(i - begin);
-            k += e[i].length > kInlineBytes ? 1 : 0;
-        }
-        for (std::size_t j = 0; j < k; ++j) {
-            std::int64_t i = begin + longs[j];
-            o[i] = static_cast<std::int64_t>(count_code_points(col.bytes(e[i]), e[i].length));
-        }
-    });
+    parallel_blocks(
+        out.size(), kValueBlock, [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+            // Every element as if inline, without branches, noting the long ones; then the long
+            // ones from the heap. Mixed lengths would otherwise mispredict a branch per element.
+            std::uint32_t longs[kValueBlock];
+            std::size_t k = 0;
+            for (std::int64_t i = begin; i < end; ++i) {
+                std::uint64_t lo, hi;
+                inline_words(e[i], lo, hi);
+                o[i] = static_cast<std::int64_t>(e[i].length) - continuation_count(lo) -
+                       continuation_count(hi);
+                longs[k] = static_cast<std::uint32_t>(i - begin);
+                k += e[i].length > kInlineBytes ? 1 : 0;
+            }
+            for (std::size_t j = 0; j < k; ++j) {
+                std::int64_t i = begin + longs[j];
+                o[i] = static_cast<std::int64_t>(count_code_points(col.bytes(e[i]), e[i].length));
+            }
+        });
     return out;
 }
 
@@ -848,7 +849,7 @@ std::pair<NDArray, NDArray> split(const NDArray& x, const std::optional<std::str
     auto* off = reinterpret_cast<std::int64_t*>(offsets.data());
     off[0] = 0;
     bool one_byte = sep && sep->size() == 1;
-    for_blocks(n, kValueBlock, [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+    parallel_blocks(n, kValueBlock, [&](std::int64_t, std::int64_t begin, std::int64_t end) {
         for (std::int64_t i = begin; i < end; ++i) {
             const StringElement& e = col[i];
             if (one_byte) {
@@ -873,7 +874,7 @@ std::pair<NDArray, NDArray> split(const NDArray& x, const std::optional<std::str
         out_heap.adopt(*adopt);
     }
     StringAppender app(out_heap, block_count(n, kStringBlock));
-    for_blocks(n, kStringBlock, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
+    parallel_blocks(n, kStringBlock, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
         for (std::int64_t i = begin; i < end; ++i) {
             const StringElement& e = col[i];
             const char* s = col.bytes(e);

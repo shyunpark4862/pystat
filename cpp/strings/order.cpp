@@ -216,7 +216,7 @@ NDArray sort_order(const NDArray& x) {
     std::vector<Entry> a = sorted_entries(c).a;
     NDArray out = NDArray::allocate(DType::Int64, {c.size()});
     auto* o = reinterpret_cast<std::int64_t*>(out.data());
-    for_blocks(c.size(), kValueBlock, [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+    parallel_blocks(c.size(), kValueBlock, [&](std::int64_t, std::int64_t begin, std::int64_t end) {
         for (std::int64_t k = begin; k < end; ++k) {
             o[k] = a[static_cast<std::size_t>(k)].index;
         }
@@ -231,7 +231,7 @@ NDArray sorted(const NDArray& x) {
     out.share_strings(x);
     auto* o = reinterpret_cast<StringElement*>(out.data());
     const StringElement* e = c.elements();
-    for_blocks(c.size(), kValueBlock, [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+    parallel_blocks(c.size(), kValueBlock, [&](std::int64_t, std::int64_t begin, std::int64_t end) {
         for (std::int64_t k = begin; k < end; ++k) {
             o[k] = e[a[static_cast<std::size_t>(k)].index];
         }

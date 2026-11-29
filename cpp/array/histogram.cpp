@@ -79,7 +79,7 @@ NDArray count_values(const NDArray& a, std::int64_t bins, bool grow) {
         out = NDArray::allocate(DType::Int64, {bins}, true);
         auto* o = reinterpret_cast<std::int64_t*>(out.data());
         const std::int64_t parts =
-            std::min<std::int64_t>(num_threads(), n / (std::int64_t{1} << 16));
+            std::min<std::int64_t>(independent_blocks(1), n / (std::int64_t{1} << 16));
         // A histogram per part pays off only while the parts are much longer than the bins.
         if (parts < 2 || bins * 16 > n / std::max<std::int64_t>(parts, 1)) {
             for (std::int64_t i = 0; i < n; ++i) {

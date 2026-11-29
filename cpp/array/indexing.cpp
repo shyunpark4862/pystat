@@ -303,8 +303,7 @@ public:
         }
         // Lanes only spread the work: whether an offset repeats is the same for any split, so
         // their number may follow the thread count.
-        lanes_ = std::min(
-            {lane_count(positions), budget / words_, static_cast<std::int64_t>(num_threads())});
+        lanes_ = std::min({lane_count(positions), budget / words_, independent_blocks(1)});
         positions_ = positions;
         low_ = low;
         step_ = step;

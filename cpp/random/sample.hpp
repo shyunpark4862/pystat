@@ -19,22 +19,6 @@
 
 namespace pyst::random {
 
-/**
- * Run `body(begin, end)` over [0, n) in blocks of `per`, in parallel when `work` (n unless
- * given) reaches kSerialElements, else once over all of [0, n). Every kernel of the module
- * computes each element independently of the split, so the blocks only distribute the work.
- */
-template <class Body>
-void for_blocks(std::int64_t n, Body body, std::int64_t per = kBlockElements,
-                std::int64_t work = -1) {
-    if ((work < 0 ? n : work) < kSerialElements) {
-        body(std::int64_t{0}, n);
-        return;
-    }
-    std::int64_t blocks = (n + per - 1) / per;
-    parallel_for(blocks, [&](std::int64_t b) { body(b * per, std::min(n, (b + 1) * per)); });
-}
-
 /** Elements whose word 0 is generated together before the per-element work. */
 inline constexpr std::int64_t kWordChunk = 1024;
 
@@ -44,7 +28,7 @@ inline constexpr std::int64_t kWordChunk = 1024;
  */
 template <class Body>
 void each_element(const Draws& d, std::uint64_t first, std::int64_t n, Body body) {
-    for_blocks(n, [&](std::int64_t begin, std::int64_t end) {
+    parallel_blocks(n, kBlockElements, [&](std::int64_t, std::int64_t begin, std::int64_t end) {
         std::array<std::uint64_t, kWordChunk> words{};
         for (std::int64_t s = begin; s < end; s += kWordChunk) {
             std::int64_t m = std::min(kWordChunk, end - s);

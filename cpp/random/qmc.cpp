@@ -227,7 +227,7 @@ void halton(std::int64_t n, std::int64_t dim, std::int64_t start, const Draws* d
     // b^-j) and update the numerator by the changed contributions only. The numerator is exact,
     // so the split into blocks does not change any value.
     std::int64_t per = std::max<std::int64_t>(1, kBlockElements / std::max<std::int64_t>(dim, 1));
-    auto block = [&](std::int64_t i0, std::int64_t i1) {
+    auto block = [&](std::int64_t, std::int64_t i0, std::int64_t i1) {
         std::vector<std::uint64_t> a;
         for (std::int64_t d = 0; d < dim; ++d) {
             auto ud = static_cast<std::size_t>(d);
@@ -264,7 +264,9 @@ void halton(std::int64_t n, std::int64_t dim, std::int64_t start, const Draws* d
             }
         }
     };
-    for_blocks(n, block, per, n * dim);
+    // A block of per points holds kBlockElements values, so fewer than kSerialElements values
+    // make one block, which parallel_for runs on the calling thread.
+    parallel_blocks(n, per, block, 0);
 }
 
 std::int64_t sobol_max_dim() {
@@ -286,31 +288,32 @@ void sobol(std::int64_t n, std::int64_t dim, std::int64_t start, const Draws* dr
     }
     // Points in blocks: the first point of a block directly from the Gray code of its index,
     // the others by one direction number each (Antonov and Saleev).
-    for_blocks(n * dim, [&](std::int64_t begin, std::int64_t end) {
-        std::int64_t first = begin / dim;
-        std::int64_t last = (end + dim - 1) / dim;
-        for (std::int64_t d = 0; d < dim; ++d) {
-            const std::array<std::uint64_t, 64>& w = v[static_cast<std::size_t>(d)];
-            auto k = static_cast<std::uint64_t>(start + first);
-            std::uint64_t gray = k ^ (k >> 1U);
-            std::uint64_t x = 0;
-            for (std::size_t bit = 0; gray != 0; ++bit, gray >>= 1U) {
-                if ((gray & 1U) != 0) {
-                    x ^= w[bit];
+    parallel_blocks(
+        n * dim, kBlockElements, [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+            std::int64_t first = begin / dim;
+            std::int64_t last = (end + dim - 1) / dim;
+            for (std::int64_t d = 0; d < dim; ++d) {
+                const std::array<std::uint64_t, 64>& w = v[static_cast<std::size_t>(d)];
+                auto k = static_cast<std::uint64_t>(start + first);
+                std::uint64_t gray = k ^ (k >> 1U);
+                std::uint64_t x = 0;
+                for (std::size_t bit = 0; gray != 0; ++bit, gray >>= 1U) {
+                    if ((gray & 1U) != 0) {
+                        x ^= w[bit];
+                    }
+                }
+                for (std::int64_t i = first; i < last; ++i) {
+                    std::int64_t e = i * dim + d;
+                    if (e >= begin && e < end) {
+                        std::uint64_t y =
+                            draws != nullptr ? scramble(x, seeds[static_cast<std::size_t>(d)]) : x;
+                        out[e] = unit_double(y);
+                    }
+                    auto next = static_cast<std::uint64_t>(start + i + 1);
+                    x ^= w[static_cast<std::size_t>(__builtin_ctzll(next))];
                 }
             }
-            for (std::int64_t i = first; i < last; ++i) {
-                std::int64_t e = i * dim + d;
-                if (e >= begin && e < end) {
-                    std::uint64_t y =
-                        draws != nullptr ? scramble(x, seeds[static_cast<std::size_t>(d)]) : x;
-                    out[e] = unit_double(y);
-                }
-                auto next = static_cast<std::uint64_t>(start + i + 1);
-                x ^= w[static_cast<std::size_t>(__builtin_ctzll(next))];
-            }
-        }
-    });
+        });
 }
 
 void latin_hypercube(std::int64_t n, std::int64_t dim, bool centered, const Draws& draws,
@@ -327,11 +330,12 @@ void latin_hypercube(std::int64_t n, std::int64_t dim, bool centered, const Draw
             out[i * dim + d] = std::min(x, kBelowOne);
         };
         if (centered) {
-            for_blocks(n, [&](std::int64_t begin, std::int64_t end) {
-                for (std::int64_t i = begin; i < end; ++i) {
-                    point(i, 0.5);
-                }
-            });
+            parallel_blocks(n, kBlockElements,
+                            [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+                                for (std::int64_t i = begin; i < end; ++i) {
+                                    point(i, 0.5);
+                                }
+                            });
         } else {
             each_element(offsets, first, n,
                          [&](std::int64_t i, std::uint64_t w) { point(i, unit_double(w)); });

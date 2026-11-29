@@ -25,26 +25,6 @@ namespace pyst::sparse {
 
 namespace {
 
-template <class F>
-void each_line(std::int64_t lines, std::int64_t nnz, F f) {
-    if (lines == 0) {
-        return;
-    }
-    std::int64_t work = nnz + lines;
-    if (work < kSerialElements) {
-        for (std::int64_t i = 0; i < lines; ++i) {
-            f(i);
-        }
-        return;
-    }
-    std::int64_t per = std::max<std::int64_t>(1, kBlockElements * lines / work);
-    parallel_for((lines + per - 1) / per, [&](std::int64_t b) {
-        for (std::int64_t i = b * per; i < std::min(lines, (b + 1) * per); ++i) {
-            f(i);
-        }
-    });
-}
-
 template <class T>
 bool is_nan(T v) {
     if constexpr (std::is_floating_point_v<T>) {
@@ -159,7 +139,7 @@ NDArray reduce_lines(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int64
         using M = std::conditional_t<is_complex_v<T>, std::complex<double>, double>;
         std::vector<M> stats(static_cast<std::size_t>(lines));
         std::vector<Acc> sums(static_cast<std::size_t>(lines));
-        each_line(lines, a.nnz(), [&](std::int64_t i) {
+        parallel_lines(lines, a.nnz(), [&](std::int64_t i) {
             std::int64_t s = p[i], n = p[i + 1] - p[i];
             Acc sum = pairwise<Acc>(
                 s, n, [&](std::int64_t t) { return keep(t) ? static_cast<Acc>(v[t]) : Acc{}; });
@@ -232,7 +212,7 @@ NDArray reduce_lines(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int64
     case Reduce::All: {
         result = NDArray::allocate(DType::Bool, {lines});
         bool* r = reinterpret_cast<bool*>(result.data());
-        each_line(lines, a.nnz(), [&](std::int64_t i) {
+        parallel_lines(lines, a.nnz(), [&](std::int64_t i) {
             bool any = false, all = p[i + 1] - p[i] == width;
             for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
                 bool nonzero = !(v[t] == T(0));
@@ -252,7 +232,7 @@ NDArray reduce_lines(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int64
             bool largest = op == Reduce::Max || op == Reduce::ArgMax;
             bool arg = op == Reduce::ArgMin || op == Reduce::ArgMax;
             result = NDArray::allocate(arg ? DType::Int64 : a.dtype(), {lines});
-            each_line(lines, a.nnz(), [&](std::int64_t i) {
+            parallel_lines(lines, a.nnz(), [&](std::int64_t i) {
                 std::int64_t s = p[i], e = p[i + 1];
                 // The best stored value (first in index order), nan first under "propagate".
                 std::int64_t best = -1;
@@ -337,7 +317,7 @@ NDArray whole_moments(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int6
     };
     std::vector<M> sums(static_cast<std::size_t>(lines));
     std::vector<std::int64_t> kept(static_cast<std::size_t>(lines));
-    each_line(lines, a.nnz(), [&](std::int64_t i) {
+    parallel_lines(lines, a.nnz(), [&](std::int64_t i) {
         sums[static_cast<std::size_t>(i)] = pairwise<M>(p[i], p[i + 1] - p[i], [&](std::int64_t t) {
             return keep(t) ? static_cast<M>(v[t]) : M{};
         });
@@ -377,7 +357,7 @@ NDArray whole_moments(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int6
             }
         };
         std::vector<double> devs(static_cast<std::size_t>(lines));
-        each_line(lines, a.nnz(), [&](std::int64_t i) {
+        parallel_lines(lines, a.nnz(), [&](std::int64_t i) {
             devs[static_cast<std::size_t>(i)] =
                 pairwise<double>(p[i], p[i + 1] - p[i], [&](std::int64_t t) {
                     return keep(t) ? square(static_cast<M>(v[t]) - mean) : 0.0;
