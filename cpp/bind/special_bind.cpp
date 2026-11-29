@@ -431,21 +431,21 @@ void bind_special(nb::module_& parent) {
                                     [](const Complex* z, Complex* w, std::int64_t n,
                                        DomainCount& c) { sp::gamma(z, w, n, c); });
             }
-            return real_call<1, 1>("gamma", {x}, {"x"}, o, 600,
+            return real_call<1, 1>("gamma", {x}, {"x"}, o, 80,
                                    [](const double* const* a, double* const* y, std::int64_t n,
                                       DomainCount& c) { sp::gamma(a[0], y[0], n, c); });
         },
         nb::arg("x"), nb::kw_only(), out,
         "Return the gamma function of real or complex x; nan at the poles 0, -1, -2, ...");
-    PYST_UNARY(reciprocal_gamma, "x", 500,
+    PYST_UNARY(reciprocal_gamma, "x", 100,
                "Return 1 / gamma(x), an entire function that is 0 at the poles of gamma.");
     PYST_BINARY(polygamma, "n", "x", 200,
                 "Return the n-th derivative of the digamma function (n = 0 is digamma itself); "
                 "n must be a non-negative integer.");
-    PYST_BINARY(pochhammer, "x", "m", 1000, "Return the rising factorial gamma(x + m) / gamma(x).");
-    PYST_BINARY(beta, "a", "b", 1500, "Return the beta function gamma(a) gamma(b) / gamma(a + b).");
-    PYST_BINARY(log_beta, "a", "b", 1500, "Return log |beta(a, b)|.");
-    PYST_BINARY(binomial, "n", "k", 1300,
+    PYST_BINARY(pochhammer, "x", "m", 250, "Return the rising factorial gamma(x + m) / gamma(x).");
+    PYST_BINARY(beta, "a", "b", 350, "Return the beta function gamma(a) gamma(b) / gamma(a + b).");
+    PYST_BINARY(log_beta, "a", "b", 500, "Return log |beta(a, b)|.");
+    PYST_BINARY(binomial, "n", "k", 350,
                 "Return the binomial coefficient for real n and k; exact for integer results "
                 "below 2**53.");
     m.def(
@@ -463,12 +463,12 @@ void bind_special(nb::module_& parent) {
                                        DomainCount& c) { sp::log_gamma(z, w, n, c); });
             }
             if (!with_sign) {
-                return real_call<1, 1>("log_gamma", {x}, {"x"}, o, 150,
+                return real_call<1, 1>("log_gamma", {x}, {"x"}, o, 60,
                                        [](const double* const* a, double* const* y, std::int64_t n,
                                           DomainCount& c) { sp::log_gamma(a[0], y[0], n, c); });
             }
             nb::object pair =
-                real_call<1, 2>("log_gamma", {x}, {"x"}, o, 150,
+                real_call<1, 2>("log_gamma", {x}, {"x"}, o, 60,
                                 [](const double* const* a, double* const* y, std::int64_t n,
                                    DomainCount& c) { sp::log_gamma(a[0], y[0], y[1], n, c); });
             nb::tuple parts = nb::borrow<nb::tuple>(pair);
@@ -481,7 +481,9 @@ void bind_special(nb::module_& parent) {
     m.def(
         "zeta",
         [](nb::handle s, nb::handle q, nb::handle o) {
-            return real_call<2, 1>("zeta", {s, q}, {"s", "q"}, o, 800,
+            // The Riemann function (a Python q = 1) is fitted; Hurwitz's sums are slower.
+            bool riemann = PyFloat_Check(q.ptr()) && PyFloat_AsDouble(q.ptr()) == 1.0;
+            return real_call<2, 1>("zeta", {s, q}, {"s", "q"}, o, riemann ? 50 : 500,
                                    [](const double* const* a, double* const* y, std::int64_t n,
                                       DomainCount& c) { sp::zeta(a[0], a[1], y[0], n, c); });
         },
@@ -508,11 +510,11 @@ void bind_special(nb::module_& parent) {
 #define PYST_NAMES_3 h0, h1, h2
 #define PYST_ARGS_2 a[0], a[1]
 #define PYST_ARGS_3 a[0], a[1], a[2]
-    PYST_UPPER(gamma_inc, 2, (std::array<const char*, 2>{"a", "x"}), 6000,
+    PYST_UPPER(gamma_inc, 2, (std::array<const char*, 2>{"a", "x"}), 3500,
                "Return the regularized lower incomplete gamma function P(a, x); `upper=True` "
                "gives Q(a, x) = 1 - P(a, x) without cancellation.",
                nb::arg("a"), nb::arg("x"));
-    PYST_UPPER(gamma_inc_inv, 2, (std::array<const char*, 2>{"a", "p"}), 40000,
+    PYST_UPPER(gamma_inc_inv, 2, (std::array<const char*, 2>{"a", "p"}), 35000,
                "Return the x with gamma_inc(a, x) = p (with `upper=True`, the x with "
                "Q(a, x) = p).",
                nb::arg("a"), nb::arg("p"));
@@ -558,8 +560,23 @@ void bind_special(nb::module_& parent) {
                    "Return the modified Bessel function of the second kind K_nu(x) of real order, "
                    "x > 0; `scaled=True` gives exp(x) K_nu(x), `log=True` its logarithm.");
 #undef PYST_BESSEL_IK
-    PYST_BINARY(bessel_j, "nu", "x", 7500,
-                "Return the Bessel function of the first kind J_nu(x) of real order.");
+    m.def(
+        "bessel_j",
+        [](nb::handle nu, nb::handle x, nb::handle o) {
+            // Orders 0 and +-1 have a float64 kernel some 150 times cheaper than other orders.
+            bool low_order = PyFloat_Check(nu.ptr()) || PyLong_Check(nu.ptr());
+            if (low_order) {
+                double v = PyFloat_Check(nu.ptr()) ? PyFloat_AsDouble(nu.ptr())
+                                                   : PyLong_AsDouble(nu.ptr());
+                low_order = v == 0 || v == 1 || v == -1;
+                PyErr_Clear();
+            }
+            return real_call<2, 1>("bessel_j", {nu, x}, {"nu", "x"}, o, low_order ? 50 : 7500,
+                                   [](const double* const* a, double* const* r, std::int64_t n,
+                                      DomainCount& c) { sp::bessel_j(a[0], a[1], r[0], n, c); });
+        },
+        nb::arg("nu"), nb::arg("x"), nb::kw_only(), out,
+        "Return the Bessel function of the first kind J_nu(x) of real order.");
     PYST_BINARY(bessel_y, "nu", "x", 7500,
                 "Return the Bessel function of the second kind Y_nu(x) of real order, x > 0.");
 
@@ -647,7 +664,7 @@ void bind_special(nb::module_& parent) {
         #fn,                                                                                       \
         [](nb::handle mm, nb::handle phi, nb::handle o) {                                          \
             if (phi.is_none()) {                                                                   \
-                return real_call<1, 1>(#fn, {mm}, {"m"}, o, 1500,                                  \
+                return real_call<1, 1>(#fn, {mm}, {"m"}, o, 35,                                    \
                                        [](const double* const* a, double* const* y,                \
                                           std::int64_t n,                                          \
                                           DomainCount& c) { sp::fn(a[0], y[0], n, c); });          \
