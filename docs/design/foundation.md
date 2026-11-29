@@ -131,7 +131,7 @@ so each one names the measurement that confirms it in step 6 of the layer cycle.
   family from benchmarks (`kSerialElements`, 2^15, for cheap elements).
 - Every module splits work with the helpers of `base/thread_pool.hpp`: `parallel_blocks` (fixed
   blocks) and `parallel_lines` (independent lines of uneven work).
-- Kernels keep scratch buffers per thread in `base/workspace.hpp`; a buffer above 64 MiB is freed
+- Kernels keep scratch buffers per thread in `base/workspace.hpp`; a buffer above 128 MiB is freed
   when its last user is done.
 - A parallel region entered from inside another runs serially on the current thread.
 - Kernels on inputs of at least 2^14 elements release the GIL (`maybe_without_gil` in

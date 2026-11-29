@@ -19,9 +19,10 @@ namespace pyst {
  * Bytes above which a workspace is freed when its last user is done, so that one large call does
  * not leave a thread holding a huge buffer for the rest of the process. Smaller workspaces stay
  * for the next call. The cap is above the buffers of the transforms and factorizations that run
- * repeatedly at the sizes of the benchmarks (a complex128 FFT of 2^22 points needs 64 MiB).
+ * repeatedly at the sizes of the benchmarks: a real FFT of 2^22 points needs more than 64 MiB,
+ * and reallocating it each call costs a fifth of its time.
  */
-inline constexpr std::size_t kWorkspaceCap = std::size_t{1} << 26;
+inline constexpr std::size_t kWorkspaceCap = std::size_t{1} << 27;
 
 /**
  * First slot of the workspaces of pystat.fft; linalg's slots lie below it. Separate ranges keep
