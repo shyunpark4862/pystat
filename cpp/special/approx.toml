@@ -55,6 +55,25 @@ split = true
 value = "log(pi)"
 split = true
 
+# 2^(k/64) and 2^(k/2048) as double-doubles for the table-driven exp_dd: the high parts are the
+# values rounded to float64 (all lie in [1, 2), so rounding keeps 52 fraction bits), the low parts
+# the remainders.
+[exp2_coarse_hi]
+values = "2 ** (k / arb(64))"
+k = [0, 63]
+
+[exp2_coarse_lo]
+values = "2 ** (k / arb(64)) - floor(2 ** (k / arb(64)) * 2 ** 52 + arb(0.5)) / 2 ** 52"
+k = [0, 63]
+
+[exp2_fine_hi]
+values = "2 ** (k / arb(2048))"
+k = [0, 31]
+
+[exp2_fine_lo]
+values = "2 ** (k / arb(2048)) - floor(2 ** (k / arb(2048)) * 2 ** 52 + arb(0.5)) / 2 ** 52"
+k = [0, 31]
+
 # The positive zero of the digamma function.
 [digamma_root]
 value = "arb('1.4616321449683623412626595423257213284681962040064463512959884085987864403538018102430749927337255927519962')"
