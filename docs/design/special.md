@@ -353,7 +353,12 @@ function. Functions are added in dependency order; each section is written when 
   double-double (the fraction's two sequences are rescaled against each other as they drift
   apart); `I_(ν+1)/I_ν` from its continued fraction, the downward recurrence to μ, the
   Wronskian `I K′ − I′ K = −1/x`, and the upward recurrence of K, both recurrences in
-  double-double. For x² ≤ 4(ν + 1) I is the power series with its positive terms instead.
+  double-double. For x² ≤ 4(ν + 1) I is the power series with its positive terms instead, and
+  so it is up to x = 64 when K is not needed: its terms rise to about eˣ but never cancel, and in
+  double-double (ratios formed apart from the terms, a compensated sum, a tail bound of 10⁻²⁴)
+  a hundred of them cost less than the fraction, K and the Wronskian. Its prefix
+  `(x/2)^ν e⁻ˣ / Γ(ν + 1)` comes from `log_ext`, `lgamma_ext` and `exp_ext_dd`. `bessel_k`
+  computes no I.
   Below x = 0.01, where |μ log(x/2)| exceeds 1, the exponentials `(x/2)^∓μ`, cosh and sinh of
   Temme's series are formed in double-double (their rounded argument would cost up to 370 ULP
   for subnormal x).

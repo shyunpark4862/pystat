@@ -11,6 +11,7 @@
 #include "special/approx.hpp"
 #include "special/batch.hpp"
 #include "special/double_double.hpp"
+#include "special/kernels.hpp"
 #include "special/special.hpp"
 
 namespace pyst::special {
@@ -220,6 +221,18 @@ void small_argument_ik(double nu, double x, Wide& is, Wide& ks) {
 }
 
 /**
+ * (x/2)^nu e^-x / Gamma(nu + 1) times s as a Wide value. For nu < 50 and x <= 64 the exponent is
+ * below about 300 in size, so log_ext, lgamma_ext and exp_ext_dd (absolute errors near 1e-20)
+ * keep it within 1e-18 relative.
+ */
+Wide series_prefix_times(double nu, double x, DD s) {
+    DD l = detail::log_ext(0.5 * x) * nu - lgamma_ext(two_sum(nu, 1.0)) - x;
+    double e = std::floor(l.hi / kLn2.hi);
+    DD m = detail::exp_ext_dd(l - kLn2 * e) * s;
+    return normalized(to_double(m), e);
+}
+
+/**
  * e^-x I_nu for x^2 <= 4 (nu + 1): the power series (x/2)^nu / Gamma(nu + 1) sum (x^2/4)^k /
  * (k! (nu + 1)_k) has positive, fast-falling terms there, and keeps relative accuracy where the
  * recurrence loses some.
@@ -235,8 +248,34 @@ Wide power_series_i(double nu, double x) {
             break;
         }
     }
-    DD log_prefix = log_dd(0.5 * x) * nu - lgamma_dd(two_sum(nu, 1.0)) - x;
-    return from_log(log_prefix + std::log(sum));
+    return series_prefix_times(nu, x, DD{sum, 0.0});
+}
+
+/** Arguments up to which I alone comes from its power series (wide_series_i). */
+constexpr double kISeriesArgument = 64.0;
+
+/**
+ * e^-x I_nu by the power series for x^2 > 4 (nu + 1) and x <= kISeriesArgument: its terms are
+ * positive, so it has no cancellation however far they rise (to about e^x); they and their sum are
+ * double-doubles, so that the 100-odd terms do not accumulate roundings, and the ratios
+ * (x^2 / 4) / (k (nu + k)) are formed apart from the terms. It stops once the tail, below
+ * t rho / (1 - rho) for the next ratio rho, is under 1e-24 of the sum. This replaces the
+ * continued fraction of I_(nu+1) / I_nu, Temme's or Steed's K and the Wronskian.
+ */
+Wide wide_series_i(double nu, double x) {
+    DD quarter = two_prod(0.5 * x, 0.5 * x);
+    DD term{1.0, 0.0};
+    DDAccumulator sum{1.0, 0.0};
+    for (double k = 1; k < 1000; ++k) {
+        DD nk = two_sum(nu, k);
+        term = term * (quarter / (nk * k));
+        sum.add(term);
+        double rho = quarter.hi / ((k + 1.0) * (nk.hi + 1.0));
+        if (rho < 1 && term.hi * rho <= 1e-24 * (1 - rho) * sum.hi) {
+            break;
+        }
+    }
+    return series_prefix_times(nu, x, sum.value());
 }
 
 /** e^x K_nu from e^x K_mu and e^x K_(mu+1), nu = n + mu, by the upward recurrence
@@ -322,6 +361,10 @@ void scaled_ik(double nu, double x, Wide& is, Wide& ks, bool want_i, bool want_k
     bool series = x * x <= 4.0 * (nu + 1.0);
     if (series && !want_k) {
         is = power_series_i(nu, x);
+        return;
+    }
+    if (!want_k && x <= kISeriesArgument) {
+        is = wide_series_i(nu, x);
         return;
     }
     double k0 = 0;
