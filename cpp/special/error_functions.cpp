@@ -31,12 +31,12 @@ constexpr double kSqrtPiOverTwo = 0x1.c5bf891b4ef6bp-1; // sqrt(pi) / 2
 
 /** erf_inv(y) for |y| < 0.875. */
 double erf_inv_central(double y) {
-    return y * detail::piecewise(kErfinvCentral, -std::log1p(-y * y));
+    return y * detail::piecewise(kErfInvCentral, -std::log1p(-y * y));
 }
 
 /** erfc_inv(q) for 0 < q <= 0.125. */
 double erfc_inv_tail(double q) {
-    return detail::piecewise_indexed<kErfcinvTail>(std::sqrt(-std::log(q * (2.0 - q))));
+    return detail::piecewise_indexed<kErfcInvTail>(std::sqrt(-std::log(q * (2.0 - q))));
 }
 
 /** erf(x) for |x| < 0.5. */

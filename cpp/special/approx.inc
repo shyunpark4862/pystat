@@ -53,8 +53,8 @@ inline constexpr Piecewise<12, 17> kDawson{
     }},
 };
 
-// erfinv_central: erfinv(x) / x with x = sqrt(-expm1(-t)); degree 12, relative error 1.01e-19 (4.74e-17 with float64 coefficients).
-inline constexpr Piecewise<2, 13> kErfinvCentral{
+// erf_inv_central: erfinv(x) / x with x = sqrt(-expm1(-t)); degree 12, relative error 1.01e-19 (4.74e-17 with float64 coefficients).
+inline constexpr Piecewise<2, 13> kErfInvCentral{
     {0.0, 0.5, 1.5},
     {{
         {0.25, 4.0, {0x1.e3cbee0658b7ep-1, 0x1.e6144f17c3c40p-5, 0x1.3fbad5fe5ca28p-11, -0x1.3ef76ee038798p-15, -0x1.1f15b8341070dp-22, 0x1.95187888e2d8ep-25, 0x1.c984a6a44395fp-35, -0x1.15dd754c472c2p-34, 0x1.fa9deb34f8aa7p-43, 0x1.88aa41c8dbc50p-44, -0x1.8045f9e152744p-51, -0x1.188a8cd80c7b3p-53, 0x1.9d5393a6a4ccbp-60}},
@@ -62,8 +62,8 @@ inline constexpr Piecewise<2, 13> kErfinvCentral{
     }},
 };
 
-// erfcinv_tail: erfcinv(x) with x = exp(-t * t) / (1 + sqrt(-expm1(-t * t))); degree 17, relative error 2.27e-19 (1.19e-16 with float64 coefficients).
-inline constexpr Piecewise<10, 18> kErfcinvTail{
+// erfc_inv_tail: erfcinv(x) with x = exp(-t * t) / (1 + sqrt(-expm1(-t * t))); degree 17, relative error 2.27e-19 (1.19e-16 with float64 coefficients).
+inline constexpr Piecewise<10, 18> kErfcInvTail{
     {1.25, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 20.0, 28.0},
     {{
         {1.375, 8.0, {0x1.3e6a3371ed352p+0, 0x1.e03ac34326372p-4, 0x1.fb4401034ba61p-12, 0x1.fde45d6b417b6p-21, -0x1.fd5bd01325a00p-21, -0x1.8be9280f5199dp-31, 0x1.2903ee5db3ed8p-29, 0x1.9bd81a3789177p-35, -0x1.a1543941f7e09p-38, -0x1.490b361fcd71ap-42, 0x1.f70fd437faf64p-47, 0x1.8f664c2f48dcfp-50, -0x1.29a4b336aaddbp-56, -0x1.9e540ec78993cp-58, -0x1.9653ac54981ebp-64, 0x1.6eb50d2ef3f10p-66, 0x1.fa1321849c29fp-71, -0x1.00dbf3838147cp-74}},

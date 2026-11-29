@@ -953,14 +953,17 @@ void bind_special(nb::module_& parent) {
                                std::int64_t n) { sp::gcd(x, y, r, n); });
     };
     def<gcd>(m, "gcd", nb::arg("a"), nb::arg("b"), nb::kw_only(), out,
-             "Return the greatest common divisor of integers (non-negative).");
+             "Return the greatest common divisor of the absolute values of integers; results wrap "
+             "like integer arithmetic, so gcd(-2**63, 0) is -2**63.");
     static constexpr auto lcm = +[](nb::handle a, nb::handle b, nb::handle o) {
         return integer_call("lcm", a, b, o,
                             [](const std::int64_t* x, const std::int64_t* y, std::int64_t* r,
                                std::int64_t n) { sp::lcm(x, y, r, n); });
     };
-    def<lcm>(m, "lcm", nb::arg("a"), nb::arg("b"), nb::kw_only(), out,
-             "Return the least common multiple of integers (non-negative, 0 when either is 0).");
+    def<lcm>(
+        m, "lcm", nb::arg("a"), nb::arg("b"), nb::kw_only(), out,
+        "Return the least common multiple of the absolute values of integers, 0 when either is "
+        "0; results wrap like integer arithmetic.");
 #undef PYST_UNARY
 #undef PYST_BINARY
 #undef PYST_TERNARY

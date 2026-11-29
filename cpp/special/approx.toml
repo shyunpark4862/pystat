@@ -27,15 +27,15 @@ f = "sqrt(pi) / 2 * exp(-x * x) * erfi(x)"
 breaks = [1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 16.0]
 tolerance = 1e-18
 
-# erfinv(y) = y * P(w) with w = -log(1 - y^2), for |y| < 0.875 (w < 1.4508).
-[erfinv_central]
+# erf_inv(y) = y * P(w) with w = -log(1 - y^2), for |y| < 0.875 (w < 1.4508).
+[erf_inv_central]
 f = "erfinv(x) / x"
 x = "sqrt(-expm1(-t))"
 breaks = [0.0, 0.5, 1.5]
 tolerance = 1e-18
 
-# erfcinv(q) as a function of u = sqrt(-log(q (2 - q))), for q <= 0.125 (u >= 1.3216).
-[erfcinv_tail]
+# erfc_inv(q) as a function of u = sqrt(-log(q (2 - q))), for q <= 0.125 (u >= 1.3216).
+[erfc_inv_tail]
 f = "erfcinv(x)"
 x = "exp(-t * t) / (1 + sqrt(-expm1(-t * t)))"
 breaks = [1.25, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 20.0, 28.0]
