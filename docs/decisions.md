@@ -25,15 +25,15 @@ list records what was decided.
   are not reproducible run to run. Dense blocks use Accelerate's BLAS and LAPACK.
 - `factorize` returns `pyst.sparse.results.Factor`, a result object without methods (new general rule in
   conventions section 7); orderings "default", "amd", "colamd", "natural" (no nested dissection in
-  v1); LDLᵀ uses delayed Bunch–Kaufman pivoting; speed comparators are scipy's SuperLU for LU
-  and single-threaded Accelerate Sparse Solvers for Cholesky, LDLᵀ and QR.
+  v1); LDLᵀ uses delayed Bunch–Kaufman pivoting; speed comparators are scipy's SuperLU, in symmetric
+  mode for Cholesky and LDLᵀ; QR has no comparator.
 - Iterative methods: ‖r‖ ≤ max(rtol ‖b‖, atol) with rtol = √ε of the dtype, atol = 0 and
   max_iter = max(1000, 10 n) by default; non-convergence returns converged=False with a
   ConvergenceWarning; results are the NamedTuple pyst.sparse.results.IterativeResult(x,
   converged, iterations, residual_norm); LinearOperator callbacks take and return 1-D pystat
   arrays only (TypeError otherwise), matmat optional, dtype required.
-- Review 1 of sparse: `partial_eigh` merges into `partial_eig(a, k, *, hermitian=False)` like
-  dense `eig`; new rules in conventions sections 1 and 7 (data arguments, `rtol`/`atol`, options
+- Review 1 of sparse: `partial_eigh` merges into `partial_eig(a, k, *, structure="general")`
+  like dense `eig`; new rules in conventions sections 1 and 7 (data arguments, `rtol`/`atol`, options
   of one mode, sparse-only TypeError); sparse structure reworked before optimization (one
   operator kernel below linalg and sparse, width-aware scatter blocks, parallel `asformat`, typed
   factor parts, a deterministic tree order for Cholesky, `expm_multiply` in C++); LDLᵀ solves
