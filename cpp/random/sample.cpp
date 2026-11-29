@@ -219,40 +219,18 @@ void random_order(const Draws& d, std::uint64_t start, std::int64_t n, std::int6
     }
     // Large orders: the leading kTopBits bits split the items into independent parts (per-block
     // histograms, so the stable scatter runs in parallel), and each part is ordered on its own.
-    std::int64_t blocks = (n + kBlockElements - 1) / kBlockElements;
     std::size_t parts = std::size_t{1} << kTopBits;
-    std::vector<std::int64_t> offset(static_cast<std::size_t>(blocks) * parts, 0);
-    parallel_for(blocks, [&](std::int64_t blk) {
-        std::int64_t* h = offset.data() + static_cast<std::size_t>(blk) * parts;
-        for (std::int64_t t = blk * kBlockElements; t < std::min(n, (blk + 1) * kBlockElements);
-             ++t) {
-            ++h[keys[static_cast<std::size_t>(t)] >> (64U - kTopBits)];
-        }
-    });
-    std::vector<std::int64_t> part_start(parts + 1, 0);
-    std::int64_t total = 0;
-    for (std::size_t q = 0; q < parts; ++q) {
-        part_start[q] = total;
-        for (std::int64_t blk = 0; blk < blocks; ++blk) {
-            std::int64_t& c = offset[static_cast<std::size_t>(blk) * parts + q];
-            std::int64_t here = c;
-            c = total;
-            total += here;
-        }
-    }
-    part_start[parts] = total;
     auto split = std::make_unique_for_overwrite<Keyed[]>(un);
-    parallel_for(blocks, [&](std::int64_t blk) {
-        std::int64_t* at = offset.data() + static_cast<std::size_t>(blk) * parts;
-        for (std::int64_t t = blk * kBlockElements; t < std::min(n, (blk + 1) * kBlockElements);
-             ++t) {
-            std::uint64_t k = keys[static_cast<std::size_t>(t)];
-            split[static_cast<std::size_t>(at[k >> (64U - kTopBits)]++)] = {k, t};
-        }
-    });
+    auto top = [&](std::int64_t t) {
+        return keys[static_cast<std::size_t>(t)] >> (64U - kTopBits);
+    };
+    std::vector<std::size_t> part_start = parallel_stable_partition<std::int64_t>(
+        n, kBlockElements, parts, top, top, [&](std::int64_t t, std::int64_t at) {
+            split[static_cast<std::size_t>(at)] = {keys[static_cast<std::size_t>(t)], t};
+        });
     parallel_for(static_cast<std::int64_t>(parts), [&](std::int64_t q) {
-        std::int64_t lo = part_start[static_cast<std::size_t>(q)];
-        std::int64_t m = part_start[static_cast<std::size_t>(q) + 1] - lo;
+        auto lo = static_cast<std::int64_t>(part_start[static_cast<std::size_t>(q)]);
+        auto m = static_cast<std::int64_t>(part_start[static_cast<std::size_t>(q) + 1]) - lo;
         std::vector<std::uint32_t> count;
         bucket_order(
             m, kTopBits, [&](std::int64_t t) { return split[static_cast<std::size_t>(lo + t)]; },

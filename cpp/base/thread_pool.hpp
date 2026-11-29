@@ -7,9 +7,11 @@
 #pragma once
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <type_traits>
+#include <vector>
 
 namespace pyst {
 
@@ -127,6 +129,49 @@ void parallel_lines(std::int64_t count, std::int64_t work, F&& f,
             f(i);
         }
     });
+}
+
+/**
+ * Stable partition of elements 0 .. n into `parts` parts in two passes over parallel blocks of
+ * `per` elements: `first(i)` gives the part of element i in the first pass (and may store what it
+ * computed), `again(i)` gives it once more in the second, where `place(i, position)` puts element
+ * i at its position. Parts follow each other in order and keep the element order inside, so the
+ * positions do not depend on the thread count. Returns the start of every part and then n.
+ * Positions are counted in `Count`, which must hold n.
+ */
+template <class Count, class First, class Again, class Place>
+std::vector<std::size_t> parallel_stable_partition(std::int64_t n, std::int64_t per,
+                                                   std::size_t parts, First&& first, Again&& again,
+                                                   Place&& place) {
+    const std::int64_t blocks = n == 0 ? 0 : (n + per - 1) / per;
+    // Per block and part: first the count, then the next position.
+    std::vector<Count> next(static_cast<std::size_t>(blocks) * parts, 0);
+    parallel_blocks(n, per, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
+        Count* h = next.data() + static_cast<std::size_t>(b) * parts;
+        for (std::int64_t i = begin; i < end; ++i) {
+            ++h[first(i)];
+        }
+    });
+    // Part-major, then block order.
+    std::vector<std::size_t> starts(parts + 1, 0);
+    std::size_t at = 0;
+    for (std::size_t p = 0; p < parts; ++p) {
+        starts[p] = at;
+        for (std::int64_t b = 0; b < blocks; ++b) {
+            Count& slot = next[static_cast<std::size_t>(b) * parts + p];
+            Count count = slot;
+            slot = static_cast<Count>(at);
+            at += static_cast<std::size_t>(count);
+        }
+    }
+    starts[parts] = at;
+    parallel_blocks(n, per, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
+        Count* h = next.data() + static_cast<std::size_t>(b) * parts;
+        for (std::int64_t i = begin; i < end; ++i) {
+            place(i, h[again(i)]++);
+        }
+    });
+    return starts;
 }
 
 /**

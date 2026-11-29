@@ -172,7 +172,7 @@ Sorted sorted_entries(const Column& c) {
     // Distributed by the top 16 bits of the key, in at most 16 blocks of the input.
     std::int64_t per = std::max<std::int64_t>(kValueBlock, (n + 15) / 16);
     std::vector<std::uint64_t> keys(static_cast<std::size_t>(n));
-    std::vector<std::size_t> starts = partition(
+    std::vector<std::size_t> starts = parallel_stable_partition<std::uint32_t>(
         n, per, kBuckets,
         [&](std::int64_t i) {
             std::uint64_t k = sort_key(e[i], heap, 0);

@@ -8,9 +8,9 @@
  * element count only; each block appends its long strings to its own heap block through a
  * StringAppender, so the heap layout is the same for every thread count. An output may adopt the
  * heap blocks of an input, so that strings that are unchanged or are substrings of an input string
- * are stored as elements only, without copying their bytes. The stable partitions and running
- * counts here, with parallel_blocks of base/thread_pool.hpp, are the parallel building blocks of
- * every kernel of the module.
+ * are stored as elements only, without copying their bytes. The running counts here, with
+ * parallel_blocks and parallel_stable_partition of base/thread_pool.hpp, are the parallel building
+ * blocks of every kernel of the module.
  */
 
 #pragma once
@@ -234,49 +234,6 @@ inline std::int64_t block_count(std::int64_t n, std::int64_t block) {
 inline constexpr std::int64_t kSerialCheap = std::int64_t{1} << 17;
 /** The same for kernels that make strings. */
 inline constexpr std::int64_t kSerialStrings = std::int64_t{1} << 12;
-
-/**
- * Stable partition of elements 0 .. n into `parts` parts in two passes over blocks of `per`
- * elements: `first(i)` gives the part of element i in the first pass (and may store what it
- * computed), `again(i)` gives it once more in the second, where `place(i, position)` puts element
- * i at its position. Parts follow each other in order and keep the element order inside, so the
- * positions do not depend on the thread count. Returns the start of every part and then n.
- *
- * @pre n <= kMaxIndexed (positions are counted in 32 bits).
- */
-template <class First, class Again, class Place>
-std::vector<std::size_t> partition(std::int64_t n, std::int64_t per, std::size_t parts,
-                                   First&& first, Again&& again, Place&& place) {
-    std::int64_t blocks = block_count(n, per);
-    // Per block and part: first the count, then the next position.
-    std::vector<std::uint32_t> next(static_cast<std::size_t>(blocks) * parts, 0);
-    parallel_blocks(n, per, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
-        std::uint32_t* h = next.data() + static_cast<std::size_t>(b) * parts;
-        for (std::int64_t i = begin; i < end; ++i) {
-            ++h[first(i)];
-        }
-    });
-    // Part-major, then block order.
-    std::vector<std::size_t> starts(parts + 1, 0);
-    std::size_t at = 0;
-    for (std::size_t p = 0; p < parts; ++p) {
-        starts[p] = at;
-        for (std::int64_t b = 0; b < blocks; ++b) {
-            std::uint32_t& slot = next[static_cast<std::size_t>(b) * parts + p];
-            std::uint32_t count = slot;
-            slot = static_cast<std::uint32_t>(at);
-            at += count;
-        }
-    }
-    starts[parts] = at;
-    parallel_blocks(n, per, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
-        std::uint32_t* h = next.data() + static_cast<std::size_t>(b) * parts;
-        for (std::int64_t i = begin; i < end; ++i) {
-            place(i, h[again(i)]++);
-        }
-    });
-    return starts;
-}
 
 /**
  * A running count of the elements 0 .. n for which `flag(i)` holds, by blocks of `per` elements:

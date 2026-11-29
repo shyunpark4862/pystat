@@ -151,7 +151,7 @@ Distinct first_unique(const NDArray& x) {
     std::vector<std::uint64_t> hashes(static_cast<std::size_t>(n));
     std::vector<Member> members(static_cast<std::size_t>(n));
     std::int64_t per = std::max<std::int64_t>(kValueBlock, (n + 63) / 64);
-    std::vector<std::size_t> starts = partition(
+    std::vector<std::size_t> starts = parallel_stable_partition<std::uint32_t>(
         n, per, kParts,
         [&](std::int64_t i) {
             std::uint64_t v = hash_element(e[i], heap);
