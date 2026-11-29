@@ -348,6 +348,11 @@ NDArray partition(const NDArray& x, std::int64_t k, int axis, bool indices) {
         const T* p = reinterpret_cast<const T*>(r.data.data());
         for_rows(r.rows, r.cols, [&](std::int64_t row) {
             const T* q = p + row * r.cols;
+            if (!indices && radix_sortable(x.dtype())) {
+                partition_values(x.dtype(), q, r.cols, k,
+                                 reinterpret_cast<T*>(out.data()) + row * r.cols);
+                return;
+            }
             std::vector<std::int64_t> idx(static_cast<std::size_t>(r.cols));
             if (radix_sortable(x.dtype())) {
                 partition_order(x.dtype(), q, r.cols, k, idx.data());

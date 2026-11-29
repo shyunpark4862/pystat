@@ -45,6 +45,9 @@ void argsort_values(DType dtype, const void* data, std::int64_t n, bool descendi
 void partition_order(DType dtype, const void* data, std::int64_t n, std::int64_t k,
                      std::int64_t* index);
 
+/** The `n` values `data` arranged as partition_order arranges them, written to `out`. */
+void partition_values(DType dtype, const void* data, std::int64_t n, std::int64_t k, void* out);
+
 /**
  * The values of the given 0-based ranks, sorted and distinct, among `n` float64 values without
  * nan, in the order of their keys (-0.0 before 0.0), by radix selection.

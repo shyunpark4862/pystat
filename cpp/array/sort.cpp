@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -541,59 +542,74 @@ void isin_typed(const T* x, std::int64_t n, const T* values, std::int64_t m, boo
     });
 }
 
-/**
- * The key of rank r (0-based) among n keys, and in `equal_before` how many keys equal to it rank
- * below r: a radix select from the most significant byte, which keeps only the keys of the
- * bucket holding rank r for the next byte.
- */
+/** The key of rank r among the n keys of `work`, which it reorders; see select_key. */
 template <class K>
-K select_key(const K* keys, std::int64_t n, std::int64_t r, std::int64_t& equal_before) {
-    std::vector<K> kept;
-    const K* c = keys;
-    std::int64_t m = n;
-    // Bytes above the highest bit in which the keys differ are the same in every key.
-    K low = std::numeric_limits<K>::max(), high = 0;
-    for (std::int64_t i = 0; i < n; ++i) {
-        low = std::min(low, keys[i]);
-        high = std::max(high, keys[i]);
+K select_all(K* work, std::int64_t n, std::int64_t r, std::int64_t& equal_before) {
+    std::nth_element(work, work + r, work + n);
+    const K key = work[r];
+    equal_before = 0;
+    for (std::int64_t i = 0; i < r; ++i) {
+        equal_before += work[i] == key;
     }
-    if (low == high) {
-        equal_before = r;
-        return low;
-    }
-    const int top =
-        (static_cast<int>(8 * sizeof(K)) - 1 - std::countl_zero(static_cast<K>(low ^ high))) / 8;
-    for (int d = top; d >= 0; --d) {
-        std::array<std::int64_t, 256> h{};
-        for (std::int64_t i = 0; i < m; ++i) {
-            ++h[digit(c[i], d)];
-        }
-        std::uint32_t b = 0;
-        while (r >= h[b]) {
-            r -= h[b];
-            ++b;
-        }
-        if (h[b] == m) {
-            continue;
-        }
-        std::vector<K> next;
-        next.reserve(static_cast<std::size_t>(h[b]));
-        for (std::int64_t i = 0; i < m; ++i) {
-            if (digit(c[i], d) == b) {
-                next.push_back(c[i]);
-            }
-        }
-        kept.swap(next);
-        c = kept.data();
-        m = static_cast<std::int64_t>(kept.size());
-    }
-    // Every key left is equal; r is the rank among them.
-    equal_before = r;
-    return c[0];
+    return key;
 }
 
-template <class T>
-void partition_typed(const T* data, std::int64_t n, std::int64_t k, std::int64_t* index) {
+/**
+ * The key of rank r (0-based) among n keys, and in `equal_before` how many keys equal to it rank
+ * below r. A sorted sample of about n^(2/3) keys at fixed positions brackets rank r between two
+ * of its keys (Floyd and Rivest, "Expected time bounds for selection", CACM 18, 1975); one pass
+ * counts the keys below the bracket and gathers those inside it, and the selection finishes
+ * among the few gathered keys. Keys equal to the result all lie inside the bracket, so they are
+ * counted there. When rank r falls outside the bracket, every key takes part instead. The result
+ * depends on the keys alone.
+ */
+template <class K, class KeyAt>
+K select_key(KeyAt key_at, std::int64_t n, std::int64_t r, std::int64_t& equal_before) {
+    constexpr std::int64_t kSampled = 2048;
+    auto all = [&] {
+        auto work = std::make_unique_for_overwrite<K[]>(static_cast<std::size_t>(n));
+        for (std::int64_t i = 0; i < n; ++i) {
+            work[static_cast<std::size_t>(i)] = key_at(i);
+        }
+        return select_all(work.get(), n, r, equal_before);
+    };
+    if (n < kSampled) {
+        return all();
+    }
+    const auto s = static_cast<std::int64_t>(std::cbrt(static_cast<double>(n)) *
+                                             std::cbrt(static_cast<double>(n)));
+    std::vector<K> sample(static_cast<std::size_t>(s));
+    for (std::int64_t i = 0; i < s; ++i) {
+        sample[static_cast<std::size_t>(i)] = key_at(i * n / s + n / (2 * s));
+    }
+    std::sort(sample.begin(), sample.end());
+    // A margin of a few standard deviations of the sample rank of the key of rank r.
+    const auto rs = static_cast<std::int64_t>(static_cast<double>(r) * static_cast<double>(s) /
+                                              static_cast<double>(n));
+    const auto margin = static_cast<std::int64_t>(3.0 * std::sqrt(static_cast<double>(s))) + 1;
+    const K low = sample[static_cast<std::size_t>(std::max<std::int64_t>(0, rs - margin))];
+    const K high = sample[static_cast<std::size_t>(std::min<std::int64_t>(s - 1, rs + margin))];
+    auto inside = std::make_unique_for_overwrite<K[]>(static_cast<std::size_t>(n));
+    std::int64_t below = 0, m = 0;
+    for (std::int64_t i = 0; i < n; ++i) {
+        const K x = key_at(i);
+        inside[static_cast<std::size_t>(m)] = x;
+        below += x < low;
+        m += static_cast<std::int64_t>(x >= low) & static_cast<std::int64_t>(x <= high);
+    }
+    if (r < below || r >= below + m) {
+        return all();
+    }
+    return select_all(inside.get(), m, r - below, equal_before);
+}
+
+/**
+ * The arrangement of partition_order, given to `store(at, i)`: position `at` holds element i.
+ * Storing indices gives partition_order; storing values gives the partitioned values without an
+ * index pass.
+ */
+template <class T, class Store>
+void partition_typed(const T* data, std::int64_t n, std::int64_t k, Store&& store) {
     using K = Key<T>;
     if (n < kSmallSort) {
         struct Ranked {
@@ -611,32 +627,38 @@ void partition_typed(const T* data, std::int64_t n, std::int64_t k, std::int64_t
                              return a.key < b.key || (a.key == b.key && a.index < b.index);
                          });
         for (std::int64_t i = 0; i < n; ++i) {
-            index[i] = r[static_cast<std::size_t>(i)].index;
+            store(i, r[static_cast<std::size_t>(i)].index);
         }
         return;
     }
-    std::vector<K> keys(static_cast<std::size_t>(n));
-    for (std::int64_t i = 0; i < n; ++i) {
-        keys[static_cast<std::size_t>(i)] = rank_key(data[i], false);
-    }
+    // Keys are computed where they are read, which costs less than storing them.
+    auto key_at = [data](std::int64_t i) {
+        return rank_key(data[i], false);
+    };
     std::int64_t occurrence = 0;
-    const K pivot = select_key(keys.data(), n, k, occurrence);
+    const K pivot = select_key<K>(key_at, n, k, occurrence);
     // A stable three-way split around the element of rank k in the order (key, position): the
-    // elements before it, in input order, then it, then the rest. Each index is stored through a
-    // pointer chosen without branching.
+    // elements before it, in input order, then it, then the rest. Keys equal to the pivot are
+    // rare and take a branch; the others go to one of two places chosen without branching, as
+    // the comparison is as unpredictable as the data.
     std::int64_t low = 0, high = k + 1, equal = 0;
     for (std::int64_t i = 0; i < n; ++i) {
-        const K x = keys[static_cast<std::size_t>(i)];
-        const auto same = static_cast<std::int64_t>(x == pivot);
-        const auto before = static_cast<std::int64_t>(x < pivot) | (same & (equal < occurrence));
-        const auto is_pivot = same & static_cast<std::int64_t>(equal == occurrence);
-        const auto after = 1 - before - is_pivot;
-        // Masks, not branches: the comparisons are as unpredictable as the data.
-        const std::int64_t at = (low & -before) | (k & -is_pivot) | (high & -after);
-        index[at] = i;
+        const K x = key_at(i);
+        if (x == pivot) [[unlikely]] {
+            if (equal < occurrence) {
+                store(low++, i);
+            } else if (equal == occurrence) {
+                store(k, i);
+            } else {
+                store(high++, i);
+            }
+            ++equal;
+            continue;
+        }
+        const bool before = x < pivot;
+        store(before ? low : high, i);
         low += before;
-        high += after;
-        equal += same;
+        high += !before;
     }
 }
 
@@ -812,8 +834,18 @@ bool count_distinct(DType dtype, const void* data, std::int64_t n,
 
 void partition_order(DType dtype, const void* data, std::int64_t n, std::int64_t k,
                      std::int64_t* index) {
-    visit_real(dtype,
-               [&]<class T>() { partition_typed(static_cast<const T*>(data), n, k, index); });
+    visit_real(dtype, [&]<class T>() {
+        partition_typed(static_cast<const T*>(data), n, k,
+                        [index](std::int64_t at, std::int64_t i) { index[at] = i; });
+    });
+}
+
+void partition_values(DType dtype, const void* data, std::int64_t n, std::int64_t k, void* out) {
+    visit_real(dtype, [&]<class T>() {
+        const T* x = static_cast<const T*>(data);
+        T* y = static_cast<T*>(out);
+        partition_typed(x, n, k, [x, y](std::int64_t at, std::int64_t i) { y[at] = x[i]; });
+    });
 }
 
 void order_statistics(const double* data, std::int64_t n, const std::int64_t* ranks,
