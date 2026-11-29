@@ -173,8 +173,11 @@ function. Functions are added in dependency order; each section is written when 
   For n ≥ 1, `(−1)ⁿ⁺¹ n! ζ(n + 1, x)`, shifted to positive x by the recurrence.
   On the negative axis digamma has a zero between every two poles; its contract there divides the
   error by the condition number `|x ψ′(x) / ψ(x)|`.
-- `zeta(s, q)`: Euler–Maclaurin summation with direct terms up to `a ≥ max(12, (s + 60)/π)`, where the 30 tail terms decrease by at least 4 each, (each power
-  corrected to first order for the rounding of its base) and the Bernoulli tail; for q = 1, the
+- `zeta(s, q)`: Euler–Maclaurin summation with direct terms up to `a ≥ 8.5 + 0.36 s` (each
+  power corrected to first order for the rounding of its base) and the Bernoulli tail: there its
+  30 terms, of relative size about `2 (s − 1) (s)₂ⱼ₋₁ / (2πa)²ʲ`, fall below 10⁻¹⁹ of the
+  leading term (the smallest such a, found in 40-digit arithmetic, is 7.75 at s = 2 and 42.75 at
+  s = 100); a direct term costs some 30 tail terms; for q = 1, the
   entire function `(s − 1) ζ(s)` as a piecewise polynomial on [−1, 1.5], `1 + (ζ(s) − 1)` with
   `ζ(s) − 1` fitted up to 4 and `(ζ(s) − 1) 2ˢ` fitted up to 64, `1 + 2⁻ˢ + 3⁻ˢ` beyond, and the
   functional equation in double-double logarithms below −1. The powers of the direct terms and

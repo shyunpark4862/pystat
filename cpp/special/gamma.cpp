@@ -419,9 +419,11 @@ double log_abs_gamma_negative(double x) {
 
 /** Hurwitz zeta(s, q) for s > 1 (or q = 1 and s < 1, s != 1), q > 0, by Euler-Maclaurin. */
 double euler_maclaurin_zeta(double s, double q) {
-    // Direct terms up to a >= max(12, (s + 60) / pi): the ratio of successive remainder terms,
-    // about (s + 2j)^2 / (2 pi a)^2, then stays below 1/4 for all 30 terms.
-    double target = std::fmax(12.0, (s + 60.0) * 0.3183098861837907);
+    // Direct terms up to a >= 8.5 + 0.36 s: the remainder terms, of relative size about
+    // 2 (s - 1) (s)_(2j-1) / (2 pi a)^(2j), then decrease below 1e-19 of the leading term within
+    // the 30 terms (the smallest such a, found with 40-digit arithmetic, is 7.75 at s = 2, 11.5 at
+    // s = 10, 25.75 at s = 50 and 42.75 at s = 100).
+    double target = 8.5 + 0.36 * s;
     double sum = 0;
     double carry = 0;
     double k = 0;
