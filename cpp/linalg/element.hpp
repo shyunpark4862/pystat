@@ -27,9 +27,6 @@ inline std::size_t u(std::int64_t i) {
     return static_cast<std::size_t>(i);
 }
 
-// The bindings name the visitor as linalg::detail::visit_float.
-using pyst::visit_float;
-
 template <class T>
 T conj_of(T v) {
     if constexpr (is_complex_v<T>) {

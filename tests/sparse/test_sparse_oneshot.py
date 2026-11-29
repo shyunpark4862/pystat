@@ -125,3 +125,27 @@ def test_non_finite_matrix_is_an_error(bad):
     factor = S.factorize(to_pyst(ss.csc_matrix(good)), kind="lu")
     with pytest.raises(pyst.LinAlgError, match="nan or inf"):
         S.refactorize(factor, a)
+
+
+@pytest.mark.parametrize(
+    "structure", ["general", "positive_definite", "symmetric", "hermitian", "lower", "upper"]
+)
+def test_transpose_of_complex_input_is_the_conjugate_transpose(structure):
+    # As for dense input: transpose=True solves a^H x = b.
+    rng = np.random.default_rng(5)
+    r = ss.random(50, 50, density=0.1, random_state=6) * (1 + 2j) + ss.random(
+        50, 50, density=0.1, random_state=7
+    )
+    m = {
+        "general": r + ss.eye(50) * 3,
+        "positive_definite": r @ r.conj().T + ss.eye(50),
+        "symmetric": r + r.T + ss.eye(50) * 3,
+        "hermitian": r + r.conj().T + ss.eye(50) * 3,
+        "lower": ss.tril(r) + ss.eye(50) * 3,
+        "upper": ss.triu(r) + ss.eye(50) * 3,
+    }[structure].tocsc()
+    b = pyst.asarray(rng.standard_normal((50, 2)) + 1j * rng.standard_normal((50, 2)))
+    x = L.solve(to_pyst(m), b, structure=structure, transpose=True).to_numpy()
+    dense = L.solve(pyst.asarray(m.toarray()), b, structure=structure, transpose=True)
+    assert np.allclose(x, dense.to_numpy(), atol=1e-12)
+    assert np.allclose(m.conj().T @ x, b.to_numpy())

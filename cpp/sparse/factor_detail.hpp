@@ -64,7 +64,7 @@ bool lu_multifrontal(Factor& out, const SparseMatrix& a);
  * stored (1 for a pattern without off-diagonal entries). */
 double pattern_symmetry(const SparseMatrix& a);
 
-/** Solve L U y = work (or U^T L^T y = work) in place; work is in pivot order. */
+/** Solve L U y = work (or U^H L^H y = work) in place; work is in pivot order. */
 void lu_solve(const Factor& f, NDArray& work, std::int64_t k, bool transpose);
 
 /** log|det| and the phase (sign) of det. */
@@ -79,7 +79,7 @@ std::vector<std::int32_t> qr_ordering(const SparseMatrix& a, const std::string& 
 /** Householder QR of a (tall or square) or a^H (wide). */
 void qr_numeric(Factor& out, const SparseMatrix& a, const char* function);
 
-/** The least-squares or minimum-norm solution of a x = b (a^T x = b), in dtype d. */
+/** The least-squares or minimum-norm solution of a x = b (a^H x = b), in dtype d. */
 NDArray qr_solve(const Factor& f, const NDArray& b, DType d, bool transpose);
 
 /** log|det| and the phase of det for a square factored matrix. */
@@ -91,7 +91,8 @@ std::int64_t qr_nnz(const Factor& f);
 /** ILU(0) or IC(0) of a (out.kind IncompleteLu or IncompleteCholesky). */
 void incomplete_numeric(Factor& out, const SparseMatrix& a, const char* function);
 
-/** Apply the incomplete factors' solve in place (rows of work in a's numbering). */
+/** Apply the incomplete factors' solve, with a^H for `transpose` (ILU only), in place (rows of
+ * work in a's numbering). */
 void incomplete_solve(const Factor& f, NDArray& work, std::int64_t k, bool transpose);
 
 /** Stored entries of the incomplete factors. */

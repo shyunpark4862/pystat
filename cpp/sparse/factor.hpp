@@ -157,7 +157,8 @@ Factor incomplete_factorize(const SparseMatrix& a, const std::string& kind);
 /** A new factorization of a matrix with the same pattern, reusing the symbolic analysis. */
 Factor refactorize(const Factor& f, const SparseMatrix& a);
 
-/** The solution of a x = b (or a^T x = b) for b of shape (n,) or (n, k). */
+/** The solution of a x = b (or a^H x = b, a^T x = b for real a) for b of shape (n,) or (n, k).
+ */
 NDArray factor_solve(const Factor& f, const NDArray& b, bool transpose);
 
 /** sign and log|det| of the factored matrix as 0-d arrays. */

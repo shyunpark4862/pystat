@@ -13,7 +13,8 @@
 
 namespace pyst::sparse {
 
-/** a x = b (or a^T x = b) for a sparse square a and a dense b of one or two dimensions. */
+/** a x = b (or a^H x = b, a^T x = b for real a) for a sparse square a and a dense b of one or
+ * two dimensions. */
 NDArray solve(const SparseMatrix& a, const NDArray& b, linalg::Structure structure, bool transpose,
               bool unit_diagonal);
 

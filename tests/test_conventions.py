@@ -254,8 +254,8 @@ def test_call_errors_name_the_function():
         (lambda: pystat.linspace(0, 1, 3, endpoint=1), "linspace: 'endpoint' must be True"),
         (lambda: pystat.special.gamma_inc(1.0, 2.0, upper=None), "gamma_inc: 'upper' must be"),
         (
-            lambda: pystat.sparse.drop_zeros(pystat.sparse.from_dense(pystat.eye(2)), tol=True),
-            "drop_zeros: expected a number for 'tol'",
+            lambda: pystat.sparse.drop_zeros(pystat.sparse.from_dense(pystat.eye(2)), atol=True),
+            "drop_zeros: expected a number for 'atol'",
         ),
     ],
 )

@@ -428,17 +428,13 @@ NDArray qr_solve(const Factor& f, const NDArray& b, DType d, bool transpose) {
     const QrParts& parts = std::get<QrParts>(f.parts);
     bool factored_t = parts.transposed;
     // The factored c is a (tall) or a^H (wide). Solving a x = b is least squares on c, or the
-    // minimum-norm solution of c^H x = b; a^T x = b is conj of the other one on conj(b).
+    // minimum-norm solution of c^H x = b; a^H x = b is the other one.
     bool least_squares = factored_t == transpose;
-    bool conj_io = transpose && is_complex(d);
     std::int64_t k = b.ndim() == 2 ? b.shape()[1] : 1;
     std::int64_t crow = parts.pinv.size(), ccol = f.symbolic->n;
     std::int64_t out_rows = least_squares ? ccol : crow;
     WarningFlags ignored;
     NDArray bc = cast(b.c_contiguous() ? b : b.copy(), d, ignored);
-    if (conj_io) {
-        bc = unary(Unary::Conj, bc, nullptr, "factor_solve");
-    }
     NDArray x = NDArray::allocate(d, b.ndim() == 2 ? Shape{out_rows, k} : Shape{out_rows});
     visit_float(f.dtype, [&]<class T>() {
         visit_float(d, [&]<class B>() {
@@ -454,9 +450,6 @@ NDArray qr_solve(const Factor& f, const NDArray& b, DType d, bool transpose) {
             }
         });
     });
-    if (conj_io) {
-        x = unary(Unary::Conj, x, nullptr, "factor_solve");
-    }
     return x;
 }
 

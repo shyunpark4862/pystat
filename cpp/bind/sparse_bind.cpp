@@ -46,7 +46,6 @@ namespace {
 namespace sp = pyst::sparse;
 namespace la = pyst::linalg;
 using la::detail::is_complex;
-using la::detail::visit_float;
 using sp::SparseMatrix;
 
 const char* kStateName = "pystat.sparse.SparseMatrix";
@@ -469,7 +468,7 @@ la::LinearMap dense_map(const NDArray& a_in, DType d) {
                     : cast(a_in.c_contiguous() ? a_in : a_in.copy(), d, ignored);
     std::int64_t rows = a.shape()[0], cols = a.shape()[1];
     la::LinearMap out;
-    visit_float(d, [&]<class T>() {
+    pyst::visit_float(d, [&]<class T>() {
         out = la::LinearMap::function(
             rows, cols, d,
             [a](const void* x, void* y) {
@@ -892,7 +891,8 @@ void bind_sparse(nb::module_& parent) {
             return without_gil([&] { return sp::factor_solve(factor, rhs, transpose); });
         },
         nb::arg("factor"), nb::arg("b"), nb::kw_only(), nb::arg("transpose") = false,
-        "Solve a x = b (a^T x = b with transpose=True) with a factorization of a.");
+        "Solve a x = b (with transpose=True a^T x = b, or a^H x = b for complex a) with a "
+        "factorization of a.");
     def(
         m, "factor_logdet",
         [](nb::handle f) {
@@ -1128,11 +1128,12 @@ void bind_sparse(nb::module_& parent) {
         [](nb::handle a) {
             NDArray r, c, v;
             sp::coordinates(matrix_arg(a, "coordinates"), r, c, v);
-            return nb::make_tuple(to_python(std::move(r)), to_python(std::move(c)),
-                                  to_python(std::move(v)));
+            return nb::module_::import_("pystat.sparse.results")
+                .attr("Coordinates")(to_python(std::move(r)), to_python(std::move(c)),
+                                     to_python(std::move(v)));
         },
         nb::arg("a"),
-        "(rows, cols, values) of the stored entries in storage order; the inverse of "
+        "Coordinates(rows, cols, values) of the stored entries in storage order; the inverse of "
         "from_coordinates.");
     def(
         m, "from_diagonals",
@@ -1156,12 +1157,12 @@ void bind_sparse(nb::module_& parent) {
         "(0 the main, k > 0 above, k < 0 below), read from its first entry.");
     def(
         m, "drop_zeros",
-        [](nb::handle a, nb::handle tol) {
+        [](nb::handle a, nb::handle atol) {
             return sp::drop_zeros(matrix_arg(a, "drop_zeros"),
-                                  non_negative_arg(tol, "drop_zeros", "tol"));
+                                  non_negative_arg(atol, "drop_zeros", "atol"));
         },
-        nb::arg("a"), nb::kw_only(), nb::arg("tol") = 0.0,
-        "The matrix without stored entries of magnitude at most tol (stored nan stays).");
+        nb::arg("a"), nb::kw_only(), nb::arg("atol") = 0.0,
+        "The matrix without stored entries of magnitude at most atol (stored nan stays).");
     def(
         m, "random",
         [](nb::handle shape, nb::handle density_value, nb::handle dtype, nb::handle format,
@@ -1174,10 +1175,10 @@ void bind_sparse(nb::module_& parent) {
             random::Draws draws = generator_arg(rng, f).reserve();
             return sp::random(r, c, density, d, csr, draws);
         },
-        nb::arg("shape"), nb::arg("density"), nb::kw_only(), nb::arg("dtype") = "float64",
+        nb::arg("shape"), nb::arg("density"), nb::kw_only(), nb::arg("dtype") = nb::none(),
         nb::arg("format") = "csr", nb::arg("rng") = nb::none(),
         "A matrix with round(density * rows * cols) entries at uniformly chosen distinct "
-        "positions, values uniform on [0, 1).");
+        "positions, values uniform on [0, 1); dtype=None gives float64.");
 }
 
 } // namespace pyst::bind

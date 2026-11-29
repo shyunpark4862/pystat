@@ -189,6 +189,7 @@ def test_random():
     b = S.random((200, 50), 0.1, rng=pyst.random.Generator(5), format="csc")
     assert np.array_equal(dense(a), dense(b))
     c = S.random((10, 10), 0.5, dtype="complex64", rng=pyst.random.Generator(1))
+    assert S.random((10, 10), 0.5, dtype=None).dtype == pyst.float64
     assert c.dtype == pyst.complex64 and c.nnz == 50
     assert S.random((10, 10), 1.0, rng=g).nnz == 100
     with pytest.raises(ValueError, match="density"):

@@ -69,7 +69,9 @@ def test_complex_hermitian():
     assert f.dtype == pyst.complex128
     b = rng.standard_normal(50) + 1j * rng.standard_normal(50)
     assert np.allclose(m @ S.factor_solve(f, pyst.asarray(b)).to_numpy(), b)
-    assert np.allclose(m.T @ S.factor_solve(f, pyst.asarray(b), transpose=True).to_numpy(), b)
+    # transpose=True solves with a^H, which is a for a Hermitian matrix.
+    y = S.factor_solve(f, pyst.asarray(b), transpose=True).to_numpy()
+    assert np.allclose(m.conj().T @ y, b)
     assert isinstance(S.factor_logdet(f).sign, complex)
 
 
@@ -178,7 +180,7 @@ def test_ldlt_complex_hermitian():
     b = rng.standard_normal(80) + 1j * rng.standard_normal(80)
     assert np.allclose(m @ S.factor_solve(f, pyst.asarray(b)).to_numpy(), b, atol=1e-10)
     assert np.allclose(
-        m.T @ S.factor_solve(f, pyst.asarray(b), transpose=True).to_numpy(), b, atol=1e-10
+        m.conj().T @ S.factor_solve(f, pyst.asarray(b), transpose=True).to_numpy(), b, atol=1e-10
     )
 
 
@@ -222,7 +224,9 @@ def test_lu_pivoting_and_complex():
     f = S.factorize(to_pyst(m), kind="lu")
     z = rng.standard_normal(80) + 1j * rng.standard_normal(80)
     assert np.allclose(m @ S.factor_solve(f, pyst.asarray(z)).to_numpy(), z)
-    assert np.allclose(m.T @ S.factor_solve(f, pyst.asarray(z), transpose=True).to_numpy(), z)
+    assert np.allclose(
+        m.conj().T @ S.factor_solve(f, pyst.asarray(z), transpose=True).to_numpy(), z
+    )
     ld = S.factor_logdet(f)
     with np.errstate(all="ignore"):
         sign, exact = np.linalg.slogdet(m.toarray())
@@ -392,3 +396,40 @@ def test_no_mixing_with_numpy(spd):
     a = to_pyst(spd)
     with pytest.raises(TypeError):
         np.ones(spd.shape) * a
+
+
+def test_transpose_solves_with_the_conjugate_transpose_of_complex_input():
+    # transpose=True means a^H for complex a, as dense solve does.
+    rng = np.random.default_rng(14)
+    n = 40
+    r = ss.random(n, n, density=0.15, random_state=15) + 1j * ss.random(
+        n, n, density=0.15, random_state=16
+    )
+    general = (r + 4 * ss.eye(n)).tocsc()
+    hermitian = (r @ r.conj().T + n * ss.eye(n)).tocsc()
+    b = rng.standard_normal((n, 2)) + 1j * rng.standard_normal((n, 2))
+    cases = [
+        (general, S.factorize(to_pyst(general), kind="lu")),
+        (general, S.factorize(to_pyst(general), kind="qr")),
+        (hermitian, S.factorize(to_pyst(hermitian), kind="cholesky")),
+        (hermitian, S.factorize(to_pyst(hermitian), kind="ldlt")),
+        (hermitian, S.incomplete_factorize(to_pyst(hermitian), kind="cholesky")),
+    ]
+    for m, f in cases:
+        dense = pyst.linalg.solve(pyst.asarray(m.toarray()), pyst.asarray(b), transpose=True)
+        x = S.factor_solve(f, pyst.asarray(b), transpose=True).to_numpy()
+        if f.kind.startswith("incomplete"):
+            # IC(0) is inexact on this pattern; its transposed solve equals the plain one.
+            assert np.array_equal(x, S.factor_solve(f, pyst.asarray(b)).to_numpy())
+            continue
+        assert np.allclose(x, dense.to_numpy(), atol=1e-12), f.kind
+    # ILU(0) is complete on a tridiagonal pattern.
+    t = ss.diags(
+        [rng.standard_normal(n - 1) + 1j, 4.0 + 2j * rng.standard_normal(n), 1j - 1.5],
+        [-1, 0, 1],
+        shape=(n, n),
+    ).tocsr()
+    f = S.incomplete_factorize(to_pyst(t))
+    dense = pyst.linalg.solve(pyst.asarray(t.toarray()), pyst.asarray(b), transpose=True)
+    x = S.factor_solve(f, pyst.asarray(b), transpose=True).to_numpy()
+    assert np.allclose(x, dense.to_numpy(), atol=1e-12)

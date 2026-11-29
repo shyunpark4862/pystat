@@ -17,6 +17,7 @@
 #include <arm_neon.h>
 
 #include "array/cast.hpp"
+#include "array/element.hpp"
 #include "array/iterate.hpp"
 #include "base/error.hpp"
 #include "base/thread_pool.hpp"
@@ -25,16 +26,7 @@ namespace pyst::sparse {
 
 namespace {
 
-template <class T>
-bool is_nan(T v) {
-    if constexpr (std::is_floating_point_v<T>) {
-        return std::isnan(v);
-    } else if constexpr (requires { v.real(); }) {
-        return std::isnan(v.real()) || std::isnan(v.imag());
-    } else {
-        return false;
-    }
-}
+using pyst::detail::is_nan;
 
 /** The order of the dense reductions: complex values compare by real, then imaginary part. */
 template <class T>

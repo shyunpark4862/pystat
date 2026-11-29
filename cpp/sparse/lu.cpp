@@ -201,14 +201,14 @@ void solve_typed(const Factor& f, B* y, std::int64_t k, bool transpose) {
         for (std::int64_t c = 0; c < n; ++c) {
             B yc = y[c];
             for (std::int64_t t = Up[c]; t < Up[c + 1] - 1; ++t) {
-                yc -= widen<B>(Ux[t]) * y[Ui[t]];
+                yc -= conj_of(widen<B>(Ux[t])) * y[Ui[t]];
             }
-            y[c] = yc / widen<B>(Ux[Up[c + 1] - 1]);
+            y[c] = yc / conj_of(widen<B>(Ux[Up[c + 1] - 1]));
         }
         for (std::int64_t c = n - 1; c >= 0; --c) {
             B yc = y[c];
             for (std::int64_t t = Lp[c]; t < Lp[c + 1]; ++t) {
-                yc -= widen<B>(Lx[t]) * y[Li[t]];
+                yc -= conj_of(widen<B>(Lx[t])) * y[Li[t]];
             }
             y[c] = yc;
         }
@@ -241,17 +241,17 @@ void solve_typed(const Factor& f, B* y, std::int64_t k, bool transpose) {
         }
         return;
     }
-    // a^T: U^T w = z forward, then L^T v = w backward.
+    // a^H: U^H w = z forward, then L^H v = w backward.
     for (std::int64_t c = 0; c < n; ++c) {
         B* yc = row(c);
         for (std::int64_t t = Up[c]; t < Up[c + 1] - 1; ++t) {
-            B v = widen<B>(Ux[t]);
+            B v = conj_of(widen<B>(Ux[t]));
             const B* yi = row(Ui[t]);
             for (std::int64_t s = 0; s < k; ++s) {
                 yc[s] -= v * yi[s];
             }
         }
-        B d = widen<B>(Ux[Up[c + 1] - 1]);
+        B d = conj_of(widen<B>(Ux[Up[c + 1] - 1]));
         for (std::int64_t s = 0; s < k; ++s) {
             yc[s] /= d;
         }
@@ -259,7 +259,7 @@ void solve_typed(const Factor& f, B* y, std::int64_t k, bool transpose) {
     for (std::int64_t c = n - 1; c >= 0; --c) {
         B* yc = row(c);
         for (std::int64_t t = Lp[c]; t < Lp[c + 1]; ++t) {
-            B v = widen<B>(Lx[t]);
+            B v = conj_of(widen<B>(Lx[t]));
             const B* yi = row(Li[t]);
             for (std::int64_t s = 0; s < k; ++s) {
                 yc[s] -= v * yi[s];

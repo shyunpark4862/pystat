@@ -26,7 +26,7 @@ LinearMap LinearMap::csr(std::int64_t rows, std::int64_t cols, DType dtype, NDAr
     m.rows = rows;
     m.cols = cols;
     m.dtype = dtype;
-    detail::visit_float(dtype, [&]<class T>() {
+    visit_float(dtype, [&]<class T>() {
         m.forward_ = [rows, indptr, indices, values](const void* x, void* y) {
             detail::csr_matvec(rows, reinterpret_cast<const std::int64_t*>(indptr.data()),
                                reinterpret_cast<const std::int32_t*>(indices.data()),

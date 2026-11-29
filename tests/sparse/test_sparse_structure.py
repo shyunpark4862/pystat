@@ -99,13 +99,13 @@ def test_triangles_and_diagonals(mats):
 def test_drop_zeros():
     z = S.from_dense(pyst.asarray(np.array([[0, 1e-9, 2], [np.nan, 0, -3]])))
     assert S.drop_zeros(z).nnz == 4
-    assert S.drop_zeros(z, tol=1e-6).nnz == 3
+    assert S.drop_zeros(z, atol=1e-6).nnz == 3
     a = S.random((20, 20), 0.3)
     assert S.drop_zeros(a - a).nnz == 0
-    with pytest.raises(ValueError, match="tol"):
-        S.drop_zeros(z, tol=-1.0)
-    with pytest.raises(TypeError, match="tol"):
-        S.drop_zeros(z, tol=True)
+    with pytest.raises(ValueError, match="atol"):
+        S.drop_zeros(z, atol=-1.0)
+    with pytest.raises(TypeError, match="atol"):
+        S.drop_zeros(z, atol=True)
 
 
 def test_norms(mats):

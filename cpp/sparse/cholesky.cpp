@@ -926,9 +926,9 @@ void permute_rows(char* to, const char* from, const std::int32_t* perm, std::int
  * backward error well above n eps on indefinite matrices. While the normwise backward error
  * ||b - a x||_inf / (||a||_inf ||x||_inf + ||b||_inf) of some column exceeds n eps and still
  * decreases, solve for the residual and correct x, at most twice. a is Hermitian and given by
- * its lower triangle; the transposed solve uses conj(a).
+ * its lower triangle.
  */
-NDArray refine_ldlt(const Factor& f, const NDArray& b, NDArray x, bool transpose) {
+NDArray refine_ldlt(const Factor& f, const NDArray& b, NDArray x) {
     const Symbolic& s = *f.symbolic;
     std::int64_t n = f.rows;
     std::int64_t k = b.ndim() == 2 ? b.shape()[1] : 1;
@@ -943,7 +943,7 @@ NDArray refine_ldlt(const Factor& f, const NDArray& b, NDArray x, bool transpose
             if constexpr ((is_complex_v<B> || !is_complex_v<T>) &&
                           sizeof(lp::Real<B>) >= sizeof(lp::Real<T>)) {
                 using R = lp::Real<B>;
-                // y = a z (conj(a) z for the transposed solve) from the lower triangle.
+                // y = a z from the lower triangle.
                 auto apply = [&](const B* z, B* y) {
                     std::fill(y, y + n * k, B{});
                     for (std::int64_t major = 0; major < n; ++major) {
@@ -954,9 +954,6 @@ NDArray refine_ldlt(const Factor& f, const NDArray& b, NDArray x, bool transpose
                                 continue;
                             }
                             B v = widen<B>(av[t]);
-                            if (transpose) {
-                                v = conj_of(v);
-                            }
                             for (std::int64_t c = 0; c < k; ++c) {
                                 y[i * k + c] += v * z[j * k + c];
                                 if (i != j) {
@@ -1008,7 +1005,7 @@ NDArray refine_ldlt(const Factor& f, const NDArray& b, NDArray x, bool transpose
                 R err = backward_error(reinterpret_cast<const B*>(x.data()),
                                        reinterpret_cast<B*>(r.data()));
                 for (int step = 0; step < 2 && err > target; ++step) {
-                    NDArray dx = solve_once(f, r, transpose);
+                    NDArray dx = solve_once(f, r, false);
                     NDArray next = x.copy();
                     B* nv = reinterpret_cast<B*>(next.data());
                     const B* dv = reinterpret_cast<const B*>(dx.data());
@@ -1047,8 +1044,11 @@ NDArray factor_solve(const Factor& f, const NDArray& b, bool transpose) {
         throw TypeError("factor_solve: b must be numeric; convert numbers stored as text with "
                         "b.astype(pyst.float64)");
     }
-    NDArray x = solve_once(f, b, transpose);
-    return f.kind == FactorKind::Ldlt ? refine_ldlt(f, b, x, transpose) : x;
+    // The transposed solve is with a^H, which is a itself for a Hermitian factorization.
+    bool hermitian = f.kind == FactorKind::Cholesky || f.kind == FactorKind::Ldlt ||
+                     f.kind == FactorKind::IncompleteCholesky;
+    NDArray x = solve_once(f, b, transpose && !hermitian);
+    return f.kind == FactorKind::Ldlt ? refine_ldlt(f, b, x) : x;
 }
 
 namespace {
@@ -1064,8 +1064,7 @@ NDArray solve_once(const Factor& f, const NDArray& b, bool transpose) {
     NDArray bc = cast(b.c_contiguous() ? b : b.copy(), d, ignored);
     NDArray x = NDArray::allocate(d, b.shape());
     std::int64_t item = info(d).itemsize;
-    // Permute into the factor's numbering, solve, permute back. A Hermitian a has
-    // a^T = conj(a), so the transposed solve conjugates b and the solution.
+    // Permute into the factor's numbering, solve, permute back.
     NDArray work = NDArray::allocate(d, {f.rows, k});
     if (f.kind == FactorKind::Lu) {
         // a[:, q] = P^T L U: rows go to their pivot positions, the solution comes back through
@@ -1091,24 +1090,10 @@ NDArray solve_once(const Factor& f, const NDArray& b, bool transpose) {
         return x;
     }
     permute_rows(work.data(), bc.data(), s.perm.data(), f.rows, k * item, false);
-    bool conjugate = transpose && is_complex(d);
     if (f.kind == FactorKind::IncompleteLu || f.kind == FactorKind::IncompleteCholesky) {
-        bool hermitian = f.kind == FactorKind::IncompleteCholesky;
-        if (hermitian && conjugate) {
-            work = unary(Unary::Conj, work, nullptr, "factor_solve");
-        }
-        incomplete_solve(f, work, k, transpose && !hermitian);
-        if (hermitian && conjugate) {
-            work = unary(Unary::Conj, work, nullptr, "factor_solve");
-        }
+        incomplete_solve(f, work, k, transpose);
     } else if (f.kind == FactorKind::Ldlt) {
-        if (conjugate) {
-            work = unary(Unary::Conj, work, nullptr, "factor_solve");
-        }
         ldlt_solve(f, work, k);
-        if (conjugate) {
-            work = unary(Unary::Conj, work, nullptr, "factor_solve");
-        }
     } else
         visit_float(f.dtype, [&]<class T>() {
             const T* L = reinterpret_cast<const T*>(f.values.data());
@@ -1117,17 +1102,7 @@ NDArray solve_once(const Factor& f, const NDArray& b, bool transpose) {
                 // b's dtype is the promotion of the factor's, so B is never narrower than T.
                 if constexpr ((is_complex_v<B> || !is_complex_v<T>) &&
                               sizeof(lp::Real<B>) >= sizeof(lp::Real<T>)) {
-                    if (conjugate) {
-                        for (std::int64_t i = 0; i < f.rows * k; ++i) {
-                            w[i] = conj_of(w[i]);
-                        }
-                    }
                     solve_in_place<T, B>(s, L, w, k);
-                    if (conjugate) {
-                        for (std::int64_t i = 0; i < f.rows * k; ++i) {
-                            w[i] = conj_of(w[i]);
-                        }
-                    }
                 }
             });
         });

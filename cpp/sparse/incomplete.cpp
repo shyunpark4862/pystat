@@ -194,15 +194,15 @@ void solve_ilu(const Factor& f, B* y, std::int64_t k, bool transpose) {
         }
         return;
     }
-    // a^T ~ U^T L^T: U^T forward by columns of U (rows of the stored matrix), then L^T backward.
+    // a^H ~ U^H L^H: U^H forward by columns of U (rows of the stored matrix), then L^H backward.
     for (std::int64_t i = 0; i < n; ++i) {
         B* yi = row(i);
-        B d = widen<B>(v[dg[i]]);
+        B d = conj_of(widen<B>(v[dg[i]]));
         for (std::int64_t c = 0; c < k; ++c) {
             yi[c] /= d;
         }
         for (std::int64_t t = dg[i] + 1; t < p[i + 1]; ++t) {
-            B w = widen<B>(v[t]);
+            B w = conj_of(widen<B>(v[t]));
             B* yj = row(ix[t]);
             for (std::int64_t c = 0; c < k; ++c) {
                 yj[c] -= w * yi[c];
@@ -212,7 +212,7 @@ void solve_ilu(const Factor& f, B* y, std::int64_t k, bool transpose) {
     for (std::int64_t i = n - 1; i >= 0; --i) {
         const B* yi = row(i);
         for (std::int64_t t = p[i]; t < dg[i]; ++t) {
-            B l = widen<B>(v[t]);
+            B l = conj_of(widen<B>(v[t]));
             B* yj = row(ix[t]);
             for (std::int64_t c = 0; c < k; ++c) {
                 yj[c] -= l * yi[c];

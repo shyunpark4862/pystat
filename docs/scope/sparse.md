@@ -47,7 +47,7 @@ belongs to `pyst.io` (L1); dense banded and structured matrices belong to `pyst.
 | `from_components(values, indices, indptr, shape, *, format)` | include | Builds a matrix from existing compressed arrays without re-sorting (neighbour lists, exchange with other software through `pyst.asarray`); validates the canonical form | S | `SparseMatrix` | no |
 | `from_dense(x, *, format="csr")` | include | Explicit conversion from a dense array, as required by the no-implicit-conversion rule | S | `SparseMatrix` | no |
 | `to_dense(a)` | include | Explicit conversion to a dense array | S | `SparseMatrix` | no |
-| `coordinates(a)` | include | Returns `(rows, cols, values)` of the stored entries; the inverse of `from_coordinates`, used for writing files and for iterating over entries | S | `SparseMatrix` | no |
+| `coordinates(a)` | include | Returns `Coordinates(rows, cols, values)` (pyst.sparse.results) of the stored entries; the inverse of `from_coordinates`, used for writing files and for iterating over entries | S | `SparseMatrix` | no |
 | `from_diagonals(diagonals, offsets, shape, *, format="csr")` | include | Diagonal scaling matrices, identity, finite-difference stencils and tridiagonal operators are built from diagonals; covers the identity with `from_diagonals(pyst.ones(n), 0, (n, n))` | S | `SparseMatrix` | no |
 | Sparse identity constructor (`eye`) | exclude | Covered by `from_diagonals` | S | — | no |
 | `random(shape, density, *, dtype, format, rng)` | include | Random sparse matrices with uniform values are the test and benchmark inputs of every sparse kernel and the basis of sparse random projections | S | `pyst.random` | no |
@@ -79,7 +79,7 @@ belongs to `pyst.io` (L1); dense banded and structured matrices belong to `pyst.
 | `pyst.linalg.block_diag(matrices)` for sparse matrices | include | Block-diagonal covariance and design matrices of mixed models and stacked independent systems | S | `SparseMatrix` | no |
 | `pyst.tril(a, k)`, `pyst.triu(a, k)` | include | Triangular parts for symmetric storage, Gauss–Seidel splittings and triangular solves | S | `SparseMatrix` | no |
 | `pyst.diagonal(a, k)`, `pyst.linalg.trace(a)` | include | Diagonals for Jacobi preconditioning, Laplacian degrees and checks; the diagonal is returned dense | S | `SparseMatrix` | no |
-| `drop_zeros(a, *, tol=0.0)` | include | Removes stored entries with magnitude at most `tol`: cancellation after arithmetic and pruning of weak similarities; explicit zeros are otherwise kept so a fixed pattern (Jacobian, factorization reuse) is preserved | S | `SparseMatrix` | no |
+| `drop_zeros(a, *, atol=0.0)` | include | Removes stored entries with magnitude at most `atol`: cancellation after arithmetic and pruning of weak similarities; explicit zeros are otherwise kept so a fixed pattern (Jacobian, factorization reuse) is preserved | S | `SparseMatrix` | no |
 | `kronsum(a, b)` | exclude | Covered by `pyst.linalg.kron(a, I) + pyst.linalg.kron(I, b)` | S | — | no |
 | Public fill-reducing and bandwidth orderings (AMD, COLAMD, nested dissection, reverse Cuthill–McKee) | exclude | Orderings serve the factorizations and are chosen there through `ordering=`; reverse Cuthill–McKee is a graph algorithm and belongs to `pyst.graph` | M | — | no |
 | `factorize(a, *, kind, ordering="default")` | include | A sparse factorization is a different object from a dense one: permuted, with sparse factors, reused for many right-hand sides; returns a factor object | L | own supernodal and multifrontal kernels | no |

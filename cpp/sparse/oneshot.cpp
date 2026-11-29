@@ -11,6 +11,7 @@
 #include <string>
 
 #include "array/cast.hpp"
+#include "array/elementwise.hpp"
 #include "base/error.hpp"
 #include "sparse/factor.hpp"
 #include "sparse/factor_detail.hpp"
@@ -63,7 +64,7 @@ void substitute(const SparseMatrix& t, const T* tv, T* x, std::int64_t k, bool l
 
 NDArray triangular(const SparseMatrix& a, const NDArray& b, bool lower, bool transpose, bool unit) {
     const char* function = "solve";
-    // a^T is the transposed view: its lower triangle is a's upper one.
+    // a^T is the transposed view: its lower triangle is a's upper one; a^H conjugates its values.
     SparseMatrix t = transpose ? a.transposed() : a;
     bool tri_lower = transpose ? !lower : lower;
     if (!t.csr) {
@@ -77,6 +78,9 @@ NDArray triangular(const SparseMatrix& a, const NDArray& b, bool lower, bool tra
         x = x.copy();
     }
     NDArray tv = cast(t.data, d, ignored);
+    if (transpose && is_complex(d)) {
+        tv = unary(Unary::Conj, tv, nullptr, function);
+    }
     std::int64_t k = b.ndim() == 2 ? b.shape()[1] : 1;
     visit_float(d, [&]<class T>() {
         substitute<T>(t, reinterpret_cast<const T*>(tv.data()), reinterpret_cast<T*>(x.data()), k,

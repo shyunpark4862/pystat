@@ -107,7 +107,7 @@ def structure_cases():
     yield "triu csc", lambda: pyst.triu(b, k=10)
     yield "diagonal", lambda: pyst.diagonal(a, k=7)
     yield "trace", lambda: pyst.linalg.trace(a)
-    yield "drop_zeros", lambda: S.drop_zeros(a, tol=0.5)
+    yield "drop_zeros", lambda: S.drop_zeros(a, atol=0.5)
     yield "vector_norm rows", lambda: pyst.linalg.vector_norm(a, axis=1)
     yield "vector_norm columns", lambda: pyst.linalg.vector_norm(a, ord=3, axis=0)
     yield "matrix_norm", lambda: pyst.linalg.matrix_norm(a, ord=1)

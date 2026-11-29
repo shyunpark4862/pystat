@@ -211,7 +211,7 @@ def lu_solve_errors():
                 for transpose in (False, True):
                     x = S.factor_solve(f, pyst.asarray(b), transpose=transpose).to_numpy()
                     x = x.astype(np.complex128)
-                    op = a.T if transpose else a
+                    op = a.conj().T if transpose else a
                     yield norm(op @ x - b) / ((anorm * norm(x) + norm(b)) * n * eps(dtype))
 
 

@@ -6,6 +6,14 @@ from typing import NamedTuple
 from pystat import _core
 
 
+class Coordinates(NamedTuple):
+    """The stored entries in storage order: entry k is values[k] at (rows[k], cols[k])."""
+
+    rows: _core.ndarray
+    cols: _core.ndarray
+    values: _core.ndarray
+
+
 class IterativeResult(NamedTuple):
     """The last iterate of an iterative method and how it ended."""
 
@@ -19,4 +27,4 @@ class IterativeResult(NamedTuple):
 # methods; returned by factorize and incomplete_factorize.
 Factor = _core.sparse.Factor
 
-__all__ = ["Factor", "IterativeResult"]
+__all__ = ["Coordinates", "Factor", "IterativeResult"]

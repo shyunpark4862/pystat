@@ -67,7 +67,7 @@ Sections are written when their group lands.
   diagonal k holds entry (i, i + k) at position i of its row for k ≥ 0 and at position i + k for
   k < 0 (the entries are read from the start of each row, whatever the offset). Repeated offsets
   are a `ValueError`.
-- `random(shape, density, *, dtype="float64", format="csr", rng=None)`: exactly
+- `random(shape, density, *, dtype=None, format="csr", rng=None)` (None is float64): exactly
   round(density · m · n) distinct positions chosen uniformly (Floyd's algorithm on the linear
   index, then sorted), values uniform on [0, 1) (both parts for complex dtypes). `dtype` is a
   floating or complex dtype; a pattern of another dtype is `random(...).astype(dtype)`.
@@ -138,7 +138,7 @@ Sections are written when their group lands.
   b)` and `pyst.linalg.block_diag(matrices)` take sparse operands only; the result has the format
   of the first matrix and the promoted dtype. `pyst.tril` and `pyst.triu` keep the format.
 - `pyst.diagonal(a, k=, axis=)` returns the diagonal as a dense array (axis (1, 0) gives the
-  transpose's), `pyst.linalg.trace(a, k=)` its sum, `drop_zeros(a, *, tol=0.0)` the matrix
+  transpose's), `pyst.linalg.trace(a, k=)` its sum, `drop_zeros(a, *, atol=0.0)` the matrix
   without stored entries of magnitude at most `tol` (nan stays).
 - `pyst.linalg.vector_norm(a, ord=, axis=)` treats the matrix as a vector (axis None) or its rows
   or columns, for any `ord > 0` or inf as for dense input; unstored zeros take part.
@@ -205,7 +205,11 @@ Sections are written when their group lands.
   column (empty rows stand in when the structure is rank deficient), and the Householder
   vectors are kept for applying Qᴴ. A tall or square matrix gives least-squares solutions; a
   wide one is factored through aᴴ and gives minimum-norm solutions; `transpose=True` solves the
-  other problem with the same factor. A zero on R's diagonal is a `LinAlgError`.
+  other problem with the same factor.
+- `transpose=True` of `factor_solve` and of the one-shot `solve` solves with aᵀ, or aᴴ for complex
+  input, as dense `solve` does: LU and ILU run their triangular solves with the conjugated factors,
+  QR's two problems are a and aᴴ already, and a Hermitian factorization (Cholesky, LDLᴴ, IC) is its
+  own aᴴ. A zero on R's diagonal is a `LinAlgError`.
 - The supernodal and multifrontal variants of LU and QR (dense fronts on BLAS 3) are the
   optimization step's work; their results will change only by rounding, inside the contracts.
 - **Comparators**: scipy's SuperLU for LU; single-threaded Accelerate Sparse Solvers (the
