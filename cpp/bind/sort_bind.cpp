@@ -761,6 +761,104 @@ double sample_quantile(const double* x, std::int64_t n, double p, int type) {
     return r + (((t - (r - v)) + (lo - v)) + e);
 }
 
+/**
+ * Check that the n values are non-negative and below `bins`, or with `grow` set `bins` to the
+ * largest value plus one. The extremes come from one pass without branches on the values.
+ */
+template <class T>
+void check_bins(const T* p, std::int64_t n, std::int64_t& bins, bool grow) {
+    if (n == 0) {
+        return;
+    }
+    constexpr std::int64_t kBlock = std::int64_t{1} << 16;
+    const std::int64_t blocks = (n + kBlock - 1) / kBlock;
+    std::vector<T> lows(static_cast<std::size_t>(blocks)), highs(static_cast<std::size_t>(blocks));
+    auto extremes = [&](std::int64_t b) {
+        T lo = std::numeric_limits<T>::max(), hi = std::numeric_limits<T>::min();
+        const std::int64_t last = std::min(n, (b + 1) * kBlock);
+        for (std::int64_t i = b * kBlock; i < last; ++i) {
+            lo = p[i] < lo ? p[i] : lo;
+            hi = p[i] > hi ? p[i] : hi;
+        }
+        lows[static_cast<std::size_t>(b)] = lo;
+        highs[static_cast<std::size_t>(b)] = hi;
+    };
+    if (n >= (std::int64_t{1} << 17)) {
+        parallel_for(blocks, extremes);
+    } else {
+        extremes(0);
+    }
+    const T low = *std::min_element(lows.begin(), lows.end());
+    const T high = *std::max_element(highs.begin(), highs.end());
+    if (low < 0) {
+        throw ValueError("bincount: x must be non-negative; shift the values, "
+                         "for example x - pyst.min(x)");
+    }
+    const auto top = static_cast<std::int64_t>(high);
+    if (grow) {
+        bins = std::max(bins, top + 1);
+    } else if (top >= bins) {
+        throw ValueError("bincount: the value " + std::to_string(top) +
+                         " is not below length; pass length=" + std::to_string(top + 1) +
+                         " or more, or None for max(x) + 1");
+    }
+}
+
+/**
+ * Occurrences of each value of the contiguous integer array `a` in `bins` bins. Large inputs
+ * count into one histogram per part in parallel and add them; the counts are exact integers, so
+ * the parts may follow the thread count.
+ */
+NDArray count_values(const NDArray& a, std::int64_t bins, bool grow) {
+    NDArray out;
+    auto run = [&]<class T>() {
+        const T* p = reinterpret_cast<const T*>(a.data());
+        const std::int64_t n = a.size();
+        check_bins(p, n, bins, grow);
+        out = NDArray::allocate(DType::Int64, {bins}, true);
+        auto* o = reinterpret_cast<std::int64_t*>(out.data());
+        const std::int64_t parts =
+            std::min<std::int64_t>(num_threads(), n / (std::int64_t{1} << 16));
+        // A histogram per part pays off only while the parts are much longer than the bins.
+        if (parts < 2 || bins * 16 > n / std::max<std::int64_t>(parts, 1)) {
+            for (std::int64_t i = 0; i < n; ++i) {
+                ++o[p[i]];
+            }
+            return;
+        }
+        std::vector<std::vector<std::int64_t>> partial(static_cast<std::size_t>(parts));
+        parallel_for(parts, [&](std::int64_t part) {
+            auto& h = partial[static_cast<std::size_t>(part)];
+            h.assign(static_cast<std::size_t>(bins), 0);
+            const std::int64_t first = n * part / parts, last = n * (part + 1) / parts;
+            for (std::int64_t i = first; i < last; ++i) {
+                ++h[static_cast<std::size_t>(p[i])];
+            }
+        });
+        const std::int64_t chunks = (bins + 4095) / 4096;
+        parallel_for(chunks, [&](std::int64_t chunk) {
+            const std::int64_t last = std::min(bins, (chunk + 1) * 4096);
+            for (const auto& h : partial) {
+                for (std::int64_t b = chunk * 4096; b < last; ++b) {
+                    o[b] += h[static_cast<std::size_t>(b)];
+                }
+            }
+        });
+    };
+    switch (a.dtype()) {
+    case DType::UInt8:
+        run.template operator()<std::uint8_t>();
+        break;
+    case DType::Int32:
+        run.template operator()<std::int32_t>();
+        break;
+    default:
+        run.template operator()<std::int64_t>();
+        break;
+    }
+    return out;
+}
+
 } // namespace
 
 /** quantile under the name `name` (median calls it with q = 0.5). */
@@ -1279,31 +1377,16 @@ void bind_sort(nb::module_& m) {
                 throw TypeError("bincount: x must be a one-dimensional integer array; "
                                 "convert with x.astype(pyst.int64) or x.reshape(-1)");
             }
+            std::int64_t bins = length.is_none() ? 0 : index_arg(length, "bincount", "length");
+            if (weights.is_none()) {
+                NDArray c = a.c_contiguous() ? a : a.copy();
+                return maybe_without_gil(c.size(),
+                                         [&] { return count_values(c, bins, length.is_none()); });
+            }
             WarningFlags ignored;
             NDArray idx = cast(a, DType::Int64, ignored);
             const auto* p = reinterpret_cast<const std::int64_t*>(idx.data());
-            std::int64_t bins = length.is_none() ? 0 : index_arg(length, "bincount", "length");
-            for (std::int64_t i = 0; i < idx.size(); ++i) {
-                if (p[i] < 0) {
-                    throw ValueError("bincount: x must be non-negative; shift the values, "
-                                     "for example x - pyst.min(x)");
-                }
-                if (length.is_none()) {
-                    bins = std::max(bins, p[i] + 1);
-                } else if (p[i] >= bins) {
-                    throw ValueError("bincount: the value " + std::to_string(p[i]) +
-                                     " is not below length; pass length=" +
-                                     std::to_string(p[i] + 1) + " or more, or None for max(x) + 1");
-                }
-            }
-            if (weights.is_none()) {
-                NDArray out = NDArray::allocate(DType::Int64, {bins}, true);
-                auto* o = reinterpret_cast<std::int64_t*>(out.data());
-                for (std::int64_t i = 0; i < idx.size(); ++i) {
-                    ++o[p[i]];
-                }
-                return out;
-            }
+            check_bins(p, idx.size(), bins, length.is_none());
             NDArray w = array_arg(weights, "bincount", "weights");
             if (w.shape()[0] != idx.size() || w.ndim() > 2) {
                 throw ValueError("bincount: weights need shape (n,) or (n, k) for n values of "
