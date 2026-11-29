@@ -84,7 +84,8 @@ def test_count_limits_are_none_or_at_least_zero():
     assert values(S.replace(x, "-", "+", max_replacements=None)) == ["a+b+c"]
     with pytest.raises(ValueError, match=r"^replace: max_replacements must be at least 0"):
         S.replace(x, "-", "+", max_replacements=-1)
-    with pytest.raises(ValueError, match=r"^split: max_splits must be at least 0"):
+    # None is no limit here, not a default.
+    with pytest.raises(ValueError, match=r"^split: max_splits must be at least 0.*or None$"):
         S.split(x, separator="-", max_splits=-1)
 
 

@@ -134,7 +134,10 @@ std::optional<double> tolerance_arg(nb::handle value, const char* function, cons
 /** An integer, with Python's index rules. */
 std::int64_t index_arg(nb::handle value, const char* function, const char* parameter);
 
-/** An integer of at least `minimum`, or None for the default. */
+/**
+ * An integer of at least `minimum`, or None (nullopt), which the caller reads as its default or,
+ * for an option that limits a count, as no limit.
+ */
 std::optional<std::int64_t> count_arg(nb::handle value, const char* function, const char* parameter,
                                       std::int64_t minimum);
 

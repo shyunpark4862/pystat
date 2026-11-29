@@ -390,8 +390,7 @@ std::optional<std::int64_t> count_arg(nb::handle value, const char* function, co
     if (v < minimum) {
         throw ValueError(std::string(function) + ": " + parameter + " must be at least " +
                          std::to_string(minimum) + ", got " + std::to_string(v) + "; pass " +
-                         parameter + "=" + std::to_string(minimum) +
-                         " or more, or None for the default");
+                         parameter + "=" + std::to_string(minimum) + " or more, or None");
     }
     return v;
 }
