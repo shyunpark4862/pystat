@@ -20,6 +20,7 @@
 #include "special/batch.hpp"
 #include "special/double_double.hpp"
 #include "special/kernels.hpp"
+#include "special/kernels_neon.hpp"
 #include "special/special.hpp"
 
 namespace pyst::special {
@@ -289,34 +290,9 @@ struct Shift {
 constexpr double kFastLow = 1e-3;
 constexpr double kFastHigh = 1e5;
 
-/** Two double-doubles in the lanes of NEON vectors, for the log Gamma parts of a and b. */
-struct DDPair {
-    float64x2_t hi;
-    float64x2_t lo;
-};
-
-inline DDPair two_sum_pair(float64x2_t a, float64x2_t b) {
-    float64x2_t s = vaddq_f64(a, b);
-    float64x2_t v = vsubq_f64(s, a);
-    return {s, vaddq_f64(vsubq_f64(a, vsubq_f64(s, v)), vsubq_f64(b, v))};
-}
-
-inline DDPair quick_two_sum_pair(float64x2_t a, float64x2_t b) {
-    float64x2_t s = vaddq_f64(a, b);
-    return {s, vsubq_f64(b, vsubq_f64(s, a))};
-}
-
-inline DDPair two_prod_pair(float64x2_t a, float64x2_t b) {
-    float64x2_t p = vmulq_f64(a, b);
-    return {p, vfmaq_f64(vnegq_f64(p), a, b)};
-}
-
-/** The product of the double-doubles of the lanes, as operator* of two DD. */
-inline DDPair multiply_pair(DDPair a, DDPair b) {
-    DDPair p = two_prod_pair(a.hi, b.hi);
-    return quick_two_sum_pair(
-        p.hi, vaddq_f64(p.lo, vaddq_f64(vmulq_f64(a.hi, b.lo), vmulq_f64(a.lo, b.hi))));
-}
+using detail::DDPair;
+using detail::log_ext_pair;
+using detail::multiply_pair;
 
 /** Product::multiply in both lanes. */
 inline void multiply_product(DDPair& product, DDPair f) {
@@ -324,40 +300,6 @@ inline void multiply_product(DDPair& product, DDPair f) {
     float64x2_t e = vfmaq_f64(vnegq_f64(p), product.hi, f.hi);
     product.lo = vaddq_f64(e, vaddq_f64(vmulq_f64(product.lo, f.hi), vmulq_f64(product.hi, f.lo)));
     product.hi = p;
-}
-
-/** detail::log_ext for the normal positive numbers of both lanes, in the same operations. */
-inline DDPair log_ext_pair(float64x2_t x) {
-    uint64x2_t bits = vreinterpretq_u64_f64(x);
-    float64x2_t e =
-        vcvtq_f64_s64(vsubq_s64(vreinterpretq_s64_u64(vshrq_n_u64(bits, 52)), vdupq_n_s64(1023)));
-    uint64x2_t index = vandq_u64(vshrq_n_u64(bits, 45), vdupq_n_u64(127));
-    auto i0 = static_cast<std::size_t>(vgetq_lane_u64(index, 0));
-    auto i1 = static_cast<std::size_t>(vgetq_lane_u64(index, 1));
-    float64x2_t c = {kLogTableC[i0], kLogTableC[i1]};
-    float64x2_t table_hi = {kLogTableHi[i0], kLogTableHi[i1]};
-    float64x2_t table_lo = {kLogTableLo[i0], kLogTableLo[i1]};
-    float64x2_t m = vreinterpretq_f64_u64(vorrq_u64(
-        vandq_u64(bits, vdupq_n_u64(0x000fffffffffffffULL)), vdupq_n_u64(0x3ff0000000000000ULL)));
-    float64x2_t r = vfmaq_f64(vdupq_n_f64(-1.0), m, c);
-    auto step = [&](float64x2_t acc, double k) {
-        return vfmaq_f64(vdupq_n_f64(k), r, acc);
-    };
-    float64x2_t q = step(vdupq_n_f64(1.0 / 9.0), -1.0 / 8.0);
-    q = step(q, 1.0 / 7.0);
-    q = step(q, -1.0 / 6.0);
-    q = step(q, 1.0 / 5.0);
-    q = step(q, -1.0 / 4.0);
-    q = step(q, 1.0 / 3.0);
-    q = step(q, -0.5);
-    q = vmulq_f64(q, vmulq_f64(r, r));
-    DDPair a = two_prod_pair(e, vdupq_n_f64(kLn2.hi));
-    DDPair b = two_sum_pair(a.hi, table_hi);
-    DDPair u = two_sum_pair(b.hi, r);
-    float64x2_t low =
-        vaddq_f64(vaddq_f64(vfmaq_f64(a.lo, e, vdupq_n_f64(kLn2.lo)), vaddq_f64(b.lo, table_lo)),
-                  vaddq_f64(u.lo, q));
-    return quick_two_sum_pair(u.hi, low);
 }
 
 /** shift_up of two float64 arguments, one per lane. */

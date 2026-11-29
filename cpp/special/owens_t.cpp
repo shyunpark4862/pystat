@@ -17,6 +17,7 @@
 #include "special/batch.hpp"
 #include "special/double_double.hpp"
 #include "special/kernels.hpp"
+#include "special/kernels_neon.hpp"
 #include "special/special.hpp"
 
 namespace pyst::special {
@@ -61,28 +62,7 @@ constexpr std::array<std::array<std::uint8_t, 18>, 4> kRuleTable{{
     {3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 6, 6, 7, 7, 7, 8, 8, 8},
 }};
 
-/** exp(t) for -40 <= t <= 0 in both lanes, within about one ULP: t = k log 2 / 64 + r, 2^(k/64)
- * from the table of exp_dd and e^r by Taylor's series to r^5 (|r| <= log 2 / 128, remainder below
- * 4e-17). */
-inline float64x2_t exp_lanes(float64x2_t t) {
-    constexpr double kInvLn2x64 = 0x1.71547652b82fep0 * 64.0;
-    constexpr double kLn2a = 0x1.62e42fefap-7;
-    constexpr double kLn2b = (kLn2.hi - 0x1.62e42fefap-1) * 0x1p-6;
-    float64x2_t kd = vrndnq_f64(vmulq_n_f64(t, kInvLn2x64));
-    float64x2_t r = vfmsq_f64(t, kd, vdupq_n_f64(kLn2a));
-    r = vfmsq_f64(r, kd, vdupq_n_f64(kLn2b));
-    float64x2_t poly = vfmaq_f64(vdupq_n_f64(1.0 / 24.0), r, vdupq_n_f64(1.0 / 120.0));
-    poly = vfmaq_f64(vdupq_n_f64(1.0 / 6.0), r, poly);
-    poly = vfmaq_f64(vdupq_n_f64(0.5), r, poly);
-    float64x2_t q = vfmaq_f64(r, vmulq_f64(r, r), poly);
-    int64x2_t k = vcvtq_s64_f64(kd);
-    int64x2_t j = vandq_s64(k, vdupq_n_s64(63));
-    int64x2_t n = vshrq_n_s64(k, 6);
-    float64x2_t table = {kExp2CoarseHi[static_cast<std::size_t>(vgetq_lane_s64(j, 0))],
-                         kExp2CoarseHi[static_cast<std::size_t>(vgetq_lane_s64(j, 1))]};
-    float64x2_t scale = vreinterpretq_f64_s64(vshlq_n_s64(vaddq_s64(n, vdupq_n_s64(1023)), 52));
-    return vmulq_f64(vfmaq_f64(table, table, q), scale);
-}
+using detail::exp_lanes;
 
 /** erfcx(y) for y >= 0.5: below 12 the piecewise polynomial of erfcx with the piece counted
  * without branches, so that the two tails of owens_t meet no unpredictable exits. */

@@ -199,6 +199,14 @@ inline DD log_ext(double x) {
     return quick_two_sum(u.hi, low);
 }
 
+/** 64 / log 2, for the reduction of exp_ext_dd and its vector forms. */
+inline constexpr double kInvLn2x64 = 0x1.71547652b82fep0 * 64.0;
+/** log 2 / 64 in three parts: 33 bits, the next bits of kLn2.hi / 64 (both short enough that the
+ * reduction's k times them is exact), and kLn2.lo / 64. */
+inline constexpr double kLn2Over64A = 0x1.62e42fefap-7;
+inline constexpr double kLn2Over64B = (kLn2.hi - 0x1.62e42fefap-1) * 0x1p-6;
+inline constexpr double kLn2Over64C = kLn2.lo * 0x1p-6;
+
 /**
  * exp(a) of a double-double, rounded to float64 once, within about 0.51 ULP for results in the
  * normal range. a = k log 2 / 64 + t + l with |t| <= log 2 / 128 (log 2 / 64 in three parts, the
@@ -215,10 +223,6 @@ inline double exp_ext(DD a) {
 
 /** exp_ext as the double-double before its rounding (about 70 bits), for sums such as 1 - P. */
 inline DD exp_ext_dd(DD a) {
-    constexpr double kInvLn2x64 = 0x1.71547652b82fep0 * 64.0;
-    constexpr double kLn2a = 0x1.62e42fefap-7;
-    constexpr double kLn2b = (kLn2.hi - 0x1.62e42fefap-1) * 0x1p-6;
-    constexpr double kLn2c = kLn2.lo * 0x1p-6;
     if (!(a.hi < 709.79)) {
         return {a.hi > 0 ? std::numeric_limits<double>::infinity() : a.hi, 0.0};
     }
@@ -226,10 +230,10 @@ inline DD exp_ext_dd(DD a) {
         return {0.0, 0.0};
     }
     double kd = std::nearbyint(a.hi * kInvLn2x64);
-    double rh = a.hi - kd * kLn2a;
-    DD r = two_sum(rh, -kd * kLn2b);
+    double rh = a.hi - kd * kLn2Over64A;
+    DD r = two_sum(rh, -kd * kLn2Over64B);
     double t = r.hi;
-    double l = r.lo + (a.lo - kd * kLn2c);
+    double l = r.lo + (a.lo - kd * kLn2Over64C);
     double poly = std::fma(
         t,
         std::fma(t,
