@@ -250,19 +250,21 @@ struct Shift {
 
 [[gnu::always_inline]] inline Shift shift_up(DD z) {
     Shift r;
-    bool small = z.hi < 8.0;
+    if (z.hi >= 8.0) {
+        r.shifted = z;
+        return r;
+    }
     double n = std::floor(z.hi);
     double f = z.hi - n;
-    double first = small ? n : 8.0;
-    r.k = 8.0 - first;
+    r.k = 8.0 - n;
     for (int j = 0; j < 8; ++j) {
         auto m = static_cast<double>(j);
         double s = m + f;
         DD factor{s, (f - (s - m)) + z.lo};
-        r.product.multiply(m >= first ? factor : DD{1.0, 0.0});
+        r.product.multiply(m >= n ? factor : DD{1.0, 0.0});
     }
     double top = 8.0 + f;
-    r.shifted = small ? DD{top, (f - (top - 8.0)) + z.lo} : z;
+    r.shifted = {top, (f - (top - 8.0)) + z.lo};
     return r;
 }
 
