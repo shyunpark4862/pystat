@@ -2,16 +2,21 @@
 /**
  * @file
  * Inline float64 building blocks of the kernels: branch-free evaluation of the piecewise
- * polynomials of approx.inc and a sine and cosine that inline into the element loops.
+ * polynomials of approx.inc, a sine and cosine that inline into the element loops, and a
+ * logarithm and exponential with about 70 bits, enough for a float64 result within 0.51 ULP
+ * where the full double-double of exp_dd and log_dd is not needed.
  */
 
 #pragma once
 
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 #include "special/approx.hpp"
+#include "special/double_double.hpp"
 
 namespace pyst::special::detail {
 
@@ -87,6 +92,88 @@ inline void sincos_shifted(double x, int m, double& s, double& c) {
 /** sin x and cos x for finite x, within about one ULP (sincos_shifted with m = 0). */
 inline void sincos(double x, double& s, double& c) {
     sincos_shifted(x, 0, s, c);
+}
+
+/**
+ * log x for finite x > 0 as a double-double with an absolute error below 5e-21 (relative only
+ * away from x = 1). x = 2^e m with m in [1, 2); the 7 leading fraction bits of m select c, an 8-bit
+ * approximation of 1/m, so that r = m c - 1 is exact and |r| < 0.0056; then
+ * log x = e log 2 - log c + r + (log1p(r) - r), the last term by its Taylor series to r^9 in
+ * float64 (below 2^-15, so it rounds below 4e-21).
+ */
+inline DD log_ext(double x) {
+    double scale = 0;
+    if (x < 0x1p-1022) {
+        x *= 0x1p54;
+        scale = -54;
+    }
+    auto bits = std::bit_cast<std::uint64_t>(x);
+    double e = static_cast<double>(static_cast<std::int64_t>(bits >> 52U) - 1023) + scale;
+    auto i = static_cast<std::size_t>((bits >> 45U) & 127U);
+    double m = std::bit_cast<double>((bits & 0x000fffffffffffffULL) | 0x3ff0000000000000ULL);
+    double r = std::fma(m, kLogTableC[i], -1.0);
+    double q = std::fma(
+        r,
+        std::fma(
+            r,
+            std::fma(
+                r,
+                std::fma(r,
+                         std::fma(r, std::fma(r, std::fma(r, 1.0 / 9.0, -1.0 / 8.0), 1.0 / 7.0),
+                                  -1.0 / 6.0),
+                         1.0 / 5.0),
+                -1.0 / 4.0),
+            1.0 / 3.0),
+        -0.5);
+    q *= r * r;
+    DD a = two_prod(e, kLn2.hi);
+    DD b = two_sum(a.hi, kLogTableHi[i]);
+    DD u = two_sum(b.hi, r);
+    double low = ((a.lo + e * kLn2.lo) + (b.lo + kLogTableLo[i])) + (u.lo + q);
+    return quick_two_sum(u.hi, low);
+}
+
+/**
+ * exp(a) of a double-double, rounded to float64 once, within about 0.51 ULP for results in the
+ * normal range. a = k log 2 / 64 + t + l with |t| <= log 2 / 128 (log 2 / 64 in three parts, the
+ * first two short enough that k times them is exact); exp(a) = 2^(k / 64) (1 + p) with
+ * p = expm1(t + l) = t + t^2 P(t) + l (1 + t), P by Taylor's series to t^7 (the remainder is below
+ * 3e-20), and 2^(j / 64) as the double-double of exp_dd's table. Overflow gives inf; results below
+ * the normal range are rounded twice.
+ */
+inline double exp_ext(DD a) {
+    constexpr double kInvLn2x64 = 0x1.71547652b82fep0 * 64.0;
+    constexpr double kLn2a = 0x1.62e42fefap-7;
+    constexpr double kLn2b = (kLn2.hi - 0x1.62e42fefap-1) * 0x1p-6;
+    constexpr double kLn2c = kLn2.lo * 0x1p-6;
+    if (!(a.hi < 709.79)) {
+        return a.hi > 0 ? std::numeric_limits<double>::infinity() : a.hi;
+    }
+    if (a.hi < -745.2) {
+        return 0.0;
+    }
+    double kd = std::nearbyint(a.hi * kInvLn2x64);
+    double rh = a.hi - kd * kLn2a;
+    DD r = two_sum(rh, -kd * kLn2b);
+    double t = r.hi;
+    double l = r.lo + (a.lo - kd * kLn2c);
+    double poly = std::fma(
+        t,
+        std::fma(t,
+                 std::fma(t, std::fma(t, std::fma(t, 1.0 / 5040.0, 1.0 / 720.0), 1.0 / 120.0),
+                          1.0 / 24.0),
+                 1.0 / 6.0),
+        0.5);
+    double p = t + std::fma(t * t, poly, l * (1.0 + t));
+    auto k = static_cast<std::int64_t>(kd);
+    auto j = static_cast<std::size_t>(k & 63);
+    auto n = (k - static_cast<std::int64_t>(j)) / 64;
+    double th = kExp2CoarseHi[j];
+    double y = th + std::fma(th, p, kExp2CoarseLo[j] * (1.0 + p));
+    if (n > -1022 && n < 1024) {
+        return y * std::bit_cast<double>(static_cast<std::uint64_t>(n + 1023) << 52U);
+    }
+    return std::ldexp(y, static_cast<int>(n));
 }
 
 } // namespace pyst::special::detail

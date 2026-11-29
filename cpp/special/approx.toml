@@ -84,6 +84,29 @@ split = true
 values = "bernoulli(2 * k) / (2 * k * (2 * k - 1))"
 k = [1, 20]
 
+# x (log Gamma(x) - (x - 1/2) log x + x - log(2 pi) / 2), the Stirling remainder times x, for
+# x >= 8 as a function of t = 1 / x^2.
+[stirling_scaled]
+f = "(lgamma(x) - (x - 0.5) * log(x) + x - log(2 * pi) / 2) * x"
+x = "1 / sqrt(t)"
+breaks = [0.0, 0.015625]
+tolerance = 1e-18
+
+# The table of log_ext: for m in [1 + k/128, 1 + (k + 1)/128), c_k = round(256 / m_k) / 256 at the
+# centre m_k has 8 bits, so that m c_k - 1 is exact, and -log(c_k) as a double-double: the high
+# part rounded to float64 (52 fraction bits below its leading bit), the low part the remainder.
+[log_table_c]
+values = "floor(256 / (1 + (k + arb(0.5)) / 128) + arb(0.5)) / 256"
+k = [0, 127]
+
+[log_table_hi]
+values = "-log(floor(256 / (1 + (k + arb(0.5)) / 128) + arb(0.5)) / 256)"
+k = [0, 127]
+
+[log_table_lo]
+values = "-log(floor(256 / (1 + (k + arb(0.5)) / 128) + arb(0.5)) / 256) - floor(-log(floor(256 / (1 + (k + arb(0.5)) / 128) + arb(0.5)) / 256) * 2 ** (52 - floor(log(-log(floor(256 / (1 + (k + arb(0.5)) / 128) + arb(0.5)) / 256)) / log(arb(2)))) + arb(0.5)) / 2 ** (52 - floor(log(-log(floor(256 / (1 + (k + arb(0.5)) / 128) + arb(0.5)) / 256)) / log(arb(2))))"
+k = [0, 127]
+
 # Asymptotic series of digamma: B_2k / (2k).
 [digamma_series]
 values = "bernoulli(2 * k) / (2 * k)"

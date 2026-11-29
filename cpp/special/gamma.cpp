@@ -12,6 +12,7 @@
 #include "special/approx.hpp"
 #include "special/batch.hpp"
 #include "special/double_double.hpp"
+#include "special/kernels.hpp"
 #include "special/special.hpp"
 
 namespace pyst::special {
@@ -61,6 +62,19 @@ double trig_pi(DD z, bool cosine) {
     return parity * ((q & 2) != 0 ? -v : v);
 }
 
+/**
+ * log Gamma(x) for 8 <= x < 2^52 as a double-double accurate to about 1e-21 relative, enough for
+ * a float64 result within 0.51 ULP: (x - 1/2) log x - x + log(2 pi) / 2 + mu(x) with log x from
+ * log_ext and the Stirling remainder mu(x) = P(1 / x^2) / x fitted in float64 (it is below 0.011,
+ * so its rounding is below 2e-18 absolute).
+ */
+DD lgamma_ext(double x) {
+    double w = 1.0 / x;
+    double mu = w * kStirlingScaled.pieces[0](w * w);
+    DD l = detail::log_ext(x) * (x - 0.5) - x;
+    return (l + kHalfLogTwoPi) + mu;
+}
+
 /** Gamma(x) for 0 < x, without the double-double path where a polynomial suffices. */
 double gamma_positive(double x) {
     if (x < 1.0) {
@@ -75,7 +89,7 @@ double gamma_positive(double x) {
     if (x > kGammaOverflow) {
         return kInf;
     }
-    return to_double(exp_dd(lgamma_dd({x, 0})));
+    return detail::exp_ext(lgamma_ext(x));
 }
 
 /**
@@ -329,6 +343,9 @@ double log_gamma(double x) {
     if (x < 8.0) {
         return std::log(kGammaMid(x));
     }
+    if (x < 0x1p52) {
+        return to_double(lgamma_ext(x));
+    }
     return to_double(lgamma_dd({x, 0}));
 }
 
@@ -356,8 +373,11 @@ double reciprocal_gamma(double x) {
         return x == 0 ? x : 0.0;
     }
     if (x > 0) {
-        if (x < 171.0) {
+        if (x < 8.0) {
             return 1.0 / gamma_positive(x);
+        }
+        if (x < 171.0) {
+            return detail::exp_ext(-lgamma_ext(x));
         }
         return to_double(exp_dd(-lgamma_dd({x, 0})));
     }
