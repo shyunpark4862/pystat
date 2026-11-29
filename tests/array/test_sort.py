@@ -222,3 +222,57 @@ def test_lexical_argsort_mixed_dtypes():
     nan = np.isnan(k2)
     want = np.lexsort((np.arange(5000), np.where(nan, 0, k2), nan, k1))
     assert np.array_equal(got, want)
+
+
+def _first_order(a):
+    """Distinct values in order of first appearance, with first indices, counts and codes."""
+    keys = [("nan",) if isinstance(v, float) and math.isnan(v) else (v + 0,) for v in a.tolist()]
+    first, codes, number = {}, [], {}
+    for i, k in enumerate(keys):
+        if k not in number:
+            number[k] = len(first)
+            first[k] = i
+        codes.append(number[k])
+    index = np.array(list(first.values()), dtype=np.int64)
+    counts = np.bincount(np.array(codes, dtype=np.int64), minlength=len(index))
+    return index, counts, np.array(codes, dtype=np.int64)
+
+
+@pytest.mark.parametrize("dtype", SORT_DTYPES)
+@pytest.mark.parametrize("n", [1, 300, 20000])
+def test_unique_against_reference(dtype, n):
+    for seed in (1, 2):
+        a = _sample(dtype, n, seed)
+        x = pyst.asarray(a)
+        index, counts, codes = _first_order(a)
+        v, i, inv, c = pyst.unique(
+            x, order="first", return_indices=True, return_inverse=True, return_counts=True
+        )
+        assert np.array_equal(i.to_numpy(), index)
+        assert np.array_equal(c.to_numpy(), counts)
+        assert np.array_equal(inv.to_numpy(), codes)
+        assert np.array_equal(v.to_numpy(), a[index], equal_nan=a.dtype.kind == "f")
+        assert np.array_equal(
+            pyst.unique(x, order="first").to_numpy(), a[index], equal_nan=a.dtype.kind == "f"
+        )
+        order = _stable_order(a[index], False)
+        v, c = pyst.unique(x, return_counts=True)
+        assert np.array_equal(v.to_numpy(), a[index][order], equal_nan=a.dtype.kind == "f")
+        assert np.array_equal(c.to_numpy(), counts[order])
+        v, i, inv = pyst.unique(x, return_indices=True, return_inverse=True)
+        assert np.array_equal(i.to_numpy(), index[order])
+        rank = np.empty(len(order), dtype=np.int64)
+        rank[order] = np.arange(len(order))
+        assert np.array_equal(inv.to_numpy(), rank[codes])
+
+
+@pytest.mark.parametrize("dtype", SORT_DTYPES)
+def test_isin_against_reference(dtype):
+    for seed in (1, 2):
+        a = _sample(dtype, 3000, seed)
+        b = _sample(dtype, 500, seed + 10)
+        got = pyst.isin(pyst.asarray(a), pyst.asarray(b)).to_numpy()
+        want = np.isin(a, b)
+        if a.dtype.kind == "f":
+            want |= np.isnan(a) & np.isnan(b).any()
+        assert np.array_equal(got, want)

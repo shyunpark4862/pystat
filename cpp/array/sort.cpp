@@ -309,6 +309,238 @@ void argsort_typed(const T* data, std::int64_t n, bool descending, std::int64_t*
     sort_keys<K, true>(keys.data(), index, n);
 }
 
+/** The finalizer of SplitMix64 (Steele, Lea and Flood, Fast Splittable Pseudorandom Number
+ * Generators, 2014): every bit of the key affects the low bits that pick a slot. */
+std::uint64_t mix(std::uint64_t z) {
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+    return z ^ (z >> 31);
+}
+
+/**
+ * Keys with numbers 0, 1, ... in order of insertion: open addressing with linear probing, at most
+ * half full.
+ */
+template <class K>
+class KeyTable {
+public:
+    explicit KeyTable(std::int64_t expected) {
+        std::int64_t size = 16;
+        while (size < 2 * expected) {
+            size *= 2;
+        }
+        reset(size);
+    }
+
+    /** The number of `k`; a new key gets number `size()`, and `inserted` says so. */
+    std::int64_t find_or_insert(K k, bool& inserted) {
+        if (2 * (count_ + 1) > static_cast<std::int64_t>(slots_.size())) {
+            grow();
+        }
+        std::uint64_t h = mix(k) & mask_;
+        while (true) {
+            Slot& s = slots_[h];
+            if (s.id < 0) {
+                s.key = k;
+                s.id = count_;
+                inserted = true;
+                return count_++;
+            }
+            if (s.key == k) {
+                inserted = false;
+                return s.id;
+            }
+            h = (h + 1) & mask_;
+        }
+    }
+
+    bool contains(K k) const {
+        std::uint64_t h = mix(k) & mask_;
+        while (true) {
+            const Slot& s = slots_[h];
+            if (s.id < 0) {
+                return false;
+            }
+            if (s.key == k) {
+                return true;
+            }
+            h = (h + 1) & mask_;
+        }
+    }
+
+    std::int64_t size() const { return count_; }
+
+private:
+    /** A key and its number side by side: one probe touches one cache line. */
+    struct Slot {
+        K key;
+        std::int64_t id;
+    };
+
+    void reset(std::int64_t size) {
+        slots_.assign(static_cast<std::size_t>(size), Slot{K{}, -1});
+        mask_ = static_cast<std::uint64_t>(size - 1);
+    }
+
+    void grow() {
+        std::vector<Slot> old = std::move(slots_);
+        reset(2 * static_cast<std::int64_t>(old.size()));
+        for (const Slot& s : old) {
+            if (s.id >= 0) {
+                std::uint64_t h = mix(s.key) & mask_;
+                while (slots_[h].id >= 0) {
+                    h = (h + 1) & mask_;
+                }
+                slots_[h] = s;
+            }
+        }
+    }
+
+    std::vector<Slot> slots_;
+    std::uint64_t mask_ = 0;
+    std::int64_t count_ = 0;
+};
+
+/** Whether integer keys in [low, high] are few enough for a slot per key of the range. */
+template <class K>
+bool narrow_range(K low, K high, std::int64_t n) {
+    return n > 0 &&
+           static_cast<std::uint64_t>(high - low) <= static_cast<std::uint64_t>(2 * n) + 4096;
+}
+
+template <class T>
+bool count_typed(const T* p, std::int64_t n, std::vector<std::int64_t>& values,
+                 std::vector<std::int64_t>& counts) {
+    using K = Key<T>;
+    K low = std::numeric_limits<K>::max(), high = 0;
+    for (std::int64_t i = 0; i < n; ++i) {
+        const K k = encode(p[i]);
+        low = std::min(low, k);
+        high = std::max(high, k);
+    }
+    if (!narrow_range(low, high, n)) {
+        return false;
+    }
+    std::vector<std::int64_t> slot(static_cast<std::size_t>(high - low) + 1, 0);
+    for (std::int64_t i = 0; i < n; ++i) {
+        ++slot[static_cast<std::size_t>(static_cast<K>(encode(p[i]) - low))];
+    }
+    for (std::size_t r = 0; r < slot.size(); ++r) {
+        if (slot[r] != 0) {
+            values.push_back(static_cast<std::int64_t>(decode<T>(static_cast<K>(low + r))));
+            counts.push_back(slot[r]);
+        }
+    }
+    return true;
+}
+
+template <class T>
+Distinct distinct_typed(const T* p, std::int64_t n, bool codes) {
+    using K = Key<T>;
+    Distinct d;
+    if (codes) {
+        d.codes.resize(static_cast<std::size_t>(n));
+    }
+    if constexpr (std::is_integral_v<T>) {
+        // Integers whose range is not much wider than their count take a slot per value of the
+        // range instead of a hash table: no probing, and no branch on the data but the rare new
+        // value.
+        K low = std::numeric_limits<K>::max(), high = 0;
+        for (std::int64_t i = 0; i < n; ++i) {
+            const K k = encode(p[i]);
+            low = std::min(low, k);
+            high = std::max(high, k);
+        }
+        if (narrow_range(low, high, n)) {
+            std::vector<std::int64_t> slot(static_cast<std::size_t>(high - low) + 1, -1);
+            for (std::int64_t i = 0; i < n; ++i) {
+                const auto r = static_cast<std::size_t>(static_cast<K>(encode(p[i]) - low));
+                std::int64_t id = slot[r];
+                if (id < 0) {
+                    id = static_cast<std::int64_t>(d.first_index.size());
+                    slot[r] = id;
+                    d.first_index.push_back(i);
+                    d.counts.push_back(0);
+                }
+                ++d.counts[static_cast<std::size_t>(id)];
+                if (codes) {
+                    d.codes[static_cast<std::size_t>(i)] = id;
+                }
+            }
+            return d;
+        }
+    }
+    KeyTable<K> table(std::min<std::int64_t>(n, 1024));
+    for (std::int64_t i = 0; i < n; ++i) {
+        bool inserted = false;
+        const std::int64_t id = table.find_or_insert(rank_key(p[i], false), inserted);
+        if (inserted) {
+            d.first_index.push_back(i);
+            d.counts.push_back(0);
+        }
+        ++d.counts[static_cast<std::size_t>(id)];
+        if (codes) {
+            d.codes[static_cast<std::size_t>(i)] = id;
+        }
+    }
+    return d;
+}
+
+/** Run `body(first, last)` over [0, n) in fixed blocks, in parallel for large n. */
+template <class Body>
+void over_blocks(std::int64_t n, const Body& body) {
+    const std::int64_t blocks = (n + kSortBlock - 1) / kSortBlock;
+    if (n < kParallelSort) {
+        body(std::int64_t{0}, n);
+        return;
+    }
+    parallel_for(blocks,
+                 [&](std::int64_t b) { body(b * kSortBlock, std::min(n, (b + 1) * kSortBlock)); });
+}
+
+template <class T>
+void isin_typed(const T* x, std::int64_t n, const T* values, std::int64_t m, bool* out) {
+    using K = Key<T>;
+    if (m == 0) {
+        std::fill(out, out + n, false);
+        return;
+    }
+    K low = std::numeric_limits<K>::max(), high = 0;
+    for (std::int64_t i = 0; i < m; ++i) {
+        const K k = rank_key(values[i], false);
+        low = std::min(low, k);
+        high = std::max(high, k);
+    }
+    // A bit per key of the range of `values` when that range is not much larger than the data: a
+    // lookup is one bit test.
+    const std::uint64_t range = static_cast<std::uint64_t>(high - low);
+    if (range < static_cast<std::uint64_t>(8 * (n + m)) + 4096) {
+        std::vector<std::uint64_t> bits(static_cast<std::size_t>(range / 64 + 1), 0);
+        for (std::int64_t i = 0; i < m; ++i) {
+            const std::uint64_t r = static_cast<std::uint64_t>(rank_key(values[i], false) - low);
+            bits[r / 64] |= std::uint64_t{1} << (r % 64);
+        }
+        over_blocks(n, [&](std::int64_t first, std::int64_t last) {
+            for (std::int64_t i = first; i < last; ++i) {
+                const std::uint64_t r =
+                    static_cast<std::uint64_t>(static_cast<K>(rank_key(x[i], false) - low));
+                out[i] = r <= range && ((bits[r / 64] >> (r % 64)) & 1) != 0;
+            }
+        });
+        return;
+    }
+    KeyTable<K> table(std::min<std::int64_t>(m, 1024));
+    for (std::int64_t i = 0; i < m; ++i) {
+        bool inserted = false;
+        table.find_or_insert(rank_key(values[i], false), inserted);
+    }
+    over_blocks(n, [&](std::int64_t first, std::int64_t last) {
+        for (std::int64_t i = first; i < last; ++i) {
+            out[i] = table.contains(rank_key(x[i], false));
+        }
+    });
+}
+
 template <class F>
 void visit_real(DType dtype, F&& f) {
     switch (dtype) {
@@ -352,6 +584,31 @@ void argsort_values(DType dtype, const void* data, std::int64_t n, bool descendi
     visit_real(dtype, [&]<class T>() {
         argsort_typed(static_cast<const T*>(data), n, descending, index);
     });
+}
+
+Distinct distinct_first(DType dtype, const void* data, std::int64_t n, bool codes) {
+    Distinct d;
+    visit_real(dtype,
+               [&]<class T>() { d = distinct_typed(static_cast<const T*>(data), n, codes); });
+    return d;
+}
+
+void isin_values(DType dtype, const void* x, std::int64_t n, const void* values, std::int64_t m,
+                 bool* out) {
+    visit_real(dtype, [&]<class T>() {
+        isin_typed(static_cast<const T*>(x), n, static_cast<const T*>(values), m, out);
+    });
+}
+
+bool count_distinct(DType dtype, const void* data, std::int64_t n,
+                    std::vector<std::int64_t>& values, std::vector<std::int64_t>& counts) {
+    bool done = false;
+    visit_real(dtype, [&]<class T>() {
+        if constexpr (std::is_integral_v<T>) {
+            done = count_typed(static_cast<const T*>(data), n, values, counts);
+        }
+    });
+    return done;
 }
 
 } // namespace pyst

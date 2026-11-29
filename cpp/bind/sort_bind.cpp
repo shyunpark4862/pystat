@@ -413,13 +413,73 @@ struct Unique {
     std::vector<std::int64_t> first_index, inverse, counts;
 };
 
-Unique unique_flat(const NDArray& x, bool first_order) {
+/**
+ * Distinct values of the flattened `x`, sorted or in order of first appearance, with the first
+ * index of each (`positions`), the code of every element (`inverse`) and the counts as asked.
+ */
+Unique unique_flat(const NDArray& x, bool first_order, bool positions, bool inverse, bool counts) {
     NDArray f = flat(x);
     std::int64_t n = f.size();
+    Unique u;
+    std::vector<std::int64_t> counted;
+    if (!first_order && !positions && !inverse && radix_sortable(f.dtype()) &&
+        info(f.dtype()).kind != 'f' && count_distinct(f.dtype(), f.data(), n, counted, u.counts)) {
+        // Integers of a narrow range: counted per value of the range, already in order.
+        NDArray values =
+            NDArray::allocate(DType::Int64, {static_cast<std::int64_t>(counted.size())});
+        std::memcpy(values.data(), counted.data(), counted.size() * sizeof(std::int64_t));
+        WarningFlags ignored;
+        u.values = cast(values, f.dtype(), ignored);
+        if (!counts) {
+            u.counts.clear();
+        }
+        return u;
+    }
+    if (!first_order && !positions && !inverse && radix_sortable(f.dtype())) {
+        // Values (and counts) alone: sort the copy and keep the first of each run of equal
+        // values, which is the first in input order since the sort keeps equal values in order.
+        sort_values(f.dtype(), f.data(), n, false);
+        visit(f.dtype(), [&]<class T>() {
+            const T* p = reinterpret_cast<const T*>(f.data());
+            std::int64_t groups = 0;
+            for (std::int64_t k = 0; k < n; ++k) {
+                groups += k == 0 || !same(p[k], p[k - 1]) ? 1 : 0;
+            }
+            u.values = NDArray::allocate(f.dtype(), {groups});
+            T* w = reinterpret_cast<T*>(u.values.data());
+            if (counts) {
+                u.counts.assign(static_cast<std::size_t>(groups), 0);
+            }
+            std::int64_t g = -1;
+            for (std::int64_t k = 0; k < n; ++k) {
+                if (k == 0 || !same(p[k], p[k - 1])) {
+                    w[++g] = p[k];
+                }
+                if (counts) {
+                    ++u.counts[static_cast<std::size_t>(g)];
+                }
+            }
+        });
+        return u;
+    }
+    if (first_order && radix_sortable(f.dtype())) {
+        // In order of first appearance: one pass through a hash table.
+        Distinct d = distinct_first(f.dtype(), f.data(), n, inverse);
+        u.first_index = std::move(d.first_index);
+        u.counts = std::move(d.counts);
+        u.inverse = std::move(d.codes);
+        const auto groups = static_cast<std::int64_t>(u.first_index.size());
+        u.values = NDArray::allocate(f.dtype(), {groups});
+        const std::int64_t item = f.itemsize();
+        for (std::int64_t g = 0; g < groups; ++g) {
+            std::memcpy(u.values.data() + g * item,
+                        f.data() + u.first_index[static_cast<std::size_t>(g)] * item,
+                        static_cast<std::size_t>(item));
+        }
+        return u;
+    }
     std::vector<std::int64_t> order(static_cast<std::size_t>(n));
     std::iota(order.begin(), order.end(), std::int64_t{0});
-    Unique u;
-    u.inverse.assign(static_cast<std::size_t>(n), 0);
     visit(f.dtype(), [&]<class T>() {
         const T* p = reinterpret_cast<const T*>(f.data());
         if (radix_sortable(f.dtype())) {
@@ -429,7 +489,9 @@ Unique unique_flat(const NDArray& x, bool first_order) {
                 return before(p[i], p[j], false);
             });
         }
-        std::vector<std::int64_t> group_of(static_cast<std::size_t>(n));
+        // Runs of equal values in sorted order; the stable order puts each run's first input
+        // position first.
+        std::vector<std::int64_t> group_of(inverse ? static_cast<std::size_t>(n) : 0);
         std::int64_t groups = 0;
         for (std::int64_t k = 0; k < n; ++k) {
             std::int64_t i = order[static_cast<std::size_t>(k)];
@@ -439,30 +501,34 @@ Unique unique_flat(const NDArray& x, bool first_order) {
                 ++groups;
             }
             u.counts.back() += 1;
-            group_of[static_cast<std::size_t>(i)] = groups - 1;
+            if (inverse) {
+                group_of[static_cast<std::size_t>(i)] = groups - 1;
+            }
         }
-        std::vector<std::int64_t> rank(static_cast<std::size_t>(groups));
-        std::iota(rank.begin(), rank.end(), std::int64_t{0});
+        std::vector<std::int64_t> rank;
         if (first_order) {
             std::vector<std::int64_t> by_first(static_cast<std::size_t>(groups));
             std::iota(by_first.begin(), by_first.end(), std::int64_t{0});
-            std::sort(by_first.begin(), by_first.end(), [&](std::int64_t a, std::int64_t b) {
-                return u.first_index[static_cast<std::size_t>(a)] <
-                       u.first_index[static_cast<std::size_t>(b)];
-            });
-            std::vector<std::int64_t> first, counts;
+            argsort_values(DType::Int64, u.first_index.data(), groups, false, by_first.data());
+            rank.assign(static_cast<std::size_t>(groups), 0);
+            std::vector<std::int64_t> first(static_cast<std::size_t>(groups));
+            std::vector<std::int64_t> count(static_cast<std::size_t>(groups));
             for (std::int64_t g = 0; g < groups; ++g) {
                 std::int64_t old = by_first[static_cast<std::size_t>(g)];
                 rank[static_cast<std::size_t>(old)] = g;
-                first.push_back(u.first_index[static_cast<std::size_t>(old)]);
-                counts.push_back(u.counts[static_cast<std::size_t>(old)]);
+                first[static_cast<std::size_t>(g)] = u.first_index[static_cast<std::size_t>(old)];
+                count[static_cast<std::size_t>(g)] = u.counts[static_cast<std::size_t>(old)];
             }
-            u.first_index = first;
-            u.counts = counts;
+            u.first_index = std::move(first);
+            u.counts = std::move(count);
         }
-        for (std::int64_t i = 0; i < n; ++i) {
-            u.inverse[static_cast<std::size_t>(i)] =
-                rank[static_cast<std::size_t>(group_of[static_cast<std::size_t>(i)])];
+        if (inverse) {
+            u.inverse.resize(static_cast<std::size_t>(n));
+            for (std::int64_t i = 0; i < n; ++i) {
+                std::int64_t g = group_of[static_cast<std::size_t>(i)];
+                u.inverse[static_cast<std::size_t>(i)] =
+                    first_order ? rank[static_cast<std::size_t>(g)] : g;
+            }
         }
         u.values = NDArray::allocate(f.dtype(), {groups});
         T* w = reinterpret_cast<T*>(u.values.data());
@@ -971,15 +1037,16 @@ void bind_sort(nb::module_& m) {
                 throw ValueError("unique: unknown order \"" + order +
                                  "\"; use order=\"sorted\" or \"first\"");
             }
-            Unique u;
-            if (a.dtype() == DType::String) {
-                u = maybe_without_gil(a.size(), [&] { return string_unique(a, order == "first"); });
-            } else {
-                u = unique_flat(a, order == "first");
-            }
             bool ri = bool_arg(return_index, "unique", "return_indices");
             bool rv = bool_arg(return_inverse, "unique", "return_inverse");
             bool rc = bool_arg(return_counts, "unique", "return_counts");
+            bool first = order == "first";
+            Unique u;
+            if (a.dtype() == DType::String) {
+                u = maybe_without_gil(a.size(), [&] { return string_unique(a, first); });
+            } else {
+                u = maybe_without_gil(a.size(), [&] { return unique_flat(a, first, ri, rv, rc); });
+            }
             if (!ri && !rv && !rc) {
                 return nb::cast(u.values);
             }
@@ -1012,6 +1079,13 @@ void bind_sort(nb::module_& m) {
             }
             auto [fa, fb] = promoted_pair(a, vals, "isin");
             NDArray out = NDArray::allocate(DType::Bool, {fa.size()});
+            if (radix_sortable(fa.dtype())) {
+                maybe_without_gil(fa.size(), [&] {
+                    isin_values(fa.dtype(), fa.data(), fa.size(), fb.data(), fb.size(),
+                                reinterpret_cast<bool*>(out.data()));
+                });
+                return out.reshaped(a.shape());
+            }
             visit(fa.dtype(), [&]<class T>() {
                 std::vector<slot_t<T>> set = sorted_distinct<T>(fb);
                 const T* p = reinterpret_cast<const T*>(fa.data());
@@ -1031,11 +1105,11 @@ void bind_sort(nb::module_& m) {
             if (x.dtype() == DType::String && y.dtype() == DType::String) {
                 NDArray joint;
                 joint_codes(x, y, joint);
-                Unique u = unique_flat(string_codes(joint), false);
+                Unique u = unique_flat(string_codes(joint), false, true, false, false);
                 return pick(joint, u.first_index);
             }
             auto [fa, fb] = promoted_pair(x, y, "set_union");
-            return unique_flat(concat({fa, fb}, 0, "set_union"), false).values;
+            return unique_flat(concat({fa, fb}, 0, "set_union"), false, false, false, false).values;
         },
         nb::arg("a"), nb::arg("b"), "Sorted distinct values that occur in a or b.");
 
@@ -1052,7 +1126,8 @@ void bind_sort(nb::module_& m) {
                 y = cy;
             }
             auto [fa, fb] = promoted_pair(x, y, "set_intersection");
-            Unique ua = unique_flat(fa, false), ub = unique_flat(fb, false);
+            Unique ua = unique_flat(fa, false, true, false, false),
+                   ub = unique_flat(fb, false, true, false, false);
             std::vector<std::int64_t> ia, ib;
             NDArray values;
             visit(fa.dtype(), [&]<class T>() {
@@ -1101,7 +1176,7 @@ void bind_sort(nb::module_& m) {
                 y = cy;
             }
             auto [fa, fb] = promoted_pair(x, y, "set_difference");
-            Unique uq = unique_flat(fa, false);
+            Unique uq = unique_flat(fa, false, false, false, false);
             NDArray u = uq.values;
             NDArray out;
             visit(fa.dtype(), [&]<class T>() {

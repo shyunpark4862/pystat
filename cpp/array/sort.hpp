@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
 
 #include "base/dtype.hpp"
 
@@ -34,5 +35,33 @@ void sort_values(DType dtype, void* data, std::int64_t n, bool descending);
  */
 void argsort_values(DType dtype, const void* data, std::int64_t n, bool descending,
                     std::int64_t* index);
+
+/** Distinct values of an array, in order of first appearance. */
+struct Distinct {
+    std::vector<std::int64_t> first_index; ///< Position of the first occurrence of each.
+    std::vector<std::int64_t> counts;      ///< Occurrences of each.
+    std::vector<std::int64_t> codes;       ///< Per element, the number of its distinct value.
+};
+
+/**
+ * The distinct values of `n` contiguous values of a radix-sortable `dtype` in order of first
+ * appearance, by hashing (zeros of either sign alike, every nan alike); `codes` only when asked.
+ */
+Distinct distinct_first(DType dtype, const void* data, std::int64_t n, bool codes);
+
+/**
+ * Sorted distinct values and their counts of `n` integers (bool, uint8, int32, int64) by counting
+ * over their range, as int64 values. Returns false, writing nothing, when the range is much wider
+ * than `n`.
+ */
+bool count_distinct(DType dtype, const void* data, std::int64_t n,
+                    std::vector<std::int64_t>& values, std::vector<std::int64_t>& counts);
+
+/**
+ * For each of the `n` values `x` of a radix-sortable `dtype`, whether it occurs among the `m`
+ * values `values` of the same dtype (zeros of either sign alike, every nan alike).
+ */
+void isin_values(DType dtype, const void* x, std::int64_t n, const void* values, std::int64_t m,
+                 bool* out);
 
 } // namespace pyst
