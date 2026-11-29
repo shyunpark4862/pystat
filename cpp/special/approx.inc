@@ -79,9 +79,6 @@ inline constexpr Piecewise<10, 18> kErfcInvTail{
     }},
 };
 
-// pi_dd: pi
-inline constexpr DoubleDouble kPiDd{0x1.921fb54442d18p+1, 0x1.1a62633145c07p-53};
-
 // half_log_two_pi: log(2 * pi) / 2
 inline constexpr DoubleDouble kHalfLogTwoPi{0x1.d67f1c864beb5p-1, -0x1.65b5a1b7ff5dfp-55};
 
@@ -3852,28 +3849,6 @@ inline constexpr DoubleDouble kTwoOverSqrtPiDd{0x1.20dd750429b6dp+0, 0x1.1ae3a91
 
 // inv_sqrt_pi_dd: 1 / sqrt(pi)
 inline constexpr DoubleDouble kInvSqrtPiDd{0x1.20dd750429b6dp-1, 0x1.1ae3a914fed80p-57};
-
-// gauss_legendre7_nodes: gl_node(arb(7), k)
-inline constexpr std::array<double, 7> kGaussLegendre7Nodes{
-    0x1.e5f178e7c6229p-1,
-    0x1.7ba9f9be3a1d6p-1,
-    0x1.9f95df119fd62p-2,
-    0x0.0p+0,
-    -0x1.9f95df119fd62p-2,
-    -0x1.7ba9f9be3a1d6p-1,
-    -0x1.e5f178e7c6229p-1,
-};
-
-// gauss_legendre7_weights: gl_weight(arb(7), k)
-inline constexpr std::array<double, 7> kGaussLegendre7Weights{
-    0x1.092f69f826d57p-3,
-    0x1.1e6b1713d8644p-2,
-    0x1.86fe74ee32b3dp-2,
-    0x1.abfd7e03c2fa6p-2,
-    0x1.86fe74ee32b3dp-2,
-    0x1.1e6b1713d8644p-2,
-    0x1.092f69f826d57p-3,
-};
 
 // erfcx_grid: Taylor polynomials of erfcx on cells of side 0.5 over [0.0, 8.0] x [0.0, 8.0] i; tail below 1.04e-18 relative.
 inline constexpr TaylorGrid<16, 16, 22> kErfcxGrid{

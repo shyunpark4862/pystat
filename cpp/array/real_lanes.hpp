@@ -29,8 +29,6 @@ namespace real_lanes {
 
 using complex_power::F2;
 using complex_power::M2;
-using complex_power::Pair2;
-using complex_power::splat;
 
 /** x with the sign bit of `sign` (x itself has its sign bit clear). */
 inline F2 with_sign_of(F2 x, F2 sign) {
@@ -52,7 +50,7 @@ inline F2 with_sign_of(F2 x, F2 sign) {
  * low parts of ln 2, -log c and r join the remainder, pl through 1 / (1 + r) = 1 - r to within
  * 2^-80.
  */
-[[gnu::always_inline]] inline Pair2 log_lanes(F2 ax, F2 offset) {
+[[gnu::always_inline]] inline DDPair log_lanes(F2 ax, F2 offset) {
     namespace cp = complex_power;
     const M2 bits = vreinterpretq_u64_f64(ax);
     const M2 t = vsubq_u64(bits, vdupq_n_u64(cp::kLogOffset));
@@ -66,16 +64,16 @@ inline F2 with_sign_of(F2 x, F2 sign) {
     F2 c, lh;
     cp::gather_pairs(e0, e1, c, lh);
     const F2 ll = cp::gather(e0 + 2, e1 + 2);
-    const Pair2 zc = cp::two_product2(z, c);
+    const DDPair zc = two_prod_pair(z, c);
     const F2 r = zc.hi - splat(1.0);
     // |k ln2_hi| >= 0.69 > |log c| when k != 0 (offset is 0 or 1 with k >= 0), |log c| > |r| beside
     // the entry with c = 1, and |r| > r^2 / 2.
-    const Pair2 t1 = cp::fast_two_sum2(k * splat(kLn2Hi), lh);
-    const Pair2 t2 = cp::fast_two_sum2(t1.hi, r);
+    const DDPair t1 = quick_two_sum_pair(k * splat(kLn2Hi), lh);
+    const DDPair t2 = quick_two_sum_pair(t1.hi, r);
     const F2 ar = splat(-0.5) * r;
     const F2 ar2 = r * ar;
     const F2 ar2_lo = cp::fma2(r, ar, vnegq_f64(ar2));
-    const Pair2 hi = cp::fast_two_sum2(t2.hi, ar2);
+    const DDPair hi = quick_two_sum_pair(t2.hi, ar2);
     // 1/3 - r/4 + r^2/5 - r^3/6 + r^4/7 - r^5/8 by Estrin's scheme.
     const F2 r2 = r * r;
     const F2 q0 = cp::fma2(r, splat(-1.0 / 4), splat(1.0 / 3));
@@ -119,8 +117,8 @@ inline constexpr double kPowerExpLimit = 708.0;
     // An odd integer: half of it is not an integer (for |y| >= 2^53 every float64 is even).
     const F2 half = splat(0.5) * y;
     const M2 odd = vbicq_u64(integer, vceqq_f64(vrndq_f64(half), half));
-    const Pair2 l = log_lanes(ax, splat(0.0));
-    const Pair2 yl = cp::two_product2(y, l.hi);
+    const DDPair l = log_lanes(ax, splat(0.0));
+    const DDPair yl = two_prod_pair(y, l.hi);
     // The bound on R also excludes infinite and nan y (and an R that overflows).
     const M2 ok = vandq_u64(vandq_u64(normal, vcaleq_f64(yl.hi, splat(kPowerExpLimit))),
                             vorrq_u64(vcgtzq_f64(x), integer));
@@ -165,7 +163,7 @@ inline constexpr double kPowerExpLimit = 708.0;
  * 2^-84 absolutely, as the results of asinh and atanh down to 2^-20 need.
  */
 [[gnu::always_inline]] inline F2 log_rounded(F2 hi, F2 lo, F2 offset) {
-    const Pair2 l = log_lanes(hi, offset);
+    const DDPair l = log_lanes(hi, offset);
     F2 inverse = vrecpeq_f64(hi);
     inverse = inverse * vrecpsq_f64(hi, inverse);
     inverse = inverse * vrecpsq_f64(hi, inverse);
@@ -190,13 +188,13 @@ inline constexpr double kAsinhLarge = 0x1p28;
     const M2 ok = vcleq_f64(a, splat(std::numeric_limits<double>::max()));
     const M2 large = vcgeq_f64(a, splat(kAsinhLarge));
     const F2 b = vminq_f64(a, splat(kAsinhLarge));
-    const Pair2 bb = cp::two_product2(b, b);
-    const Pair2 s = cp::fast_two_sum2(vmaxq_f64(splat(1.0), bb.hi), vminq_f64(splat(1.0), bb.hi));
+    const DDPair bb = two_prod_pair(b, b);
+    const DDPair s = quick_two_sum_pair(vmaxq_f64(splat(1.0), bb.hi), vminq_f64(splat(1.0), bb.hi));
     const F2 s_lo = s.lo + bb.lo;
     const F2 root = vsqrtq_f64(s.hi);
     const F2 correction = (cp::fma2(vnegq_f64(root), root, s.hi) + s_lo) * (splat(0.5) / root);
-    const Pair2 w = cp::two_sum2(b, root);
-    const Pair2 v = cp::fast_two_sum2(w.hi, w.lo + correction);
+    const DDPair w = two_sum_pair(b, root);
+    const DDPair v = quick_two_sum_pair(w.hi, w.lo + correction);
     const F2 l = log_rounded(vbslq_f64(large, a, v.hi), vbslq_f64(large, splat(0.0), v.lo),
                              vbslq_f64(large, splat(1.0), splat(0.0)));
     const F2 series = cp::fma2(a * (a * a), splat(-1.0 / 6), a);
@@ -217,8 +215,8 @@ inline constexpr double kAsinhLarge = 0x1p28;
     const M2 ok = vcltq_f64(a, splat(1.0));
     // Outside the domain the quotient is replaced by 1, which keeps the lanes finite.
     const F2 b = vbslq_f64(ok, a, splat(0.0));
-    const Pair2 n = cp::fast_two_sum2(splat(1.0), b);
-    const Pair2 d = cp::fast_two_sum2(splat(1.0), vnegq_f64(b));
+    const DDPair n = quick_two_sum_pair(splat(1.0), b);
+    const DDPair d = quick_two_sum_pair(splat(1.0), vnegq_f64(b));
     const F2 q = n.hi / d.hi;
     const F2 residual = (cp::fma2(vnegq_f64(q), d.hi, n.hi) + n.lo) - q * d.lo;
     const F2 l = log_rounded(q, residual / d.hi, splat(0.0));

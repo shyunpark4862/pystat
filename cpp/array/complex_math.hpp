@@ -37,6 +37,7 @@
 #include <arm_neon.h>
 
 #include "array/real_math.hpp"
+#include "base/double_double_lanes.hpp"
 
 namespace pyst::detail {
 
@@ -561,10 +562,6 @@ namespace complex_math {
 
 using F2 = float64x2_t;
 using M2 = uint64x2_t;
-
-inline F2 splat(double v) {
-    return vdupq_n_f64(v);
-}
 
 inline F2 select(M2 mask, F2 yes, F2 no) {
     return vbslq_f64(mask, yes, no);

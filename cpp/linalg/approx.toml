@@ -1,0 +1,12 @@
+# Constants of the matrix functions of pyst.linalg; tools/approx.py turns this file into
+# approx.inc (see the tool).
+
+# 7-point Gauss-Legendre nodes and weights on [-1, 1]: on [0, 1] they give the [7/7] Padé
+# approximant of log(1 + x) in partial fractions.
+[gauss_legendre7_nodes]
+values = "gl_node(arb(7), k)"
+k = [0, 6]
+
+[gauss_legendre7_weights]
+values = "gl_weight(arb(7), k)"
+k = [0, 6]

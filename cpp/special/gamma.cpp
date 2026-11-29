@@ -222,7 +222,7 @@ double lgamma_ext_error(double z) {
 DD log_abs_gamma_ext(DD z, double& sign) {
     if (z.hi > 0) {
         sign = 1;
-        return lgamma_ext(z);
+        return special::lgamma_ext(z);
     }
     if (is_pole(z)) {
         sign = kNan;
@@ -230,7 +230,7 @@ DD log_abs_gamma_ext(DD z, double& sign) {
     }
     double s = trig_pi(z, false);
     sign = s < 0 ? -1.0 : 1.0;
-    return kLogPi - detail::log_ext(std::fabs(s)) - lgamma_ext(-z + 1.0);
+    return kLogPi - detail::log_ext(std::fabs(s)) - special::lgamma_ext(-z + 1.0);
 }
 
 /** True when every argument lies within kExtLimit, where the 70-bit paths suffice. */
@@ -456,7 +456,7 @@ float64x2_t power_pair(float64x2_t a, double s) {
     if (!(std::fmin(a0, a1) >= 0x1p-1022)) {
         return float64x2_t{exp_ext(log_ext(a0) * -s), exp_ext(log_ext(a1) * -s)};
     }
-    detail::DDPair x = detail::multiply_pair(detail::log_ext_pair(a), vdupq_n_f64(-s));
+    DDPair x = multiply_pair(detail::log_ext_pair(a), vdupq_n_f64(-s));
     double x0 = vgetq_lane_f64(x.hi, 0);
     double x1 = vgetq_lane_f64(x.hi, 1);
     if (!(std::fmax(x0, x1) < 700.0 && std::fmin(x0, x1) > -700.0)) {

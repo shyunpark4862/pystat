@@ -13,10 +13,9 @@
 #include <map>
 #include <mutex>
 
+#include "base/double_double.hpp"
 #include "base/thread_pool.hpp"
 #include "fft/common.hpp"
-#include "special/approx.hpp"
-#include "special/complex_dd.hpp"
 
 namespace pyst::fft {
 
@@ -597,11 +596,11 @@ std::map<std::int64_t, std::shared_ptr<const Plan<T>>>& cache() {
 std::complex<double> unit_root(std::int64_t j, std::int64_t n) {
     std::int64_t r = ((j % n) + n) % n;
     // exp(-2πi r / n) with the angle 2π r / n formed in double-double.
-    special::DD fraction = special::DD{2.0 * static_cast<double>(r), 0.0} / static_cast<double>(n);
-    special::DD s{0.0, 0.0};
-    special::DD c{0.0, 0.0};
-    special::sincos_dd(special::kPiDd * fraction, s, c);
-    return {special::to_double(c), -special::to_double(s)};
+    DD fraction = DD{2.0 * static_cast<double>(r), 0.0} / static_cast<double>(n);
+    DD s{0.0, 0.0};
+    DD c{0.0, 0.0};
+    sincos_dd(kPiDd * fraction, s, c);
+    return {to_double(c), -to_double(s)};
 }
 
 template <class T>

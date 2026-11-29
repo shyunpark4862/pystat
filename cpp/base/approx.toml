@@ -1,0 +1,6 @@
+# Constants of the double-double arithmetic of base/double_double.hpp; tools/approx.py turns this
+# file into approx.inc (see the tool).
+
+[pi_dd]
+value = "pi"
+split = true

@@ -86,8 +86,9 @@ function. Functions are added in dependency order; each section is written when 
 ## 2. Polynomial coefficients
 
 - Coefficients are generated with ball arithmetic by `tools/approx.py` from
-  `cpp/special/approx.toml` into the committed file `cpp/special/approx.inc`; no coefficient comes
-  from another library. Each entry is a piecewise polynomial in `s = (t − mid) · scale` on
+  `cpp/special/approx.toml` into the committed file `cpp/special/approx.inc` (the constants of the
+  shared double-double arithmetic come from `cpp/base/approx.toml` the same way); no coefficient
+  comes from another library. Each entry is a piecewise polynomial in `s = (t − mid) · scale` on
   `[−1, 1]` per interval: the Chebyshev interpolant of the smallest degree whose relative error is
   below 1e-18 before rounding, written in the monomial basis and evaluated by Horner's rule with
   fused multiply-adds.
@@ -615,8 +616,9 @@ function. Functions are added in dependency order; each section is written when 
 ## 15. Complex arguments
 
 - `gamma`, `log_gamma`, `erf` and `erfc` (also with `scaled=True`) accept complex input. The
-  kernels outside the float64 Taylor grids below work in complex double-double (`complex_dd.hpp`: trigonometric functions reduced by
-  π/2 in double-double, `atan2` by a Newton step, `exp` as `m · 2ᵉ`, the principal `log`).
+  kernels outside the float64 Taylor grids below work in complex double-double (`base/double_double.hpp`: trigonometric functions reduced by
+  π/2 in double-double, `atan2` by a Newton step; `special/complex_dd.hpp`: `exp` as `m · 2ᵉ`, the
+  principal `log`).
 - `log_gamma(z)` is the continuous principal branch: Taylor series with ζ(k) coefficients for
   |z − 1| ≤ 1/4 and |z − 2| ≤ 1/4, where it has its zeros; Stirling's series in double-double for
   Re z ≥ 0.1 after shifting |z| to at least 15, the shift

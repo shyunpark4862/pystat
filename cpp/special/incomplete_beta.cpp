@@ -263,9 +263,7 @@ struct Shift {
 constexpr double kFastLow = 1e-3;
 constexpr double kFastHigh = 1e5;
 
-using detail::DDPair;
 using detail::log_ext_pair;
-using detail::multiply_pair;
 
 /** Product::multiply in both lanes. */
 inline void multiply_product(DDPair& product, DDPair f) {

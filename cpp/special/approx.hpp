@@ -7,24 +7,10 @@
 
 #pragma once
 
+#include "base/double_double.hpp"
 #include "base/polynomial.hpp"
-#include "special/double_double.hpp"
 
 namespace pyst::special {
-
-/**
- * Taylor polynomials of an analytic function on the NX x NY square cells of side `step` whose
- * lower left corner is x0 + i y0. Cell i NY + j (i along the real axis) holds the real parts of
- * the T coefficients, then their imaginary parts, of the polynomial in
- * s = (z - centre) * 2 / step.
- */
-template <int NX, int NY, int T>
-struct TaylorGrid {
-    double x0;
-    double y0;
-    double step;
-    std::array<std::array<double, 2 * T>, static_cast<std::size_t>(NX) * NY> cells;
-};
 
 #include "special/approx.inc"
 

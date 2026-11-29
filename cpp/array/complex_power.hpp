@@ -28,6 +28,7 @@
 
 #include "array/complex_elementary.hpp"
 #include "array/real_math.hpp"
+#include "base/double_double_lanes.hpp"
 
 namespace pyst::detail {
 
@@ -44,38 +45,9 @@ inline constexpr double kIntegerLimit = 64.0;
 using F2 = float64x2_t;
 using M2 = uint64x2_t;
 
-/** A double-double hi + lo per lane. */
-struct Pair2 {
-    F2 hi;
-    F2 lo;
-};
-
-inline F2 splat(double value) {
-    return vdupq_n_f64(value);
-}
-
 /** a b + c with one rounding. */
 inline F2 fma2(F2 a, F2 b, F2 c) {
     return vfmaq_f64(c, a, b);
-}
-
-/** a b exactly as hi + lo (fma). */
-inline Pair2 two_product2(F2 a, F2 b) {
-    F2 p = vmulq_f64(a, b);
-    return {p, vfmaq_f64(vnegq_f64(p), a, b)};
-}
-
-/** a + b exactly as hi + lo (Knuth). */
-inline Pair2 two_sum2(F2 a, F2 b) {
-    F2 s = vaddq_f64(a, b);
-    F2 v = vsubq_f64(s, a);
-    return {s, vaddq_f64(vsubq_f64(a, vsubq_f64(s, v)), vsubq_f64(b, v))};
-}
-
-/** a + b exactly as hi + lo when a = 0 or the exponent of a is at least that of b (Dekker). */
-inline Pair2 fast_two_sum2(F2 a, F2 b) {
-    F2 s = vaddq_f64(a, b);
-    return {s, vsubq_f64(b, vsubq_f64(s, a))};
 }
 
 /** x with its sign flipped in the lanes where `mask` has the sign bit set. */
@@ -131,10 +103,10 @@ inline F2 power_of_two(int64x2_t e) {
  * where |log s| can be small (Tang, Table-driven implementation of the logarithm function in IEEE
  * floating-point arithmetic, ACM TOMS 16, 1990, with a double-double result).
  */
-inline Pair2 log_norm2(F2 ax, F2 ay, F2 offset) {
-    Pair2 xx = two_product2(ax, ax);
-    Pair2 yy = two_product2(ay, ay);
-    Pair2 s = two_sum2(xx.hi, yy.hi);
+inline DDPair log_norm2(F2 ax, F2 ay, F2 offset) {
+    DDPair xx = two_prod_pair(ax, ax);
+    DDPair yy = two_prod_pair(ay, ay);
+    DDPair s = two_sum_pair(xx.hi, yy.hi);
     F2 s_lo = s.lo + (xx.lo + yy.lo);
     M2 bits = vreinterpretq_u64_f64(s.hi);
     M2 t = vsubq_u64(bits, vdupq_n_u64(kLogOffset));
@@ -148,11 +120,11 @@ inline Pair2 log_norm2(F2 ax, F2 ay, F2 offset) {
     F2 c, log_hi;
     gather_pairs(e0, e1, c, log_hi);
     F2 log_lo = gather(e0 + 2, e1 + 2);
-    Pair2 p = two_product2(z, c);
+    DDPair p = two_prod_pair(z, c);
     F2 rh = p.hi - splat(1.0);
     F2 rl = fma2(s_lo * power_of_two(vnegq_s64(k)), c, p.lo);
-    Pair2 h = two_product2(splat(0.5) * rh, rh);
-    Pair2 a = fast_two_sum2(rh, -h.hi);
+    DDPair h = two_prod_pair(splat(0.5) * rh, rh);
+    DDPair a = quick_two_sum_pair(rh, -h.hi);
     // 1/3 - r/4 + r^2/5 - r^3/6 + r^4/7 - r^5/8 + r^6/9 by Estrin's scheme.
     F2 r2 = rh * rh;
     F2 r4 = r2 * r2;
@@ -163,12 +135,12 @@ inline Pair2 log_norm2(F2 ax, F2 ay, F2 offset) {
     F2 tail = r2 * rh * poly;
     F2 low = ((a.lo - h.lo) + tail) + rl * fma2(rh, rh - splat(1.0), splat(1.0));
     F2 kk = vcvtq_f64_s64(k) + offset;
-    Pair2 kl = two_product2(kk, splat(kLn2Hi));
+    DDPair kl = two_prod_pair(kk, splat(kLn2Hi));
     // |k log 2| >= 0.69 > |log c| when k != 0, and |log c| > |r| beside the entry with c = 1.
-    Pair2 b = fast_two_sum2(kl.hi, log_hi);
-    Pair2 d = fast_two_sum2(b.hi, a.hi);
+    DDPair b = quick_two_sum_pair(kl.hi, log_hi);
+    DDPair d = quick_two_sum_pair(b.hi, a.hi);
     F2 rest = ((b.lo + d.lo) + (kl.lo + fma2(kk, splat(kLn2Lo), log_lo))) + low;
-    return fast_two_sum2(d.hi, rest);
+    return quick_two_sum_pair(d.hi, rest);
 }
 
 /**
@@ -184,7 +156,7 @@ inline Pair2 log_norm2(F2 ax, F2 ay, F2 offset) {
  * atan(c) is a double-double (tools/power_table.py). The octant is restored from pi / 2 and pi as
  * double-doubles and the sign of y, so that a zero y keeps the sign rules of atan2.
  */
-inline Pair2 arg2(F2 x, F2 y, F2 ax, F2 ay) {
+inline DDPair arg2(F2 x, F2 y, F2 ax, F2 ay) {
     M2 swap = vcgtq_f64(ay, ax);
     F2 p = vbslq_f64(swap, ax, ay);
     F2 q = vbslq_f64(swap, ay, ax);
@@ -193,10 +165,10 @@ inline Pair2 arg2(F2 x, F2 y, F2 ax, F2 ay) {
     rq = rq * vrecpsq_f64(q, rq);
     int64x2_t j = vcvtq_s64_f64(fma2(p * rq, splat(128.0), splat(0.5)));
     F2 c = vcvtq_f64_s64(j) * splat(0x1p-7);
-    Pair2 cq = two_product2(c, q);
+    DDPair cq = two_prod_pair(c, q);
     F2 nh = p - cq.hi;
-    Pair2 cp = two_product2(c, p);
-    Pair2 d = fast_two_sum2(q, cp.hi);
+    DDPair cp = two_prod_pair(c, p);
+    DDPair d = quick_two_sum_pair(q, cp.hi);
     F2 dl = d.lo + cp.lo;
     F2 inverse = splat(1.0) / d.hi;
     F2 rh = nh * inverse;
@@ -210,8 +182,8 @@ inline Pair2 arg2(F2 x, F2 y, F2 ax, F2 ay) {
     gather_pairs(kAtanTable[vgetq_lane_s64(j, 0)], kAtanTable[vgetq_lane_s64(j, 1)], atan_hi,
                  atan_lo);
     // atan(c) >= 2^-7 > |r| unless c = 0.
-    Pair2 e = fast_two_sum2(atan_hi, rh);
-    Pair2 t = fast_two_sum2(e.hi, e.lo + ((atan_lo + rl) + tail));
+    DDPair e = quick_two_sum_pair(atan_hi, rh);
+    DDPair t = quick_two_sum_pair(e.hi, e.lo + ((atan_lo + rl) + tail));
     // arg = base + sign t with (base, sign) = (0, 1), (pi / 2, -1), (pi, -1), (pi / 2, 1) for
     // x >= 0 or x < 0 (including -0) and |y| <= |x| or |y| > |x|; t <= pi / 4 < base.
     M2 sign = vdupq_n_u64(std::uint64_t{1} << 63);
@@ -221,8 +193,8 @@ inline Pair2 arg2(F2 x, F2 y, F2 ax, F2 ay) {
     F2 base_lo = vbslq_f64(swap, splat(kHalfPiMid),
                            vbslq_f64(negative_x, splat(2.0 * kHalfPiMid), splat(0.0)));
     M2 flip = vandq_u64(veorq_u64(negative_x, swap), sign);
-    Pair2 b = fast_two_sum2(base_hi, flip_sign(t.hi, flip));
-    Pair2 result = fast_two_sum2(b.hi, b.lo + (base_lo + flip_sign(t.lo, flip)));
+    DDPair b = quick_two_sum_pair(base_hi, flip_sign(t.hi, flip));
+    DDPair result = quick_two_sum_pair(b.hi, b.lo + (base_lo + flip_sign(t.lo, flip)));
     M2 y_sign = vandq_u64(vreinterpretq_u64_f64(y), sign);
     return {flip_sign(result.hi, y_sign), flip_sign(result.lo, y_sign)};
 }
@@ -256,14 +228,14 @@ inline Pair2 arg2(F2 x, F2 y, F2 ax, F2 ay) {
  * a Taylor polynomial to x^6 (truncation below 2^-66) (Tang, Table-driven implementation of the
  * exponential function in IEEE floating-point arithmetic, ACM TOMS 15, 1989).
  */
-[[gnu::always_inline]] inline void exp_parts(Pair2 r, F2& rh, F2& e_hi, F2& e_lo, int64x2_t& e) {
+[[gnu::always_inline]] inline void exp_parts(DDPair r, F2& rh, F2& e_hi, F2& e_lo, int64x2_t& e) {
     constexpr double kL1 = kLn2Hi / 128, kL2 = kLn2Lo / 128;
     rh = vminq_f64(vmaxq_f64(r.hi, splat(-1600.0)), splat(1600.0));
     F2 kf = vrndnq_f64(rh * splat(128.0 / kLn2Hi));
-    Pair2 pk = two_product2(kf, splat(kL1));
+    DDPair pk = two_prod_pair(kf, splat(kL1));
     // rh - pk.hi is exact (Sterbenz); the low part, up to ulp(R) / 2, joins it before the
     // polynomial, so that only the product of exp(x) - 1 with a rounding error is dropped.
-    Pair2 xs = two_sum2(rh - pk.hi, (r.lo - pk.lo) - kf * splat(kL2));
+    DDPair xs = two_sum_pair(rh - pk.hi, (r.lo - pk.lo) - kf * splat(kL2));
     F2 xh = xs.hi;
     F2 x2 = xh * xh;
     // 1/2 + x/6 + x^2/24 + x^3/120 + x^4/720 by Estrin's scheme.
@@ -338,25 +310,25 @@ inline Pair2 arg2(F2 x, F2 y, F2 ax, F2 ay) {
         ax = vabsq_f64(x);
         ay = vabsq_f64(y);
     }
-    Pair2 l = log_norm2(ax, ay, offset);
+    DDPair l = log_norm2(ax, ay, offset);
     F2 a_hi = splat(0.5) * l.hi, a_lo = splat(0.5) * l.lo;
-    Pair2 b = arg2(x, y, ax, ay);
-    Pair2 ua = two_product2(u, a_hi);
-    Pair2 vb = two_product2(v, b.hi);
-    Pair2 ub = two_product2(u, b.hi);
-    Pair2 va = two_product2(v, a_hi);
-    Pair2 rs = two_sum2(ua.hi, -vb.hi);
-    Pair2 is = two_sum2(ub.hi, va.hi);
+    DDPair b = arg2(x, y, ax, ay);
+    DDPair ua = two_prod_pair(u, a_hi);
+    DDPair vb = two_prod_pair(v, b.hi);
+    DDPair ub = two_prod_pair(u, b.hi);
+    DDPair va = two_prod_pair(v, a_hi);
+    DDPair rs = two_sum_pair(ua.hi, -vb.hi);
+    DDPair is = two_sum_pair(ub.hi, va.hi);
     F2 rl = rs.lo + ((ua.lo - vb.lo) + fma2(u, a_lo, -(v * b.lo)));
     F2 il = is.lo + ((ub.lo + va.lo) + fma2(u, b.lo, v * a_lo));
-    Pair2 r = fast_two_sum2(rs.hi, rl);
-    Pair2 i = fast_two_sum2(is.hi, il);
+    DDPair r = quick_two_sum_pair(rs.hi, rl);
+    DDPair i = quick_two_sum_pair(is.hi, il);
 
     // The angle: I = n pi / 64 + t, and the table row of n mod 128.
     constexpr double kP1 = kHalfPiHi / 32, kP2 = kHalfPiMid / 32, kP3 = kHalfPiLo / 32;
     F2 n = vrndnq_f64(i.hi * splat(32.0 * kTwoOverPi));
-    Pair2 pn = two_product2(n, splat(kP1));
-    Pair2 angle = two_sum2(i.hi - pn.hi, (i.lo - pn.lo) - fma2(n, splat(kP2), n * splat(kP3)));
+    DDPair pn = two_prod_pair(n, splat(kP1));
+    DDPair angle = two_sum_pair(i.hi - pn.hi, (i.lo - pn.lo) - fma2(n, splat(kP2), n * splat(kP3)));
     M2 row = vandq_u64(vreinterpretq_u64_s64(vcvtq_s64_f64(n)), vdupq_n_u64(127));
     const double* s0 = kSinCosTable[vgetq_lane_u64(row, 0)];
     const double* s1 = kSinCosTable[vgetq_lane_u64(row, 1)];
@@ -375,8 +347,8 @@ inline Pair2 arg2(F2 x, F2 y, F2 ax, F2 ay) {
     F2 rh, e_hi, e_lo;
     int64x2_t e;
     exp_parts(r, rh, e_hi, e_lo, e);
-    Pair2 pr = two_product2(e_hi, ch);
-    Pair2 pi = two_product2(e_hi, sh);
+    DDPair pr = two_prod_pair(e_hi, ch);
+    DDPair pi = two_prod_pair(e_hi, sh);
     re = pr.hi + (pr.lo + fma2(e_hi, cos_lo, e_lo * (ch + cos_lo)));
     im = pi.hi + (pi.lo + fma2(e_hi, sin_lo, e_lo * (sh + sin_lo)));
     scale_parts(rh, e, re, im);
@@ -401,9 +373,9 @@ inline Pair2 arg2(F2 x, F2 y, F2 ax, F2 ay) {
  * real part is the infinity or zero of exp(R).
  */
 [[gnu::always_inline]] inline void real_kernel(F2 x, F2 y, F2 u, F2 v, F2& re, F2& im) {
-    Pair2 l = log_norm2(x, splat(0.0), splat(0.0));
-    Pair2 ua = two_product2(u, splat(0.5) * l.hi);
-    Pair2 r = fast_two_sum2(ua.hi, fma2(u, splat(0.5) * l.lo, ua.lo));
+    DDPair l = log_norm2(x, splat(0.0), splat(0.0));
+    DDPair ua = two_prod_pair(u, splat(0.5) * l.hi);
+    DDPair r = quick_two_sum_pair(ua.hi, fma2(u, splat(0.5) * l.lo, ua.lo));
     F2 rh, e_hi, e_lo;
     int64x2_t e;
     exp_parts(r, rh, e_hi, e_lo, e);
@@ -423,12 +395,12 @@ inline Pair2 arg2(F2 x, F2 y, F2 ax, F2 ay) {
 /** (p + e) (q + f) to first order in the error terms e and f, with p q formed exactly. */
 inline void multiply_compensated(F2 pr, F2 pi, F2 er, F2 ei, F2 qr, F2 qi, F2 fr, F2 fi, F2& rr,
                                  F2& ri, F2& gr, F2& gi) {
-    Pair2 a = two_product2(pr, qr);
-    Pair2 b = two_product2(pi, qi);
-    Pair2 c = two_product2(pr, qi);
-    Pair2 d = two_product2(pi, qr);
-    Pair2 sr = two_sum2(a.hi, -b.hi);
-    Pair2 si = two_sum2(c.hi, d.hi);
+    DDPair a = two_prod_pair(pr, qr);
+    DDPair b = two_prod_pair(pi, qi);
+    DDPair c = two_prod_pair(pr, qi);
+    DDPair d = two_prod_pair(pi, qr);
+    DDPair sr = two_sum_pair(a.hi, -b.hi);
+    DDPair si = two_sum_pair(c.hi, d.hi);
     rr = sr.hi;
     ri = si.hi;
     gr = (sr.lo + (a.lo - b.lo)) + fma2(pr, fr, fma2(er, qr, -fma2(pi, fi, ei * qi)));
@@ -499,10 +471,10 @@ template <bool Uniform>
             started = vorrq_u64(started, bit);
         }
         if (k + 1 < steps) {
-            Pair2 rr = two_product2(br, br);
-            Pair2 ii = two_product2(bi, bi);
-            Pair2 ri = two_product2(splat(2.0) * br, bi);
-            Pair2 real = two_sum2(rr.hi, -ii.hi);
+            DDPair rr = two_prod_pair(br, br);
+            DDPair ii = two_prod_pair(bi, bi);
+            DDPair ri = two_prod_pair(splat(2.0) * br, bi);
+            DDPair real = two_sum_pair(rr.hi, -ii.hi);
             F2 nfr = (real.lo + (rr.lo - ii.lo)) + splat(2.0) * fma2(br, fr, -(bi * fi));
             F2 nfi = ri.lo + splat(2.0) * fma2(br, fi, bi * fr);
             br = real.hi;
@@ -521,9 +493,9 @@ template <bool Uniform>
     re = pr + er;
     im = pi + ei;
     if (Uniform ? negative_all : any(negative)) {
-        Pair2 cc = two_product2(pr, pr);
-        Pair2 dd = two_product2(pi, pi);
-        Pair2 den = two_sum2(cc.hi, dd.hi);
+        DDPair cc = two_prod_pair(pr, pr);
+        DDPair dd = two_prod_pair(pi, pi);
+        DDPair den = two_sum_pair(cc.hi, dd.hi);
         F2 dl = den.lo + (cc.lo + dd.lo);
         F2 inverse = splat(1.0) / den.hi;
         F2 qr = pr * inverse;

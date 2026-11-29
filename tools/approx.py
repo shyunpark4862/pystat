@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Generate polynomial approximations for the kernels of the special functions and the array core.
+"""Generate polynomial approximations and constants for the kernels of every module.
 
 Usage: .venv/bin/python tools/approx.py [--check]
 
@@ -43,7 +43,9 @@ import tomllib
 import _cli
 import flint
 
-SPECS = [_cli.ROOT / "cpp" / module / "approx.toml" for module in ("special", "array")]
+SPECS = [
+    _cli.ROOT / "cpp" / module / "approx.toml" for module in ("base", "special", "array", "linalg")
+]
 PRECISION = 320
 MAX_DEGREE = 40
 CHECK_POINTS = 600

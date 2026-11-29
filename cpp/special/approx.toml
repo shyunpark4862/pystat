@@ -43,10 +43,6 @@ tolerance = 1e-18
 
 # --- constants ----------------------------------------------------------------------------------
 
-[pi_dd]
-value = "pi"
-split = true
-
 [half_log_two_pi]
 value = "log(2 * pi) / 2"
 split = true
@@ -501,18 +497,6 @@ split = true
 [inv_sqrt_pi_dd]
 value = "1 / sqrt(pi)"
 split = true
-
-# --- matrix logarithm (pyst.linalg) ------------------------------------------------------------
-
-# 7-point Gauss-Legendre nodes and weights on [-1, 1]: on [0, 1] they give the [7/7] Padé
-# approximant of log(1 + x) in partial fractions.
-[gauss_legendre7_nodes]
-values = "gl_node(arb(7), k)"
-k = [0, 6]
-
-[gauss_legendre7_weights]
-values = "gl_weight(arb(7), k)"
-k = [0, 6]
 
 # erfcx(z) = exp(z^2) erfc(z), the Faddeeva function w(iz), on 0 <= Re z, Im z < 8: it is bounded
 # by 1 there, so Taylor polynomials on cells of side 1/2 keep relative accuracy.
