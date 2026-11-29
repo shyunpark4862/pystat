@@ -102,6 +102,46 @@ double upper_small_a(double a, double x) {
     return u - (1.0 + e) * (1.0 + g) * sum;
 }
 
+/**
+ * Gautschi's form of upper_small_a in double-double, for the inverse: where Q is small and x is
+ * tiny, Q is about a (-log x - euler), and the root amplifies its relative error by |log x|.
+ * 1 / Gamma(1 + a) - 1 = expm1(-log Gamma(1 + a)), with log Gamma(1 + a) =
+ * -euler a + sum_k (-1)^k zeta(k) / k a^k for a < 1/1000 and lgamma_dd beyond (its absolute
+ * error of about 1e-22 is then far below Q).
+ */
+DD upper_small_a_dd(double a, double x) {
+    DD e = expm1_dd(log_dd(x) * a);
+    DD lg{0.0, 0.0};
+    if (a < 1e-3) {
+        double tail = kLgammaAroundOne[10];
+        for (std::size_t k = 10; k-- > 0;) {
+            tail = std::fma(tail, a, kLgammaAroundOne[k]);
+        }
+        lg = (-kEulerDd + two_prod(tail, a)) * a;
+    } else {
+        lg = lgamma_dd(two_sum(1.0, a));
+    }
+    DD g = expm1_dd(-lg);
+    DD u = -(e + g + e * g);
+    DD sum{0.0, 0.0};
+    DD power{1.0, 0.0};
+    for (int n = 1; n < 80; ++n) {
+        power = power * -x / static_cast<double>(n);
+        DD term = power * a / (DD{a, 0.0} + static_cast<double>(n));
+        sum = sum + term;
+        if (std::fabs(term.hi) <= 1e-33 * std::fabs(sum.hi)) {
+            break;
+        }
+    }
+    return u - (e + 1.0) * (g + 1.0) * sum;
+}
+
+/** sqrt(u v) for u, v >= 0; for ends of a bracket below about 1e-154 the product underflows. */
+double geometric_mean(double u, double v) {
+    double product = u * v;
+    return product >= 0x1p-1000 ? std::sqrt(product) : std::sqrt(u) * std::sqrt(v);
+}
+
 /** P and Q as double-doubles, each with its own relative accuracy. */
 struct LowerUpper {
     DD p;
@@ -111,12 +151,14 @@ struct LowerUpper {
 /**
  * P and Q for a > 0 and 0 < x < inf. In the small-a region Q comes from Gautschi's form, and 1 - P
  * in double-double is used instead where it is accurate (P below 0.99), so that the inverse has
- * double-double residuals.
+ * double-double residuals; `exact` (the inverse) takes Gautschi's form in double-double too.
  */
-LowerUpper gamma_pq(double a, double x) {
+LowerUpper gamma_pq(double a, double x, bool exact = false) {
     if (a < 1.0 && x < 0.5) {
         DD p = lower_series(a, x);
-        DD q = p.hi <= 0.99 ? DD{1.0, 0.0} - p : DD{upper_small_a(a, x), 0.0};
+        DD q = p.hi <= 0.99 ? DD{1.0, 0.0} - p
+               : exact      ? upper_small_a_dd(a, x)
+                            : DD{upper_small_a(a, x), 0.0};
         return {p, q};
     }
     if (x < a) {
@@ -179,14 +221,14 @@ double gamma_inc_inv(double a, double p, bool upper) {
     double low = 0;
     double high = kInf;
     for (int iteration = 0; iteration < 100; ++iteration) {
-        LowerUpper r = gamma_pq(a, x);
+        LowerUpper r = gamma_pq(a, x, true);
         DD f_dd = solve_lower ? r.p : r.q;
         double f = to_double(f_dd);
         if (f == 0 || !std::isfinite(f)) {
             // F underflowed: x is too small for P and too large for Q.
             (solve_lower ? low : high) = x;
-            x = solve_lower ? (std::isfinite(high) ? std::sqrt(x * high) : 2.0 * x)
-                            : std::sqrt(std::fmax(low, x * 1e-6) * x);
+            x = solve_lower ? (std::isfinite(high) ? geometric_mean(x, high) : 2.0 * x)
+                            : geometric_mean(std::fmax(low, x * 1e-6), x);
             continue;
         }
         // log(F / t) = log1p((F - t) / t), from the double-double F: a difference of two large
@@ -215,7 +257,8 @@ double gamma_inc_inv(double a, double p, bool upper) {
             return next;
         }
         if (!(next > low && next < high)) {
-            next = std::isfinite(high) ? std::sqrt(std::fmax(low, high * 1e-300) * high) : 2.0 * x;
+            next =
+                std::isfinite(high) ? geometric_mean(std::fmax(low, high * 1e-300), high) : 2.0 * x;
         }
         x = next;
     }

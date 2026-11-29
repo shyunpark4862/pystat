@@ -47,6 +47,24 @@ DD exp_dd(DD a) {
     return {hi, std::ldexp(e.lo, ik)};
 }
 
+DD expm1_dd(DD z) {
+    // exp_dd(z) - 1 would keep only the float64 part of a small z, since 1 + z rounds its low
+    // part away: Taylor's series below |z| = 1/1000, where 15 terms reach 1e-34.
+    if (!(std::fabs(z.hi) < 1e-3)) {
+        return exp_dd(z) - 1.0;
+    }
+    DD term = z;
+    DD sum = z;
+    for (double k = 2; k < 16; ++k) {
+        term = term * z / k;
+        sum = sum + term;
+        if (std::fabs(term.hi) <= 1e-34 * std::fabs(sum.hi)) {
+            break;
+        }
+    }
+    return sum;
+}
+
 DD log_dd(double x) {
     if (!(x > 0) || std::isinf(x)) {
         return {std::log(x), 0};

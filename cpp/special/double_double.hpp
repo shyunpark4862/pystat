@@ -110,6 +110,9 @@ inline double to_double(DD a) {
 /** exp(a) as a double-double; overflow gives inf and underflow 0. */
 DD exp_dd(DD a);
 
+/** exp(a) - 1 as a double-double, with its relative accuracy for small |a|. */
+DD expm1_dd(DD a);
+
 /** log(x) as a double-double for x > 0. */
 DD log_dd(double x);
 
