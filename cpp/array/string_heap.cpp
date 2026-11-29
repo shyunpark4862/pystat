@@ -7,8 +7,10 @@
 #include "array/string_heap.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <string>
 #include <utility>
 
 #include "base/error.hpp"
@@ -109,6 +111,30 @@ std::vector<std::string_view> StringHeap::contents() const {
     return out;
 }
 
+std::uint32_t StringHeap::adopt(const StringHeap& other) {
+    std::scoped_lock lock(mutex_, other.mutex_);
+    std::size_t count = other.owners_.size();
+    std::uint32_t first = reserve_locked(count);
+    for (std::size_t k = 0; k < count; ++k) {
+        set_locked(first + static_cast<std::uint32_t>(k), other.owners_[k], other.used_[k]);
+    }
+    return first;
+}
+
+std::size_t StringHeap::bytes() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::size_t total = 0;
+    for (std::size_t u : used_) {
+        total += u;
+    }
+    return total;
+}
+
+std::uint32_t StringHeap::blocks() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return static_cast<std::uint32_t>(owners_.size());
+}
+
 StringAppender::StringAppender(StringHeap& heap, std::int64_t n_blocks)
     : heap_(heap), local_(static_cast<std::size_t>(std::max<std::int64_t>(n_blocks, 0))) {
     std::lock_guard<std::mutex> lock(heap_.mutex_);
@@ -126,10 +152,27 @@ StringAppender::~StringAppender() {
     }
 }
 
+void StringAppender::grow(Local& l, std::size_t bytes) {
+    std::size_t want = std::max(l.size + bytes, l.capacity + l.capacity / 2);
+    want = std::max<std::size_t>(want, 256);
+    void* p = std::realloc(l.data, want);
+    if (p == nullptr) {
+        throw MemoryError("string: could not allocate " + std::to_string(want) +
+                          " bytes; free memory or work on smaller arrays");
+    }
+    l.data = static_cast<char*>(p);
+    l.capacity = want;
+}
+
+void StringAppender::too_long() {
+    throw ValueError("string: the strings of one block exceed 4 GiB; split the input into smaller "
+                     "arrays");
+}
+
 void StringAppender::reserve(std::int64_t block, std::size_t bytes) {
-    std::vector<char>& v = local_[static_cast<std::size_t>(block)].bytes;
-    if (v.size() + bytes > v.capacity()) {
-        v.reserve(std::max(v.size() + bytes, v.capacity() + v.capacity() / 2));
+    Local& l = local_[static_cast<std::size_t>(block)];
+    if (l.size + bytes > l.capacity) {
+        grow(l, bytes);
     }
 }
 
@@ -138,36 +181,31 @@ StringElement StringAppender::make(std::int64_t block, std::string_view text) {
     if (text.size() <= kInlineBytes) {
         return inline_element(text);
     }
-    std::vector<char>& v = local_[static_cast<std::size_t>(block)].bytes;
-    if (v.size() + text.size() > std::numeric_limits<std::uint32_t>::max()) {
-        throw ValueError(
-            "string: the strings of one block exceed 4 GiB; split the input into smaller "
-            "arrays");
-    }
-    StringElement e{};
-    e.length = static_cast<std::uint32_t>(text.size());
-    std::memcpy(e.prefix, text.data(), 4);
-    e.buffer = first_ + static_cast<std::uint32_t>(block);
-    e.offset = static_cast<std::uint32_t>(v.size());
-    v.insert(v.end(), text.begin(), text.end());
-    return e;
+    char* p = scratch(block, text.size());
+    std::memcpy(p, text.data(), text.size());
+    return commit(block, text.size());
 }
 
 void StringAppender::publish() {
     published_ = true;
     std::lock_guard<std::mutex> lock(heap_.mutex_);
     for (std::size_t b = 0; b < local_.size(); ++b) {
-        std::vector<char>& v = local_[b].bytes;
+        Local& l = local_[b];
         BufferRef block;
-        std::size_t used = v.size();
+        std::size_t used = l.size;
         if (used > 0) {
-            if (v.capacity() > used + used / 4) {
-                v.shrink_to_fit();
+            if (l.capacity > used + used / 4) {
+                if (void* p = std::realloc(l.data, used)) {
+                    l.data = static_cast<char*>(p);
+                }
             }
-            // The buffer takes over the vector's memory; the bytes are not copied.
-            auto owned = std::make_shared<std::vector<char>>(std::move(v));
-            block = Buffer::wrap(owned->data(), used, false, [owned]() mutable { owned.reset(); });
+            // The buffer takes over the memory; the bytes are not copied.
+            char* data = l.data;
+            block = Buffer::wrap(data, used, false, [data]() { std::free(data); });
+        } else {
+            std::free(l.data);
         }
+        l = Local{};
         heap_.set_locked(first_ + static_cast<std::uint32_t>(b), std::move(block), used);
     }
 }

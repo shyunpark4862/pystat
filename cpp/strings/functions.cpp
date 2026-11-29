@@ -1,0 +1,819 @@
+// SPDX-License-Identifier: MIT
+/**
+ * @file
+ * The kernels of pyst.strings.
+ *
+ * Strings that a function leaves unchanged, and results that are substrings of their input
+ * (strip, slice, split), are stored as elements that refer to the input's bytes: the output heap
+ * adopts the input heap's blocks when may_adopt() allows it. ASCII text takes byte-wise paths
+ * (case mapping with NEON, positions without decoding); other text is decoded code point by code
+ * point, with utf8proc for the Unicode properties. Both paths give the same results.
+ */
+
+#include "strings/functions.hpp"
+
+#include <algorithm>
+#include <cstring>
+#include <limits>
+#include <vector>
+
+#include <arm_neon.h>
+#include <utf8proc.h>
+
+#include "base/error.hpp"
+#include "strings/column.hpp"
+#include "strings/search.hpp"
+#include "strings/text.hpp"
+
+namespace pyst::strings {
+
+bool is_space(std::int32_t c) {
+    if (c < 0x80) {
+        return ascii_space(static_cast<std::uint8_t>(c));
+    }
+    if (c == 0x85) {
+        return true;
+    }
+    utf8proc_category_t cat = utf8proc_category(c);
+    return cat == UTF8PROC_CATEGORY_ZS || cat == UTF8PROC_CATEGORY_ZL ||
+           cat == UTF8PROC_CATEGORY_ZP;
+}
+
+namespace {
+
+/** The joint shape of `args` and one column per argument, broadcast to it. */
+std::vector<Column> broadcast_columns(const std::vector<NDArray>& args, Shape& shape,
+                                      const char* name) {
+    shape = Shape{};
+    for (const NDArray& a : args) {
+        shape = broadcast_shapes(shape, a.shape(), name);
+    }
+    std::int64_t n = shape_size(shape, name);
+    std::vector<Column> cols;
+    cols.reserve(args.size());
+    for (const NDArray& a : args) {
+        if (a.size() == 1) {
+            cols.emplace_back(a);
+            cols.back().broadcast_to(n);
+        } else if (a.shape() == shape) {
+            cols.emplace_back(a);
+        } else {
+            cols.emplace_back(a.with_geometry(a.offset(), shape, broadcast_strides(a, shape)));
+        }
+    }
+    return cols;
+}
+
+/** The output heap adopts the input heap when allowed; returns the heap to adopt or null. */
+const StringHeap* adoptable(const Column& x) {
+    return may_adopt(*x.heap(), x.size()) ? x.heap() : nullptr;
+}
+
+/** An element of the output for the substring [p, p + length) of element `e` of `x`. */
+inline StringElement keep_substring(StringAppender& app, std::int64_t b, const StringElement& e,
+                                    const char* bytes, const char* p, std::size_t length,
+                                    bool adopted) {
+    if (length <= kInlineBytes || adopted) {
+        return substring_element(e, bytes, p, length);
+    }
+    char* w = app.scratch(b, length);
+    std::memcpy(w, p, length);
+    return app.commit(b, length);
+}
+
+/** Values of type T from `f(i)`, in blocks. */
+template <class T, class F>
+NDArray values_of(const Shape& shape, DType dtype, F&& f) {
+    NDArray out = NDArray::allocate(dtype, shape);
+    auto* o = reinterpret_cast<T*>(out.data());
+    for_blocks(out.size(), kValueBlock, [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+        for (std::int64_t i = begin; i < end; ++i) {
+            o[i] = f(i);
+        }
+    });
+    return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Case mapping
+
+/** Byte positions 0 to 15. */
+inline uint8x16_t lane_index() {
+    static constexpr std::uint8_t kIndex[16] = {0, 1, 2,  3,  4,  5,  6,  7,
+                                                8, 9, 10, 11, 12, 13, 14, 15};
+    return vld1q_u8(kIndex);
+}
+
+/**
+ * Map the ASCII letters of 16 bytes: lower case adds 0x20 to 'A' to 'Z', upper case subtracts it
+ * from 'a' to 'z'. Sets `changed` when a byte changes.
+ */
+template <bool Upper>
+inline uint8x16_t ascii_case16(uint8x16_t v, uint8x16_t& changed) {
+    uint8x16_t from = vdupq_n_u8(Upper ? 'a' : 'A');
+    uint8x16_t letter = vcltq_u8(vsubq_u8(v, from), vdupq_n_u8(26));
+    uint8x16_t flip = vandq_u8(letter, vdupq_n_u8(0x20));
+    changed = vorrq_u8(changed, letter);
+    return veorq_u8(v, flip);
+}
+
+template <bool Upper>
+inline char ascii_case(char c) {
+    auto u = static_cast<std::uint8_t>(c);
+    if (static_cast<std::uint8_t>(u - (Upper ? 'a' : 'A')) < 26) {
+        u ^= 0x20;
+    }
+    return static_cast<char>(u);
+}
+
+/** Map `n` ASCII bytes from `s` to `d`; returns whether any byte changed. */
+template <bool Upper>
+bool ascii_case_bytes(const char* s, std::size_t n, char* d) {
+    uint8x16_t changed = vdupq_n_u8(0);
+    std::size_t i = 0;
+    for (; i + 16 <= n; i += 16) {
+        uint8x16_t v = vld1q_u8(reinterpret_cast<const std::uint8_t*>(s + i));
+        vst1q_u8(reinterpret_cast<std::uint8_t*>(d + i), ascii_case16<Upper>(v, changed));
+    }
+    bool any = vmaxvq_u8(changed) != 0;
+    if (i < n && n >= 16) {
+        // The last 16 bytes overlap those done; mapping them again is harmless.
+        uint8x16_t c2 = vdupq_n_u8(0);
+        uint8x16_t v = vld1q_u8(reinterpret_cast<const std::uint8_t*>(s + n - 16));
+        vst1q_u8(reinterpret_cast<std::uint8_t*>(d + n - 16), ascii_case16<Upper>(v, c2));
+        return any || vmaxvq_u8(c2) != 0;
+    }
+    for (; i < n; ++i) {
+        d[i] = ascii_case<Upper>(s[i]);
+        any = any || d[i] != s[i];
+    }
+    return any;
+}
+
+/** Per-thread storage of decoded text for utf8proc. */
+std::vector<utf8proc_int32_t>& utf32_scratch() {
+    thread_local std::vector<utf8proc_int32_t> buffer;
+    return buffer;
+}
+
+/**
+ * utf8proc's decomposition with `options` followed by its re-encoding (what utf8proc_map does),
+ * into the per-thread scratch; returns the UTF-8 bytes.
+ */
+std::string_view utf8proc_apply(std::string_view s, int options) {
+    std::vector<utf8proc_int32_t>& buffer = utf32_scratch();
+    const auto* p = reinterpret_cast<const utf8proc_uint8_t*>(s.data());
+    auto len = static_cast<utf8proc_ssize_t>(s.size());
+    if (buffer.size() < s.size() + 1) {
+        buffer.resize(s.size() + 1);
+    }
+    utf8proc_ssize_t n = utf8proc_decompose_custom(
+        p, len, buffer.data(), static_cast<utf8proc_ssize_t>(buffer.size() - 1),
+        static_cast<unsigned>(options), nullptr, nullptr);
+    if (n > static_cast<utf8proc_ssize_t>(buffer.size() - 1)) {
+        buffer.resize(static_cast<std::size_t>(n) + 1);
+        n = utf8proc_decompose_custom(p, len, buffer.data(), n, static_cast<unsigned>(options),
+                                      nullptr, nullptr);
+    }
+    if (n >= 0) {
+        n = utf8proc_reencode(buffer.data(), n, static_cast<unsigned>(options));
+    }
+    if (n < 0) {
+        throw ValueError(std::string("strings: ") + utf8proc_errmsg(n));
+    }
+    return {reinterpret_cast<const char*>(buffer.data()), static_cast<std::size_t>(n)};
+}
+
+/** The element of `text` written to block b, or `e` itself when the text equals e's bytes. */
+inline StringElement result_or_same(StringAppender& app, std::int64_t b, const StringElement& e,
+                                    std::string_view original, const char* w, std::size_t length,
+                                    bool adopted) {
+    if (adopted && e.length > kInlineBytes && length == original.size() &&
+        std::memcmp(w, original.data(), length) == 0) {
+        return e;
+    }
+    return app.commit(b, length);
+}
+
+template <CaseMap Map>
+StringElement map_case_element(StringAppender& app, std::int64_t b, const StringElement& e,
+                               const StringHeap* heap, bool adopted) {
+    constexpr bool kUpper = Map == CaseMap::Upper;
+    if (e.length <= kInlineBytes) {
+        uint8x16_t v = vld1q_u8(reinterpret_cast<const std::uint8_t*>(&e));
+        // Lanes 4 to 4 + length hold the text; the length lanes and the padding stay as they are.
+        uint8x16_t text =
+            vandq_u8(vcgeq_u8(lane_index(), vdupq_n_u8(4)),
+                     vcltq_u8(lane_index(), vdupq_n_u8(static_cast<std::uint8_t>(4 + e.length))));
+        if (vmaxvq_u8(vandq_u8(v, text)) < 0x80) {
+            uint8x16_t changed = vdupq_n_u8(0);
+            uint8x16_t mapped = ascii_case16<kUpper>(vandq_u8(v, text), changed);
+            uint8x16_t keep = vorrq_u8(text, vcltq_u8(lane_index(), vdupq_n_u8(4)));
+            StringElement out;
+            vst1q_u8(reinterpret_cast<std::uint8_t*>(&out),
+                     vbslq_u8(text, mapped, vandq_u8(v, keep)));
+            return out;
+        }
+    }
+    std::string_view s = string_of(e, heap);
+    if (is_ascii(s.data(), s.size())) {
+        char* w = app.scratch(b, s.size());
+        bool changed = ascii_case_bytes<kUpper>(s.data(), s.size(), w);
+        if (!changed && adopted && e.length > kInlineBytes) {
+            return e;
+        }
+        return app.commit(b, s.size());
+    }
+    if constexpr (Map == CaseMap::Fold) {
+        std::string_view folded = utf8proc_apply(s, UTF8PROC_STABLE | UTF8PROC_CASEFOLD);
+        char* w = app.scratch(b, folded.size());
+        std::memcpy(w, folded.data(), folded.size());
+        return result_or_same(app, b, e, s, w, folded.size(), adopted);
+    } else {
+        // A simple case mapping changes the UTF-8 length of a code point by at most half.
+        char* w = app.scratch(b, s.size() * 2);
+        std::size_t k = 0;
+        const char* p = s.data();
+        const char* end = p + s.size();
+        while (p < end) {
+            if (static_cast<std::uint8_t>(*p) < 0x80) {
+                w[k++] = ascii_case<kUpper>(*p++);
+                continue;
+            }
+            std::int32_t c = decode(p);
+            std::int32_t m = kUpper ? utf8proc_toupper(c) : utf8proc_tolower(c);
+            k += static_cast<std::size_t>(encode(m, w + k));
+        }
+        return result_or_same(app, b, e, s, w, k, adopted);
+    }
+}
+
+template <CaseMap Map>
+NDArray change_case_impl(const NDArray& x) {
+    Column col(x);
+    NDArray out = new_strings(x.shape());
+    const StringHeap* adopt = adoptable(col);
+    const StringHeap* heap = col.heap();
+    fill_strings(out, adopt, [&](StringAppender& app, std::int64_t b, std::int64_t i) {
+        return map_case_element<Map>(app, b, col[i], heap, adopt != nullptr);
+    });
+    return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Stripping
+
+/** The code points to strip: white space, or the members of a set. */
+class StripSet {
+public:
+    explicit StripSet(const std::optional<std::string>& chars) : space_(!chars) {
+        if (!chars) {
+            ascii_[0] = kAsciiSpace;
+            return;
+        }
+        const char* p = chars->data();
+        const char* end = p + chars->size();
+        while (p < end) {
+            std::int32_t c = decode(p);
+            if (c < 0x80) {
+                ascii_[static_cast<std::size_t>(c) / 64] |= std::uint64_t{1} << (c % 64);
+            } else {
+                others_.push_back(c);
+            }
+        }
+    }
+
+    bool ascii(std::uint8_t c) const { return ((ascii_[c / 64] >> (c % 64)) & 1) != 0; }
+
+    bool other(std::int32_t c) const {
+        return space_ ? is_space(c) : std::find(others_.begin(), others_.end(), c) != others_.end();
+    }
+
+private:
+    bool space_;
+    std::uint64_t ascii_[2] = {0, 0};
+    std::vector<std::int32_t> others_;
+};
+
+// ---------------------------------------------------------------------------------------------
+// Positions
+
+/** Byte offset of code point `k` (at most the number of code points) in `n` bytes at `s`. */
+inline std::size_t byte_of(const char* s, std::size_t n, std::size_t k) {
+    std::size_t at = 0;
+    while (k > 0 && at < n) {
+        at += static_cast<std::size_t>(sequence_length(static_cast<std::uint8_t>(s[at])));
+        --k;
+    }
+    return at;
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------------------------
+
+NDArray length(const NDArray& x, bool bytes) {
+    Column col(x);
+    const StringElement* e = col.elements();
+    const StringHeap* heap = col.heap();
+    if (bytes) {
+        return values_of<std::int64_t>(x.shape(), DType::Int64, [e](std::int64_t i) {
+            return static_cast<std::int64_t>(e[i].length);
+        });
+    }
+    return values_of<std::int64_t>(x.shape(), DType::Int64, [e, heap](std::int64_t i) {
+        return static_cast<std::int64_t>(element_code_points(e[i], heap));
+    });
+}
+
+NDArray change_case(const NDArray& x, CaseMap map) {
+    switch (map) {
+    case CaseMap::Lower:
+        return change_case_impl<CaseMap::Lower>(x);
+    case CaseMap::Upper:
+        return change_case_impl<CaseMap::Upper>(x);
+    case CaseMap::Fold:
+        break;
+    }
+    return change_case_impl<CaseMap::Fold>(x);
+}
+
+NDArray normalize(const NDArray& x, int options) {
+    Column col(x);
+    NDArray out = new_strings(x.shape());
+    const StringHeap* adopt = adoptable(col);
+    const StringHeap* heap = col.heap();
+    fill_strings(out, adopt, [&](StringAppender& app, std::int64_t b, std::int64_t i) {
+        const StringElement& e = col[i];
+        std::string_view s = string_of(e, heap);
+        // Every normalization form leaves ASCII text as it is.
+        if (element_is_ascii(e, heap)) {
+            return keep_substring(app, b, e, s.data(), s.data(), s.size(), adopt != nullptr);
+        }
+        std::string_view r = utf8proc_apply(s, options);
+        char* w = app.scratch(b, r.size());
+        std::memcpy(w, r.data(), r.size());
+        return result_or_same(app, b, e, s, w, r.size(), adopt != nullptr);
+    });
+    return out;
+}
+
+NDArray strip(const NDArray& x, const std::optional<std::string>& chars, bool left, bool right) {
+    Column col(x);
+    NDArray out = new_strings(x.shape());
+    const StringHeap* adopt = adoptable(col);
+    const StringHeap* heap = col.heap();
+    StripSet set(chars);
+    fill_strings(out, adopt, [&](StringAppender& app, std::int64_t b, std::int64_t i) {
+        const StringElement& e = col[i];
+        const char* s = bytes_of(e, heap);
+        const char* lo = s;
+        const char* hi = s + e.length;
+        while (left && lo < hi) {
+            auto u = static_cast<std::uint8_t>(*lo);
+            if (u < 0x80) {
+                if (!set.ascii(u)) {
+                    break;
+                }
+                ++lo;
+                continue;
+            }
+            const char* q = lo;
+            if (!set.other(decode(q))) {
+                break;
+            }
+            lo = q;
+        }
+        while (right && hi > lo) {
+            auto u = static_cast<std::uint8_t>(hi[-1]);
+            if (u < 0x80) {
+                if (!set.ascii(u)) {
+                    break;
+                }
+                --hi;
+                continue;
+            }
+            const char* start = previous_start(lo, hi);
+            const char* q = start;
+            if (!set.other(decode(q))) {
+                break;
+            }
+            hi = start;
+        }
+        return keep_substring(app, b, e, s, lo, static_cast<std::size_t>(hi - lo),
+                              adopt != nullptr);
+    });
+    return out;
+}
+
+NDArray pad(const NDArray& x, std::int64_t width, Side side, std::string_view unit) {
+    Column col(x);
+    NDArray out = new_strings(x.shape());
+    const StringHeap* adopt = adoptable(col);
+    const StringHeap* heap = col.heap();
+    fill_strings(out, adopt, [&](StringAppender& app, std::int64_t b, std::int64_t i) {
+        const StringElement& e = col[i];
+        const char* s = bytes_of(e, heap);
+        auto n = static_cast<std::int64_t>(element_code_points(e, heap));
+        if (n >= width) {
+            return keep_substring(app, b, e, s, s, e.length, adopt != nullptr);
+        }
+        auto missing = static_cast<std::size_t>(width - n);
+        std::size_t before = side == Side::Left ? missing : side == Side::Right ? 0 : missing / 2;
+        std::size_t u = unit.size();
+        std::size_t total = e.length + missing * u;
+        char* w = app.scratch(b, total);
+        char* p = w;
+        if (u == 1) {
+            std::memset(p, unit[0], before);
+            p += before;
+        } else {
+            for (std::size_t k = 0; k < before; ++k, p += u) {
+                std::memcpy(p, unit.data(), u);
+            }
+        }
+        std::memcpy(p, s, e.length);
+        p += e.length;
+        std::size_t after = missing - before;
+        if (u == 1) {
+            std::memset(p, unit[0], after);
+        } else {
+            for (std::size_t k = 0; k < after; ++k, p += u) {
+                std::memcpy(p, unit.data(), u);
+            }
+        }
+        return app.commit(b, total);
+    });
+    return out;
+}
+
+NDArray slice(const NDArray& x, std::optional<std::int64_t> start,
+              std::optional<std::int64_t> stop) {
+    Column col(x);
+    NDArray out = new_strings(x.shape());
+    const StringHeap* adopt = adoptable(col);
+    const StringHeap* heap = col.heap();
+    bool negative = (start && *start < 0) || (stop && *stop < 0);
+    fill_strings(out, adopt, [&](StringAppender& app, std::int64_t b, std::int64_t i) {
+        const StringElement& e = col[i];
+        const char* s = bytes_of(e, heap);
+        std::size_t len = e.length;
+        bool ascii = element_is_ascii(e, heap);
+        std::int64_t n = 0;
+        if (ascii) {
+            n = static_cast<std::int64_t>(len);
+        } else if (negative) {
+            n = static_cast<std::int64_t>(count_code_points(s, len));
+        } else {
+            n = std::numeric_limits<std::int64_t>::max();
+        }
+        auto clamp = [n](std::int64_t k) {
+            return std::clamp<std::int64_t>(k < 0 ? k + n : k, 0, n);
+        };
+        std::int64_t lo = start ? clamp(*start) : 0;
+        std::int64_t hi = stop ? clamp(*stop) : n;
+        if (hi <= lo) {
+            return StringElement{};
+        }
+        std::size_t a = 0, z = len;
+        if (ascii) {
+            a = static_cast<std::size_t>(lo);
+            z = std::min(len, static_cast<std::size_t>(hi));
+        } else {
+            a = byte_of(s, len, static_cast<std::size_t>(lo));
+            z = hi == std::numeric_limits<std::int64_t>::max()
+                    ? len
+                    : a + byte_of(s + a, len - a, static_cast<std::size_t>(hi - lo));
+        }
+        return keep_substring(app, b, e, s, s + a, z - a, adopt != nullptr);
+    });
+    return out;
+}
+
+NDArray search(const std::vector<NDArray>& args, Search kind, const char* name) {
+    Shape shape;
+    std::vector<Column> cols = broadcast_columns(args, shape, name);
+    const Column& text = cols[0];
+    const Column& pattern = cols[1];
+    const StringHeap* th = text.heap();
+    const StringHeap* ph = pattern.heap();
+    // One pattern for every element is prepared once.
+    std::optional<Finder> fixed;
+    std::string_view fixed_text;
+    if (pattern.broadcast()) {
+        fixed_text = pattern.size() > 0 ? pattern.view(0) : std::string_view();
+        fixed.emplace(fixed_text);
+    }
+    auto pattern_at = [&](std::int64_t i) {
+        return fixed ? fixed_text : string_of(pattern[i], ph);
+    };
+    switch (kind) {
+    case Search::StartsWith: {
+        if (fixed && fixed_text.size() <= 4) {
+            // The first four bytes of every string sit in its element, inline or not.
+            std::size_t m = fixed_text.size();
+            std::uint32_t want = 0;
+            std::memcpy(&want, fixed_text.data(), m);
+            std::uint32_t mask = m == 4 ? 0xFFFFFFFFu : (std::uint32_t{1} << (8 * m)) - 1;
+            return values_of<bool>(shape, DType::Bool, [&](std::int64_t i) {
+                const StringElement& e = text[i];
+                std::uint32_t head;
+                std::memcpy(&head, e.prefix, 4);
+                return e.length >= m && (head & mask) == want;
+            });
+        }
+        return values_of<bool>(shape, DType::Bool, [&](std::int64_t i) {
+            std::string_view p = pattern_at(i);
+            const StringElement& e = text[i];
+            return e.length >= p.size() && std::memcmp(bytes_of(e, th), p.data(), p.size()) == 0;
+        });
+    }
+    case Search::EndsWith:
+        return values_of<bool>(shape, DType::Bool, [&](std::int64_t i) {
+            std::string_view p = pattern_at(i);
+            const StringElement& e = text[i];
+            return e.length >= p.size() &&
+                   std::memcmp(bytes_of(e, th) + e.length - p.size(), p.data(), p.size()) == 0;
+        });
+    case Search::Contains:
+        return values_of<bool>(shape, DType::Bool, [&](std::int64_t i) {
+            const StringElement& e = text[i];
+            const char* s = bytes_of(e, th);
+            if (fixed) {
+                return fixed->find(s, e.length) != kNotFound;
+            }
+            return Finder(pattern_at(i)).find(s, e.length) != kNotFound;
+        });
+    case Search::Count:
+        return values_of<std::int64_t>(shape, DType::Int64, [&](std::int64_t i) {
+            const StringElement& e = text[i];
+            const char* s = bytes_of(e, th);
+            auto run = [&](const Finder& f) {
+                if (f.size() == 0) {
+                    // The empty pattern occurs before every code point and at the end.
+                    return static_cast<std::int64_t>(count_code_points(s, e.length)) + 1;
+                }
+                std::int64_t c = 0;
+                for (std::size_t at = f.find(s, e.length); at != kNotFound;
+                     at = f.find(s, e.length, at + f.size())) {
+                    ++c;
+                }
+                return c;
+            };
+            return fixed ? run(*fixed) : run(Finder(pattern_at(i)));
+        });
+    case Search::Find:
+    case Search::FindLast:
+        break;
+    }
+    bool last = kind == Search::FindLast;
+    return values_of<std::int64_t>(shape, DType::Int64, [&](std::int64_t i) {
+        const StringElement& e = text[i];
+        const char* s = bytes_of(e, th);
+        auto run = [&](const Finder& f) {
+            std::size_t at = last ? f.rfind(s, e.length) : f.find(s, e.length);
+            return at == kNotFound ? std::int64_t{-1}
+                                   : static_cast<std::int64_t>(count_code_points(s, at));
+        };
+        return fixed ? run(*fixed) : run(Finder(pattern_at(i)));
+    });
+}
+
+NDArray replace(const std::vector<NDArray>& args, std::int64_t limit) {
+    Shape shape;
+    std::vector<Column> cols = broadcast_columns(args, shape, "replace");
+    const Column& text = cols[0];
+    NDArray out = new_strings(shape);
+    // Unchanged strings refer to the text's bytes when the text is not broadcast.
+    const StringHeap* adopt = text.broadcast() ? nullptr : adoptable(text);
+    const StringHeap* th = text.heap();
+    std::optional<Finder> fixed;
+    if (cols[1].broadcast() && shape_size(shape, "replace") > 0) {
+        fixed.emplace(cols[1].view(0));
+    }
+    fill_strings(out, adopt, [&](StringAppender& app, std::int64_t b, std::int64_t i) {
+        const StringElement& e = text[i];
+        const char* s = bytes_of(e, th);
+        std::string_view old = cols[1].view(i);
+        std::string_view repl = cols[2].view(i);
+        Finder local(old);
+        const Finder& f = fixed ? *fixed : local;
+        std::size_t hit = old.empty() || limit == 0 ? kNotFound : f.find(s, e.length);
+        if (hit == kNotFound) {
+            return keep_substring(app, b, e, s, s, e.length, adopt != nullptr);
+        }
+        // Count the replacements first, so that the result is written once.
+        std::size_t hits = 0;
+        for (std::size_t at = hit;
+             at != kNotFound && (limit < 0 || hits < static_cast<std::size_t>(limit));
+             at = f.find(s, e.length, at + old.size())) {
+            ++hits;
+        }
+        std::size_t total = e.length - hits * old.size() + hits * repl.size();
+        char* w = app.scratch(b, total);
+        char* p = w;
+        std::size_t from = 0;
+        std::size_t at = hit;
+        for (std::size_t k = 0; k < hits; ++k) {
+            std::memcpy(p, s + from, at - from);
+            p += at - from;
+            std::memcpy(p, repl.data(), repl.size());
+            p += repl.size();
+            from = at + old.size();
+            if (k + 1 < hits) {
+                at = f.find(s, e.length, from);
+            }
+        }
+        std::memcpy(p, s + from, e.length - from);
+        return app.commit(b, total);
+    });
+    return out;
+}
+
+NDArray concat(const std::vector<NDArray>& args, std::string_view separator) {
+    Shape shape;
+    std::vector<Column> cols = broadcast_columns(args, shape, "concat");
+    NDArray out = new_strings(shape);
+    std::size_t sep = separator.size();
+    fill_strings(out, nullptr, [&](StringAppender& app, std::int64_t b, std::int64_t i) {
+        std::size_t total = 0;
+        for (const Column& c : cols) {
+            total += c[i].length;
+        }
+        total += sep * (cols.size() - 1);
+        char* w = app.scratch(b, total);
+        char* p = w;
+        for (std::size_t k = 0; k < cols.size(); ++k) {
+            if (k > 0) {
+                std::memcpy(p, separator.data(), sep);
+                p += sep;
+            }
+            const StringElement& e = cols[k][i];
+            std::memcpy(p, bytes_of(e, cols[k].heap()), e.length);
+            p += e.length;
+        }
+        return app.commit(b, total);
+    });
+    return out;
+}
+
+namespace {
+
+/**
+ * Call `part(begin, end)` for the parts of [s, s + n) split as split() describes, and return
+ * their number.
+ */
+template <class Part>
+std::int64_t split_one(const char* s, std::size_t n, const std::optional<Finder>& sep,
+                       std::int64_t limit, Part&& part) {
+    std::int64_t parts = 0;
+    if (sep) {
+        std::size_t at = 0;
+        std::int64_t splits = 0;
+        while (limit < 0 || splits < limit) {
+            std::size_t hit = sep->find(s, n, at);
+            if (hit == kNotFound) {
+                break;
+            }
+            part(at, hit);
+            ++parts;
+            at = hit + sep->size();
+            ++splits;
+        }
+        part(at, n);
+        return parts + 1;
+    }
+    // Runs of white space separate the parts, and none are empty.
+    auto space_at = [&](std::size_t at, std::size_t& next) {
+        auto u = static_cast<std::uint8_t>(s[at]);
+        if (u < 0x80) {
+            next = at + 1;
+            return ascii_space(u);
+        }
+        const char* q = s + at;
+        std::int32_t c = decode(q);
+        next = static_cast<std::size_t>(q - s);
+        return is_space(c);
+    };
+    std::size_t i = 0;
+    std::int64_t splits = 0;
+    while (i < n) {
+        std::size_t next = 0;
+        while (i < n && space_at(i, next)) {
+            i = next;
+        }
+        if (i == n) {
+            break;
+        }
+        if (limit >= 0 && splits >= limit) {
+            std::size_t e = n;
+            while (e > i) {
+                std::size_t start = static_cast<std::size_t>(previous_start(s + i, s + e) - s);
+                std::size_t after = 0;
+                if (!space_at(start, after)) {
+                    break;
+                }
+                e = start;
+            }
+            part(i, e);
+            ++parts;
+            break;
+        }
+        std::size_t j = i;
+        while (j < n && !space_at(j, next)) {
+            j = next;
+        }
+        part(i, j);
+        ++parts;
+        ++splits;
+        i = j;
+    }
+    return parts;
+}
+
+} // namespace
+
+std::pair<NDArray, NDArray> split(const NDArray& x, const std::optional<std::string>& separator,
+                                  std::int64_t limit) {
+    Column col(x);
+    const StringHeap* heap = col.heap();
+    std::int64_t n = col.size();
+    std::optional<Finder> sep;
+    if (separator) {
+        sep.emplace(*separator);
+    }
+    // First the number of parts of every string, then the parts at their offsets.
+    NDArray offsets = NDArray::allocate(DType::Int64, {n + 1});
+    auto* off = reinterpret_cast<std::int64_t*>(offsets.data());
+    off[0] = 0;
+    for_blocks(n, kValueBlock, [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+        for (std::int64_t i = begin; i < end; ++i) {
+            const StringElement& e = col[i];
+            off[i + 1] =
+                split_one(bytes_of(e, heap), e.length, sep, limit, [](std::size_t, std::size_t) {});
+        }
+    });
+    for (std::int64_t i = 0; i < n; ++i) {
+        off[i + 1] += off[i];
+    }
+    NDArray values = new_strings({off[n]});
+    auto* o = reinterpret_cast<StringElement*>(values.data());
+    const StringHeap* adopt = may_adopt(*heap, off[n]) ? heap : nullptr;
+    StringHeap& out_heap = *values.strings();
+    if (adopt != nullptr) {
+        out_heap.adopt(*adopt);
+    }
+    StringAppender app(out_heap, block_count(n, kStringBlock));
+    for_blocks(n, kStringBlock, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
+        for (std::int64_t i = begin; i < end; ++i) {
+            const StringElement& e = col[i];
+            const char* s = bytes_of(e, heap);
+            StringElement* w = o + off[i];
+            split_one(s, e.length, sep, limit, [&](std::size_t a, std::size_t z) {
+                *w++ = keep_substring(app, b, e, s, s + a, z - a, adopt != nullptr);
+            });
+        }
+    });
+    app.publish();
+    return {values, offsets};
+}
+
+NDArray join(const NDArray& values, const NDArray& offsets, std::string_view separator) {
+    Column col(values.reshaped({values.size()}));
+    NDArray off_copy = offsets.copy();
+    const auto* o = reinterpret_cast<const std::int64_t*>(off_copy.data());
+    std::int64_t n = off_copy.size() - 1;
+    for (std::int64_t i = 0; i < n; ++i) {
+        if (o[i] < 0 || o[i + 1] < o[i] || o[i + 1] > col.size()) {
+            throw ValueError("join: offsets must be increasing and within values; pass "
+                             "offsets from 0 to the length of values in increasing order");
+        }
+    }
+    NDArray out = new_strings({n});
+    const StringHeap* heap = col.heap();
+    std::size_t sep = separator.size();
+    fill_strings(out, nullptr, [&](StringAppender& app, std::int64_t b, std::int64_t i) {
+        std::size_t total = 0;
+        for (std::int64_t k = o[i]; k < o[i + 1]; ++k) {
+            total += col[k].length;
+        }
+        if (o[i + 1] > o[i]) {
+            total += sep * static_cast<std::size_t>(o[i + 1] - o[i] - 1);
+        }
+        char* w = app.scratch(b, total);
+        char* p = w;
+        for (std::int64_t k = o[i]; k < o[i + 1]; ++k) {
+            if (k > o[i]) {
+                std::memcpy(p, separator.data(), sep);
+                p += sep;
+            }
+            const StringElement& e = col[k];
+            std::memcpy(p, bytes_of(e, heap), e.length);
+            p += e.length;
+        }
+        return app.commit(b, total);
+    });
+    return out;
+}
+
+} // namespace pyst::strings

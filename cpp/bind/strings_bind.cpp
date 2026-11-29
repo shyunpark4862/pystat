@@ -21,6 +21,7 @@
 #include "base/error.hpp"
 #include "bind/bindings.hpp"
 #include "bind/convert.hpp"
+#include "strings/functions.hpp"
 
 namespace pyst::bind {
 
@@ -63,96 +64,6 @@ std::vector<utf8proc_int32_t> code_points(std::string_view s) {
     return out;
 }
 
-std::string encode(const std::vector<utf8proc_int32_t>& cps, std::size_t begin, std::size_t end) {
-    std::string out;
-    utf8proc_uint8_t buffer[4];
-    for (std::size_t i = begin; i < end; ++i) {
-        utf8proc_ssize_t n = utf8proc_encode_char(cps[i], buffer);
-        out.append(reinterpret_cast<const char*>(buffer), static_cast<std::size_t>(n));
-    }
-    return out;
-}
-
-/** Byte offset of each code point, plus the total length. */
-std::vector<std::size_t> boundaries(std::string_view s) {
-    std::vector<std::size_t> out;
-    const auto* p = reinterpret_cast<const utf8proc_uint8_t*>(s.data());
-    std::size_t at = 0;
-    while (at < s.size()) {
-        out.push_back(at);
-        utf8proc_int32_t c = 0;
-        utf8proc_ssize_t n =
-            utf8proc_iterate(p + at, static_cast<utf8proc_ssize_t>(s.size() - at), &c);
-        if (n <= 0) {
-            throw ValueError("strings: invalid UTF-8");
-        }
-        at += static_cast<std::size_t>(n);
-    }
-    out.push_back(s.size());
-    return out;
-}
-
-bool is_space(utf8proc_int32_t c) {
-    if (c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r' || (c >= 0x1c && c <= 0x1f) ||
-        c == 0x85) {
-        return true;
-    }
-    utf8proc_category_t cat = utf8proc_category(c);
-    return cat == UTF8PROC_CATEGORY_ZS || cat == UTF8PROC_CATEGORY_ZL ||
-           cat == UTF8PROC_CATEGORY_ZP;
-}
-
-std::string map_text(std::string_view s, utf8proc_option_t options) {
-    utf8proc_uint8_t* out = nullptr;
-    utf8proc_ssize_t n = utf8proc_map(reinterpret_cast<const utf8proc_uint8_t*>(s.data()),
-                                      static_cast<utf8proc_ssize_t>(s.size()), &out, options);
-    if (n < 0) {
-        throw ValueError(std::string("strings: ") + utf8proc_errmsg(n));
-    }
-    std::string text(reinterpret_cast<const char*>(out), static_cast<std::size_t>(n));
-    std::free(out);
-    return text;
-}
-
-/** Broadcast the arguments and call `f` with the strings at each position. */
-template <class F>
-void each(const std::vector<NDArray>& args, const Shape& shape, F f) {
-    std::vector<Shape> strides;
-    for (const NDArray& a : args) {
-        strides.push_back(broadcast_strides(a, shape));
-    }
-    std::int64_t n = shape_size(shape, "strings");
-    Shape index(shape.size(), 0);
-    std::vector<std::string_view> views(args.size());
-    // Inline strings live inside their element, so the elements stay here while views exist.
-    std::vector<StringElement> held(args.size());
-    for (std::int64_t k = 0; k < n; ++k) {
-        for (std::size_t j = 0; j < args.size(); ++j) {
-            const char* p = args[j].data();
-            for (std::size_t d = 0; d < shape.size(); ++d) {
-                p += index[d] * strides[j][d];
-            }
-            std::memcpy(&held[j], p, sizeof(StringElement));
-            views[j] = string_of(held[j], args[j].strings().get());
-        }
-        f(k, views);
-        for (std::size_t d = shape.size(); d-- > 0;) {
-            if (++index[d] < shape[d]) {
-                break;
-            }
-            index[d] = 0;
-        }
-    }
-}
-
-Shape joint_shape(const std::vector<NDArray>& args, const char* name) {
-    Shape s;
-    for (const NDArray& a : args) {
-        s = broadcast_shapes(s, a.shape(), name);
-    }
-    return s;
-}
-
 nb::object finish(const NDArray& r) {
     if (r.ndim() == 0) {
         return first_to_python(r);
@@ -160,44 +71,24 @@ nb::object finish(const NDArray& r) {
     return nb::cast(r);
 }
 
-/** Apply `f` to broadcast arguments, producing strings. */
+/** Run a kernel on `elements` elements, without the GIL when there are many. */
 template <class F>
-nb::object strings_out(const std::vector<NDArray>& args, const char* name, F f) {
-    Shape shape = joint_shape(args, name);
-    NDArray out = NDArray::allocate(DType::String, shape);
-    StringHeap* heap = out.strings().get();
-    auto* o = reinterpret_cast<StringElement*>(out.data());
-    each(args, shape,
-         [&](std::int64_t k, const std::vector<std::string_view>& v) { o[k] = heap->make(f(v)); });
-    return finish(out);
+nb::object run(std::int64_t elements, F&& kernel) {
+    return finish(maybe_without_gil(elements, std::forward<F>(kernel)));
 }
 
-/** Apply `f` to broadcast arguments, producing values of type T stored in dtype `d`. */
-template <class T, class F>
-nb::object values_out(const std::vector<NDArray>& args, DType d, const char* name, F f) {
-    Shape shape = joint_shape(args, name);
-    NDArray out = NDArray::allocate(d, shape);
-    auto* o = reinterpret_cast<T*>(out.data());
-    each(args, shape, [&](std::int64_t k, const std::vector<std::string_view>& v) { o[k] = f(v); });
-    return finish(out);
-}
-
-std::int64_t count_of(std::string_view s, std::string_view pattern) {
-    if (pattern.empty()) {
-        return static_cast<std::int64_t>(boundaries(s).size());
-    }
-    std::int64_t n = 0;
-    for (std::size_t at = s.find(pattern); at != std::string_view::npos;
-         at = s.find(pattern, at + pattern.size())) {
-        ++n;
+std::int64_t joint_size(const std::vector<NDArray>& args) {
+    std::int64_t n = 1;
+    for (const NDArray& a : args) {
+        n = std::max(n, a.size());
     }
     return n;
 }
 
-/** Code-point index of a byte offset. */
-std::int64_t code_point_index(std::string_view s, std::size_t byte) {
-    std::vector<std::size_t> b = boundaries(s);
-    return static_cast<std::int64_t>(std::lower_bound(b.begin(), b.end(), byte) - b.begin());
+nb::object search_of(nb::handle x, nb::handle pattern, strings::Search kind, const char* name,
+                     const char* parameter) {
+    std::vector<NDArray> args{text_arg(x, name, "x"), text_arg(pattern, name, parameter)};
+    return run(joint_size(args), [&] { return strings::search(args, kind, name); });
 }
 
 } // namespace
@@ -212,12 +103,8 @@ void bind_strings(nb::module_& parent) {
                 throw ValueError("length: unit must be \"code_points\" or \"bytes\", got \"" +
                                  unit + "\"; pass unit=\"code_points\" or unit=\"bytes\"");
             }
-            bool bytes = unit == "bytes";
-            return values_out<std::int64_t>(
-                {text_arg(x, "length", "x")}, DType::Int64, "length", [bytes](const auto& v) {
-                    return bytes ? static_cast<std::int64_t>(v[0].size())
-                                 : static_cast<std::int64_t>(code_points(v[0]).size());
-                });
+            NDArray a = text_arg(x, "length", "x");
+            return run(a.size(), [&] { return strings::length(a, unit == "bytes"); });
         },
         nb::arg("x"), nb::kw_only(), nb::arg("unit") = "code_points",
         "Length of each string in code points (or bytes of UTF-8).");
@@ -229,18 +116,10 @@ void bind_strings(nb::module_& parent) {
                 throw TypeError("lower: 'fold' must be True or False; pass fold=True or "
                                 "fold=False");
             }
-            bool full_fold = fold.ptr() == Py_True;
-            return strings_out({text_arg(x, "lower", "x")}, "lower", [full_fold](const auto& v) {
-                if (full_fold) {
-                    return map_text(
-                        v[0], static_cast<utf8proc_option_t>(UTF8PROC_STABLE | UTF8PROC_CASEFOLD));
-                }
-                std::vector<utf8proc_int32_t> cps = code_points(v[0]);
-                for (auto& c : cps) {
-                    c = utf8proc_tolower(c);
-                }
-                return encode(cps, 0, cps.size());
-            });
+            NDArray a = text_arg(x, "lower", "x");
+            strings::CaseMap map =
+                fold.ptr() == Py_True ? strings::CaseMap::Fold : strings::CaseMap::Lower;
+            return run(a.size(), [&] { return strings::change_case(a, map); });
         },
         nb::arg("x"), nb::kw_only(), nb::arg("fold") = false,
         "Lower case; fold=True applies full Unicode case folding for caseless comparison.");
@@ -248,13 +127,8 @@ void bind_strings(nb::module_& parent) {
     m.def(
         "upper",
         [](nb::handle x) {
-            return strings_out({text_arg(x, "upper", "x")}, "upper", [](const auto& v) {
-                std::vector<utf8proc_int32_t> cps = code_points(v[0]);
-                for (auto& c : cps) {
-                    c = utf8proc_toupper(c);
-                }
-                return encode(cps, 0, cps.size());
-            });
+            NDArray a = text_arg(x, "upper", "x");
+            return run(a.size(), [&] { return strings::change_case(a, strings::CaseMap::Upper); });
         },
         nb::arg("x"), "Upper case by the simple Unicode case mappings.");
 
@@ -275,10 +149,8 @@ void bind_strings(nb::module_& parent) {
                                  "got \"" +
                                  form + "\"; pass one of these, for example form=\"NFC\"");
             }
-            return strings_out({text_arg(x, "normalize", "x")}, "normalize",
-                               [options](const auto& v) {
-                                   return map_text(v[0], static_cast<utf8proc_option_t>(options));
-                               });
+            NDArray a = text_arg(x, "normalize", "x");
+            return run(a.size(), [&] { return strings::normalize(a, options); });
         },
         nb::arg("x"), nb::kw_only(), nb::arg("form") = "NFC", "Unicode normalization form.");
 
@@ -289,29 +161,17 @@ void bind_strings(nb::module_& parent) {
                 throw ValueError("strip: side must be \"both\", \"left\" or \"right\", got \"" +
                                  side + "\"; pass one of these, for example side=\"left\"");
             }
-            std::optional<std::vector<utf8proc_int32_t>> set;
+            std::optional<std::string> set;
             if (!chars.is_none()) {
                 if (scalar_kind(chars) != PyScalar::Str) {
                     throw TypeError("strip: 'chars' must be a str; pass the characters to "
                                     "remove as one str, for example chars=\" .\"");
                 }
-                set = code_points(nb::cast<std::string>(chars));
+                set = nb::cast<std::string>(chars);
             }
+            NDArray a = text_arg(x, "strip", "x");
             bool left = side != "right", right = side != "left";
-            return strings_out({text_arg(x, "strip", "x")}, "strip", [&](const auto& v) {
-                std::vector<utf8proc_int32_t> cps = code_points(v[0]);
-                auto drop = [&](utf8proc_int32_t c) {
-                    return set ? std::find(set->begin(), set->end(), c) != set->end() : is_space(c);
-                };
-                std::size_t b = 0, e = cps.size();
-                while (left && b < e && drop(cps[b])) {
-                    ++b;
-                }
-                while (right && e > b && drop(cps[e - 1])) {
-                    --e;
-                }
-                return encode(cps, b, e);
-            });
+            return run(a.size(), [&] { return strings::strip(a, set, left, right); });
         },
         nb::arg("x"), nb::kw_only(), nb::arg("chars") = nb::none(), nb::arg("side") = "both",
         "Remove white space (or the given characters) from one or both ends.");
@@ -324,26 +184,15 @@ void bind_strings(nb::module_& parent) {
                 throw ValueError("pad: side must be \"left\", \"right\" or \"both\", got \"" +
                                  side + "\"; pass one of these, for example side=\"right\"");
             }
-            std::vector<utf8proc_int32_t> f = code_points(fill);
-            if (f.size() != 1) {
+            if (code_points(fill).size() != 1) {
                 throw ValueError("pad: value must be one character; pass a str of length 1, "
                                  "for example value=\" \"");
             }
-            std::string unit = encode(f, 0, 1);
-            return strings_out({text_arg(x, "pad", "x")}, "pad", [&](const auto& v) {
-                std::int64_t n = static_cast<std::int64_t>(code_points(v[0]).size());
-                std::int64_t missing = std::max<std::int64_t>(0, width - n);
-                std::int64_t before = side == "left" ? missing : side == "right" ? 0 : missing / 2;
-                std::string out;
-                for (std::int64_t i = 0; i < before; ++i) {
-                    out += unit;
-                }
-                out += v[0];
-                for (std::int64_t i = 0; i < missing - before; ++i) {
-                    out += unit;
-                }
-                return out;
-            });
+            NDArray a = text_arg(x, "pad", "x");
+            strings::Side where = side == "left"    ? strings::Side::Left
+                                  : side == "right" ? strings::Side::Right
+                                                    : strings::Side::Both;
+            return run(a.size(), [&] { return strings::pad(a, width, where, fill); });
         },
         nb::arg("x"), nb::arg("length"), nb::kw_only(), nb::arg("side") = "left",
         nb::arg("value") = " ",
@@ -352,37 +201,28 @@ void bind_strings(nb::module_& parent) {
     m.def(
         "contains",
         [](nb::handle x, nb::handle pattern) {
-            return values_out<bool>(
-                {text_arg(x, "contains", "x"), text_arg(pattern, "contains", "pattern")},
-                DType::Bool, "contains",
-                [](const auto& v) { return v[0].find(v[1]) != std::string_view::npos; });
+            return search_of(x, pattern, strings::Search::Contains, "contains", "pattern");
         },
         nb::arg("x"), nb::arg("pattern"), "True where the text contains the pattern.");
 
     m.def(
         "starts_with",
         [](nb::handle x, nb::handle prefix) {
-            return values_out<bool>(
-                {text_arg(x, "starts_with", "x"), text_arg(prefix, "starts_with", "prefix")},
-                DType::Bool, "starts_with", [](const auto& v) { return v[0].starts_with(v[1]); });
+            return search_of(x, prefix, strings::Search::StartsWith, "starts_with", "prefix");
         },
         nb::arg("x"), nb::arg("prefix"), "True where the text starts with the prefix.");
 
     m.def(
         "ends_with",
         [](nb::handle x, nb::handle suffix) {
-            return values_out<bool>(
-                {text_arg(x, "ends_with", "x"), text_arg(suffix, "ends_with", "suffix")},
-                DType::Bool, "ends_with", [](const auto& v) { return v[0].ends_with(v[1]); });
+            return search_of(x, suffix, strings::Search::EndsWith, "ends_with", "suffix");
         },
         nb::arg("x"), nb::arg("suffix"), "True where the text ends with the suffix.");
 
     m.def(
         "count",
         [](nb::handle x, nb::handle pattern) {
-            return values_out<std::int64_t>(
-                {text_arg(x, "count", "x"), text_arg(pattern, "count", "pattern")}, DType::Int64,
-                "count", [](const auto& v) { return count_of(v[0], v[1]); });
+            return search_of(x, pattern, strings::Search::Count, "count", "pattern");
         },
         nb::arg("x"), nb::arg("pattern"), "Number of non-overlapping occurrences of the pattern.");
 
@@ -393,14 +233,10 @@ void bind_strings(nb::module_& parent) {
                 throw TypeError("find: 'from_end' must be True or False; pass from_end=True or "
                                 "from_end=False");
             }
-            bool last = from_end.ptr() == Py_True;
-            return values_out<std::int64_t>(
-                {text_arg(x, "find", "x"), text_arg(pattern, "find", "pattern")}, DType::Int64,
-                "find", [last](const auto& v) {
-                    std::size_t at = last ? v[0].rfind(v[1]) : v[0].find(v[1]);
-                    return at == std::string_view::npos ? std::int64_t{-1}
-                                                        : code_point_index(v[0], at);
-                });
+            return search_of(x, pattern,
+                             from_end.ptr() == Py_True ? strings::Search::FindLast
+                                                       : strings::Search::Find,
+                             "find", "pattern");
         },
         nb::arg("x"), nb::arg("pattern"), nb::kw_only(), nb::arg("from_end") = false,
         "Code-point position of the first (or last) occurrence, or -1.");
@@ -410,29 +246,10 @@ void bind_strings(nb::module_& parent) {
         [](nb::handle x, nb::handle old_value, nb::handle new_value, nb::handle count_value) {
             std::int64_t limit =
                 count_value.is_none() ? -1 : index_arg(count_value, "replace", "max_replacements");
-            return strings_out({text_arg(x, "replace", "x"), text_arg(old_value, "replace", "old"),
-                                text_arg(new_value, "replace", "new")},
-                               "replace", [limit](const auto& v) {
-                                   std::string out;
-                                   std::string_view s = v[0], old = v[1], repl = v[2];
-                                   if (old.empty()) {
-                                       return std::string(s);
-                                   }
-                                   std::size_t at = 0;
-                                   std::int64_t done = 0;
-                                   while (limit < 0 || done < limit) {
-                                       std::size_t hit = s.find(old, at);
-                                       if (hit == std::string_view::npos) {
-                                           break;
-                                       }
-                                       out.append(s.substr(at, hit - at));
-                                       out.append(repl);
-                                       at = hit + old.size();
-                                       ++done;
-                                   }
-                                   out.append(s.substr(at));
-                                   return out;
-                               });
+            std::vector<NDArray> args{text_arg(x, "replace", "x"),
+                                      text_arg(old_value, "replace", "old"),
+                                      text_arg(new_value, "replace", "new")};
+            return run(joint_size(args), [&] { return strings::replace(args, limit); });
         },
         nb::arg("x"), nb::arg("old"), nb::arg("new"), nb::kw_only(),
         nb::arg("max_replacements") = nb::none(),
@@ -448,17 +265,8 @@ void bind_strings(nb::module_& parent) {
             if (!stop.is_none()) {
                 b = index_arg(stop, "slice", "stop");
             }
-            return strings_out({text_arg(x, "slice", "x")}, "slice", [&](const auto& v) {
-                std::vector<utf8proc_int32_t> cps = code_points(v[0]);
-                auto n = static_cast<std::int64_t>(cps.size());
-                auto clamp = [n](std::int64_t i) {
-                    return std::clamp<std::int64_t>(i < 0 ? i + n : i, 0, n);
-                };
-                std::int64_t lo = a ? clamp(*a) : 0, hi = b ? clamp(*b) : n;
-                return hi > lo
-                           ? encode(cps, static_cast<std::size_t>(lo), static_cast<std::size_t>(hi))
-                           : std::string();
-            });
+            NDArray t = text_arg(x, "slice", "x");
+            return run(t.size(), [&] { return strings::slice(t, a, b); });
         },
         nb::arg("x"), nb::kw_only(), nb::arg("start") = nb::none(), nb::arg("stop") = nb::none(),
         "Code points [start, stop) of each string; negative positions count from the end.");
@@ -475,16 +283,7 @@ void bind_strings(nb::module_& parent) {
                 throw ValueError("concat: needs at least one array; pass a non-empty list of "
                                  "arrays");
             }
-            return strings_out(args, "concat", [&sep](const auto& v) {
-                std::string out;
-                for (std::size_t i = 0; i < v.size(); ++i) {
-                    if (i > 0) {
-                        out += sep;
-                    }
-                    out.append(v[i]);
-                }
-                return out;
-            });
+            return run(joint_size(args), [&] { return strings::concat(args, sep); });
         },
         nb::arg("arrays"), nb::kw_only(), nb::arg("separator") = "",
         "Element-wise concatenation of the strings of several arrays (a list or tuple), with "
@@ -508,63 +307,9 @@ void bind_strings(nb::module_& parent) {
             }
             std::int64_t limit =
                 max_value.is_none() ? -1 : index_arg(max_value, "split", "max_splits");
-            std::vector<std::string> parts;
-            std::vector<std::int64_t> offsets{0};
-            each({a}, a.shape(), [&](std::int64_t, const std::vector<std::string_view>& v) {
-                std::string_view s = v[0];
-                std::int64_t splits = 0;
-                if (sep) {
-                    std::size_t at = 0;
-                    while (limit < 0 || splits < limit) {
-                        std::size_t hit = s.find(*sep, at);
-                        if (hit == std::string_view::npos) {
-                            break;
-                        }
-                        parts.emplace_back(s.substr(at, hit - at));
-                        at = hit + sep->size();
-                        ++splits;
-                    }
-                    parts.emplace_back(s.substr(at));
-                } else {
-                    // Runs of white space separate the parts, and none are empty.
-                    std::vector<utf8proc_int32_t> cps = code_points(s);
-                    std::size_t i = 0;
-                    while (i < cps.size()) {
-                        while (i < cps.size() && is_space(cps[i])) {
-                            ++i;
-                        }
-                        if (i == cps.size()) {
-                            break;
-                        }
-                        std::size_t j = i;
-                        if (limit >= 0 && splits >= limit) {
-                            std::size_t e = cps.size();
-                            while (e > i && is_space(cps[e - 1])) {
-                                --e;
-                            }
-                            parts.push_back(encode(cps, i, e));
-                            break;
-                        }
-                        while (j < cps.size() && !is_space(cps[j])) {
-                            ++j;
-                        }
-                        parts.push_back(encode(cps, i, j));
-                        ++splits;
-                        i = j;
-                    }
-                }
-                offsets.push_back(static_cast<std::int64_t>(parts.size()));
-            });
-            NDArray values =
-                NDArray::allocate(DType::String, {static_cast<std::int64_t>(parts.size())});
-            auto* o = reinterpret_cast<StringElement*>(values.data());
-            for (std::size_t k = 0; k < parts.size(); ++k) {
-                o[k] = values.strings()->make(parts[k]);
-            }
-            NDArray off =
-                NDArray::allocate(DType::Int64, {static_cast<std::int64_t>(offsets.size())});
-            std::memcpy(off.data(), offsets.data(), offsets.size() * sizeof(std::int64_t));
-            return nb::make_tuple(values, off);
+            auto [values, offsets] =
+                maybe_without_gil(a.size(), [&] { return strings::split(a, sep, limit); });
+            return nb::make_tuple(values, offsets);
         },
         nb::arg("x"), nb::kw_only(), nb::arg("separator") = nb::none(),
         nb::arg("max_splits") = nb::none(),
@@ -585,28 +330,8 @@ void bind_strings(nb::module_& parent) {
                     "join: offsets must be a one-dimensional int64 array with at "
                     "least one entry; pass the offsets returned by pyst.strings.split");
             }
-            NDArray flat_values = values.reshaped({values.size()}).copy();
-            NDArray off = offsets.copy();
-            const auto* o = reinterpret_cast<const std::int64_t*>(off.data());
-            const auto* e = reinterpret_cast<const StringElement*>(flat_values.data());
-            std::int64_t n = off.size() - 1;
-            NDArray out = NDArray::allocate(DType::String, {n});
-            auto* w = reinterpret_cast<StringElement*>(out.data());
-            for (std::int64_t i = 0; i < n; ++i) {
-                if (o[i] < 0 || o[i + 1] < o[i] || o[i + 1] > flat_values.size()) {
-                    throw ValueError("join: offsets must be increasing and within values; pass "
-                                     "offsets from 0 to the length of values in increasing order");
-                }
-                std::string joined;
-                for (std::int64_t k = o[i]; k < o[i + 1]; ++k) {
-                    if (k > o[i]) {
-                        joined += sep;
-                    }
-                    joined.append(string_of(e[k], flat_values.strings().get()));
-                }
-                w[i] = out.strings()->make(joined);
-            }
-            return out;
+            return maybe_without_gil(values.size(),
+                                     [&] { return strings::join(values, offsets, sep); });
         },
         nb::arg("values"), nb::arg("offsets"), nb::kw_only(), nb::arg("separator") = "",
         "Join segments values[offsets[i]:offsets[i + 1]] into one string each, the inverse of "

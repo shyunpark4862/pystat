@@ -47,7 +47,7 @@ EXEMPT: dict[tuple[str, str], str] = {
     ("cpp/bind/array_bind.cpp", "expected a pystat.ndarray"): _INVARIANT,
     ("cpp/bind/sort_bind.cpp", "sorting string arrays is not available"): _INVARIANT,
     ("cpp/bind/strings_bind.cpp", "strings: invalid UTF-8"): _INVARIANT,
-    ("cpp/bind/strings_bind.cpp", "strings: {}"): _INVARIANT,
+    ("cpp/strings/functions.cpp", "strings: {}"): _INVARIANT,
     ("cpp/linalg/operator.cpp", "LinearMap: applied with a buffer"): _INVARIANT,
     ("cpp/sparse/factor.cpp", "Factor: unrecognized kind"): _INVARIANT,
     ("cpp/array/string_heap.cpp", "string: too many string blocks"): (

@@ -3,6 +3,7 @@
 
 import unicodedata
 
+import numpy as np
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -71,3 +72,76 @@ def test_split_and_join_are_inverse():
     assert values(parts) == ["a", "", "b"]
     parts, _ = S.split(pyst.array(["a,b,c"]), separator=",", max_splits=1)
     assert values(parts) == ["a", "b,c"]
+
+
+THREADS = (1, 3, 10)
+MIXED = st.text(alphabet=st.sampled_from(list("aZ zß é\tİıǅⱥɐ한😀　́")), max_size=40)
+
+
+@pytest.fixture
+def threads():
+    before = pyst.get_num_threads()
+    yield
+    pyst.set_num_threads(before)
+
+
+def corpus(n, seed=0):
+    rng = np.random.default_rng(seed)
+    words = ["the", "Of", "ÉCOLE", "straße", "한국어", "  ", "a" * 20, "x", "München", "\tend "]
+    picks = rng.integers(0, len(words), (n, 4))
+    return [" ".join(words[k] for k in row[: 1 + i % 4]) for i, row in enumerate(picks)]
+
+
+@given(st.lists(MIXED, min_size=1, max_size=20))
+def test_ascii_and_unicode_paths_agree(items):
+    # Wrapping every string in ASCII letters moves it between the inline, ASCII and decoding
+    # paths; the results must change only by the wrapped letters.
+    x = pyst.array(items)
+    y = pyst.array(["Ab" + t + "cD" for t in items])
+    assert values(S.lower(y)) == ["ab" + t + "cd" for t in values(S.lower(x))]
+    assert values(S.upper(y)) == ["AB" + t + "CD" for t in values(S.upper(x))]
+    assert values(S.length(y)) == [len(t) + 4 for t in items]
+    assert values(S.slice(y, start=2, stop=-2)) == items
+    assert values(S.find(y, "cD", from_end=True)) == [len(t) + 2 for t in items]
+
+
+def test_unchanged_and_substring_results_share_input_bytes():
+    x = pyst.array(["a long lower-case string", "  padded long string value  ", "ÉCOLE AND MORE"])
+    lowered = ["a long lower-case string", "  padded long string value  ", "école and more"]
+    assert values(S.lower(x)) == lowered
+    stripped = ["a long lower-case string", "padded long string value", "ÉCOLE AND MORE"]
+    assert values(S.strip(x)) == stripped
+    assert values(S.slice(x, start=2)) == [t[2:] for t in values(x)]
+    parts, _ = S.split(x, separator=" ")
+    assert values(parts) == [p for t in values(x) for p in t.split(" ")]
+    # Results stay valid after their input is gone.
+    y = S.strip(pyst.array(["   " + "z" * 40 + "   "]))
+    assert y[0] == "z" * 40
+
+
+def test_string_results_have_the_same_layout_at_every_thread_count(threads):
+    texts = corpus(60_000)
+    cases = {
+        "lower": lambda x: S.lower(x),
+        "upper": lambda x: S.upper(x),
+        "fold": lambda x: S.lower(x, fold=True),
+        "normalize": lambda x: S.normalize(x, form="NFKD"),
+        "strip": lambda x: S.strip(x),
+        "pad": lambda x: S.pad(x, 30, value="é"),
+        "slice": lambda x: S.slice(x, start=1, stop=-1),
+        "replace": lambda x: S.replace(x, "a", "[ä]"),
+        "concat": lambda x: S.concat([x, x], separator="|"),
+        "split": lambda x: S.split(x)[0],
+        "join": lambda x: S.join(*S.split(x), separator="_"),
+    }
+    for name, f in cases.items():
+        layouts = []
+        for t in THREADS:
+            pyst.set_num_threads(t)
+            layouts.append(pyst._core.strings._layout(f(pyst.array(texts))))
+        assert layouts[1] == layouts[0] and layouts[2] == layouts[0], name
+    pyst.set_num_threads(10)
+    x = pyst.array(texts)
+    assert values(S.length(x)) == [len(t) for t in texts]
+    assert values(S.strip(x)) == [t.strip(" \t") for t in texts]
+    assert values(S.count(x, "a")) == [t.count("a") for t in texts]

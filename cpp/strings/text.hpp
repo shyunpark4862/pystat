@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: MIT
+/**
+ * @file
+ * Byte-level scanning of UTF-8 text: ASCII tests, code point counts, decoding and white space.
+ *
+ * String arrays hold valid UTF-8 only (it is checked where text enters an array), so these
+ * functions decode without validation. Long strings are read in 8-byte words, the last word
+ * overlapping the one before, and from 64 bytes on in 16-byte NEON vectors; no load reaches past
+ * the last byte of a string, since a string may end at the end of its heap block.
+ */
+
+#pragma once
+
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+
+#include <arm_neon.h>
+
+#include "array/string_heap.hpp"
+
+namespace pyst::strings {
+
+inline constexpr std::uint64_t kHighBits = 0x8080808080808080ULL;
+
+inline std::uint64_t load64(const char* p) {
+    std::uint64_t v;
+    std::memcpy(&v, p, 8);
+    return v;
+}
+
+/** The low `k` bytes of a word (k from 0 to 8). */
+inline std::uint64_t low_bytes(std::uint64_t w, std::size_t k) {
+    return k >= 8 ? w : w & ((std::uint64_t{1} << (8 * k)) - 1);
+}
+
+/** Bytes of a word of the form 10xxxxxx (UTF-8 continuation bytes), as a count. */
+inline int continuation_count(std::uint64_t w) {
+    return std::popcount(w & ~(w << 1) & kHighBits);
+}
+
+/** The 12 bytes of an inline element as two words, with the bytes past its length cleared. */
+inline void inline_words(const StringElement& e, std::uint64_t& lo, std::uint64_t& hi) {
+    const char* p = reinterpret_cast<const char*>(&e) + 4;
+    std::size_t n = e.length;
+    lo = low_bytes(load64(p), n);
+    std::uint32_t h;
+    std::memcpy(&h, p + 8, 4);
+    hi = n > 8 ? low_bytes(h, n - 8) : 0;
+}
+
+/** Whether `n` bytes at `p` are all ASCII. */
+inline bool is_ascii(const char* p, std::size_t n) {
+    if (n < 8) {
+        std::uint8_t acc = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            acc |= static_cast<std::uint8_t>(p[i]);
+        }
+        return acc < 0x80;
+    }
+    std::size_t i = 0;
+    std::uint64_t acc = 0;
+    if (n >= 64) {
+        uint8x16_t v = vdupq_n_u8(0);
+        for (; i + 16 <= n; i += 16) {
+            v = vorrq_u8(v, vld1q_u8(reinterpret_cast<const std::uint8_t*>(p + i)));
+        }
+        acc = vmaxvq_u8(v) >= 0x80 ? kHighBits : 0;
+    }
+    for (; i + 8 <= n; i += 8) {
+        acc |= load64(p + i);
+    }
+    if (i < n) {
+        acc |= load64(p + n - 8);
+    }
+    return (acc & kHighBits) == 0;
+}
+
+/** Whether the string of element `e` is all ASCII. */
+inline bool element_is_ascii(const StringElement& e, const StringHeap* heap) {
+    if (e.length <= kInlineBytes) {
+        std::uint64_t lo, hi;
+        inline_words(e, lo, hi);
+        return ((lo | hi) & kHighBits) == 0;
+    }
+    return is_ascii(string_of(e, heap).data(), e.length);
+}
+
+/** Number of code points in `n` bytes of UTF-8 at `p`. */
+inline std::size_t count_code_points(const char* p, std::size_t n) {
+    if (n < 8) {
+        std::size_t c = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            c += (static_cast<std::uint8_t>(p[i]) & 0xC0) == 0x80 ? 1 : 0;
+        }
+        return n - c;
+    }
+    std::size_t i = 0, c = 0;
+    if (n >= 64) {
+        uint8x16_t top = vdupq_n_u8(0xC0), cont = vdupq_n_u8(0x80);
+        for (; i + 16 <= n; i += 16) {
+            uint8x16_t v = vld1q_u8(reinterpret_cast<const std::uint8_t*>(p + i));
+            uint8x16_t m = vceqq_u8(vandq_u8(v, top), cont);
+            c += vaddvq_u8(vshrq_n_u8(m, 7));
+        }
+    }
+    for (; i + 8 <= n; i += 8) {
+        c += static_cast<std::size_t>(continuation_count(load64(p + i)));
+    }
+    if (i < n) {
+        // The last word overlaps bytes already counted; they are its low bytes.
+        c += static_cast<std::size_t>(continuation_count(load64(p + n - 8) >> (8 * (8 - (n - i)))));
+    }
+    return n - c;
+}
+
+/** Number of code points of the string of element `e`. */
+inline std::size_t element_code_points(const StringElement& e, const StringHeap* heap) {
+    if (e.length <= kInlineBytes) {
+        std::uint64_t lo, hi;
+        inline_words(e, lo, hi);
+        return e.length - static_cast<std::size_t>(continuation_count(lo) + continuation_count(hi));
+    }
+    return count_code_points(string_of(e, heap).data(), e.length);
+}
+
+/** Length in bytes of the UTF-8 sequence that starts with `lead`. */
+inline int sequence_length(std::uint8_t lead) {
+    return lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+}
+
+/** Decode the code point at `p` (valid UTF-8) and advance `p` past it. */
+inline std::int32_t decode(const char*& p) {
+    std::uint32_t b0 = static_cast<std::uint8_t>(p[0]);
+    if (b0 < 0x80) {
+        ++p;
+        return static_cast<std::int32_t>(b0);
+    }
+    std::uint32_t b1 = static_cast<std::uint8_t>(p[1]) & 0x3Fu;
+    if (b0 < 0xE0) {
+        p += 2;
+        return static_cast<std::int32_t>(((b0 & 0x1Fu) << 6) | b1);
+    }
+    std::uint32_t b2 = static_cast<std::uint8_t>(p[2]) & 0x3Fu;
+    if (b0 < 0xF0) {
+        p += 3;
+        return static_cast<std::int32_t>(((b0 & 0x0Fu) << 12) | (b1 << 6) | b2);
+    }
+    std::uint32_t b3 = static_cast<std::uint8_t>(p[3]) & 0x3Fu;
+    p += 4;
+    return static_cast<std::int32_t>(((b0 & 0x07u) << 18) | (b1 << 12) | (b2 << 6) | b3);
+}
+
+/** Start of the code point that ends at `end` (exclusive), at or after `begin`. */
+inline const char* previous_start(const char* begin, const char* end) {
+    const char* p = end - 1;
+    while (p > begin && (static_cast<std::uint8_t>(*p) & 0xC0) == 0x80) {
+        --p;
+    }
+    return p;
+}
+
+/** Write code point `c` as UTF-8 at `out`; returns the number of bytes. */
+inline int encode(std::int32_t c, char* out) {
+    auto u = static_cast<std::uint32_t>(c);
+    if (u < 0x80) {
+        out[0] = static_cast<char>(u);
+        return 1;
+    }
+    if (u < 0x800) {
+        out[0] = static_cast<char>(0xC0 | (u >> 6));
+        out[1] = static_cast<char>(0x80 | (u & 0x3F));
+        return 2;
+    }
+    if (u < 0x10000) {
+        out[0] = static_cast<char>(0xE0 | (u >> 12));
+        out[1] = static_cast<char>(0x80 | ((u >> 6) & 0x3F));
+        out[2] = static_cast<char>(0x80 | (u & 0x3F));
+        return 3;
+    }
+    out[0] = static_cast<char>(0xF0 | (u >> 18));
+    out[1] = static_cast<char>(0x80 | ((u >> 12) & 0x3F));
+    out[2] = static_cast<char>(0x80 | ((u >> 6) & 0x3F));
+    out[3] = static_cast<char>(0x80 | (u & 0x3F));
+    return 4;
+}
+
+/**
+ * Bit c set for the ASCII code points that is_space accepts: tab, line feed, vertical tab, form
+ * feed, carriage return, the information separators 0x1C to 0x1F, and space.
+ */
+inline constexpr std::uint64_t kAsciiSpace =
+    (std::uint64_t{0x1F} << 9) | (std::uint64_t{0xF} << 0x1C) | (std::uint64_t{1} << 0x20);
+
+/** Whether ASCII byte `c` is white space. */
+inline bool ascii_space(std::uint8_t c) {
+    return c < 64 && ((kAsciiSpace >> c) & 1) != 0;
+}
+
+/** Whether code point `c` is white space (categories Zs, Zl, Zp and the controls above). */
+bool is_space(std::int32_t c);
+
+} // namespace pyst::strings
