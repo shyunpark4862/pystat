@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -830,6 +831,156 @@ DLPackTensor take_dlpack(nb::handle obj) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// DLPack export
+
+constexpr std::uint64_t kDLIsCopied = 2;
+
+/**
+ * What a capsule of `__dlpack__` hands over: the managed tensor (versioned or legacy, the one the
+ * consumer asked for), the extents and element strides it points to, and the array, whose buffer
+ * stays alive until the consumer calls the deleter.
+ */
+struct DLPackExport {
+    NDArray array;
+    std::vector<std::int64_t> shape, strides;
+    DLManagedTensorVersioned versioned{};
+    DLManagedTensor legacy{};
+
+    /** The deleter of both managed tensors; consumers may call it from any thread. */
+    static void release(void* ctx) {
+        // Releasing a buffer imported from a Python object takes the GIL itself.
+        std::unique_ptr<DLPackExport>(static_cast<DLPackExport*>(ctx)).reset();
+    }
+};
+
+DLDataType dlpack_type(DType d) {
+    const auto bits = static_cast<std::uint8_t>(8 * info(d).itemsize);
+    switch (info(d).kind) {
+    case 'b':
+        return {kDLBool, bits, 1};
+    case 'u':
+        return {kDLUInt, bits, 1};
+    case 'i':
+        return {kDLInt, bits, 1};
+    case 'f':
+        return {kDLFloat, bits, 1};
+    default:
+        return {kDLComplex, bits, 1};
+    }
+}
+
+/** The major version of `max_version=`: -1 for None, which asks for the legacy capsule. */
+std::int64_t dlpack_max_major(nb::handle value) {
+    if (value.is_none()) {
+        return -1;
+    }
+    if (!PyTuple_Check(value.ptr()) || PyTuple_GET_SIZE(value.ptr()) != 2) {
+        throw TypeError("__dlpack__: expected a (major, minor) tuple for 'max_version', got " +
+                        type_of(value) + "; pass max_version=(1, 0) or None");
+    }
+    index_arg(PyTuple_GET_ITEM(value.ptr(), 1), "__dlpack__", "max_version");
+    return index_arg(PyTuple_GET_ITEM(value.ptr(), 0), "__dlpack__", "max_version");
+}
+
+/** Reject a `dl_device=` other than None or the CPU, (1, 0). */
+void check_dlpack_device(nb::handle value) {
+    if (value.is_none()) {
+        return;
+    }
+    if (!PyTuple_Check(value.ptr()) || PyTuple_GET_SIZE(value.ptr()) != 2) {
+        throw TypeError("__dlpack__: expected a (device_type, device_id) tuple for 'dl_device', "
+                        "got " +
+                        type_of(value) + "; pass dl_device=(1, 0) or None");
+    }
+    const std::int64_t type =
+        index_arg(PyTuple_GET_ITEM(value.ptr(), 0), "__dlpack__", "dl_device");
+    const std::int64_t id = index_arg(PyTuple_GET_ITEM(value.ptr(), 1), "__dlpack__", "dl_device");
+    if (type != kDLCPU || id != 0) {
+        throw ValueError("__dlpack__: dl_device=(" + std::to_string(type) + ", " +
+                         std::to_string(id) +
+                         ") is not the CPU, and pystat arrays live in CPU memory only; pass "
+                         "dl_device=(1, 0) or None");
+    }
+}
+
+/** The destructor of an exported capsule: a capsule no consumer took still owns its tensor. */
+template <bool Versioned>
+void dlpack_capsule_destructor(PyObject* capsule) {
+    constexpr const char* kName = Versioned ? "dltensor_versioned" : "dltensor";
+    if (PyCapsule_IsValid(capsule, kName)) {
+        void* managed = PyCapsule_GetPointer(capsule, kName);
+        if constexpr (Versioned) {
+            static_cast<DLManagedTensorVersioned*>(managed)->deleter(
+                static_cast<DLManagedTensorVersioned*>(managed));
+        } else {
+            static_cast<DLManagedTensor*>(managed)->deleter(static_cast<DLManagedTensor*>(managed));
+        }
+    }
+}
+
+/**
+ * `x.__dlpack__(...)`: a capsule of a managed tensor over the memory of `a` (or of a copy, with
+ * copy=True). A consumer that gives max_version with a major version of at least 1 gets a
+ * versioned capsule (version 1.0), which carries the read-only flag; otherwise the legacy one,
+ * which cannot carry it, so a read-only array is then exported only as a copy.
+ */
+nb::object to_dlpack(const NDArray& a, nb::handle stream, nb::handle max_version,
+                     nb::handle dl_device, nb::handle copy_value) {
+    if (a.dtype() == DType::String) {
+        throw TypeError("__dlpack__: a string array has no DLPack element type, since DLPack "
+                        "exchanges numbers only; convert it with astype to a numeric dtype first");
+    }
+    if (!stream.is_none()) {
+        throw ValueError("__dlpack__: 'stream' must be None for CPU memory, got " +
+                         type_of(stream) + "; pass stream=None");
+    }
+    const bool versioned = dlpack_max_major(max_version) >= 1;
+    check_dlpack_device(dl_device);
+    const bool copy = !copy_value.is_none() && bool_arg(copy_value, "__dlpack__", "copy");
+    if (!versioned && !copy && !a.writeable()) {
+        throw ValueError("__dlpack__: the array is read-only, which the legacy capsule cannot "
+                         "signal; pass max_version=(1, 0), or copy=True for a writeable copy");
+    }
+    auto e = std::make_unique<DLPackExport>();
+    e->array = copy ? a.copy() : a;
+    const NDArray& x = e->array;
+    const std::int64_t item = x.itemsize();
+    for (int d = 0; d < x.ndim(); ++d) {
+        e->shape.push_back(x.shape()[static_cast<std::size_t>(d)]);
+        // A stride of an axis of extent 0 or 1 is never followed and need not be a whole number
+        // of elements.
+        e->strides.push_back(x.strides()[static_cast<std::size_t>(d)] / item);
+    }
+    DLTensor t{x.data(),
+               {kDLCPU, 0},
+               static_cast<std::int32_t>(x.ndim()),
+               dlpack_type(x.dtype()),
+               e->shape.data(),
+               e->strides.data(),
+               0};
+    PyObject* capsule;
+    if (versioned) {
+        e->versioned = {1,
+                        0,
+                        e.get(),
+                        [](DLManagedTensorVersioned* m) { DLPackExport::release(m->manager_ctx); },
+                        (x.writeable() ? 0 : kDLReadOnly) | (copy ? kDLIsCopied : 0),
+                        t};
+        capsule =
+            PyCapsule_New(&e->versioned, "dltensor_versioned", &dlpack_capsule_destructor<true>);
+    } else {
+        e->legacy = {t, e.get(), [](DLManagedTensor* m) { DLPackExport::release(m->manager_ctx); }};
+        capsule = PyCapsule_New(&e->legacy, "dltensor", &dlpack_capsule_destructor<false>);
+    }
+    if (capsule == nullptr) {
+        throw nb::python_error();
+    }
+    // The capsule owns the export from here on.
+    (void)e.release();
+    return nb::steal(capsule);
+}
+
+// ---------------------------------------------------------------------------------------------
 // pyst.array from nested lists and tuples
 
 struct Discovery {
@@ -1302,6 +1453,19 @@ void bind_array(nb::module_& m) {
         cls, "__deepcopy__",
         [](nb::handle self, nb::handle) { return self_array(self.ptr()).copy(); }, nb::arg("memo"),
         "Return a copy.");
+    def_method(
+        cls, "__dlpack__",
+        [](nb::handle self, nb::handle stream, nb::handle max_version, nb::handle dl_device,
+           nb::handle copy) {
+            return to_dlpack(self_array(self.ptr()), stream, max_version, dl_device, copy);
+        },
+        nb::kw_only(), nb::arg("stream") = nb::none(), nb::arg("max_version") = nb::none(),
+        nb::arg("dl_device") = nb::none(), nb::arg("copy") = nb::none(),
+        "Return a DLPack capsule over the array's memory: versioned, with the read-only flag, "
+        "when `max_version` asks for DLPack 1 or later; with copy=True, over a copy.");
+    def_method(
+        cls, "__dlpack_device__", [](nb::handle) { return nb::make_tuple(kDLCPU, 0); },
+        "Return the DLPack device of the array's memory: (1, 0), the CPU.");
     def(
         m, "_array_from_bytes",
         [](nb::handle payload, nb::handle dtype_value, nb::handle shape_value) {

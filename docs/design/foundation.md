@@ -82,6 +82,12 @@ so each one names the measurement that confirms it in step 6 of the layer cycle.
   tensor lives in the buffer's own storage, whose release calls the producer's deleter, so the
   producer stays alive while any view does. Foreign element types (conventions section 4.3) and
   unaligned memory are copied, and the imported memory is released at once.
+- DLPack export (`__dlpack__`, `__dlpack_device__`, CPU only): a consumer that passes
+  `max_version` with a major version of at least 1 gets a versioned capsule (version 1.0) whose
+  flags mark a read-only array; otherwise the legacy capsule, which cannot say so, and a read-only
+  array is then a `ValueError` unless `copy=True` exports a copy. The managed tensor holds a
+  reference to the array's buffer, released by its deleter. String arrays have no DLPack element
+  type (`TypeError`).
 
 ## 3. dtype dispatch
 

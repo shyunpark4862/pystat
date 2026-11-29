@@ -144,7 +144,7 @@ def test_aligned_buffers_are_not_copied():
 
 
 class DLPackOnly:
-    """A producer with DLPack only (no buffer protocol), handing on NumPy's capsules."""
+    """A producer with DLPack only (no buffer protocol), handing on the capsules of an array."""
 
     def __init__(self, array, device=(1, 0), legacy=False):
         self.array = array
@@ -258,6 +258,76 @@ def test_asarray_dlpack_errors():
         pyst.asarray(reused)
     with pytest.raises(TypeError, match="buffer protocol or __dlpack__"):
         pyst.asarray(object())
+
+
+@pytest.mark.parametrize(
+    "name", ["bool", "uint8", "int32", "int64", "float32", "float64", "complex64", "complex128"]
+)
+def test_dlpack_export_dtypes_and_views(name):
+    a = pyst.asarray((np.arange(24) % 5).astype(name).reshape((4, 6)))
+    for view in (a, a.T, a[::2, ::-3], a[1:2], a[:, :0], a.reshape((2, 3, 4))[:, ::-1, 1:]):
+        b = np.from_dlpack(view)
+        assert b.dtype == np.dtype(name) and np.array_equal(b, view.to_numpy())
+        assert np.shares_memory(b, view.to_numpy()) or b.size == 0
+        # Both capsule kinds read back through pystat's own import.
+        for legacy in (False, True):
+            assert np.array_equal(pyst.asarray(DLPackOnly(view, legacy=legacy)).to_numpy(), b)
+
+
+def test_dlpack_export_shares_memory_and_read_only():
+    a = pyst.asarray(np.arange(6.0))
+    np.from_dlpack(a)[0] = 7.0
+    assert a[0] == 7.0
+    r = pyst.asarray(np.frombuffer(bytes(48), dtype=np.float64))
+    assert not np.from_dlpack(r).flags.writeable
+    assert not pyst.asarray(DLPackOnly(r)).to_numpy().flags.writeable
+    with pytest.raises(ValueError, match="read-only.*legacy capsule"):
+        r.__dlpack__()
+    producer = DLPackOnly(None)
+    producer.__dlpack__ = lambda **options: r.__dlpack__(copy=True)
+    copied = pyst.asarray(producer)
+    copied[0] = 1.0
+    assert copied[0] == 1.0 and r[0] == 0.0
+    assert a.__dlpack_device__() == (1, 0)
+
+
+def test_dlpack_export_keeps_the_buffer_alive():
+    import gc
+    import weakref
+
+    base = np.arange(1000.0)
+    ref = weakref.ref(base)
+    a = pyst.asarray(base)
+    del base
+    b = np.from_dlpack(a[10:])
+    del a
+    gc.collect()
+    assert ref() is not None and b[0] == 10.0
+    del b
+    gc.collect()
+    assert ref() is None
+    # A capsule no consumer took releases its tensor too.
+    base = np.arange(10.0)
+    ref = weakref.ref(base)
+    capsule = pyst.asarray(base).__dlpack__(max_version=(1, 0))
+    del base
+    gc.collect()
+    assert ref() is not None
+    del capsule
+    gc.collect()
+    assert ref() is None
+
+
+def test_dlpack_export_errors():
+    a = pyst.zeros(3)
+    with pytest.raises(TypeError, match="string array"):
+        pyst.array(["a"]).__dlpack__()
+    with pytest.raises(ValueError, match="not the CPU"):
+        a.__dlpack__(dl_device=(2, 0))
+    with pytest.raises(ValueError, match="stream"):
+        a.__dlpack__(stream=1)
+    with pytest.raises(TypeError, match="max_version"):
+        a.__dlpack__(max_version=1)
 
 
 def test_zeros_full_eye():
