@@ -87,11 +87,13 @@ Shape contiguous_strides(const Shape& shape, std::int64_t itemsize) {
     return strides;
 }
 
-NDArray NDArray::allocate(DType dtype, const Shape& shape, bool zeroed, bool written) {
-    std::int64_t n = shape_size(shape, "array");
+NDArray NDArray::allocate(DType dtype, const Shape& shape, bool zeroed, bool written,
+                          const char* function) {
+    std::int64_t n = shape_size(shape, function);
     std::int64_t itemsize = info(dtype).itemsize;
     if (n > std::numeric_limits<std::int64_t>::max() / itemsize) {
-        throw ValueError("array: the shape has too many elements to fit in memory; use a smaller "
+        throw ValueError(std::string(function) +
+                         ": the shape has too many elements to fit in memory; use a smaller "
                          "shape");
     }
     NDArray a;

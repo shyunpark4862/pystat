@@ -231,3 +231,12 @@ def test_where_promotes_python_scalars_like_operators(dtype, value):
     assert pyst.where(c, x, value).dtype == want
     assert pyst.where(c, value, x).dtype == want
     assert pyst.result_dtype([x, value]) == want
+
+
+def test_creation_errors_name_the_function():
+    with pytest.raises(ValueError, match="^zeros: "):
+        pyst.zeros((-1,))
+    with pytest.raises(ValueError, match="^full: "):
+        pyst.full((2, -3), 1.0)
+    with pytest.raises(ValueError, match="^zeros: "):
+        pyst.zeros((2**40, 2**40))

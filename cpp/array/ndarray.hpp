@@ -43,11 +43,12 @@ public:
      * A new C-contiguous array whose contents are unspecified, or zero when `zeroed`; `written`
      * as for Buffer::allocate.
      *
+     * @param function  The function named in errors, for shapes that come from the caller.
      * @throws ValueError when the shape has a negative extent, too many dimensions, or more
      *         elements than fit in memory.
      */
     static NDArray allocate(DType dtype, const Shape& shape, bool zeroed = false,
-                            bool written = false);
+                            bool written = false, const char* function = "array");
 
     /** A view of external memory. */
     static NDArray view_of(BufferRef buffer, std::int64_t offset, DType dtype, Shape shape,

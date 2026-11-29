@@ -880,7 +880,7 @@ NDArray asarray(nb::handle obj, nb::handle dtype_value) {
 // Creation functions
 
 NDArray full(const Shape& shape, nb::handle value, DType dtype, const char* function) {
-    NDArray out = NDArray::allocate(dtype, shape);
+    NDArray out = NDArray::allocate(dtype, shape, false, false, function);
     WarningFlags flags;
     if (dtype == DType::String) {
         NDArray one = scalar_array(value, dtype, flags, function);
@@ -1113,7 +1113,7 @@ void bind_array(nb::module_& m) {
                                  "\"; restore only data saved by pickle from a pystat.ndarray");
             }
             Shape shape = shape_arg(shape_value, "ndarray");
-            NDArray out = NDArray::allocate(*d, shape);
+            NDArray out = NDArray::allocate(*d, shape, false, false, "ndarray");
             Py_buffer view;
             if (PyObject_GetBuffer(payload.ptr(), &view, PyBUF_C_CONTIGUOUS) != 0) {
                 throw nb::python_error();
@@ -1151,7 +1151,8 @@ void bind_array(nb::module_& m) {
         [](nb::handle shape, nb::handle dtype_value) {
             DType dtype =
                 dtype_value.is_none() ? DType::Float64 : dtype_arg(dtype_value, "zeros", "dtype");
-            return to_python(NDArray::allocate(dtype, shape_arg(shape, "zeros"), true));
+            return to_python(
+                NDArray::allocate(dtype, shape_arg(shape, "zeros"), true, false, "zeros"));
         },
         nb::arg("shape"), nb::kw_only(), nb::arg("dtype") = nb::none(),
         "Return an array of zeros.");
