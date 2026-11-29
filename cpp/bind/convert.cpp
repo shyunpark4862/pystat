@@ -311,7 +311,11 @@ double float_arg(nb::handle value, const char* function, const char* parameter) 
                         "', got " + type_of(value) +
                         "; give a Python int or float (several values go in a pystat.array)");
     }
-    double v = PyFloat_AsDouble(o);
+    if (PyFloat_CheckExact(o)) {
+        return PyFloat_AS_DOUBLE(o);
+    }
+    // An int converts without a temporary float object.
+    double v = PyLong_Check(o) ? PyLong_AsDouble(o) : PyFloat_AsDouble(o);
     if (v == -1.0 && PyErr_Occurred()) {
         throw nb::python_error();
     }
