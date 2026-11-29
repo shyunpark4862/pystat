@@ -25,6 +25,7 @@
 #include "array/iterate.hpp"
 #include "array/string_heap.hpp"
 #include "base/error.hpp"
+#include "strings/numbers.hpp"
 
 namespace pyst {
 
@@ -227,11 +228,17 @@ constexpr std::array<std::array<CastLoop, kNumeric>, kNumeric> table(std::index_
 
 const auto kCastTable = table(std::make_index_sequence<kNumeric>{});
 
+/** Whether `c` is white space in the C locale (all such characters are at most ' '). */
+bool c_space(char c) {
+    auto u = static_cast<unsigned char>(c);
+    return u <= ' ' && std::isspace(u) != 0;
+}
+
 std::string_view trim(std::string_view t) {
-    while (!t.empty() && std::isspace(static_cast<unsigned char>(t.front()))) {
+    while (!t.empty() && c_space(t.front())) {
         t.remove_prefix(1);
     }
-    while (!t.empty() && std::isspace(static_cast<unsigned char>(t.back()))) {
+    while (!t.empty() && c_space(t.back())) {
         t.remove_suffix(1);
     }
     return t;
@@ -255,6 +262,9 @@ std::optional<double> parse_real(std::string_view t) {
     t = trim(t);
     if (t.empty()) {
         return std::nullopt;
+    }
+    if (double v = 0; strings::parse_decimal(t, v)) {
+        return v;
     }
     std::string_view body = t;
     bool negative = false;
@@ -395,48 +405,105 @@ bool parse_into(std::string_view text, DType to, char* out) {
     return false;
 }
 
-/** Casts in which `source` or `target` is a string array. */
+/** The text of the number at `p` of dtype `d` in `out` (kRealText bytes or more); its length. */
+std::size_t number_text(const char* p, DType d, char* out) {
+    switch (d) {
+    case DType::Float64: {
+        double v;
+        std::memcpy(&v, p, sizeof(v));
+        return strings::format_real(v, out);
+    }
+    case DType::Float32: {
+        float v;
+        std::memcpy(&v, p, sizeof(v));
+        return strings::format_real(v, out);
+    }
+    case DType::Int64:
+    case DType::Int32:
+    case DType::UInt8: {
+        std::int64_t v = 0;
+        if (d == DType::Int64) {
+            std::memcpy(&v, p, sizeof(v));
+        } else if (d == DType::Int32) {
+            std::int32_t w;
+            std::memcpy(&w, p, sizeof(w));
+            v = w;
+        } else {
+            v = *reinterpret_cast<const std::uint8_t*>(p);
+        }
+        return static_cast<std::size_t>(std::to_chars(out, out + strings::kRealText, v).ptr - out);
+    }
+    default:
+        break;
+    }
+    std::string t = format_number(p, d);
+    std::memcpy(out, t.data(), t.size());
+    return t.size();
+}
+
+/** Work per element of a cast to or from text, in the units of strided_loop. */
+constexpr std::int64_t kTextCost = 64;
+
+/**
+ * Casts in which `source` or `target` is a string array, in parallel blocks. Strings made from
+ * numbers are appended per block through a StringAppender, so the heap layout does not depend
+ * on the thread count.
+ */
 void string_cast_into(const NDArray& source, const NDArray& target, WarningFlags& flags) {
     if (source.dtype() == DType::String && target.dtype() == DType::String) {
         copy_into(source, target);
         flags.total += target.size();
         return;
     }
-    std::int64_t failed = 0;
-    const StringHeap* from = source.strings().get();
-    StringHeap* heap = target.strings().get();
-    std::int64_t item = source.itemsize();
     std::array<char*, 2> base{target.data(), source.data()};
     std::array<Shape, 2> strides{target.strides(), broadcast_strides(source, target.shape())};
-    // String building appends to one heap, so this loop runs on one thread.
-    Shape shape = target.shape();
-    std::int64_t n = target.size();
-    Shape index(shape.size(), 0);
-    for (std::int64_t k = 0; k < n; ++k) {
-        char* dst = base[0];
-        const char* src = base[1];
-        for (std::size_t d = 0; d < shape.size(); ++d) {
-            dst += index[d] * strides[0][d];
-            src += index[d] * strides[1][d];
-        }
-        if (target.dtype() == DType::String) {
-            StringElement e = heap->make(format_number(src, source.dtype()));
-            std::memcpy(dst, &e, sizeof(e));
-        } else {
-            StringElement e;
-            std::memcpy(&e, src, sizeof(e));
-            failed += parse_into(string_of(e, from), target.dtype(), dst) ? 0 : 1;
-        }
-        for (std::size_t d = shape.size(); d-- > 0;) {
-            if (++index[d] < shape[d]) {
-                break;
-            }
-            index[d] = 0;
-        }
+    std::int64_t blocks = loop_blocks_upper_bound(target.shape(), kTextCost);
+    if (target.dtype() == DType::String) {
+        DType from = source.dtype();
+        bool complex = info(from).kind == 'c';
+        StringAppender out(*target.strings(), blocks);
+        strided_loop<2>(
+            target.shape(), base, strides,
+            [&](std::int64_t block, std::array<char*, 2> p, std::array<std::int64_t, 2> s,
+                std::int64_t n) {
+                for (std::int64_t i = 0; i < n; ++i) {
+                    const char* src = p[1] + i * s[1];
+                    StringElement e;
+                    if (complex) {
+                        e = out.make(block, format_number(src, from));
+                    } else {
+                        char* w = out.scratch(block, strings::kRealText);
+                        e = out.commit(block, number_text(src, from, w));
+                    }
+                    std::memcpy(p[0] + i * s[0], &e, sizeof(e));
+                }
+            },
+            kTextCost);
+        out.publish();
+        flags.total += target.size();
+        return;
     }
-    (void)item;
-    flags.add(Warning::Cast, failed);
-    flags.total += n;
+    const StringHeap* heap = source.strings().get();
+    std::vector<std::int64_t> failed(static_cast<std::size_t>(blocks), 0);
+    strided_loop<2>(
+        target.shape(), base, strides,
+        [&](std::int64_t block, std::array<char*, 2> p, std::array<std::int64_t, 2> s,
+            std::int64_t n) {
+            std::int64_t bad = 0;
+            for (std::int64_t i = 0; i < n; ++i) {
+                StringElement e;
+                std::memcpy(&e, p[1] + i * s[1], sizeof(e));
+                bad += parse_into(string_of(e, heap), target.dtype(), p[0] + i * s[0]) ? 0 : 1;
+            }
+            failed[static_cast<std::size_t>(block)] += bad;
+        },
+        kTextCost);
+    std::int64_t total_failed = 0;
+    for (std::int64_t f : failed) {
+        total_failed += f;
+    }
+    flags.add(Warning::Cast, total_failed);
+    flags.total += target.size();
 }
 
 } // namespace

@@ -2,6 +2,7 @@
 """The string dtype: creation, storage, printing, casts, comparison, sorting and sets."""
 
 import math
+import pathlib
 import warnings
 
 import numpy as np
@@ -137,6 +138,50 @@ def test_sorting_and_distinct_values_of_many_strings(n):
         sum(t < "a" for t in items),
         sum(t < "b" for t in items),
     ]
+
+
+def test_decimal_text_reads_correctly_rounded():
+    rng = np.random.default_rng(4)
+    texts = [repr(v) for v in rng.uniform(-1e6, 1e6, 2000).tolist()]
+    scaled = rng.standard_normal(1000) * 10.0 ** rng.integers(-300, 300, 1000)
+    texts += [repr(v) for v in scaled.tolist()]
+    for _ in range(3000):
+        digits = "".join(str(d) for d in rng.integers(0, 10, rng.integers(1, 20)))
+        point = int(rng.integers(0, len(digits) + 1))
+        texts.append(f"{digits[:point]}.{digits[point:]}e{int(rng.integers(-320, 310))}")
+    texts += ["9007199254740993", "2.2250738585072014e-308", "1.7976931348623157e308", "-0.0"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        got = pyst.array(texts).astype(pyst.float64)
+    for t, g in zip(texts, values(got), strict=True):
+        ref = float(t)
+        if math.isfinite(ref) and (ref == 0 or abs(ref) >= 2.2250738585072014e-308):
+            assert math.copysign(1, g) == math.copysign(1, ref) and g == ref, t
+
+
+def test_number_text_layout_does_not_depend_on_threads():
+    before = pyst.get_num_threads()
+    numbers = pyst.asarray(np.random.default_rng(5).uniform(-1e6, 1e6, 50_000)).copy()
+    layouts = []
+    for t in (1, 3, 10):
+        pyst.set_num_threads(t)
+        layouts.append(pyst._core.strings._layout(numbers.astype(pyst.string)))
+    pyst.set_num_threads(before)
+    assert layouts[1] == layouts[0] and layouts[2] == layouts[0]
+    text = numbers.astype(pyst.string)
+    assert [text[i] for i in range(0, 50_000, 997)] == [
+        repr(numbers[i]) for i in range(0, 50_000, 997)
+    ]
+
+
+def test_decimal_table_is_generated():
+    import sys
+
+    root = pathlib.Path(__file__).resolve().parents[2]
+    sys.path.insert(0, str(root / "tools"))
+    import decimal_table
+
+    assert (root / "cpp" / "strings" / "decimal_table.inc").read_text() == decimal_table.text()
 
 
 def test_concat_adopts_heaps_and_keeps_strings():
