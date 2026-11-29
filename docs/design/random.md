@@ -48,7 +48,13 @@ another element. Element `i`'s value therefore depends on the key, the position,
   `low + high64(m)`. Unbiased for every range.
 - Random order (`permutation`, `latin_hypercube`, the digit permutations
   of `halton`): element `j` gets the key word 0, and elements are ordered by `(key, j)`. The order
-  is total, so any sorting algorithm and any thread count give the same result.
+  is total, so any sorting algorithm and any thread count give the same result. The keys are
+  uniform, so a stable counting sort on the bits after those the items share leaves about one
+  item per bucket, and an insertion pass finishes in expected O(n); from 2¹⁷ items the leading
+  key bits first split the items into parts by the parallel stable partition of base, and each
+  part is ordered on its own. `permutation(x, *, axis=-1, independent=False)` applies one order
+  to the slices along `axis`, or with `independent=True` an order of its own to each line along
+  `axis` (line i takes the keys of elements i·n onward, n the length of `axis`).
 - Unweighted choice without replacement of `k` from `n` with `16 k <= n`: Floyd's algorithm. Step
   `j` (`n − k ≤ j < n`) draws `t` in `[0, j]` from element `j`'s words and takes `t`, or `j` when
   `t` is taken; the items are then shuffled by Fisher–Yates, the swap at position `i` drawing from
@@ -97,7 +103,16 @@ L2 modules, exposed to Python only as underscore names in `pystat._core.random` 
 - `discrepancy` returns the discrepancy itself (the square root of the closed-form squared
   discrepancy), with compensated row sums combined in row order.
 
-## 7. Accuracy
+## 7. Measured speed
+
+Against numpy's Generator with PCG64 and SFC64, and scipy.stats.qmc for the point sets
+(bench/cases/random.py; ratios of comparator time over pystat time against the faster
+comparator, baselines in bench/baselines/random.json): uniform, integers and scalar draws 1.3 to
+2.9 at one thread and 2.4 to 4.4 at ten; `permutation` 1.35 and 2.1; `choice` 3 to 6.7 and 3 to
+7.7 (weighted with replacement the most); `sobol`, `halton` and `latin_hypercube` 3.1 to 4.7 and
+4.4 to 12.5; `discrepancy` 1.8 and 6.
+
+## 8. Accuracy
 
 contracts/random.toml, measured by tests/random/test_random_accuracy.py against exact rationals:
 uniform values lie on their grid; Halton points (unscrambled, and scrambled with the digit

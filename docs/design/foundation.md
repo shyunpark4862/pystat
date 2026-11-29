@@ -10,12 +10,20 @@ so each one names the measurement that confirms it in step 6 of the layer cycle.
   held through `BufferRef`). Arrays, views, string data and exported buffers share it. The header
   and the data of a buffer share one block from the system allocator, so a new array costs one
   allocation; only large zeroed buffers (below) and wrapped foreign memory, which keeps its
-  release function, use a separate header.
+  release function, use a separate header. `Buffer::wrap_in_place` wraps foreign memory whose
+  description lives in the buffer's own storage (the `Py_buffer` of an imported buffer, the
+  managed tensor of a DLPack import), so an import costs one allocation too.
 - Alignment is 64 bytes (one cache line on this machine; also the `.pyst` buffer alignment).
 - Allocation: from the system allocator, which reuses released pages; fresh anonymous pages
-  cost a page fault on first touch, which made an 8 MB copy three times slower. Zeroed buffers
-  above 1 MiB (`zeros`) take fresh anonymous pages (`mmap`), which the system already cleared,
-  so they cost no writes. `full` and every other creation function write.
+  cost a page fault on first touch, which made an 8 MB copy three times slower. Each thread
+  keeps the blocks of the small buffers it releases (up to 1 KiB of data, eight per 64-byte
+  size class) for reuse, since the allocator's release of a small block costs more than a small
+  array operation; the sanitizer build caches nothing, so that it sees every use of released
+  memory.
+- Zeroed buffers of at least 1 MiB come from pages the system already cleared, so they cost no
+  writes: fresh anonymous pages (`mmap`) when they may stay untouched (`zeros`), `calloc` when
+  the caller writes into them at once (`eye`), whose pages are five times cheaper to touch.
+  `full` and every other creation function write.
 - Allocation failure raises `MemoryError` naming the requested size.
 - Read-only buffers (memory-mapped files, imported read-only memory) keep a read-only flag that
   every view inherits.
@@ -57,6 +65,10 @@ so each one names the measurement that confirms it in step 6 of the layer cycle.
   `StringAppender`: block b of the loop writes into its own storage, which becomes a reserved heap
   block in block order, so the heap's bytes and the elements' `{buffer, offset}` are the same for
   any thread count. Loops below the serial threshold append directly on the calling thread.
+  Casts between strings and numbers run in such parallel blocks.
+- A string result may adopt its input's heap blocks instead of copying the bytes it reuses
+  (`StringHeap::adopt`, conventions section 9), when the input's heap holds at most four bytes per
+  byte of the result's elements.
 - Every array is item-aligned: its first element and the strides of its axes longer than 1 are
   multiples of its item size. Buffers are 64-byte aligned and views step by whole elements, so
   this holds by construction; `asarray` copies imported memory that is not aligned. Typed loops
@@ -141,7 +153,9 @@ so each one names the measurement that confirms it in step 6 of the layer cycle.
 - Below a size threshold the calling thread does the work alone; the threshold is set per kernel
   family from benchmarks (`kSerialElements`, 2^15, for cheap elements).
 - Every module splits work with the helpers of `base/thread_pool.hpp`: `parallel_blocks` (fixed
-  blocks) and `parallel_lines` (independent lines of uneven work).
+  blocks), `parallel_lines` (independent lines of uneven work) and `parallel_stable_partition`
+  (a two-pass stable partition over parallel blocks, whose positions do not depend on the
+  thread count; string sets and random orders use it).
 - Kernels keep scratch buffers per thread in `base/workspace.hpp`; a buffer above 128 MiB is freed
   when its last user is done.
 - A parallel region entered from inside another runs serially on the current thread.
@@ -174,10 +188,12 @@ with the fast-call convention, registered by one registrar (`def` and `def_metho
   `sum: takes 1 positional argument, got 2; options are keyword-only, for example axis=None`,
   `hypot: missing argument 'b'; pass a value for 'b'`.
 - The body reads its arguments with the readers of `cpp/bind/convert.hpp` (`array_arg`,
-  `bool_arg`, `float_arg`, `index_arg`, `choice_arg`, `nan_arg`, `axis_arg`, `axes_arg`,
-  `out_arg`, `tolerance_arg`, `count_arg`, `dtype_arg`, `shape_arg`, `generator_arg`), so a wrong
-  type gets the pystat message and a bool is never read as a number. Results go through
-  `result_object`: an array of shape `()` becomes a Python scalar.
+  `elementwise_arg`, `sequence_arg`, `bool_arg`, `float_arg`, `non_negative_arg`, `index_arg`,
+  `choice_arg`, `nan_arg`, `axis_arg`, `axes_arg`, `out_arg`, `tolerance_arg`, `count_arg`,
+  `dtype_arg`, `shape_arg`, `generator_arg`), so a wrong type gets the pystat message and a bool
+  is never read as a number. Results go through `result_object`: an array of shape `()` becomes a
+  Python scalar. Named-tuple results of every module are built from their items by one helper
+  (`named_tuple`).
 - A function may carry a fast path, a template argument of its entry that sees the call before the
   reader: the element-wise functions compute one Python float (or complex, or two floats) with the
   float64 loop on one element, and `special.erf` a float inside its guaranteed domain with its
@@ -213,7 +229,19 @@ with the fast-call convention, registered by one registrar (`def` and `def_metho
   built-in functions, and the overhead of a call on a small array is at most that of the fastest
   comparator.
 
-## 7. Errors and warnings
+## 7. Shared helpers in base
+
+`cpp/base` holds what several modules use, so that each mechanism exists once: the buffers and
+the thread helpers above, the per-thread workspaces, double-double arithmetic in scalar and NEON
+lane forms (`double_double.hpp`, `double_double_lanes.hpp`) with its constants generated by
+`tools/approx.py`, the piecewise polynomials that tool generates (`polynomial.hpp`), the dtype
+visitors and element traits (`visit_numeric`, `visit_real`, `visit_float`) and `with_item_word`,
+which moves elements as words of their item size, and the small vector that keeps shapes inside
+the array object. The modules of L0 depend only on those before them in the order base, array,
+strings, random, special, linalg, fft, sparse (docs/modules.md; checked by
+tests/test_conventions.py against tools/layers.py).
+
+## 8. Errors and warnings
 
 - C++ throws `pyst::TypeError`, `pyst::ValueError`, `pyst::ZeroDivisionError`,
   `pyst::LinAlgError` and `pyst::MemoryError`; the bindings translate them into the Python
@@ -228,14 +256,15 @@ with the fast-call convention, registered by one registrar (`def` and `def_metho
   element, counted into the flags. A family whose check costs more than 1% (measured) leaves it
   off by default, as the conventions allow.
 
-## 8. Results that write into existing arrays
+## 9. Results that write into existing arrays
 
-- Element-wise functions and reductions accept `out=`: an existing writeable array with exactly the
-  result's shape and dtype. It avoids an allocation in loops. No other argument writes in place.
+- Element-wise functions (`where`, `clip` and `isclose` included) and reductions accept `out=`: an
+  existing writeable array with exactly the result's shape and dtype. It avoids an allocation in
+  loops. No other argument writes in place.
 - Augmented assignment (`x += y`) writes the result straight into `x` when it has `x`'s dtype and
   shape (`binary_assign`); otherwise it computes a temporary and casts it into `x`.
 
-## 9. Printing
+## 10. Printing
 
 An array has two text forms. `repr` is an expression that rebuilds the array; `str` shows the
 values alone, for reading.
@@ -281,13 +310,17 @@ pyst.array([1, 2], dtype=int32)
 ```
 - `pyst.set_print_options(threshold=, edge_items=, width=)` changes the defaults.
 
-## 10. Measurements that confirm this design (L0 step 6)
+## 11. Measurements that confirm this design (L0 step 6)
 
-| Measurement | Target |
-|---|---|
-| Scalar call overhead | at most the interpreter's built-in functions |
-| Small-array call overhead (10 elements) | at most the fastest comparator |
-| Element-wise throughput, large arrays | at least 90% of memory bandwidth for streaming operations |
-| Reductions, large arrays | at least the fastest comparator at 1 and 10 threads |
-| Thread scaling | near-linear up to 10 threads where memory bandwidth allows |
-| Bit identity | identical results at 1, 3 and 10 threads |
+Ratios are comparator time over pystat time, the geometric mean over the size sweep of
+`bench/cases/array.py` (baselines in `bench/baselines/`, shortfalls in
+`docs/status/bench-L0.md`).
+
+| Measurement | Target | Measured |
+|---|---|---|
+| Scalar call overhead | at most the interpreter's built-in functions | 0.92 to 1.07 against `math` and `cmath` (`exp`, `sin`, `sqrt`, `atan2`): parity, the shared floor of docs/process.md 5.4 |
+| Small-array call overhead (10 elements) | at most the fastest comparator | inside the sweep of every case below |
+| Element-wise throughput | at least the fastest comparator | arithmetic and comparisons 1.2 to 3.3 against numpy at 1 thread, 1.5 to 4.1 at 10; mathematical functions 1.2 to 2.5 and 2.3 to 6.8; casts 0.94 (`float64` to `int32`, which counts lossy elements for `CastWarning`) to 4.0 |
+| Reductions | at least the fastest comparator at 1 and 10 threads | sums, means, variances and extrema 1.3 to 7 at 1 thread, 2.2 to 10 at 10; `log_sum_exp` 11 and 23 against scipy |
+| Sorting, sets, indexing | at least the fastest comparator | 1.25 to 23 against numpy and polars |
+| Bit identity | identical results at 1, 3 and 10 threads | `tools/golden.py check` |

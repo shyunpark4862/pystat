@@ -29,19 +29,20 @@ function. Functions are added in dependency order; each section is written when 
   scalar kernel so that the scalar kernel inlines into the loop; the interface leaves room for
   vectorized loops. Scalar kernels stay callable for code with loops of its own.
 - **Scalars.** When every argument is a Python number, the binding calls the batched kernel on one
-  element and returns a Python float (a tuple for several results), without creating arrays.
+  element and returns a Python float (a named tuple for several results), without creating
+  arrays.
 - **Arrays.** The drivers of `cpp/special/driver.hpp` evaluate a batched kernel over the broadcast
   shape in the deterministic blocks of `strided_loop`. Runs of contiguous `float64` go to the
   kernel directly; other dtypes, strides and broadcast arguments are converted on load into
   buffers of 256 elements (foundation section 3), and `float32` results are stored rounded once,
   so no full temporary is built. An argument that overlaps a result other than element for
-  element is copied first. The bindings release the GIL above 2¹⁴ elements (`without_gil`).
-- **Call entries.** Every function is a CPython built-in with the fast-call convention in front
-  of its nanobind function: a call with exactly the positional arguments, and keywords only
-  among the keyword-only parameters (matched by their interned names), runs the binding's C++
-  function with the defaults of the parameters it leaves out, skipping nanobind's dispatch;
-  every other call, and `None` for a parameter whose default is not `None`, is passed to the
-  nanobind function, which parses it and raises the usual errors.
+  element is copied first. The bindings release the GIL above 2¹⁴ elements
+  (`maybe_without_gil`).
+- **Call entries.** Every function is registered by the shared call layer (foundation section
+  6): a CPython built-in with the fast-call convention whose arguments are read by the one
+  argument reader, with the signature and defaults of its annotations. `erf` carries a fast path
+  that evaluates a Python float inside its guaranteed domain on the kernel directly and leaves
+  every other call to the general path.
 - **Small calls.** Arrays are borrowed from their Python objects and numbers enter as
   zero-dimensional arrays over stack elements. When every operand is contiguous or a single
   element and the work is serial, the driver hands the operands to the kernel in place (single
@@ -655,3 +656,15 @@ function. Functions are added in dependency order; each section is written when 
   is relative for |Re|, |Im| ≤ 1.5 (inside its first zero) and against `1 + |erfc|` outside; erfc
   and erfcx are relative for Re z ≥ 0 and against `2 + |erfc|` and `2|e^(z²)| + |erfcx(−z)|` for
   Re z < 0, where they have zeros. The float64 kernels are within 4 ULP in every sample.
+
+## 16. Measured speed
+
+Against scipy.special (numpy for `log_add_exp`, `gcd` and `lcm`; bench/cases/special.py, ratios
+of comparator time over pystat time, geometric means over the size sweep, baselines in
+bench/baselines/special.json): every function is faster at one thread, 1.03 (`erfc_inv`) to
+9 (`ei`), and 2.2 to 27 at ten threads; most of the elementary helpers, error and gamma
+functions lie between 1.05 and 2 at one thread. `hyp2f1` is the exception at one thread, 0.73
+(2.4 at ten threads): its series keeps extended-precision terms for the 4-ULP contract, which
+the owner accepted (docs/status/bench-L0.md). A scalar `erf` is 1.6 times faster than scipy's
+and level with the standard library's `math.erf` (0.9, the shared floor of process section
+5.4).

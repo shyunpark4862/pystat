@@ -15,27 +15,27 @@ regular expressions. Unicode data (case mappings, normalization, white space) co
 
 | Name | Decision | Reason | Cost | Depends on | Frames |
 |---|---|---|---|---|---|
-| `length(x, unit="code_points")` | include | String length as `int64`; `unit="bytes"` gives storage size for buffers and validation | S | string views | yes |
+| `length(x, *, unit="code_points")` | include | String length as `int64`; `unit="bytes"` gives storage size for buffers and validation | S | string views | yes |
 | `length(..., unit="graphemes")` | exclude | User-perceived characters matter for display, not for data work; costly segmentation rules | — | — | no |
-| `lower(x, fold=False)`, `upper(x)` | include | Unicode case conversion for normalizing keys and text; `fold=True` applies full case folding for caseless matching, so no separate function is needed | S | utf8proc | yes |
+| `lower(x, *, fold=False)`, `upper(x)` | include | Unicode case conversion for normalizing keys and text; `fold=True` applies full case folding for caseless matching, so no separate function is needed | S | utf8proc | yes |
 | `title`, `capitalize`, `swapcase`, `casefold` | exclude | Display formatting with little analytic use; `casefold` is `lower(fold=True)` | — | — | no |
-| `normalize(x, form="NFC")` | include | Unicode normalization (`NFC`, `NFD`, `NFKC`, `NFKD`); Korean text arrives both composed and decomposed (macOS file names are decomposed), so equal-looking keys compare unequal without it | S | utf8proc | yes |
-| `strip(x, chars=None, side="both")` | include | Removes Unicode white space or given characters from both ends, the left or the right; the first step of cleaning text fields | S | utf8proc | yes |
+| `normalize(x, *, form="NFC")` | include | Unicode normalization (`NFC`, `NFD`, `NFKC`, `NFKD`); Korean text arrives both composed and decomposed (macOS file names are decomposed), so equal-looking keys compare unequal without it | S | utf8proc | yes |
+| `strip(x, *, chars=None, side="both")` | include | Removes Unicode white space or given characters from both ends, the left or the right; the first step of cleaning text fields | S | utf8proc | yes |
 | `lstrip`, `rstrip` | exclude | `strip(side="left" \| "right")` | — | — | no |
-| `pad(x, width, side="left", fill=" ")` | include | Pads to a width in code points on the left, right or both sides; fixed-width codes and identifiers | S | — | yes |
+| `pad(x, length, *, side="left", value=" ")` | include | Pads to a width in code points on the left, right or both sides; fixed-width codes and identifiers | S | — | yes |
 | `ljust`, `rjust`, `center`, `zfill` | exclude | `pad` with `side` and `fill` | — | — | no |
 | `contains(x, pattern)` | include | Literal substring test; filtering rows by text | S | substring search | yes |
 | `starts_with(x, prefix)`, `ends_with(x, suffix)` | include | Prefix and suffix tests; codes, file names, identifiers; cheaper than `contains` because they compare in place | S | — | yes |
 | `count(x, pattern)` | include | Number of non-overlapping occurrences as `int64`; simple text features and delimiter checks | S | substring search | yes |
-| `find(x, pattern, from_end=False)` | include | Position of the first (or last) occurrence in code points, −1 when absent; locating fields for `slice` | S | substring search | yes |
+| `find(x, pattern, *, from_end=False)` | include | Position of the first (or last) occurrence in code points, −1 when absent; locating fields for `slice` | S | substring search | yes |
 | `rfind`, `index`, `rindex` | exclude | `find(from_end=True)`; absence is reported by −1 rather than an exception | — | — | no |
-| `replace(x, old, new, count=None)` | include | Literal replacement of all or the first `count` occurrences; cleaning separators, units and markers | S | substring search, append buffer | yes |
+| `replace(x, old, new, *, max_replacements=None)` | include | Literal replacement of all or the first `max_replacements` occurrences; cleaning separators, units and markers | S | substring search, append buffer | yes |
 | `translate`, `expandtabs` | exclude | Repeated `replace` | — | — | no |
-| `slice(x, start=None, stop=None)` | include | Substrings by code-point positions with negative indices from the end; element-wise start and stop arrays allowed; inside the inline 12-byte form or the shared buffer it is a view when possible | S | string views | yes |
-| `concat(*xs, sep="")` | include | Element-wise concatenation of string arrays and scalars with broadcasting (arrays have no `+` for strings); building composite keys and labels | S | append buffer | yes |
-| `split(x, sep=None, max_splits=None)` | include | Splits each string of a 1-D array at a literal separator, or at runs of white space when `sep` is `None`; returns the named tuple `Split(values, offsets)` (pyst.strings.results): a 1-D `string` array of pieces as views into the input and `int64` offsets of length `n + 1` | M | ragged layout, substring search | no |
+| `slice(x, *, start=None, stop=None)` | include | Substrings by code-point positions with negative indices from the end; element-wise start and stop arrays allowed; inside the inline 12-byte form or the shared buffer it is a view when possible | S | string views | yes |
+| `concat(arrays, *, separator="")` | include | Element-wise concatenation of string arrays and scalars with broadcasting (arrays have no `+` for strings); building composite keys and labels | S | append buffer | yes |
+| `split(x, *, separator=None, max_splits=None)` | include | Splits each string of a 1-D array at a literal separator, or at runs of white space when `separator` is `None`; returns the named tuple `Split(values, offsets)` (pyst.strings.results): a 1-D `string` array of pieces as views into the input and `int64` offsets of length `n + 1` | M | ragged layout, substring search | no |
 | `rsplit`, `partition`, `rpartition`, `splitlines` | exclude | `split` with `max_splits`, followed by `pyst.strings.join` or indexing; line splitting is `split(x, "\n")` plus `strip` | — | — | no |
-| `join(values, offsets, sep="")` | include | Concatenates each segment of a ragged string array with a separator; the inverse of `split`, detokenization and string aggregation of groups | S | ragged layout, append buffer | no |
+| `join(values, offsets, *, separator="")` | include | Concatenates each segment of a ragged string array with a separator; the inverse of `split`, detokenization and string aggregation of groups | S | ragged layout, append buffer | no |
 | `repeat`, `reverse` | exclude | Rare in data work; `concat` covers small repeats | — | — | no |
 | `encode(x, encoding)`, `decode(x, encoding)` | exclude | Arrays are UTF-8 only and there is no bytes dtype; decoding legacy encodings (for example CP949) happens when files are read, in `pyst.io`; `length(unit="bytes")` covers byte sizes | — | — | no |
 | `is_digit`, `is_alpha`, `is_space`, `is_upper` and similar predicates | exclude | Numeric detection is `isnan(x.astype(float64))`, since unreadable text becomes `nan`; character classes for tokenizing belong to `pyst.text` | — | — | no |

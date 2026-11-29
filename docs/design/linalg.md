@@ -375,3 +375,15 @@ Algorithms:
   `oversamples` and `power_iterations` apply to the randomized method only, `v0`, `rtol` and
   `max_iter` to Lanczos only; each is `None` by default and a `ValueError` where it does not
   apply.
+
+## 10. Measured speed
+
+Against numpy.linalg and scipy.linalg (bench/cases/linalg.py; ratios of comparator time over
+pystat time against the faster comparator, geometric means over the size sweep, baselines in
+bench/baselines/linalg.json), level or faster everywhere, at one and at ten threads alike since
+large matrices run on Accelerate's threads: solves, inverses, determinants and the LU and
+Cholesky factors 1.3 to 1.8, the solves on given factors 2.3 to 4.5; `qr`, `svd`, `eig`,
+`eig_tridiagonal`, `schur` and `sqrtm` 1.02 to 1.23, which share the comparators' LAPACK
+routines (no clear margin); `least_squares`, `pinv`, `hessenberg` and `expm` 1.4 to 1.95, `logm`
+4.2; batches of 4 x 4 matrices 1.3 to 4.3 at one thread and 2.6 to 8.9 at ten; banded and
+Toeplitz solves 1.6 to 2.6, `qr_update` 4 to 4.5, `kron` 10.

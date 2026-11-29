@@ -166,3 +166,12 @@ frequencies, permutations and integer lengths.
 Non-finite input gives non-finite output in the affected values, without a promise about which
 ones become `nan`: a separation step adds and subtracts values that may both be infinite, in the
 complex and in the real path.
+
+## 7. Measured speed
+
+Against numpy.fft and scipy.fft (scipy with as many workers as threads; bench/cases/fft.py,
+ratios of comparator time over pystat time against the faster comparator, baselines in
+bench/baselines/fft.json): one-dimensional complex, real and trigonometric transforms along the
+last axis 2.1 to 3.3 at one thread and 2.3 to 3.8 at ten, prime (Bluestein) lengths 2.9 and 3.8,
+single long rows 1.45 to 2; batches of rows 1.3, transforms along axis 0 1.25 to 2.0, two- and
+three-dimensional transforms 1.5 to 1.6.

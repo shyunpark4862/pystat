@@ -60,8 +60,9 @@ Sections are written when their group lands.
   through the caller's arrays.
 - `from_dense(x, *, format="csr")`: stores the nonzero entries (`nan` is nonzero) of a
   two-dimensional array. `to_dense(a)` returns a C-contiguous array.
-- `coordinates(a)`: `(rows, cols, values)` of the stored entries in storage order (row-major for
-  CSR, column-major for CSC), rows and cols `int64`.
+- `coordinates(a)`: the named tuple `pyst.sparse.results.Coordinates(rows, cols, values)` of the
+  stored entries in storage order (row-major for CSR, column-major for CSC), rows and cols
+  `int64`.
 - `from_diagonals(diagonals, offsets, shape, *, format="csr")`: `diagonals` a 2-D array with one
   row per offset (or a 1-D array with one integer offset), `offsets` an int or an integer array;
   diagonal k holds entry (i, i + k) at position i of its row for k ≥ 0 and at position i + k for
@@ -139,7 +140,7 @@ Sections are written when their group lands.
   of the first matrix and the promoted dtype. `pyst.tril` and `pyst.triu` keep the format.
 - `pyst.diagonal(a, k=, axis=)` returns the diagonal as a dense array (axis (1, 0) gives the
   transpose's), `pyst.linalg.trace(a, k=)` its sum, `drop_zeros(a, *, atol=0.0)` the matrix
-  without stored entries of magnitude at most `tol` (nan stays).
+  without stored entries of magnitude at most `atol` (nan stays).
 - `pyst.linalg.vector_norm(a, ord=, axis=)` treats the matrix as a vector (axis None) or its rows
   or columns, for any `ord > 0` or inf as for dense input; unstored zeros take part.
   `pyst.linalg.matrix_norm(a, ord=)` supports "fro", 1 and inf; 2 and "nuc" need singular
@@ -188,18 +189,31 @@ Sections are written when their group lands.
   bit-identical for any thread count; the updates of a supernode are applied in increasing order
   of the descendant, an order fixed by the tree alone, so independent subtrees can be factored
   in parallel later with the same bits; the dense kernels run outside pystat's parallel regions.
-- **LDLᵀ** (symmetric indefinite) uses the same structure with Bunch–Kaufman 1 × 1 and 2 × 2
-  pivots inside each supernode; a pivot that fails the threshold test is delayed to the parent
-  supernode (MA57's approach), so the factorization is accurate for saddle-point systems. The
-  threshold u = 0.01 can still leave a backward error above n ε on random indefinite matrices,
+- **LDLᵀ** (symmetric indefinite) is multifrontal on the same analysis: the supernodes are the
+  fronts, a front holds its own columns, the columns its children delayed and the rows below,
+  and its fully summed columns are eliminated with 1 × 1 or 2 × 2 pivots that pass the threshold
+  test of Duff and Reid; a column that fails is delayed to the parent front (MA57's approach), and
+  the roots eliminate what remains with Bunch–Kaufman pivoting, so the factorization is accurate
+  for saddle-point systems. Fronts run serially in postorder. The threshold u = 0.01 can still
+  leave a backward error above n ε on random indefinite matrices,
   so `factor_solve` refines: while the normwise backward error of some column exceeds n ε and
   decreases, it solves for the residual (from a's lower triangle, kept in the factor) and
   corrects x, at most twice.
-- **LU** is the left-looking Gilbert–Peierls factorization: column k solves L x = a[:, q[k]]
-  by a sparse triangular solve on the reach of its pattern, and takes the entry of largest
-  magnitude among unpivoted rows as pivot (the smallest row index among ties). The default
-  column ordering is minimum degree on the implicit pattern of aᵀa, with a's rows as the
-  quotient graph's initial elements (COLAMD's idea, sharing the elimination core with AMD).
+- **LU** of a matrix whose pattern is at least 90% symmetric (matched off-diagonal entries) is
+  multifrontal with the default ordering: AMD on a + aᵀ and its supernodes as dense square
+  fronts, which gather a's entries and their children's contribution blocks (extend-add),
+  eliminate their fully summed columns in panels of 32 and update the rest by triangular solves
+  and matrix products (Accelerate). The pivot is the largest fully summed entry, accepted when it
+  is the largest in its whole column (threshold 1: partial pivoting; 0.1 lost up to 5 n ε of
+  backward error on convection-diffusion grids); a column without one is delayed, with a row, to
+  the parent front (Duff and Reid 1983). A root cannot delay, and then the factorization falls
+  back to the column-by-column path.
+- That path, for other patterns and orderings, is the left-looking Gilbert–Peierls
+  factorization: column k solves L x = a[:, q[k]] by a sparse triangular solve on the reach of
+  its pattern, and takes the entry of largest magnitude among unpivoted rows as pivot (the
+  smallest row index among ties). Its column ordering is minimum degree on the implicit pattern
+  of aᵀa, with a's rows as the quotient graph's initial elements (COLAMD's idea, sharing the
+  elimination core with AMD).
 - **QR** is a left-looking Householder factorization (Davis 2006, chapter 5): R's column k is
   the reach of column q[k] in the elimination tree of aᴴa, rows are ordered by their leftmost
   column (empty rows stand in when the structure is rank deficient), and the Householder
@@ -210,10 +224,11 @@ Sections are written when their group lands.
   input, as dense `solve` does: LU and ILU run their triangular solves with the conjugated factors,
   QR's two problems are a and aᴴ already, and a Hermitian factorization (Cholesky, LDLᴴ, IC) is its
   own aᴴ. A zero on R's diagonal is a `LinAlgError`.
-- The supernodal and multifrontal variants of LU and QR (dense fronts on BLAS 3) are the
-  optimization step's work; their results will change only by rounding, inside the contracts.
-- **Comparators**: scipy's SuperLU for LU; single-threaded Accelerate Sparse Solvers (the
-  reproducible setting) for Cholesky, LDLᵀ and QR, with the multithreaded timing recorded.
+- QR applies its reflections one column at a time; a multifrontal QR with dense fronts would
+  change its results only by rounding, inside the contracts.
+- **Comparators** (bench/cases/sparse.py): SuperLU through scipy (`splu`) for LU, and in its
+  symmetric mode (minimum degree on a + aᵀ, diagonal pivots) for Cholesky and LDLᵀ, since
+  Accelerate's Sparse Solvers have no widely used Python binding. QR has no benchmark case.
 
 ## 8. One-shot solves under the dense names
 
@@ -271,3 +286,25 @@ Sections are written when their group lands.
   shifts the operator (exp(t a) = exp(t mu) exp(t (a - mu I))) and the 1-norm of a - mu I comes
   from the entries; a LinearOperator is estimated. Both run in C++ on the operator's map
   (`cpp/sparse/expm.cpp`).
+
+## 10. Accuracy
+
+contracts/sparse.toml, measured by tests/sparse/test_sparse_accuracy.py: solves with every
+factorization, refactorizations and the incomplete factors on matrices without fill meet the
+normwise backward error n ε (1); `factor_logdet` within `n ε` of the dense value scaled by
+`max(1, |exact|)` (2 for LDLᵀ); products and sums within 2 ε of the sum of the magnitudes;
+converged iterative solves within their `rtol`; LSMR within 6 `cond(a) √ε` of the dense
+least-squares solution; `expm_multiply` within 7 `max(1, ‖t a‖₁) ε`; the 1-norm estimate never
+exceeds the norm.
+
+## 11. Measured speed
+
+Against scipy.sparse and scipy.sparse.linalg (bench/cases/sparse.py; ratios of comparator time
+over pystat time, geometric means over the size sweep, baselines in
+bench/baselines/sparse.json): construction and conversion 1.4 to 8.4 at one thread and 1.9 to
+20 at ten; element-wise operations 2.4 to 3.6 and 5.4 to 8.6; reductions 1.4 to 98 and 1.7 to
+230 (`argmax` along rows the most); indexing and structure 1.4 to 3.9 and 2.7 to 11; products
+with dense operands 1.4 to 1.7 and 4.1 to 7.7, sparse times sparse 1.17 and 3.6; direct
+factorizations 1.1 (LDLᵀ) to 1.65 (Cholesky) and their solves 1.6 to 1.8, at either thread
+count (they run serially); iterative methods and `expm_multiply` 2.2 to 3.7 and 3.5 to 4.5;
+`partial_eig` and `partial_svd` 1.7 to 2.1.

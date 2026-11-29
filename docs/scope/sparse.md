@@ -50,7 +50,7 @@ belongs to `pyst.io` (L1); dense banded and structured matrices belong to `pyst.
 | `coordinates(a)` | include | Returns `Coordinates(rows, cols, values)` (pyst.sparse.results) of the stored entries; the inverse of `from_coordinates`, used for writing files and for iterating over entries | S | `SparseMatrix` | no |
 | `from_diagonals(diagonals, offsets, shape, *, format="csr")` | include | Diagonal scaling matrices, identity, finite-difference stencils and tridiagonal operators are built from diagonals; covers the identity with `from_diagonals(pyst.ones(n), 0, (n, n))` | S | `SparseMatrix` | no |
 | Sparse identity constructor (`eye`) | exclude | Covered by `from_diagonals` | S | — | no |
-| `random(shape, density, *, dtype, format, rng)` | include | Random sparse matrices with uniform values are the test and benchmark inputs of every sparse kernel and the basis of sparse random projections | S | `pyst.random` | no |
+| `random(shape, density, *, dtype=None, format="csr", rng=None)` | include | Random sparse matrices with uniform values are the test and benchmark inputs of every sparse kernel and the basis of sparse random projections | S | `pyst.random` | no |
 | `a @ b` for two sparse matrices | include | Sparse matrix product gives Gram matrices `XᵀX`, co-occurrence `XXᵀ`, normal equations `ADAᵀ` and graph powers; the result is sparse, computed with a deterministic row-wise accumulator | M | `SparseMatrix` | no |
 | `a @ x` and `x @ a` with a dense array | include | Sparse matrix-vector and matrix-matrix products are the core of every iterative method and of linear models with sparse designs; the result is dense, `ndarray.__matmul__` defers to the sparse operand | S | `SparseMatrix` | no |
 | `a + b`, `a - b`, `-a` for sparse matrices | include | Shifting and combining operators (`M - hJ`, `A + Aᵀ`, `A - σI`) keeps the union pattern sparse | S | `SparseMatrix` | no |
@@ -97,13 +97,13 @@ belongs to `pyst.io` (L1); dense banded and structured matrices belong to `pyst.
 | `pyst.linalg.inv(a)`, `pyst.linalg.det(a)` for a sparse `a` | exclude | The inverse of a sparse matrix is dense, and the determinant overflows; both are covered by `factor_solve` and `factor_logdet` | S | — | no |
 | Sparse right-hand sides in `factor_solve` | exclude | The solution of a sparse system is generally dense; sparse right-hand sides have no common use outside elimination internals | M | — | no |
 | Own supernodal or multifrontal factorization kernels | include | Accelerate's Sparse Solvers give different bits from run to run at a fixed thread count (measured on a 90 000-row Laplacian, LU and Cholesky), and only a process-wide single-thread setting makes them reproducible, which would also serialize dense BLAS and LAPACK; own kernels keep results bit-identical, with dense blocks in Accelerate's BLAS and LAPACK, which are reproducible | L | Accelerate BLAS and LAPACK | no |
-| `iterative_solve(a, b, *, method, x0, rtol, atol, max_iter, preconditioner)` | include | Krylov methods solve systems too large to factorize or available only as operator products; one function with a `method` option, accepting `SparseMatrix`, `LinearOperator` or dense arrays, returning a result with `x`, `converged`, `iterations` and the residual norm | M | `LinearOperator` | no |
+| `iterative_solve(a, b, *, method, x0=None, rtol=None, atol=0.0, max_iter=None, restart=None, preconditioner=None)` | include | Krylov methods solve systems too large to factorize or available only as operator products; one function with a `method` option, accepting `SparseMatrix`, `LinearOperator` or dense arrays, returning a result with `x`, `converged`, `iterations` and the residual norm | M | `LinearOperator` | no |
 | `iterative_solve(method="cg")` | include | Conjugate gradients for symmetric positive definite systems: normal equations, Laplacians, Gaussian process and ridge systems | S | `iterative_solve` | no |
 | `iterative_solve(method="minres")` | include | Symmetric indefinite systems (saddle points, shifted operators) where conjugate gradients breaks down | S | `iterative_solve` | no |
 | `iterative_solve(method="gmres", restart=)` | include | Restarted GMRES for general unsymmetric systems, including Newton–Krylov steps with matrix-free Jacobians; residual decreases monotonically | M | `iterative_solve` | no |
 | `iterative_solve(method="bicgstab")` | include | Unsymmetric systems with constant memory per iteration and no restart length to tune | S | `iterative_solve` | no |
 | Other Krylov methods (QMR, TFQMR, CGS, BiCG, LGMRES, GCROT) | exclude | Their convergence advantages over GMRES and BiCGSTAB are problem-specific; BiCG and QMR also need transposed products | M | — | no |
-| `iterative_least_squares(a, b, *, damp, atol, btol, max_iter, x0)` | include | LSMR for large sparse least squares and damped (ridge) least squares; used by trust-region nonlinear least squares and by regression with very large sparse designs; the normal-equation residual decreases monotonically, which makes the stopping rule reliable | M | `LinearOperator` | no |
+| `iterative_least_squares(a, b, *, damp=0.0, rtol=None, normal_rtol=None, max_iter=None, x0=None)` | include | LSMR for large sparse least squares and damped (ridge) least squares; used by trust-region nonlinear least squares and by regression with very large sparse designs; the normal-equation residual decreases monotonically, which makes the stopping rule reliable | M | `LinearOperator` | no |
 | LSQR | exclude | Solves the same problem as LSMR with the same cost per iteration and a less reliable stopping behaviour | S | — | no |
 | `incomplete_factorize(a, *, kind="lu")` | include | ILU(0) preconditioner for unsymmetric iterative solves; turns many non-converging GMRES and BiCGSTAB runs into converging ones; the result is accepted as `preconditioner=` | M | `SparseMatrix` | no |
 | `incomplete_factorize(kind="cholesky")` | include | IC(0) preconditioner for conjugate gradients on symmetric positive definite systems | S | `incomplete_factorize` | no |
@@ -116,7 +116,7 @@ belongs to `pyst.io` (L1); dense banded and structured matrices belong to `pyst.
 | `partial_eig`, `partial_svd` in `pyst.sparse` | exclude | Truncated decompositions are one feature each in `pyst.linalg`, which accepts `SparseMatrix` and `LinearOperator` (owner rule B); shift-invert there uses `factorize` for sparse input | — | — | no |
 | `expm_multiply(a, b, *, t=1.0)` | include | The action `exp(tA)B` without forming `exp(tA)`: transition probabilities of continuous-time Markov chains and multi-state survival models, linear ODE systems, exponential integrators; `t` may be an array of times; accepts `SparseMatrix`, `LinearOperator` and dense arrays | M | `one_norm_estimate` | no |
 | `pyst.linalg.expm(a)` for a sparse `a` | exclude | The exponential of a sparse matrix is generally dense; `expm_multiply` covers the uses | M | — | no |
-| `one_norm_estimate(a, *, t=2)` | include | Estimates ‖A‖₁ from a few products (block 1-norm estimator); needed by `expm_multiply`, and gives condition estimates ‖A‖₁‖A⁻¹‖₁ when `A⁻¹` is a factor wrapped in a `LinearOperator` | S | `LinearOperator` | no |
+| `one_norm_estimate(a, *, blocks=2)` | include | Estimates ‖A‖₁ from a few products (block 1-norm estimator); needed by `expm_multiply`, and gives condition estimates ‖A‖₁‖A⁻¹‖₁ when `A⁻¹` is a factor wrapped in a `LinearOperator` | S | `LinearOperator` | no |
 | `pyst.linalg.vector_norm(a, ord=, axis=)` and `pyst.linalg.matrix_norm(a, ord=)` for a sparse `a` | include | Row norms (`vector_norm(a, axis=1)`) for L2 normalization of TF-IDF and similarity matrices; Frobenius, 1- and ∞-norms for convergence checks; the 2- and nuclear norms raise `TypeError` naming `pyst.linalg.partial_svd(a, 1)` | S | `SparseMatrix` | no |
 | Condition number function for sparse matrices | exclude | Covered by `one_norm_estimate` on the matrix and on its factorization | S | — | no |
 | `pyst.linalg.matrix_power(a, n)` for a sparse `a` | exclude | Repeated `@` covers the rare uses; powers fill in quickly | S | — | no |
@@ -136,7 +136,7 @@ belongs to `pyst.io` (L1); dense banded and structured matrices belong to `pyst.
   writable `data`; `a.T` as a free reverse graph; `from_coordinates` and `from_components` for edge
   lists and neighbour lists; `pyst.sum(a, axis=)` and `pyst.sum(a != 0, axis=)` for weighted and
   unweighted degrees; `maximum(a, a.T)` and `a + a.T` for symmetrization; `drop_zeros`;
-  `pyst.linalg.partial_eig(hermitian=True)` with `sigma` for Laplacian spectra; sparse `@` with vectors for power
+  `pyst.linalg.partial_eig(structure="hermitian")` with `sigma` for Laplacian spectra; sparse `@` with vectors for power
   iteration.
 - **L2 `pyst.ode`**: sparse Jacobians assembled with `from_coordinates` on a fixed pattern;
   `M - h·γ·J` with sparse `+`, `-` and scalar `*`, keeping explicit zeros so the pattern stays
@@ -166,11 +166,11 @@ belongs to `pyst.io` (L1); dense banded and structured matrices belong to `pyst.
   `pyst.concat` along columns; `x @ x.T` for co-occurrence and cosine similarity; `astype` to
   `float32`.
 - **L4 `pyst.embed`**: `pyst.linalg.partial_svd` with both methods on `SparseMatrix` and on
-  `LinearOperator` (centred data for PCA of sparse input); `pyst.linalg.partial_eig(hermitian=True)` for spectral
+  `LinearOperator` (centred data for PCA of sparse input); `pyst.linalg.partial_eig(structure="hermitian")` for spectral
   embedding; column means; sparse `@` with dense blocks.
 - **L4 `pyst.cluster`, `pyst.learn`**: neighbour graphs built with `from_components` from k-d tree
   results; symmetrization with `pyst.maximum(a, a.T)`; thresholding with comparisons and
-  `drop_zeros`; degree normalization with broadcast `*` and `/`; `pyst.linalg.partial_eig(hermitian=True)` with
+  `drop_zeros`; degree normalization with broadcast `*` and `/`; `pyst.linalg.partial_eig(structure="hermitian")` with
   `sigma` or `which` for normalized Laplacians in spectral clustering; feature scaling of sparse
   inputs with `pyst.max(abs(x), axis=0)` and broadcast `/`; `x @ w` and `x @ y.T` for linear models
   and pairwise similarities.
