@@ -5,9 +5,12 @@
  * section 7).
  */
 
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 
+#include "special/approx.hpp"
 #include "special/batch.hpp"
 #include "special/double_double.hpp"
 #include "special/special.hpp"
@@ -19,6 +22,8 @@ namespace {
 constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
 constexpr double kTiny = 1e-300;
 constexpr int kMaxTerms = 2'000'000;
+/** Parameters a up to which 1 - I comes from complement_small_a for x <= 1/2 and b x <= 1. */
+constexpr double kSmallA = 1e-6;
 
 /**
  * log(z^a (1 - z)^b / (a B(a, b))) with z and 1 - z both given exactly; with `full`, log a is a
@@ -68,15 +73,16 @@ DD log_fraction(double a, double b, DD z, double tolerance) {
 }
 
 /**
- * I_z(a, b) by its continued fraction. The float64 log a costs about |log a| ULP of I, so it is a
- * double-double for a >= 1e5 and with `exact` (the inverse, whose root amplifies the error of I
- * by about 1/a). When `complement` asks for 1 - I as well and I exceeds 1/2, the error of I is
- * amplified by I / (1 - I): log a is then a double-double too, and above 0.999 (small a below
- * the mean) the fraction also runs on to a relative change of 1e-30.
+ * I_z(a, b) by its continued fraction. The float64 log a costs about |log a| / 2 ULP of I, so it
+ * is a double-double for a >= 1e5, for a >= 8 when b <= 1e-6 (where the other terms of the
+ * prefix are exact enough for it to reach 4 ULP), and with `exact` (the inverse, whose root
+ * amplifies the error of I by about 1/a). When `complement` asks for 1 - I as well and I exceeds
+ * 1/2, the error of I is amplified by I / (1 - I): log a is then a double-double too, and above
+ * 0.999 (small a below the mean) the fraction also runs on to a relative change of 1e-30.
  */
 DD fraction(double a, double b, DD z, DD one_minus_z, bool complement, bool exact) {
     DD log_h = log_fraction(a, b, z, 1e-20);
-    bool full = exact || a >= 1e5;
+    bool full = exact || a >= 1e5 || (a >= 8.0 && b <= kSmallA);
     DD i = exp_dd(log_prefix_dd(a, b, z, one_minus_z, full) + log_h);
     if (complement && i.hi > 0.5) {
         if (i.hi > 0.999) {
@@ -94,12 +100,75 @@ struct Pair {
 };
 
 /**
+ * psi(z) in double-double for z = hi + lo >= 1: the upward shift
+ * psi(z) = psi(z + n) - sum_(j < n) 1 / (z + j) to z + n >= 16, then the asymptotic series
+ * log z - 1 / (2z) - sum_(k = 1..8) B_2k / (2k z^2k), whose next term is below 7e-22.
+ */
+DD digamma_dd(DD z) {
+    DD shift{0.0, 0.0};
+    while (z.hi < 16.0) {
+        shift = shift + DD{1.0, 0.0} / z;
+        z = z + 1.0;
+    }
+    double w = 1.0 / (z.hi * z.hi);
+    // B_2k / (2k) for k = 1 .. 8.
+    constexpr std::array<double, 8> kBernoulli{1.0 / 12.0,   -1.0 / 120.0,    1.0 / 252.0,
+                                               -1.0 / 240.0, 1.0 / 132.0,     -691.0 / 32760.0,
+                                               1.0 / 12.0,   -3617.0 / 8160.0};
+    double tail = kBernoulli[7];
+    for (std::size_t k = 7; k-- > 0;) {
+        tail = std::fma(tail, w, kBernoulli[k]);
+    }
+    return log_dd(z) - DD{0.5, 0.0} / z - tail * w - shift;
+}
+
+/**
+ * 1 - I_x(a, b) for a <= 1e-6, x <= 1/2 and b x <= 1, where I is close to 1 below the mean and
+ * no form of I has the absolute accuracy that 1 - I, about a E_1(b x) or a (-log x - psi(b)),
+ * needs; above the mean the continued fraction of I_(1-x)(b, a) converges only for b x > 1.
+ * From the series I = x^a G (1 + a S), G = Gamma(a + b) / (Gamma(1 + a) Gamma(b)),
+ * S = sum_(n >= 1) (1 - b)_n x^n / (n! (n + a)) (DLMF 8.17.7; its first-order form in a is
+ * DiDonato and Morris's APSER, ACM TOMS 18, 1992): 1 - I = -expm1(L) - e^L a S with
+ * L = a log x + log G and
+ * log G = -log1p(a / b) + log Gamma(1 + a + b) - log Gamma(1 + a) - log Gamma(1 + b)
+ *       = -log1p(a / b) + a (psi(1 + b) + euler) + a^2 / 2 (psi'(1 + b) - zeta(2))
+ *         + a^3 / 6 (psi''(1 + b) + 2 zeta(3)) + O(a^4).
+ * The polygamma functions at 1 + b are bounded by their values at 1, so the neglected terms are
+ * below 1e-24 a, while 1 - I exceeds 0.2 a. For b x near 1, log x + psi(1 + b) and the two
+ * terms of 1 - I cancel by a few digits, so psi, L and S are double-doubles.
+ */
+double complement_small_a(double a, double b, double x) {
+    constexpr double kZeta2 = 1.6449340668482264;
+    constexpr double kTwoZeta3 = 2.4041138063191885;
+    DD inner = log_dd(x) + digamma_dd(two_sum(1.0, b)) + kEulerDd;
+    double higher =
+        0.5 * a * a *
+        ((polygamma(1.0, 1.0 + b) - kZeta2) + a / 3.0 * (polygamma(2.0, 1.0 + b) + kTwoZeta3));
+    DD l = inner * a - std::log1p(a / b) + higher;
+    DD term{1.0, 0.0};
+    DD s{0.0, 0.0};
+    for (double n = 1; n < 200; ++n) {
+        term = term * two_sum(n, -b) * x / n;
+        DD t = term / two_sum(n, a);
+        s = s + t;
+        if (std::fabs(t.hi) <= 1e-32 * std::fabs(s.hi)) {
+            break;
+        }
+    }
+    return to_double(-expm1_dd(l) - exp_dd(l) * s * a);
+}
+
+/**
  * I_x(a, b) and its complement; the one selected by `upper` has its full relative accuracy, and
  * `exact` takes the prefix in double-double throughout.
  */
 Pair beta_pair(double a, double b, double x, bool upper, bool exact) {
     DD z{x, 0.0};
     DD w = two_sum(1.0, -x);
+    if (upper && !exact && a <= kSmallA && x <= 0.5 && b * x <= 1.0) {
+        double j = complement_small_a(a, b, x);
+        return {DD{1.0, 0.0} - j, DD{j, 0.0}};
+    }
     if (x < a / (a + b)) {
         DD i = fraction(a, b, z, w, upper, exact);
         return {i, DD{1.0, 0.0} - i};
