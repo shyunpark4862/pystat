@@ -356,9 +356,9 @@ nb::object iterative_result(const sp::IterativeResult& r, const char* function, 
                                         " iterations (residual norm " +
                                         linalg_args::short_number(r.residual_norm) + ")",
                                     std::string("and hold the last iterate; ") + fix);
-    nb::object cls = nb::module_::import_("pystat.sparse.results").attr("IterativeResult");
-    return cls(to_python(NDArray(r.x)), nb::bool_(r.converged), nb::int_(r.iterations),
-               nb::float_(r.residual_norm));
+    static const nb::handle cls = result_class("pystat.sparse.results", "IterativeResult");
+    return named_tuple(cls, {to_python(NDArray(r.x)), nb::bool_(r.converged),
+                             nb::int_(r.iterations), nb::float_(r.residual_norm)});
 }
 
 /** A zero-dimensional zero of dtype d. */
@@ -486,6 +486,16 @@ la::LinearMap dense_map(const NDArray& a_in, DType d) {
  * (for preconditioners) a Factor. A LinearOperator keeps a reference to the Python object; its
  * products take the GIL themselves, so the methods may run with the GIL released.
  */
+namespace {
+
+/** pystat.sparse.LinearOperator, looked up once. */
+nb::handle linear_operator_class() {
+    static const nb::handle cls = result_class("pystat.sparse", "LinearOperator");
+    return cls;
+}
+
+} // namespace
+
 la::Operator operator_arg(nb::handle h, const char* function, const char* name, bool allow_factor) {
     la::Operator op;
     if (is_sparse(h)) {
@@ -526,8 +536,7 @@ la::Operator operator_arg(nb::handle h, const char* function, const char* name, 
         };
         return op;
     }
-    nb::object cls = nb::module_::import_("pystat.sparse").attr("LinearOperator");
-    if (nb::isinstance(h, cls)) {
+    if (nb::isinstance(h, linear_operator_class())) {
         nb::tuple shape = nb::borrow<nb::tuple>(h.attr("shape"));
         op.rows = nb::cast<std::int64_t>(shape[0]);
         op.cols = nb::cast<std::int64_t>(shape[1]);
@@ -564,8 +573,7 @@ std::string array_hint(nb::handle value, const std::string& name) {
                "pyst.sparse.to_dense(" +
                name + ")";
     }
-    nb::object cls = nb::module_::import_("pystat.sparse").attr("LinearOperator");
-    if (nb::isinstance(value, cls)) {
+    if (nb::isinstance(value, linear_operator_class())) {
         return "; a LinearOperator gives only products: apply it as " + name + " @ v";
     }
     return "; convert with pyst.array(" + name + ") or pyst.asarray(" + name + ")";
@@ -899,8 +907,8 @@ void bind_sparse(nb::module_& parent) {
             NDArray sign, value;
             sp::Factor factor = factor_arg(f, "factor_logdet");
             without_gil([&] { sp::factor_logdet(factor, sign, value); });
-            nb::object cls = nb::module_::import_("pystat.linalg.results").attr("LogDet");
-            return cls(first_to_python(sign), first_to_python(value));
+            static const nb::handle cls = result_class("pystat.linalg.results", "LogDet");
+            return named_tuple(cls, {first_to_python(sign), first_to_python(value)});
         },
         nb::arg("factor"), "Sign and logarithm of |det(a)| from a factorization of a.");
 

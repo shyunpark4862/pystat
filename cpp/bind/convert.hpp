@@ -90,9 +90,9 @@ nb::object elementwise_result(const NDArray& r, bool all_scalar);
 nb::tuple sequence_arg(nb::handle value, const char* function, const char* parameter);
 
 /**
- * The class `name` of the Python module `module` (a named tuple of a results module), imported
- * on the first call. The reference is kept for the life of the process, so a call site keeps the
- * handle in a function-local static and later calls skip the import.
+ * The class `name` of the Python module `module` (such as a named tuple of a results module),
+ * imported on the first call. The reference is kept for the life of the process, so a call site
+ * keeps the handle in a function-local static and later calls skip the import.
  */
 nb::handle result_class(const char* module, const char* name);
 
