@@ -133,6 +133,40 @@ def _one_dimensional_cases():
     ]
 
 
+LONG = [2**16, 2**20, 2**22]
+
+
+def _long_cases():
+    # One long row: the transform itself has to run in parallel at the default thread count.
+    w = threads()
+    return [
+        _case(
+            "fft complex128 long",
+            LONG,
+            _complex(),
+            lambda d: lambda: T.fft(d[1]),
+            lambda d: lambda: sf.fft(d[0], workers=w),
+            lambda d: lambda: np.fft.fft(d[0]),
+        ),
+        _case(
+            "ifft complex128 long",
+            LONG,
+            _complex(),
+            lambda d: lambda: T.ifft(d[1]),
+            lambda d: lambda: sf.ifft(d[0], workers=w),
+            lambda d: lambda: np.fft.ifft(d[0]),
+        ),
+        _case(
+            "rfft float64 long",
+            LONG,
+            _real(),
+            lambda d: lambda: T.rfft(d[1]),
+            lambda d: lambda: sf.rfft(d[0], workers=w),
+            lambda d: lambda: np.fft.rfft(d[0]),
+        ),
+    ]
+
+
 def _trigonometric_cases():
     w = threads()
     result = []
@@ -273,4 +307,9 @@ def _multi_dimensional_cases():
 
 
 def cases() -> list[Case]:
-    return _one_dimensional_cases() + _trigonometric_cases() + _multi_dimensional_cases()
+    return (
+        _one_dimensional_cases()
+        + _long_cases()
+        + _trigonometric_cases()
+        + _multi_dimensional_cases()
+    )

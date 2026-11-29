@@ -97,12 +97,7 @@ void complex_rows(const NDArray& src, const NDArray& dst, std::int64_t n, bool i
     C* out = reinterpret_cast<C*>(dst.data());
     each_row(n == 0 ? 0 : dst.size() / n, n, [&](std::int64_t r) {
         C* row = out + r * n;
-        p->execute(in + r * n, row, inverse, scratch<C, 0>(p->work_size()));
-        if (f != T(1)) {
-            for (std::int64_t i = 0; i < n; ++i) {
-                row[i] *= f;
-            }
-        }
+        p->execute(in + r * n, row, inverse, scratch<C, 0>(p->work_size()), 1, f);
     });
 }
 

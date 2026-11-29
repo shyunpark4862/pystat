@@ -55,9 +55,11 @@ void real_rows(RealKind kind, const NDArray& src, const NDArray& dst, std::int64
             T* row = reinterpret_cast<T*>(dst.data()) + r * n;
             p->inverse(in, row, work);
             if (f != T(1)) {
-                for (std::int64_t j = 0; j < n; ++j) {
-                    row[j] *= f;
-                }
+                each_range(n, [&](std::int64_t lo, std::int64_t hi) {
+                    for (std::int64_t j = lo; j < hi; ++j) {
+                        row[j] *= f;
+                    }
+                });
             }
             return;
         }
@@ -66,16 +68,25 @@ void real_rows(RealKind kind, const NDArray& src, const NDArray& dst, std::int64
         p->forward(in, row, work);
         if (kind == RealKind::Half) {
             if (f != T(1)) {
-                for (std::int64_t k = 0; k < half; ++k) {
-                    row[k] *= f;
-                }
+                each_range(half, [&](std::int64_t lo, std::int64_t hi) {
+                    for (std::int64_t k = lo; k < hi; ++k) {
+                        row[k] *= f;
+                    }
+                });
             }
             return;
         }
-        // The other half from the first, backwards so that every value read is still unchanged.
-        for (std::int64_t k = n - 1; k >= 0; --k) {
-            row[k] = full_value(row, 1, k, n, inverse, f);
-        }
+        // The other half from the first, which is rewritten after it has been read.
+        each_range(n - half, [&](std::int64_t lo, std::int64_t hi) {
+            for (std::int64_t k = half + lo; k < half + hi; ++k) {
+                row[k] = full_value(row, 1, k, n, inverse, f);
+            }
+        });
+        each_range(half, [&](std::int64_t lo, std::int64_t hi) {
+            for (std::int64_t k = lo; k < hi; ++k) {
+                row[k] = full_value(row, 1, k, n, inverse, f);
+            }
+        });
     });
 }
 

@@ -3,8 +3,8 @@
  * @file
  * One-dimensional complex FFT plans (docs/design/fft.md): Stockham autosort with radices 2, 3, 4
  * and 5 and generic odd radices, Bluestein's algorithm for lengths with a large prime factor.
- * Plans are cached per length and precision; executing one is single-threaded, so batches can
- * run inside parallel loops.
+ * Plans are cached per length and precision. A long single row runs in parallel blocks (on the
+ * calling thread inside another parallel loop), so batches can run inside parallel loops.
  */
 
 #pragma once
@@ -30,9 +30,11 @@ public:
      * out = DFT(in) (forward, exponent -2πi jk/n) or the unscaled inverse (+2πi), for `count`
      * interleaved columns: value j of column b is in[j count + b] and out[j count + b]. Each
      * column gets the bits of a transform of that column alone. `in` and `out` may alias.
-     * `work` must hold work_size() * count values.
+     * `work` must hold work_size() * count values. The result is multiplied by `scale` unless
+     * it is 1 (each value rounded once more, as by a pass over the result).
      */
-    void execute(const C* in, C* out, bool inverse, C* work, std::int64_t count = 1) const;
+    void execute(const C* in, C* out, bool inverse, C* work, std::int64_t count = 1,
+                 T scale = T(1)) const;
 
     /**
      * execute for `count` neighbouring columns of strided arrays: value j of column b is
@@ -60,16 +62,26 @@ private:
     };
 
     /** The lanes of one stage: value index i of lane l at src[i ls + l] and dst[i ld + l], with
-     * s the stage stride of the value index and w lanes. */
+     * s the stage stride of the value index and w lanes. A part of a stage (section 2, Long
+     * transforms) runs only p0 <= p < p1, reads its inputs with the distance m in place of the
+     * stage's own, and takes the twiddles of p + tw_row. */
     struct Lanes {
         std::int64_t s;
         std::int64_t w;
         std::int64_t ls;
         std::int64_t ld;
+        std::int64_t m = 0; // 0: the stage's m
+        std::int64_t p0 = 0;
+        std::int64_t p1 = -1; // -1: the stage's m
+        std::int64_t tw_row = 0;
     };
 
     void stockham(const C* in, std::int64_t in_stride, C* out, std::int64_t out_stride,
                   std::int64_t count, bool inverse, C* work) const;
+    void columns(std::size_t first, std::size_t last, std::int64_t base, const C* in,
+                 std::int64_t in_stride, C* out, std::int64_t out_stride, std::int64_t count,
+                 bool inverse, C* work) const;
+    void split_row(const C* in, C* out, bool inverse, C* work, T scale) const;
     template <class V, bool Tw>
     static void run_pack(const Stage& st, const Lanes& l, const C* src, C* dst, const C* tw,
                          T sign);
@@ -78,6 +90,10 @@ private:
     std::int64_t n_;
     std::int64_t work_ = 0;
     std::vector<Stage> stages_;
+    // Long rows: the first split_ stages (radices of product base_) and the others run as two
+    // passes over blocks of independent groups; 0 when the row runs stage by stage.
+    std::size_t split_ = 0;
+    std::int64_t base_ = 1;
     // Bluestein: chirp w_k = exp(-πi k²/n), the transform of its conjugate padded to m.
     bool bluestein_ = false;
     std::int64_t m_ = 0;
@@ -117,6 +133,10 @@ public:
     std::int64_t work_size() const { return work_; }
 
 private:
+    /** The separation of the pairs k, h - k for k0 <= k < k1 of the half-length spectrum. */
+    void separate(C* out, std::int64_t k0, std::int64_t k1, std::int64_t h,
+                  std::int64_t count) const;
+
     std::int64_t n_;
     std::int64_t work_ = 0;
     std::shared_ptr<const Plan<T>> complex_;

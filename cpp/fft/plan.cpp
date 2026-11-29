@@ -13,12 +13,40 @@
 #include <map>
 #include <mutex>
 
+#include "base/thread_pool.hpp"
+#include "fft/common.hpp"
 #include "special/approx.hpp"
 #include "special/complex_dd.hpp"
 
 namespace pyst::fft {
 
 namespace {
+
+// Rows of at least this many values run in two passes over blocks of groups (section 2, Long
+// transforms): below it a row stays in the core's cache and the passes only cost the pool.
+constexpr std::int64_t kSplitLength = std::int64_t{1} << 15;
+
+/** Groups per block of a pass of a long row: as many as `cap` (wider blocks read and write longer
+ * runs of each strided line), as few as 8 (128 or more bytes, whole cache lines), and few enough
+ * for about four blocks per thread. The blocks only distribute the work. */
+std::int64_t split_width(std::int64_t groups, std::int64_t cap) {
+    std::int64_t want = 4 * static_cast<std::int64_t>(num_threads());
+    std::int64_t w = cap;
+    while (w > 8 && (groups + w - 1) / w < want) {
+        w /= 2;
+    }
+    return w;
+}
+
+/** A thread's buffer number `slot` of at least `size` values. */
+template <class C, int Slot>
+C* local_buffer(std::int64_t size) {
+    thread_local std::vector<C> buffer;
+    if (static_cast<std::int64_t>(buffer.size()) < size) {
+        buffer.resize(static_cast<std::size_t>(size));
+    }
+    return buffer.data();
+}
 
 // Prime factors above this go to Bluestein's algorithm, whose cost is three transforms of a
 // length of at least 2n - 1 points with factors 2, 3 and 5.
@@ -213,6 +241,8 @@ struct Geo {
     std::int64_t w;
     std::int64_t ls;
     std::int64_t ld;
+    std::int64_t p0; // the stage runs for p0 <= p < p1
+    std::int64_t p1;
 };
 
 /**
@@ -227,7 +257,7 @@ void stage_small(const C* __restrict src, C* __restrict dst, std::int64_t m, con
     const std::int64_t s = g.s;
     const std::int64_t sm = s * m * g.ls;
     const std::int64_t so = s * g.ld;
-    for (std::int64_t p = 0; p < m; ++p) {
+    for (std::int64_t p = g.p0; p < g.p1; ++p) {
         Twiddle<T, V::lanes> w[R > 1 ? R - 1 : 1];
         for (int u = 1; u < R; ++u) {
             w[u - 1] = Twiddle<T, V::lanes>(tw[p * (R - 1) + (u - 1)]);
@@ -315,7 +345,7 @@ void stage8(const C* __restrict src, C* __restrict dst, std::int64_t m, const Ge
     const std::int64_t sm = s * m * g.ls;
     const std::int64_t so = s * g.ld;
     const T h = static_cast<T>(0.70710678118654752440); // 1 / √2
-    for (std::int64_t p = 0; p < m; ++p) {
+    for (std::int64_t p = g.p0; p < g.p1; ++p) {
         Twiddle<T, V::lanes> w[7];
         for (int u = 0; u < 7; ++u) {
             w[u] = Twiddle<T, V::lanes>(tw[p * 7 + u]);
@@ -364,7 +394,7 @@ void stage7(const C* __restrict src, C* __restrict dst, std::int64_t m, const Ge
     const T s1 = static_cast<T>(0.78183148246802980871) * sign;
     const T s2 = static_cast<T>(0.97492791218182360702) * sign;
     const T s3 = static_cast<T>(0.43388373911755812048) * sign;
-    for (std::int64_t p = 0; p < m; ++p) {
+    for (std::int64_t p = g.p0; p < g.p1; ++p) {
         Twiddle<T, V::lanes> w[6];
         for (int u = 0; u < 6; ++u) {
             w[u] = Twiddle<T, V::lanes>(tw[p * 6 + u]);
@@ -428,7 +458,7 @@ void stage_odd(const C* __restrict src, C* __restrict dst, std::int64_t m, const
             d[u - 1][k - 1] = sn[u * k % R];
         }
     }
-    for (std::int64_t p = 0; p < m; ++p) {
+    for (std::int64_t p = g.p0; p < g.p1; ++p) {
         Twiddle<T, V::lanes> w[R - 1];
         for (int u = 0; u < R - 1; ++u) {
             w[u] = Twiddle<T, V::lanes>(tw[p * (R - 1) + u]);
@@ -476,7 +506,7 @@ void stage_generic(const C* __restrict src, C* __restrict dst, int r, std::int64
     const int h = (r - 1) / 2;
     V sum[kLargestRadix / 2];
     V dif[kLargestRadix / 2];
-    for (std::int64_t p = 0; p < m; ++p) {
+    for (std::int64_t p = g.p0; p < g.p1; ++p) {
         Twiddle<T, V::lanes> w[kLargestRadix - 1];
         for (int u = 0; u < r - 1; ++u) {
             w[u] = Twiddle<T, V::lanes>(tw[p * (r - 1) + u]);
@@ -602,39 +632,56 @@ Plan<T>::Plan(std::int64_t n) : n_(n) {
         rest /= r;
     }
     work_ = n;
+    if (n >= kSplitLength && stages_.size() >= 2) {
+        // The split whose two group lengths are closest: both passes keep a block of groups in
+        // the core's cache.
+        std::int64_t best = n;
+        std::int64_t prod = 1;
+        for (std::size_t i = 0; i + 1 < stages_.size(); ++i) {
+            prod *= stages_[i].radix;
+            std::int64_t larger = std::max(prod, n / prod);
+            if (larger < best) {
+                best = larger;
+                split_ = i + 1;
+                base_ = prod;
+            }
+        }
+    }
 }
 
 template <class T>
 template <class V, bool Tw>
 void Plan<T>::run_pack(const Stage& st, const Lanes& l, const C* src, C* dst, const C* tw, T sign) {
-    Geo g{l.s, l.w, l.ls, l.ld};
+    Geo g{l.s, l.w, l.ls, l.ld, l.p0, l.p1 < 0 ? st.m : l.p1};
+    const std::int64_t m = l.m > 0 ? l.m : st.m;
+    tw += l.tw_row * (st.radix - 1);
     switch (st.radix) {
     case 2:
-        stage_small<V, Tw, 2>(src, dst, st.m, g, tw, sign);
+        stage_small<V, Tw, 2>(src, dst, m, g, tw, sign);
         break;
     case 3:
-        stage_small<V, Tw, 3>(src, dst, st.m, g, tw, sign);
+        stage_small<V, Tw, 3>(src, dst, m, g, tw, sign);
         break;
     case 4:
-        stage_small<V, Tw, 4>(src, dst, st.m, g, tw, sign);
+        stage_small<V, Tw, 4>(src, dst, m, g, tw, sign);
         break;
     case 5:
-        stage_small<V, Tw, 5>(src, dst, st.m, g, tw, sign);
+        stage_small<V, Tw, 5>(src, dst, m, g, tw, sign);
         break;
     case 7:
-        stage7<V, Tw>(src, dst, st.m, g, tw, sign);
+        stage7<V, Tw>(src, dst, m, g, tw, sign);
         break;
     case 8:
-        stage8<V, Tw>(src, dst, st.m, g, tw, sign);
+        stage8<V, Tw>(src, dst, m, g, tw, sign);
         break;
     case 11:
-        stage_odd<V, Tw, 11>(src, dst, st.m, g, tw, sign, st.cs.data(), st.sn.data());
+        stage_odd<V, Tw, 11>(src, dst, m, g, tw, sign, st.cs.data(), st.sn.data());
         break;
     case 13:
-        stage_odd<V, Tw, 13>(src, dst, st.m, g, tw, sign, st.cs.data(), st.sn.data());
+        stage_odd<V, Tw, 13>(src, dst, m, g, tw, sign, st.cs.data(), st.sn.data());
         break;
     default:
-        stage_generic<V, Tw>(src, dst, st.radix, st.m, g, tw, sign, st.cs.data(), st.sn.data());
+        stage_generic<V, Tw>(src, dst, st.radix, m, g, tw, sign, st.cs.data(), st.sn.data());
         break;
     }
 }
@@ -700,30 +747,122 @@ void Plan<T>::stockham(const C* in, std::int64_t in_stride, C* out, std::int64_t
         }
         return;
     }
-    // Strided output: the stages between the first and the last alternate between two
-    // interleaved buffers.
+    columns(0, stages, 1, in, in_stride, out, out_stride, count, inverse, work);
+}
+
+template <class T>
+void Plan<T>::columns(std::size_t first, std::size_t last, std::int64_t base, const C* in,
+                      std::int64_t in_stride, C* out, std::int64_t out_stride, std::int64_t count,
+                      bool inverse, C* work) const {
+    // Stages first .. last - 1 of `count` strided columns, each a transform of length n / base
+    // whose stage strides are those of the plan divided by base: the stages between the first
+    // and the last alternate between two interleaved buffers.
+    std::int64_t len = n_ / base;
+    std::int64_t n = len * count;
+    auto lanes = [&](std::size_t si, std::int64_t ls, std::int64_t ld) {
+        std::int64_t s = stages_[si].s / base;
+        if (ls == count && ld == count) {
+            return Lanes{1, s * count, s * count, s * count};
+        }
+        return Lanes{s, count, ls, ld};
+    };
     C* buffer[2] = {work, work + n};
     const C* src = in;
     std::int64_t ls = in_stride;
-    if (stages == 1 && in == out) {
-        for (std::int64_t j = 0; j < n_; ++j) {
+    if (last - first == 1 && in == out) {
+        for (std::int64_t j = 0; j < len; ++j) {
             std::copy(in + j * in_stride, in + j * in_stride + count, work + j * count);
         }
         src = work;
         ls = count;
     }
-    for (std::size_t si = 0; si < stages; ++si) {
-        bool last = si + 1 == stages;
-        C* dst = last ? out : buffer[si % 2];
-        run_stage(stages_[si], lanes(si, ls, last ? out_stride : count), src, dst, inverse);
+    for (std::size_t si = first; si < last; ++si) {
+        bool closing = si + 1 == last;
+        C* dst = closing ? out : buffer[(si - first) % 2];
+        run_stage(stages_[si], lanes(si, ls, closing ? out_stride : count), src, dst, inverse);
         src = dst;
         ls = count;
     }
 }
 
 template <class T>
-void Plan<T>::execute(const C* in, C* out, bool inverse, C* work, std::int64_t count) const {
+void Plan<T>::split_row(const C* in, C* out, bool inverse, C* work, T scale) const {
+    // With S = base_ the product of the first split_ radices and M = n / S, the first split_
+    // stages are M independent groups: group g reads in[g + M t] for t < S and, through every
+    // stage, touches the values q + s (g + M a) of that stage's buffers (q < s, its stride s),
+    // ending in the S values from S g on. The later stages are S independent columns of the
+    // M x S matrix those form, column c at c + S k, each a transform of length M. Blocks of
+    // groups, then blocks of columns, run in parallel, each through all of its stages in local
+    // buffers; every value goes through the operations of the stage-by-stage row, so the bits
+    // do not depend on the blocks or the thread count.
+    const std::int64_t big = base_;
+    const std::int64_t len = n_ / big;
+    const std::size_t split = split_;
+    C* mid = work;
+    // Measured at 2^16 to 2^22 points: at one thread 256 groups per block take half the time of
+    // 16 (the strided reads come in longer runs), at ten threads narrower blocks keep every
+    // thread busy; blocks of columns gain nothing beyond 32.
+    std::int64_t width = split_width(len, 256);
+    std::int64_t groups = (len + width - 1) / width;
+    parallel_for(groups, [&](std::int64_t block) {
+        std::int64_t g0 = block * width;
+        std::int64_t w = std::min(width, len - g0);
+        // Locally, value q + s (g0 + c + M a) of a stage's buffer is at q + s (c + w a).
+        C* local[2] = {nullptr, nullptr};
+        if (split > 1) {
+            local[0] = local_buffer<C, 0>(big * w);
+            local[1] = local_buffer<C, 1>(big * w);
+        }
+        const C* src = in;
+        for (std::size_t si = 0; si < split; ++si) {
+            const Stage& st = stages_[si];
+            std::int64_t s = st.s;
+            std::int64_t reps = st.m / len;
+            bool closing = si + 1 == split;
+            C* dst = closing ? mid + big * g0 : local[si % 2];
+            for (std::int64_t a = 0; a < reps; ++a) {
+                Lanes l{1, s, s, s};
+                l.p0 = w * a;
+                l.p1 = w * a + w;
+                l.tw_row = g0 + len * a - w * a;
+                // The first stage reads the row itself: p = c + w a is in[g0 + c + M a + t m].
+                l.m = si == 0 ? st.m : w * reps;
+                const C* from = si == 0 ? src + g0 + len * a - w * a : src;
+                run_stage(st, l, from, dst, inverse);
+            }
+            src = dst;
+        }
+    });
+    std::int64_t cols = split_width(big, 32);
+    std::int64_t blocks = (big + cols - 1) / cols;
+    parallel_for(blocks, [&](std::int64_t block) {
+        std::int64_t c0 = block * cols;
+        std::int64_t w = std::min(cols, big - c0);
+        C* buf = local_buffer<C, 2>(2 * len * w);
+        columns(split, stages_.size(), big, mid + c0, big, out + c0, big, w, inverse, buf);
+        if (scale != T(1)) {
+            for (std::int64_t k = 0; k < len; ++k) {
+                for (C* v = out + c0 + big * k; v < out + c0 + big * k + w; ++v) {
+                    *v *= scale;
+                }
+            }
+        }
+    });
+}
+
+template <class T>
+void Plan<T>::execute(const C* in, C* out, bool inverse, C* work, std::int64_t count,
+                      T scale) const {
+    if (split_ > 0 && count == 1 && !bluestein_) {
+        split_row(in, out, inverse, work, scale);
+        return;
+    }
     execute_strided(in, count, out, count, count, inverse, work);
+    if (scale != T(1)) {
+        for (std::int64_t i = 0; i < n_ * count; ++i) {
+            out[i] *= scale;
+        }
+    }
 }
 
 template <class T>
@@ -738,6 +877,10 @@ void Plan<T>::execute_strided(const C* in, std::int64_t in_stride, C* out, std::
         return;
     }
     if (!bluestein_) {
+        if (split_ > 0 && count == 1 && in_stride == 1 && out_stride == 1) {
+            split_row(in, out, inverse, work, T(1));
+            return;
+        }
         stockham(in, in_stride, out, out_stride, count, inverse, work);
         return;
     }
@@ -846,7 +989,19 @@ void RealPlan<T>::forward(const T* in, C* out, C* work, std::int64_t count) cons
         out[c] = C(z0.real() + z0.imag(), T(0));
         out[h * count + c] = C(z0.real() - z0.imag(), T(0));
     }
-    for (std::int64_t k = 1; 2 * k <= h; ++k) {
+    // The pairs k, h - k are independent: a long single row separates them in parallel ranges.
+    detail::each_range(count == 1 ? h / 2 : 0, [&](std::int64_t lo, std::int64_t hi) {
+        separate(out, lo + 1, hi + 1, h, count);
+    });
+    if (count > 1) {
+        separate(out, 1, h / 2 + 1, h, count);
+    }
+}
+
+template <class T>
+void RealPlan<T>::separate(C* out, std::int64_t k0, std::int64_t k1, std::int64_t h,
+                           std::int64_t count) const {
+    for (std::int64_t k = k0; k < k1; ++k) {
         std::int64_t j = h - k;
         C w = twiddle_[static_cast<std::size_t>(k)];
         C* xk = out + k * count;
@@ -892,14 +1047,22 @@ void RealPlan<T>::inverse(const C* in, T* out, C* work, std::int64_t count) cons
     // length h is n (x_(2j) + i x_(2j+1)): written straight into a single real row, unpacked
     // for columns.
     std::int64_t h = n / 2;
-    for (std::int64_t k = 0; k < h; ++k) {
-        C w = std::conj(twiddle_[static_cast<std::size_t>(k)]);
-        for (std::int64_t c = 0; c < count; ++c) {
-            C a = k == 0 ? C(in[c].real(), T(0)) : in[k * count + c];
-            C b = std::conj(k == 0 ? C(in[h * count + c].real(), T(0)) : in[(h - k) * count + c]);
-            C d = mul(a - b, w);
-            work[k * count + c] = (a + b) + C(-d.imag(), d.real());
+    auto combine = [&](std::int64_t k0, std::int64_t k1) {
+        for (std::int64_t k = k0; k < k1; ++k) {
+            C w = std::conj(twiddle_[static_cast<std::size_t>(k)]);
+            for (std::int64_t c = 0; c < count; ++c) {
+                C a = k == 0 ? C(in[c].real(), T(0)) : in[k * count + c];
+                C b =
+                    std::conj(k == 0 ? C(in[h * count + c].real(), T(0)) : in[(h - k) * count + c]);
+                C d = mul(a - b, w);
+                work[k * count + c] = (a + b) + C(-d.imag(), d.real());
+            }
         }
+    };
+    if (count == 1) {
+        detail::each_range(h, combine);
+    } else {
+        combine(0, h);
     }
     if (count == 1) {
         complex_->execute(work, reinterpret_cast<C*>(out), true, work + 2 * h);

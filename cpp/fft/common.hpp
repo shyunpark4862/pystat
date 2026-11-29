@@ -68,6 +68,20 @@ inline std::int64_t lines_per_block(std::int64_t count, std::int64_t values_per_
     return std::max<std::int64_t>({per, (kMinBlockValues + v - 1) / v, 1});
 }
 
+/** Run f(begin, end) over [0, count) in parallel ranges: the elementwise passes over one long
+ * row (scaling, separation, symmetry), whose values are each computed alone. */
+template <class F>
+void each_range(std::int64_t count, F f) {
+    if (count < kSerialValues) {
+        f(std::int64_t{0}, count);
+        return;
+    }
+    std::int64_t threads = num_threads();
+    std::int64_t per = std::max((count + 4 * threads - 1) / (4 * threads), kMinBlockValues);
+    std::int64_t blocks = (count + per - 1) / per;
+    parallel_for(blocks, [&](std::int64_t b) { f(b * per, std::min(count, (b + 1) * per)); });
+}
+
 /** Run f(row index) for every one of `count` rows, in parallel blocks of rows. Rows are
  * transformed independently, so the blocks may follow the thread count. */
 template <class F>

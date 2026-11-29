@@ -32,8 +32,10 @@ transforms and the algorithm of each kernel.
   alone, whatever its layout, block width or position in a block (the lane operations of a
   stage are the same for one and for many lines), so blocks of rows or lines can follow the
   thread count (about four blocks per thread, at most 2¹⁶ values each) without changing any
-  result: every result is bit-identical for any thread count and along any axis. Calls on more
-  than 2¹⁴ values release the GIL.
+  result: every result is bit-identical for any thread count and along any axis. A single long
+  row is split inside its plan (section 2, Long transforms), and the elementwise passes over it
+  (separation of the real transforms, scaling, conjugate symmetry) run in parallel ranges. Calls
+  on more than 2¹⁴ values release the GIL.
 - **Norms.** `"backward"` scales the inverse by 1/N, `"forward"` the forward transform, `"ortho"`
   both by 1/√N; for DCT and DST, N is 2(n − 1) for DCT-I, 2(n + 1) for DST-I and 2n otherwise,
   and `"ortho"` also applies the end weights that make the matrix orthogonal (√2 on the first
@@ -66,6 +68,19 @@ transforms and the algorithm of each kernel.
   register in double precision, two in single precision when the stride s is even. A twiddle is
   broadcast as (re w, re w) and (−im w, im w), so a complex product is two multiply-adds and one
   lane swap.
+- **Long transforms.** A single row of at least 2¹⁵ values runs in two passes. With S the
+  product of the first radices and M = n / S (the split whose larger part is smallest), the first
+  stages are M independent groups: group g reads x_(g + M t) for t < S, touches the values
+  q + s (g + M a) of every stage's buffer (s that stage's stride, q < s) and ends in the S values
+  from S g on; the remaining stages are S independent columns of length M of the M × S matrix
+  those form. Blocks of groups and then blocks of columns run in parallel, each through all of
+  its stages in buffers of its own (a block of w groups keeps value q + s (g₀ + c + M a) at
+  q + s (c + w a)), so the row is read and written twice instead of once per stage. Every value
+  goes through the operations of the stage-by-stage transform, so the blocks (up to 256 groups
+  and 32 columns, about four per thread) follow the thread count without changing any bit. The
+  inverse scale is applied by each block of columns. At one thread the two passes take half the
+  time of the stage-by-stage row from 2¹⁸ points on (2.6 against 5.7 ms at 2²⁰, 14 against 24
+  ms at 2²²); at ten threads 2²⁰ points take 0.45 ms.
 - **Bluestein.** A length with a prime factor above 61 becomes a cyclic convolution with the chirp
   w_k = exp(−πi k²/n) (k² reduced modulo 2n exactly): three transforms of a length m ≥ 2n − 1 with
   factors 2, 3 and 5 only, chosen by an estimated cost per radix pass (relative pass times

@@ -402,3 +402,35 @@ def test_results_do_not_depend_on_the_thread_count(rng):
         pyst.set_num_threads(threads)
     for p, q in zip(one, many, strict=True):
         assert np.array_equal(p, q)
+
+
+@pytest.mark.parametrize("n", [2**15, 2**16 * 3, 5**7, 3**10 * 4, 2 * 65537])
+def test_long_rows_have_the_bits_of_lines_in_blocks(rng, n):
+    # A single long row runs in two passes over blocks of groups (split inside the plan): it has
+    # the bits of the same line in a block along axis 0, at every thread count.
+    z = rng.standard_normal((n, 2)) + 1j * rng.standard_normal((n, 2))
+    x = z.real.copy()
+    threads = pyst.get_num_threads()
+    try:
+        for data in (z, z.astype(np.complex64), x, x.astype(np.float32)):
+            a = pyst.asarray(data)
+            row = pyst.asarray(np.ascontiguousarray(data[:, 0]))
+            calls = [lambda v, **k: F.fft(v, **k), lambda v, **k: F.ifft(v, **k)]
+            if np.isrealobj(data):
+                calls.append(lambda v, **k: F.rfft(v, **k))
+            for f in calls:
+                along = f(a, axis=0).to_numpy()[:, 0]
+                for t in (1, 3, threads):
+                    pyst.set_num_threads(t)
+                    assert np.array_equal(f(row).to_numpy(), along)
+                pyst.set_num_threads(threads)
+                want = np.fft.fft(data[:, 0].astype(np.complex128))
+                got = f(row).to_numpy()
+                if f is calls[1]:
+                    want = np.fft.ifft(data[:, 0].astype(np.complex128))
+                elif len(calls) == 3 and f is calls[2]:
+                    want = want[: n // 2 + 1]
+                tol = 1e-5 if data.dtype in (np.complex64, np.float32) else 1e-13
+                close(got, want, tol)
+    finally:
+        pyst.set_num_threads(threads)
