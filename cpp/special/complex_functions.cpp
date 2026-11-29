@@ -171,23 +171,36 @@ ComplexDd lgamma_dd(Complex z) {
     return lgamma_upper({z.real(), 0.0}, z.imag());
 }
 
-/** erf(z) by its Taylor series in double-double. */
-ComplexDd erf_taylor(Complex z) {
+/**
+ * erf(z) by its Taylor series in double-double, summed until a term falls below `tolerance` of the
+ * sum. The factor -z^2 / n of each term does not depend on the terms, so one complex product lies
+ * on the dependency chain.
+ */
+ComplexDd erf_taylor(Complex z, double tolerance) {
     ComplexDd zd = lift(z);
     ComplexDd mz2 = -(zd * zd);
     ComplexDd t = zd;
-    ComplexDd s = zd;
+    DDAccumulator re;
+    DDAccumulator im;
+    re.add(zd.re);
+    im.add(zd.im);
     double size = std::norm(z);
     for (double n = 1; n < 2000; ++n) {
-        t = divide(t * mz2, n);
+        t = t * divide(mz2, n);
         ComplexDd term = divide(t, 2 * n + 1);
-        s = s + term;
-        if (n > size && magnitude(term) < 1e-34 * magnitude(s)) {
+        re.add(term.re);
+        im.add(term.im);
+        if (n > size && magnitude(term) < tolerance * std::hypot(re.hi, im.hi)) {
             break;
         }
     }
-    return s * kTwoOverSqrtPiDd;
+    return ComplexDd{re.value(), im.value()} * kTwoOverSqrtPiDd;
 }
+
+/** erf itself needs the series to float64 accuracy (the remainder is then below 1e-8 ULP); for
+ * 1 - erf the series runs to double-double accuracy, since erfc cancels by e^(-2 Re z^2). */
+constexpr double kErfTolerance = 1e-24;
+constexpr double kErfcTolerance = 1e-34;
 
 /** erfcx(z) for Re z >= 0 and |z| >= 3.7 by Laplace's continued fraction
  * sqrt(pi) erfcx(z) = 1 / (z + (1/2) / (z + 1 / (z + (3/2) / (z + ...)))) (modified Lentz). */
@@ -226,7 +239,7 @@ ComplexDd exp_minus_square(Complex z, int& e) {
 ComplexDd erfc_right(Complex z, int& e) {
     if (taylor_region(z)) {
         e = 0;
-        return ComplexDd{{1.0, 0.0}, {0.0, 0.0}} - erf_taylor(z);
+        return ComplexDd{{1.0, 0.0}, {0.0, 0.0}} - erf_taylor(z, kErfcTolerance);
     }
     ComplexDd m = exp_minus_square(z, e);
     return m * erfcx_fraction(z);
@@ -239,7 +252,7 @@ ComplexDd erfcx_right(Complex z) {
     }
     int e = 0;
     ComplexDd m = exp_minus_square(z, e);
-    ComplexDd one_minus = ComplexDd{{1.0, 0.0}, {0.0, 0.0}} - erf_taylor(z);
+    ComplexDd one_minus = ComplexDd{{1.0, 0.0}, {0.0, 0.0}} - erf_taylor(z, kErfcTolerance);
     // exp(z^2) = 1 / exp(-z^2).
     ComplexDd inv = reciprocal(m);
     inv = {inv.re * std::ldexp(1.0, -e), inv.im * std::ldexp(1.0, -e)};
@@ -301,7 +314,7 @@ Complex erf(Complex z) {
         return -erf(-z);
     }
     if (taylor_region(z)) {
-        return lower(erf_taylor(z));
+        return lower(erf_taylor(z, kErfTolerance));
     }
     int e = 0;
     ComplexDd m = erfc_right(z, e);

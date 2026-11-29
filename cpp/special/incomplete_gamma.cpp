@@ -49,7 +49,7 @@ DD prefix_times(double a, double x, DD s, bool ext) {
  * recurrence would accumulate an error of that many ULP.
  */
 DD lower_series(double a, double x, bool ext) {
-    DD sum{1.0, 0.0};
+    DDAccumulator sum{1.0, 0.0};
     DD term{1.0, 0.0};
     for (int n = 1; n < kMaxTerms; ++n) {
         // The ratio x / (a + n) as a double-double from one division: a + n = s exactly, and the
@@ -58,7 +58,7 @@ DD lower_series(double a, double x, bool ext) {
         double q = x / d.hi;
         double q_low = q > 0 ? (std::fma(-q, d.hi, x) - q * d.lo) * (q / x) : 0.0;
         term = term * DD{q, q_low};
-        sum = sum + term;
+        sum.add(term);
         // The rest of the series is below term * r / (1 - r) for any r above the later ratios,
         // such as q; it is much more than the last term when x is close to a. Summed to the
         // accuracy of the prefix, since 1 - P serves as Q.
@@ -66,7 +66,7 @@ DD lower_series(double a, double x, bool ext) {
             break;
         }
     }
-    return prefix_times(a, x, sum, ext);
+    return prefix_times(a, x, sum.value(), ext);
 }
 
 /**

@@ -219,8 +219,50 @@ void small_argument_ik(double nu, double x, Wide& is, Wide& ks) {
     ks = normalized(to_double(kp), kscale + s * n);
 }
 
-/** e^-x I_nu and e^x K_nu, nu >= 0, x > 0, as Wide values. */
-void scaled_ik(double nu, double x, Wide& is, Wide& ks) {
+/**
+ * e^-x I_nu for x^2 <= 4 (nu + 1): the power series (x/2)^nu / Gamma(nu + 1) sum (x^2/4)^k /
+ * (k! (nu + 1)_k) has positive, fast-falling terms there, and keeps relative accuracy where the
+ * recurrence loses some.
+ */
+Wide power_series_i(double nu, double x) {
+    double quarter = 0.25 * x * x;
+    double term = 1.0;
+    double sum = 1.0;
+    for (double k = 1; k < 200; ++k) {
+        term *= quarter / (k * (nu + k));
+        sum += term;
+        if (term < 1e-17 * sum) {
+            break;
+        }
+    }
+    DD log_prefix = log_dd(0.5 * x) * nu - lgamma_dd(two_sum(nu, 1.0)) - x;
+    return from_log(log_prefix + std::log(sum));
+}
+
+/** e^x K_nu from e^x K_mu and e^x K_(mu+1), nu = n + mu, by the upward recurrence
+ * K_(k+1) = (2k / x) K_k + K_(k-1) in double-double. */
+Wide upward_k(double mu, double n, double x, double k0, double k1) {
+    if (n == 0) {
+        return normalized(k0, 0);
+    }
+    DD km{k0, 0.0};
+    DD kp{k1, 0.0};
+    double kscale = 0;
+    for (double k = 1; k < n; ++k) {
+        DD next = (two_sum(mu, k) * 2.0) / x * kp + km;
+        km = kp;
+        kp = next;
+        if (std::fabs(kp.hi) > 1e250) {
+            kp = kp * 0x1p-830;
+            km = km * 0x1p-830;
+            kscale += 830;
+        }
+    }
+    return normalized(to_double(kp), kscale);
+}
+
+/** e^-x I_nu (if want_i) and e^x K_nu (if want_k), nu >= 0, x > 0, as Wide values. */
+void scaled_ik(double nu, double x, Wide& is, Wide& ks, bool want_i, bool want_k) {
     if (nu >= kDebyeOrder) {
         // Debye's uniform expansion with z = x / nu, w = sqrt(1 + z^2), t = 1 / w,
         // eta = w + log(z / (1 + w)): I = e^(nu eta) / (sqrt(2 pi nu) w^(1/2)) sum u_k(t) / nu^k,
@@ -277,6 +319,31 @@ void scaled_ik(double nu, double x, Wide& is, Wide& ks) {
     }
     double n = std::nearbyint(nu);
     double mu = nu - n;
+    bool series = x * x <= 4.0 * (nu + 1.0);
+    if (series && !want_k) {
+        is = power_series_i(nu, x);
+        return;
+    }
+    double k0 = 0;
+    double k1 = 0;
+    if (x < 1.0) {
+        temme_series(mu, x, 0, k0, k1);
+        double ex = std::exp(x);
+        k0 *= ex;
+        k1 *= ex;
+    } else {
+        steed_fraction(mu, x, k0, k1);
+    }
+    if (want_k) {
+        ks = upward_k(mu, n, x, k0, k1);
+    }
+    if (!want_i) {
+        return;
+    }
+    if (series) {
+        is = power_series_i(nu, x);
+        return;
+    }
     // I_(nu+1) / I_nu by its continued fraction (modified Lentz, in double-double: it takes
     // about x steps).
     DD h{kTiny, 0.0};
@@ -311,56 +378,11 @@ void scaled_ik(double nu, double x, Wide& is, Wide& ks) {
     }
     double iv = to_double(iv_dd);
     double f = mu / x + to_double(ip_dd / iv_dd); // I'_mu / I_mu
-    double k0 = 0;
-    double k1 = 0;
-    if (x < 1.0) {
-        temme_series(mu, x, 0, k0, k1);
-        double ex = std::exp(x);
-        k0 *= ex;
-        k1 *= ex;
-    } else {
-        steed_fraction(mu, x, k0, k1);
-    }
     // Wronskian I K' - I' K = -1/x with K' = mu K / x - K_(mu+1), in scaled form.
     double kd = mu * k0 / x - k1;
     double is_mu = (1.0 / x) / (f * k0 - kd);
     // I_nu = I_mu (I_nu / I_mu), and I_nu / I_mu = 1 / (iv 2^rescale).
     is = normalized(is_mu / iv, -rescale);
-    if (x * x <= 4.0 * (nu + 1.0)) {
-        // The power series (x/2)^nu / Gamma(nu + 1) sum (x^2/4)^k / (k! (nu + 1)_k) has positive,
-        // fast-falling terms here, and keeps relative accuracy where the recurrence loses some.
-        double quarter = 0.25 * x * x;
-        double term = 1.0;
-        double sum = 1.0;
-        for (double k = 1; k < 200; ++k) {
-            term *= quarter / (k * (nu + k));
-            sum += term;
-            if (term < 1e-17 * sum) {
-                break;
-            }
-        }
-        DD log_prefix = log_dd(0.5 * x) * nu - lgamma_dd(two_sum(nu, 1.0)) - x;
-        is = from_log(log_prefix + std::log(sum));
-    }
-    // Upward recurrence K_(k+1) = (2k / x) K_k + K_(k-1) from mu to nu.
-    DD km{k0, 0.0};
-    DD kp{k1, 0.0};
-    double kscale = 0;
-    if (n == 0) {
-        ks = normalized(k0, 0);
-        return;
-    }
-    for (double k = 1; k < n; ++k) {
-        DD next = (two_sum(mu, k) * 2.0) / x * kp + km;
-        km = kp;
-        kp = next;
-        if (std::fabs(kp.hi) > 1e250) {
-            kp = kp * 0x1p-830;
-            km = km * 0x1p-830;
-            kscale += 830;
-        }
-    }
-    ks = normalized(to_double(kp), kscale);
 }
 
 /** The requested form of a scaled value w (e^-|x| I or e^x K): plain, scaled, or a logarithm of
@@ -401,7 +423,7 @@ double bessel_i_impl(double nu, double x, bool scaled, bool log) {
     double a = std::fabs(nu);
     Wide is;
     Wide ks;
-    scaled_ik(a, x, is, ks);
+    scaled_ik(a, x, is, ks, true, nu < 0 && !integer);
     if (nu < 0 && !integer) {
         // I_(-a) = I_a + (2/pi) sin(a pi) K_a; in scaled form the K term carries e^(-2x).
         // The two Wide terms are aligned on the larger exponent; e^(-2x) is applied as a float64
@@ -435,7 +457,7 @@ double bessel_k(double nu, double x, bool scaled, bool log) {
     }
     Wide is;
     Wide ks;
-    scaled_ik(std::fabs(nu), x, is, ks);
+    scaled_ik(std::fabs(nu), x, is, ks, false, true);
     return finish(ks, x, -1.0, scaled, log);
 }
 

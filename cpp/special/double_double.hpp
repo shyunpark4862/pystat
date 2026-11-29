@@ -76,21 +76,54 @@ inline DD operator*(DD a, double b) {
     return quick_two_sum(p.hi, p.lo + a.lo * b);
 }
 
+/** a / b with relative error below 2^-103, as for the division by a double-double below. */
 inline DD operator/(DD a, double b) {
+    double inv = 1.0 / b;
     double q = a.hi / b;
-    DD p = two_prod(q, b);
-    double r = ((a.hi - p.hi) - p.lo + a.lo) / b;
-    return quick_two_sum(q, r);
+    double r = std::fma(-q, b, a.hi) + a.lo;
+    return quick_two_sum(q, r * inv);
 }
 
+/**
+ * a / b with relative error below 2^-102: the float64 quotient q and one correction from the
+ * residual a - b q, whose leading part is exact by a fused multiply-add. The correction is about
+ * 2^-53 of q, so taking it with the reciprocal of b.hi (computed alongside q, not after it) keeps
+ * its own rounding below 2^-104 of the result.
+ */
 inline DD operator/(DD a, DD b) {
+    double inv = 1.0 / b.hi;
     double q1 = a.hi / b.hi;
-    DD r = a - b * q1;
-    double q2 = r.hi / b.hi;
-    r = r - b * q2;
-    double q3 = r.hi / b.hi;
-    return quick_two_sum(q1, q2) + q3;
+    double r = std::fma(-q1, b.hi, a.hi);
+    r = (r + a.lo) - q1 * b.lo;
+    double q2 = r * inv;
+    return quick_two_sum(q1, q2);
 }
+
+/**
+ * A running sum of double-doubles with a dependency chain of one float64 addition per term
+ * (Ogita, Rump and Oishi, Accurate sum and dot product, 2005, Algorithm 4.4): the leading parts
+ * are added with their exact rounding errors, which collect with the low parts in a float64
+ * correction. After n terms its error is below n^2 2^-106 of the sum of the magnitudes, against
+ * about n 2^-106 for repeated double-double additions, which cost four dependent two_sum steps.
+ */
+struct DDAccumulator {
+    double hi = 0;
+    double lo = 0;
+
+    void add(DD t) {
+        DD s = two_sum(hi, t.hi);
+        hi = s.hi;
+        lo += s.lo + t.lo;
+    }
+
+    /** Multiplies the sum by f, a power of two. */
+    void scale(double f) {
+        hi *= f;
+        lo *= f;
+    }
+
+    [[nodiscard]] DD value() const { return two_sum(hi, lo); }
+};
 
 /** sqrt(a) for a >= 0, by one Newton step from the float64 square root. */
 inline DD sqrt_dd(DD a) {

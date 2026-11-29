@@ -40,28 +40,46 @@ DD exp_split(DD z, int& e) {
     return exp_dd(z - kLn2 * k);
 }
 
-/** sum_k (p)_k / (b)_k z^k / k! = m 2^e in double-double; false if it did not converge. */
+/**
+ * Stops a series of decreasing terms once the bound t rho / (1 - rho) of its tail is below
+ * kSeriesTail of the sum, rho being the larger of the next ratio and its limit |z|. A float64
+ * result is then within 0.5 ULP plus 1e-8 ULP of the series, so the results stay correctly rounded
+ * except within 1e-8 ULP of a midpoint.
+ */
+constexpr double kSeriesTail = 1e-24;
+
+/** The tail bound of the series and Taylor steps of continued_2f1: their errors carry over to every
+ * later step, up to a few thousand of them. */
+constexpr double kTaylorTail = 1e-28;
+
+bool tail_negligible(double term, double sum, double rho) {
+    return rho < 1 && std::fabs(term) * rho <= kSeriesTail * (1 - rho) * std::fabs(sum);
+}
+
+/** sum_k (p)_k / (b)_k z^k / k! = m 2^e in double-double; false if it did not converge. The ratio
+ * of consecutive terms does not depend on the terms, so only one product and one addition per
+ * term lie on the dependency chain. */
 bool series_1f1(DD p, double b, double z, DD& m, int& e) {
     DD t{1.0, 0.0};
-    DD s{1.0, 0.0};
+    DDAccumulator s{1.0, 0.0};
     e = 0;
     for (double k = 0; k < kMaxTerms; ++k) {
         DD pk = p + k;
         if (pk.hi == 0 && pk.lo == 0) {
-            m = s;
+            m = s.value();
             return true; // the series terminates
         }
         DD bk = two_sum(b, k);
-        t = t * pk / (bk * (k + 1.0)) * z;
-        s = s + t;
-        // Stop once the terms are negligible and decrease from here on.
-        bool decreasing = std::fabs((pk.hi + 1.0) * z) < std::fabs((bk.hi + 1.0) * (k + 2.0));
-        if (decreasing && std::fabs(t.hi) <= 1e-33 * std::fabs(s.hi)) {
-            m = s;
+        t = t * (pk * z / (bk * (k + 1.0)));
+        s.add(t);
+        // The ratios fall to 0 from here on once the next one is below 1.
+        double rho = std::fabs((pk.hi + 1.0) * z / ((bk.hi + 1.0) * (k + 2.0)));
+        if (tail_negligible(t.hi, s.hi, rho)) {
+            m = s.value();
             return true;
         }
         if (std::fabs(s.hi) > 1e290) {
-            s = s * 0x1p-960;
+            s.scale(0x1p-960);
             t = t * 0x1p-960;
             e += 960;
         }
@@ -73,15 +91,17 @@ bool series_1f1(DD p, double b, double z, DD& m, int& e) {
  * they start to grow. */
 bool asymptotic_sum(DD p, DD q, double y, DD& sum) {
     DD t{1.0, 0.0};
-    sum = t;
+    DDAccumulator acc{1.0, 0.0};
     for (double s = 0; s < 1000; ++s) {
-        DD next = t * (p + s) * (q + s) / ((s + 1.0) * y);
+        DD next = t * ((p + s) * (q + s) / ((s + 1.0) * y));
         if (std::fabs(next.hi) > std::fabs(t.hi)) {
             return false;
         }
         t = next;
-        sum = sum + t;
-        if (std::fabs(t.hi) <= 1e-33 * std::fabs(sum.hi)) {
+        acc.add(t);
+        // The error of an asymptotic series stopped here is about its next term.
+        if (std::fabs(t.hi) <= kSeriesTail * std::fabs(acc.hi)) {
+            sum = acc.value();
             return true;
         }
     }
@@ -114,26 +134,26 @@ double hyp1f1_infinite(double a, double b, double x) {
  * if it did not converge. */
 bool series_2f1(DD p, DD q, double c, DD z, DD& m, int& e) {
     DD t{1.0, 0.0};
-    DD s{1.0, 0.0};
+    DDAccumulator s{1.0, 0.0};
     e = 0;
     for (double k = 0; k < kMaxTerms; ++k) {
         DD pk = p + k;
         DD qk = q + k;
         if ((pk.hi == 0 && pk.lo == 0) || (qk.hi == 0 && qk.lo == 0)) {
-            m = s;
+            m = s.value();
             return true; // the series terminates
         }
         DD ck = two_sum(c, k);
-        t = t * pk * qk / (ck * (k + 1.0)) * z;
-        s = s + t;
-        bool decreasing =
-            std::fabs((pk.hi + 1.0) * (qk.hi + 1.0) * z.hi) < std::fabs((ck.hi + 1.0) * (k + 2.0));
-        if (decreasing && std::fabs(t.hi) <= 1e-33 * std::fabs(s.hi)) {
-            m = s;
+        t = t * (pk * qk * z / (ck * (k + 1.0)));
+        s.add(t);
+        // Later ratios approach |z| from either side.
+        double rho = std::fabs((pk.hi + 1.0) * (qk.hi + 1.0) * z.hi / ((ck.hi + 1.0) * (k + 2.0)));
+        if (tail_negligible(t.hi, s.hi, std::fmax(rho, std::fabs(z.hi)))) {
+            m = s.value();
             return true;
         }
         if (std::fabs(s.hi) > 1e290) {
-            s = s * 0x1p-960;
+            s.scale(0x1p-960);
             t = t * 0x1p-960;
             e += 960;
         }
@@ -145,34 +165,35 @@ bool series_2f1(DD p, DD q, double c, DD z, DD& m, int& e) {
  * the leading 1 keeps K to full relative precision when p q is tiny. */
 bool series_2f1_derivative(DD p, DD q, double c, double z0, DD& g, DD& gp, int& e) {
     DD t{1.0, 0.0};
-    DD s{0.0, 0.0};
-    DD sd{0.0, 0.0}; // sum k t_k = z K'
+    DDAccumulator s;
+    DDAccumulator sd; // sum k t_k = z K'
     e = 0;
     for (double k = 0; k < kMaxTerms; ++k) {
         DD ck = two_sum(c, k);
-        t = t * (p + k) * (q + k) / (ck * (k + 1.0)) * z0;
-        s = s + t;
-        sd = sd + t * (k + 1.0);
+        t = t * ((p + k) * (q + k) * z0 / (ck * (k + 1.0)));
+        s.add(t);
+        sd.add(t * (k + 1.0));
         // The derivative only enters the next steps through h K', so both sums are measured
         // against the larger of the two.
-        if (std::fabs(t.hi) * (k + 1.0) <= 1e-33 * std::fmax(std::fabs(s.hi), std::fabs(sd.hi)) &&
+        if (std::fabs(t.hi) * (k + 1.0) <=
+                kTaylorTail * std::fmax(std::fabs(s.hi), std::fabs(sd.hi)) &&
             std::fabs((p.hi + k + 1.0) * (q.hi + k + 1.0) * z0) <
                 std::fabs((ck.hi + 1.0) * (k + 2.0))) {
-            g = s;
-            gp = sd / z0;
+            g = s.value();
+            gp = sd.value() / z0;
             return true;
         }
         if (std::fabs(s.hi) > 1e290) {
-            s = s * 0x1p-960;
+            s.scale(0x1p-960);
             t = t * 0x1p-960;
-            sd = sd * 0x1p-960;
+            sd.scale(0x1p-960);
             e += 960;
         }
         // K is of the size of p q, which may be far below the double range of the terms.
         if (s.hi != 0 && std::fabs(s.hi) < 1e-200) {
-            s = s * 0x1p600;
+            s.scale(0x1p600);
             t = t * 0x1p600;
-            sd = sd * 0x1p600;
+            sd.scale(0x1p600);
             e -= 600;
         }
     }
@@ -219,28 +240,37 @@ bool continued_2f1(DD p, DD q, double c, DD w_target, DD& m, int& e) {
         DD d = w * 2.0 - 1.0;
         DD bz = DD{c, 0.0} - pq1 * z0;
         DD h2 = h * h;
+        DD h2a = h2 * inv_a;
+        DD ha = h * inv_a;
         DD u0 = g;
         DD u1 = gp * h;
-        DD value = u0 + u1;
-        DD slope = u1; // sum n u_n = h K'(z0 + h)
+        DDAccumulator value;
+        value.add(u0);
+        value.add(u1);
+        DDAccumulator slope; // sum n u_n = h K'(z0 + h)
+        slope.add(u1);
         for (double n = 0; n < 10000; ++n) {
-            DD top = (p + n) * (q + n) * h2 * u0 - (d * n + bz) * h * u1 * (n + 1.0);
+            // u_(n+2) = f0 u_n - f1 u_(n+1): the factors do not depend on the coefficients, so
+            // only two products and a sum lie on the dependency chain.
+            double nn = (n + 1.0) * (n + 2.0);
+            DD f0 = (p + n) * (q + n) * h2a / nn;
+            DD f1 = (d * n + bz) * ha / (n + 2.0);
+            DD u2 = f0 * u0 - f1 * u1;
             if (n == 0) {
-                top = top + rhs * h2;
+                u2 = u2 + rhs * h2a / nn;
             }
-            DD u2 = top * inv_a / ((n + 1.0) * (n + 2.0));
-            value = value + u2;
-            slope = slope + u2 * (n + 2.0);
+            value.add(u2);
+            slope.add(u2 * (n + 2.0));
             double size = std::fabs(u1.hi) + std::fabs(u2.hi);
-            if (n > 2 &&
-                size * (n + 2.0) <= 1e-33 * std::fmax(std::fabs(value.hi), std::fabs(slope.hi))) {
+            if (n > 2 && size * (n + 2.0) <=
+                             kTaylorTail * std::fmax(std::fabs(value.hi), std::fabs(slope.hi))) {
                 break;
             }
             u0 = u1;
             u1 = u2;
         }
-        g = value;
-        gp = slope / h;
+        g = value.value();
+        gp = slope.value() / h;
         w = w - h;
         // One step changes K by at most about 2^|c - p - q|: keep it well inside the range.
         double size = std::fmax(std::fabs(g.hi), std::fabs(gp.hi * w.hi));
