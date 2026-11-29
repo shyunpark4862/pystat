@@ -135,3 +135,143 @@ def test_cpp_layer_dependencies():
             if layers.LAYERS.get(other, 99) > layers.LAYERS[own]:
                 problems.append(f"{path.relative_to(ROOT)} includes {other}")
     assert not problems, f"includes from higher layers: {problems}"
+
+
+# Call errors and wrong-typed arguments (conventions section 7, Errors) ----------------------------
+
+
+def _instances():
+    """An instance of each public class whose methods are implemented in C++."""
+    return {
+        "ndarray": pystat.array([0.25, 0.5]),
+        "SparseMatrix": pystat.sparse.from_dense(pystat.array([[2.0, 0.0], [1.0, 3.0]])),
+    }
+
+
+def public_functions() -> list[tuple[str, object]]:
+    """The public functions implemented in C++, and the public methods of the C++ classes."""
+    found = [(p, v) for p, v in public_objects() if isinstance(v, types.BuiltinFunctionType)]
+    for path, value in public_objects():
+        if isinstance(value, type) and value.__name__ in _instances():
+            for n in sorted(vars(value)):
+                method = vars(value)[n]
+                if not n.startswith("_") and isinstance(method, types.MethodDescriptorType):
+                    found.append((f"{path}.{n}", method))
+    return found
+
+
+def _bound(path, f):
+    """A method bound to an instance of its class; functions unchanged."""
+    if isinstance(f, types.MethodDescriptorType):
+        return getattr(_instances()[f.__objclass__.__name__], f.__name__)
+    return f
+
+
+def _kits():
+    m = pystat.array([[2.0, 1.0], [1.0, 3.0]])
+    v = pystat.array([0.25, 0.5])
+    return [m, v, 1, pystat.array(["a b", "c"]), pystat.sparse.from_dense(m), [v, v], 0.5]
+
+
+def _call_quietly(f, *args, **kwargs):
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return f(*args, **kwargs)
+
+
+def _data_arguments(f, required):
+    """Values for the required parameters with which a call with the defaults succeeds, if any."""
+    for kit in _kits():
+        args = {p.name: kit for p in required}
+        try:
+            _call_quietly(f, **args)
+        except Exception:
+            continue
+        return args
+    return {p.name: object() for p in required}
+
+
+def _expect_own_error(name, f, *args, **kwargs):
+    try:
+        _call_quietly(f, *args, **kwargs)
+    except (TypeError, ValueError) as e:
+        return None if str(e).startswith(f"{name}: ") else f"{name}: {e}"
+    return f"{name}: accepted the call"
+
+
+def test_public_functions_have_signatures():
+    import inspect
+
+    missing = []
+    for path, f in public_functions():
+        try:
+            inspect.signature(f)
+        except ValueError:
+            missing.append(path)
+    assert not missing, f"functions without a text signature: {missing}"
+
+
+def test_call_errors_name_the_function():
+    import inspect
+
+    threads = pystat.get_num_threads()
+    problems = []
+    try:
+        for path, f in public_functions():
+            f = _bound(path, f)
+            name = f.__name__
+            parameters = list(inspect.signature(f).parameters.values())
+            problems.append(_expect_own_error(name, f, no_such_argument=1))
+            positional = [p for p in parameters if p.kind is p.POSITIONAL_OR_KEYWORD]
+            problems.append(_expect_own_error(name, f, *[1] * (len(positional) + 1)))
+            required = [p for p in parameters if p.default is p.empty]
+            if required:
+                problems.append(_expect_own_error(name, f))
+            data = _data_arguments(f, required)
+            # Every option of the wrong type is rejected in the pystat format, never with the
+            # binding library's generic text.
+            for p in parameters:
+                if p.default is p.empty:
+                    continue
+                problems.append(_expect_own_error(name, f, **data, **{p.name: object()}))
+    finally:
+        pystat.set_num_threads(threads)
+        pystat.random.seed(None)
+    problems = [p for p in problems if p is not None]
+    assert not problems, "\n".join(problems)
+
+
+@pytest.mark.parametrize(
+    ("call", "message"),
+    [
+        (lambda: pystat.linalg.matrix_power(pystat.eye(2), True), "matrix_power: expected an int"),
+        (lambda: pystat.linalg.cross(pystat.eye(3), pystat.eye(3), axis=True), "cross: expected"),
+        (lambda: pystat.linalg.trace(pystat.eye(2), k=1.5), "trace: expected an int for 'k'"),
+        (lambda: pystat.set_num_threads(True), "set_num_threads: expected an int for 'n'"),
+        (lambda: pystat.sum(pystat.eye(2), nan=None), "sum: expected a str for 'nan'"),
+        (lambda: pystat.linspace(0, 1, 3, endpoint=1), "linspace: 'endpoint' must be True"),
+        (lambda: pystat.special.gamma_inc(1.0, 2.0, upper=None), "gamma_inc: 'upper' must be"),
+        (
+            lambda: pystat.sparse.drop_zeros(pystat.sparse.from_dense(pystat.eye(2)), tol=True),
+            "drop_zeros: expected a number for 'tol'",
+        ),
+    ],
+)
+def test_options_of_the_wrong_type(call, message):
+    # A bool is never a number, and None is a wrong type like any other.
+    with pytest.raises(TypeError, match=f"^{re.escape(message)}"):
+        call()
+
+
+def test_shape_errors_name_the_function():
+    with pytest.raises(ValueError, match="^uniform: shape extents must be non-negative"):
+        pystat.random.uniform(shape=(-1,))
+    with pytest.raises(ValueError, match="^integers: the shape has too many elements"):
+        pystat.random.integers(0, 3, shape=(2**40, 2**40))
+
+
+def test_python_scalar_casts_name_the_loss():
+    with pytest.warns(pystat.warnings.CastWarning, match="^full: 1 of 1 values were out of range"):
+        pystat.full((4,), 300, dtype=pystat.uint8)
