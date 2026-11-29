@@ -374,6 +374,19 @@ def _log_abs_gamma(x: object) -> object:
     return flint.arb.pi().log() - abs(x.sin_pi()).log() - (1 - x).lgamma()
 
 
+def _elliptic_rg(x: object, y: object, z: object) -> object:
+    """Carlson's R_G from R_F and R_D (DLMF 19.21.10) with the largest argument as z:
+    2 R_G = z R_F - (x - z)(y - z) R_D / 3 + sqrt(x y / z). flint's own R_G loses all accuracy for
+    very unequal arguments (it is not finite at (1, 0.1, 1e-300)); ball arithmetic absorbs the
+    cancellation of the three terms by raising the precision."""
+    x, y, z = sorted((x, y, z), key=lambda v: float(v.mid()))
+    if x.is_zero() and y.is_zero():
+        return z.sqrt() / 2
+    rf = _acb_real("elliptic_rf")(x, y, z)
+    rd = _acb_real("elliptic_rd")(x, y, z)
+    return (z * rf - (x - z) * (y - z) * rd / 3 + (x * y / z).sqrt()) / 2
+
+
 def _tiny_order(nu: object) -> object:
     return 0 * nu if abs(float(nu.mid())) < 1e-100 else nu
 
@@ -408,7 +421,6 @@ def _arb_namespace(flint_module: object) -> dict:
         "elliptic_rf",
         "elliptic_rd",
         "elliptic_rj",
-        "elliptic_rg",
         "elliptic_k",
         "elliptic_e",
         "elliptic_pi",
@@ -417,6 +429,7 @@ def _arb_namespace(flint_module: object) -> dict:
         "elliptic_pi_inc",
     ):
         namespace[name] = _acb_real(name)
+    namespace["elliptic_rg"] = _elliptic_rg
     namespace["owens_t"] = _owens_t
     namespace["bessel_i_scaled"] = lambda x, nu: x.bessel_i(nu, scaled=True)
     # K is even and smooth in the order: below |nu| = 1e-100, K_nu = K_0 to far beyond float64
@@ -486,6 +499,32 @@ def _sign(expression: str, values: dict[str, object], target: float) -> int | No
     return None
 
 
+def _rises(
+    expression: str, values: dict[str, float], unknown: str, low: float, high: float
+) -> bool:
+    """True when the expression is larger at `unknown = high` than at `low` (ball arithmetic with
+    increasing precision; the two values may agree to far more than float64 precision)."""
+    import flint
+
+    namespace = _arb_namespace(flint)
+    bits = START_BITS
+    while bits <= MAX_BITS:
+        flint.ctx.prec = bits
+        namespace["pi"] = flint.arb.pi()
+        namespace["euler"] = flint.arb.const_euler()
+        for name, value in values.items():
+            namespace[name] = flint.arb(value)
+        ends = []
+        for x in (low, high):
+            namespace[unknown] = flint.arb(x)
+            ends.append(eval(expression, {"__builtins__": {}}, namespace))
+        difference = ends[1] - ends[0]
+        if difference.is_finite() and (difference > 0 or difference < 0):
+            return bool(difference > 0)
+        bits *= 2
+    return False
+
+
 def evaluate_root(table: dict, point: tuple[float, ...]) -> float:
     """The float64 nearest to the root in `unknown` of expression(...) = target."""
     import struct
@@ -509,6 +548,18 @@ def evaluate_root(table: dict, point: tuple[float, ...]) -> float:
     bracket = table.get("bracket", [5e-324, 1.7976931348623157e308])
     low, high = to_bits(float(bracket[0])), to_bits(float(bracket[1]))
     s_low, s_high = sign_at(from_bits(low)), sign_at(from_bits(high))
+    if s_low is not None and s_low == s_high and s_low != 0 and low == 1:
+        # Both ends on one side of the target. When the function rises from the lower end
+        # towards a target below it (or falls towards one above it), the root lies below the
+        # smallest subnormal and rounds to 0 or to that number: the sign at their midpoint
+        # 2^-1075 decides. A root beyond the upper end has no reference.
+        if _rises(table["expression"], values, unknown, from_bits(low), from_bits(high)) == (
+            s_low > 0
+        ):
+            import flint
+
+            s_zero = _sign(table["expression"], {**values, unknown: flint.arb(2) ** -1075}, goal)
+            return 0.0 if s_zero == s_low else from_bits(1)
     if s_low is None or s_high is None or s_low == 0 or s_high == 0 or s_low == s_high:
         return math.nan
     while high - low > 1:
