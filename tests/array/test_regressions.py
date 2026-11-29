@@ -192,3 +192,29 @@ def test_overlap_is_found_across_imports_of_one_buffer():
     pyst.cumsum(b[::-1], out=a)
     assert n.tolist() == [5.0, 9.0, 12.0, 14.0, 15.0, 15.0]
     assert not pyst.shares_memory(pyst.asarray(n[:3]), pyst.asarray(n[3:]))
+
+
+def _get_buffer(obj, flags):
+    """Request a buffer of `obj` with PyObject_GetBuffer; True when the export succeeds."""
+    import ctypes
+
+    view = (ctypes.c_char * 256)()  # room for a Py_buffer
+    api = ctypes.pythonapi
+    api.PyObject_GetBuffer.argtypes = [ctypes.py_object, ctypes.c_void_p, ctypes.c_int]
+    api.PyBuffer_Release.argtypes = [ctypes.c_void_p]
+    try:
+        api.PyObject_GetBuffer(obj, view, flags)
+    except BufferError:
+        return False
+    api.PyBuffer_Release(view)
+    return True
+
+
+def test_buffer_export_honours_the_requested_layout():
+    strides, c_order, f_order, any_order = 0x18, 0x38, 0x58, 0x98
+    c = pyst.zeros((3, 4))
+    f = c.T
+    gappy = pyst.zeros((4, 4))[::2]
+    assert _get_buffer(c, c_order) and not _get_buffer(c, f_order) and _get_buffer(c, any_order)
+    assert not _get_buffer(f, c_order) and _get_buffer(f, f_order) and _get_buffer(f, any_order)
+    assert not _get_buffer(gappy, any_order) and _get_buffer(gappy, strides)

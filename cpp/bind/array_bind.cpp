@@ -239,6 +239,18 @@ const char* buffer_format(DType d) {
     return nullptr;
 }
 
+/** True when the elements of `a` are laid out in column-major order without gaps. */
+bool f_contiguous(const NDArray& a) {
+    std::int64_t step = a.itemsize();
+    for (std::size_t d = 0; d < a.shape().size(); ++d) {
+        if (a.shape()[d] != 1 && a.strides()[d] != step) {
+            return false;
+        }
+        step *= a.shape()[d];
+    }
+    return true;
+}
+
 int get_buffer(PyObject* self, Py_buffer* view, int flags) {
     const NDArray& a = *nb::inst_ptr<NDArray>(self);
     const char* format = buffer_format(a.dtype());
@@ -253,11 +265,23 @@ int get_buffer(PyObject* self, Py_buffer* view, int flags) {
                                            "read-only buffer or export a copy made with x.copy()");
         return -1;
     }
-    bool wants_strides = (flags & PyBUF_STRIDES) == PyBUF_STRIDES;
-    if ((!wants_strides || (flags & PyBUF_C_CONTIGUOUS) == PyBUF_C_CONTIGUOUS) &&
-        !a.c_contiguous()) {
-        PyErr_SetString(PyExc_BufferError, "__buffer__: the array is not contiguous; request a "
-                                           "strided buffer or export a copy made with x.copy()");
+    // Without strides the consumer reads C order; with them it may still ask for one layout.
+    auto wants = [flags](int request) {
+        return (flags & request) == request;
+    };
+    const bool wants_strides = wants(PyBUF_STRIDES);
+    bool layout_ok = true;
+    if (!wants_strides || wants(PyBUF_C_CONTIGUOUS)) {
+        layout_ok = a.c_contiguous();
+    } else if (wants(PyBUF_F_CONTIGUOUS)) {
+        layout_ok = f_contiguous(a);
+    } else if (wants(PyBUF_ANY_CONTIGUOUS)) {
+        layout_ok = a.c_contiguous() || f_contiguous(a);
+    }
+    if (!layout_ok) {
+        PyErr_SetString(PyExc_BufferError,
+                        "__buffer__: the array is not contiguous in the requested order; request "
+                        "a strided buffer or export a copy made with x.copy()");
         return -1;
     }
     // Shape and strides point into the array, which view->obj keeps alive and whose geometry
