@@ -78,6 +78,9 @@ def test_einsum():
     ) == [5.0]
     with pytest.raises(ValueError, match="extents"):
         pyst.einsum("ij,ij", (pyst.zeros((2, 2)), pyst.zeros((2, 3))))
+    # The contraction order is always optimized; there is no option for it.
+    with pytest.raises(TypeError, match="unknown keyword argument 'optimize'"):
+        pyst.einsum("ij,jk->ik", (a, b), optimize=True)
 
 
 EINSUM_FORMS = [
@@ -95,14 +98,18 @@ EINSUM_FORMS = [
     ("ijk,jl,kl->i", [(2, 6, 7), (6, 5), (7, 5)]),
     ("ij,jk->ik", [(3, 0), (0, 5)]),
     ("ij,jk->ik", [(70, 80), (80, 90)]),
+    ("ij,jk,k->i", [(30, 40), (40, 50), (50,)]),
+    ("iij,jk,kl,l->i", [(3, 3, 4), (4, 5), (5, 6), (6,)]),
+    ("ab,bc,cd,de,ef,fg,gh,hi,ij->aj", [(3, 2)] + [(2, 2)] * 7 + [(2, 4)]),
+    ("ia,ib,ic,id,ie,if,ig,ih->i", [(5, 2)] * 8),
 ]
 
 
 @pytest.mark.parametrize("dtype", ["float64", "float32", "int64", "uint8", "complex128"])
 @pytest.mark.parametrize(("subscripts", "shapes"), EINSUM_FORMS)
 def test_einsum_forms(dtype, subscripts, shapes):
-    # Every plan (reductions, batched products, loops, the general odometer) on row-major and
-    # transposed operands.
+    # Every plan (reductions, batched products, loops, diagonals, searched and greedy orders of
+    # several operands) on row-major and transposed operands.
     g = np.random.default_rng(len(subscripts))
     ops = []
     for s in shapes:

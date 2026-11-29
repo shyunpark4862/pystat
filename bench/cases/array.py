@@ -899,14 +899,14 @@ def _copy_cases():
             "transpose copy 2-D",
             SWEEP,
             _matrix(),
-            lambda d: lambda: pyst.transpose(d[1], (1, 0)).copy(),
+            lambda d: lambda: pyst.transpose(d[1], axis=(1, 0)).copy(),
             lambda d: lambda: d[0].T.copy(),
         ),
         _numpy_case(
             "transpose copy 3-D",
             SWEEP,
             cube,
-            lambda d: lambda: pyst.transpose(d[1], (2, 0, 1)).copy(),
+            lambda d: lambda: pyst.transpose(d[1], axis=(2, 0, 1)).copy(),
             lambda d: lambda: d[0].transpose(2, 0, 1).copy(),
         ),
         _numpy_case(
@@ -996,11 +996,27 @@ def _product_cases():
         )
     )
 
+    def matrices_vector(n):
+        g = _rng()
+        a = g.standard_normal((n, n))
+        b = g.standard_normal((n, n))
+        v = g.standard_normal(n)
+        return a, b, v, own(a), own(b), own(v)
+
+    def chain(n):
+        # Eight factors whose best order differs from left to right: the wide ones come last.
+        g = _rng()
+        sides = [n, 4, n, 4, n, 4, n, 4, n]
+        arrays = [g.standard_normal((sides[t], sides[t + 1])) for t in range(8)]
+        return (*arrays, *[own(a) for a in arrays])
+
     einsums = [
         ("ij,jk->ik", _square("float64"), MATMUL_SIDES[:3], True),
         ("ij,ij->i", _square("float64"), MATMUL_SIDES, False),
         ("ij->j", _square("float64"), MATMUL_SIDES, False),
         ("bij,bjk->bik", batch, [10, 10**3, 10**5], True),
+        ("ij,jk,k->i", matrices_vector, MATMUL_SIDES[:3], True),
+        ("ab,bc,cd,de,ef,fg,gh,hi->ai", chain, [8, 64, 256], True),
     ]
     for subscripts, setup, sizes, optimize in einsums:
         count = subscripts.split("->")[0].count(",") + 1
@@ -1009,11 +1025,20 @@ def _product_cases():
                 f"einsum {subscripts}",
                 sizes,
                 setup,
-                lambda d, s=subscripts, c=count: lambda: pyst.einsum(s, tuple(d[2 : 2 + c])),
+                lambda d, s=subscripts, c=count: (
+                    lambda: pyst.einsum(s, tuple(d[len(d) // 2 :][:c]))
+                ),
                 lambda d, s=subscripts, c=count, o=optimize: (
                     lambda: np.einsum(s, *d[:c], optimize=o)
                 ),
-                "np.einsum with optimize=" + str(optimize) + ", its faster setting for this form",
+                (
+                    "np.einsum with optimize=True, which searches the contraction order "
+                    "(opt_einsum, the dedicated order search, is not installed here)"
+                    if count > 2
+                    else "np.einsum with optimize="
+                    + str(optimize)
+                    + ", its faster setting for this form"
+                ),
             )
         )
     return result

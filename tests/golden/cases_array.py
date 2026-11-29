@@ -172,6 +172,13 @@ def indexing_cases():
         "einsum batch",
         lambda: pyst.einsum("bij,bjk->bik", (x[:, :2, :2] * 1.0, x[:, :2, :2] * 0.5)),
     )
+    # Ordered contractions of several operands (searched and greedy) and diagonals.
+    m = pyst.linspace(-1.0, 1.0, 400).reshape((20, 20))
+    v = pyst.linspace(0.5, 2.0, 20)
+    yield "einsum three operands", lambda: pyst.einsum("ij,jk,k->i", (m, m * 0.25, v))
+    chain = ",".join(f"{a}{b}" for a, b in zip("abcdefgh", "bcdefghi", strict=True)) + "->ai"
+    yield "einsum eight operands", lambda: pyst.einsum(chain, tuple(m * (1 + t) for t in range(8)))
+    yield "einsum trace", lambda: pyst.einsum("iij,jk->k", (x[:, :2, :2] * 0.1 + m[:2, :2], m[:2]))
 
 
 def _scatter(x, key, value):

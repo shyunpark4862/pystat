@@ -9,10 +9,11 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <complex>
 #include <cstring>
-#include <map>
+#include <limits>
 #include <string>
 
 #include <Accelerate/Accelerate.h>
@@ -549,37 +550,26 @@ std::int64_t product_of(const Shape& shape) {
 }
 
 /**
- * One or two operands without repeated letters in a term: letters of one operand only that the
- * output lacks are summed first (a reduction), then the rest is a batch of matrix products over
- * (batch letters, left letters, contracted letters) by (batch, contracted, right). The plan
- * depends on the subscripts and the shapes only.
+ * The contraction of two operands without repeated letters into a term of the letters `keep`
+ * (those the output or a later contraction needs): letters of one operand only that `keep` lacks
+ * are summed first (a reduction), then the rest is a batch of matrix products over (batch
+ * letters, left letters, contracted letters) by (batch, contracted, right). The result's letters
+ * are batch + left + right, in the order of `keep`. The plan depends on the subscripts and the
+ * shapes only.
  */
-NDArray contract_terms(std::vector<Term> terms, const std::string& output,
-                       const std::array<std::int64_t, 128>& extent, DType acc) {
-    for (Term& t : terms) {
-        // A reduction or a product of a narrower dtype would accumulate in that dtype; the cast
-        // comes first.
-        if (t.array.dtype() != acc) {
-            WarningFlags ignored;
-            t.array = cast(t.array, acc, ignored);
-        }
-    }
-    if (terms.size() == 1) {
-        Term& t = terms[0];
-        sum_out(t, output);
-        return in_order(t, output);
-    }
-    sum_out(terms[0], output + terms[1].letters);
-    sum_out(terms[1], output + terms[0].letters);
-    const std::string& la = terms[0].letters;
-    const std::string& lb = terms[1].letters;
+Term contract_pair(Term ta, Term tb, const std::string& keep,
+                   const std::array<std::int64_t, 128>& extent, DType acc) {
+    sum_out(ta, keep + tb.letters);
+    sum_out(tb, keep + ta.letters);
+    const std::string& la = ta.letters;
+    const std::string& lb = tb.letters;
     std::string batch, left, right, contracted;
-    for (char c : output) {
+    for (char c : keep) {
         bool in_a = la.find(c) != std::string::npos, in_b = lb.find(c) != std::string::npos;
         (in_a && in_b ? batch : in_a ? left : right) += c;
     }
     for (char c : la) {
-        if (output.find(c) == std::string::npos) {
+        if (keep.find(c) == std::string::npos) {
             contracted += c;
         }
     }
@@ -587,9 +577,9 @@ NDArray contract_terms(std::vector<Term> terms, const std::string& output,
     const std::int64_t m = product_of(extents(left, extent));
     const std::int64_t n = product_of(extents(right, extent));
     const std::int64_t k = product_of(extents(contracted, extent));
-    NDArray a = row_major(arranged(terms[0], batch + left + contracted), acc);
-    NDArray b = row_major(arranged(terms[1], batch + contracted + right), acc);
-    const std::string raw = batch + left + right;
+    NDArray a = row_major(arranged(ta, batch + left + contracted), acc);
+    NDArray b = row_major(arranged(tb, batch + contracted + right), acc);
+    std::string raw = batch + left + right;
     NDArray out = NDArray::allocate(acc, extents(raw, extent));
     auto run = [&]<class T>() {
         contract<T>(batches, m, n, k, reinterpret_cast<const T*>(a.data()),
@@ -602,108 +592,277 @@ NDArray contract_terms(std::vector<Term> terms, const std::string& output,
     } else {
         run.template operator()<std::int64_t>();
     }
-    return in_order(Term{raw, out}, output);
+    return {std::move(raw), std::move(out)};
 }
 
 /**
- * Any contraction: each output element sums its products of m operands, one product at a time,
- * walking the summed indices as an odometer.
+ * `t` without repeated letters: an axis per distinct letter, in the order of first appearance,
+ * whose stride is the sum of the strides of the axes that letter names (the diagonal, a view).
  */
-NDArray contract_general(const std::vector<Term>& terms, const std::string& output,
-                         const std::string& summed, const std::array<std::int64_t, 128>& extent,
-                         DType acc) {
-    std::vector<NDArray> ops;
-    for (const Term& t : terms) {
-        ops.push_back(row_major(t.array, acc));
-    }
-    Shape out_shape = extents(output, extent);
-    const std::string loop = output + summed;
-    const std::size_t nl = loop.size(), no = output.size(), nt = ops.size();
-    std::vector<std::int64_t> loop_extent(nl);
-    for (std::size_t d = 0; d < nl; ++d) {
-        loop_extent[d] = extent[static_cast<std::size_t>(loop[d])];
-    }
-    // Element strides of every operand along each loop index (zero where the index is absent).
-    std::vector<std::int64_t> step(nt * nl, 0);
-    for (std::size_t t = 0; t < nt; ++t) {
-        for (std::size_t d = 0; d < terms[t].letters.size(); ++d) {
-            std::size_t position = loop.find(terms[t].letters[d]);
-            step[t * nl + position] += ops[t].strides()[d] / ops[t].itemsize();
-        }
-    }
-    const std::int64_t outputs = shape_size(out_shape, "einsum");
-    std::int64_t inner = 1;
-    for (std::size_t d = no; d < nl; ++d) {
-        inner *= loop_extent[d];
-    }
-    NDArray out = NDArray::allocate(acc, out_shape);
-    auto run = [&]<class T>() {
-        using A = Arith<T>;
-        using W = typename A::W;
-        T* o = reinterpret_cast<T*>(out.data());
-        const auto work = std::max<std::int64_t>(1, inner * static_cast<std::int64_t>(nt));
-        const std::int64_t per_block = std::max<std::int64_t>(1, kBlockWork / work);
-        const std::int64_t blocks = (outputs + per_block - 1) / per_block;
-        auto body = [&](std::int64_t block) {
-            std::vector<std::int64_t> coord(nl, 0), offset(nt, 0);
-            const std::int64_t first = block * per_block;
-            const std::int64_t last = std::min(outputs, first + per_block);
-            for (std::int64_t index = first; index < last; ++index) {
-                std::int64_t rest = index;
-                for (std::size_t d = no; d-- > 0;) {
-                    coord[d] = rest % loop_extent[d];
-                    rest /= loop_extent[d];
-                }
-                for (std::size_t t = 0; t < nt; ++t) {
-                    offset[t] = 0;
-                    for (std::size_t d = 0; d < no; ++d) {
-                        offset[t] += coord[d] * step[t * nl + d];
-                    }
-                }
-                for (std::size_t d = no; d < nl; ++d) {
-                    coord[d] = 0;
-                }
-                W total{};
-                for (std::int64_t s = 0; s < inner; ++s) {
-                    W product = A::load(reinterpret_cast<const T*>(ops[0].data())[offset[0]]);
-                    for (std::size_t t = 1; t < nt; ++t) {
-                        product = A::multiply(
-                            product, A::load(reinterpret_cast<const T*>(ops[t].data())[offset[t]]));
-                    }
-                    total = A::add(total, product);
-                    // Advance the odometer of the summed indices, the last fastest.
-                    for (std::size_t d = nl; d-- > no;) {
-                        for (std::size_t t = 0; t < nt; ++t) {
-                            offset[t] += step[t * nl + d];
-                        }
-                        if (++coord[d] < loop_extent[d]) {
-                            break;
-                        }
-                        for (std::size_t t = 0; t < nt; ++t) {
-                            offset[t] -= step[t * nl + d] * loop_extent[d];
-                        }
-                        coord[d] = 0;
-                    }
-                }
-                o[index] = A::store(total);
-            }
-        };
-        if (outputs * work < kSerialWork || blocks == 1) {
-            for (std::int64_t block = 0; block < blocks; ++block) {
-                body(block);
-            }
+void take_diagonals(Term& t) {
+    std::string letters;
+    Shape shape, strides;
+    for (std::size_t d = 0; d < t.letters.size(); ++d) {
+        const char c = t.letters[d];
+        const std::size_t at = letters.find(c);
+        if (at == std::string::npos) {
+            letters += c;
+            shape.push_back(t.array.shape()[d]);
+            strides.push_back(t.array.strides()[d]);
         } else {
-            parallel_for(blocks, body);
+            strides[at] += t.array.strides()[d];
         }
-    };
-    if (acc == DType::Complex128) {
-        run.template operator()<std::complex<double>>();
-    } else if (acc == DType::Float64) {
-        run.template operator()<double>();
-    } else {
-        run.template operator()<std::int64_t>();
     }
-    return out;
+    if (letters.size() != t.letters.size()) {
+        t.array = t.array.with_geometry(t.array.offset(), shape, strides);
+        t.letters = letters;
+    }
+}
+
+/** Letters as bits: a-z are bits 0-25, A-Z bits 26-51. */
+using LetterSet = std::uint64_t;
+
+LetterSet letter_bit(char c) {
+    return LetterSet{1} << (c >= 'a' ? c - 'a' : 26 + (c - 'A'));
+}
+
+LetterSet letter_set(const std::string& letters) {
+    LetterSet s = 0;
+    for (char c : letters) {
+        s |= letter_bit(c);
+    }
+    return s;
+}
+
+/**
+ * A contraction tree over the operands: node i < count is operand i; every later node joins its
+ * children `left` and `right` (left contracted as the left factor) and keeps the letters `kept`.
+ * The last node is the root.
+ */
+struct ContractionTree {
+    struct Node {
+        int left = -1, right = -1;
+        LetterSet kept = 0;
+    };
+    std::vector<Node> nodes;
+};
+
+/** The product of the extents of the letters of `s`, the size of a term over them. */
+double set_size(LetterSet s, const std::array<double, 52>& extent) {
+    double p = 1.0;
+    for (; s != 0; s &= s - 1) {
+        p *= extent[static_cast<std::size_t>(std::countr_zero(s))];
+    }
+    return p;
+}
+
+/**
+ * Up to this many operands, plan_optimal searches every pairwise order; beyond, plan_greedy picks
+ * one. The search takes about 3^count steps: measured on einsum of 3 x 3 chains and stars, it adds
+ * under half a microsecond to a call of 6 operands (3 us), but 2.4 us at 7 and 8 us at 8 operands,
+ * where the greedy plan costs 0.6 us; for large operands, where the order matters most, the
+ * contractions dwarf either.
+ */
+constexpr int kOptimalOperands = 6;
+
+/**
+ * The contraction tree of least work over every order of pairwise contractions (dynamic
+ * programming over the subsets of operands): the work of a contraction is the product of the
+ * extents of the letters of both factors, and a subset's term keeps the letters the output or an
+ * operand outside it holds. Ties keep the first split found, so the plan depends on the
+ * subscripts and the shapes only.
+ */
+ContractionTree plan_optimal(const std::vector<LetterSet>& leaves, LetterSet output,
+                             const std::array<double, 52>& extent) {
+    const int count = static_cast<int>(leaves.size());
+    const std::uint32_t all = (std::uint32_t{1} << count) - 1;
+    std::vector<LetterSet> letters(all + 1, 0), kept(all + 1, 0);
+    std::vector<double> cost(all + 1, 0.0);
+    std::vector<std::uint32_t> split(all + 1, 0);
+    for (std::uint32_t s = 1; s <= all; ++s) {
+        const std::uint32_t low = s & (~s + 1);
+        letters[s] = letters[s ^ low] | leaves[static_cast<std::size_t>(std::countr_zero(low))];
+    }
+    for (std::uint32_t s = 1; s <= all; ++s) {
+        kept[s] = letters[s] & (output | letters[all & ~s]);
+    }
+    for (std::uint32_t s = 1; s <= all; ++s) {
+        const std::uint32_t low = s & (~s + 1);
+        if (s == low) {
+            continue;
+        }
+        // Splits whose first part holds the lowest operand of s: each unordered split once.
+        double best = std::numeric_limits<double>::infinity();
+        const std::uint32_t rest = s ^ low;
+        for (std::uint32_t sub = rest;; sub = (sub - 1) & rest) {
+            const std::uint32_t a = sub | low, b = s ^ a;
+            if (b != 0) {
+                const double c = cost[a] + cost[b] + set_size(kept[a] | kept[b], extent);
+                if (c < best) {
+                    best = c;
+                    split[s] = a;
+                }
+            }
+            if (sub == 0) {
+                break;
+            }
+        }
+        cost[s] = best;
+    }
+    ContractionTree tree;
+    tree.nodes.resize(static_cast<std::size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        tree.nodes[static_cast<std::size_t>(i)].kept = leaves[static_cast<std::size_t>(i)];
+    }
+    // Children before parents, the left subtree first.
+    auto build = [&](auto& self, std::uint32_t s) -> int {
+        if ((s & (s - 1)) == 0) {
+            return std::countr_zero(s);
+        }
+        const int l = self(self, split[s]);
+        const int r = self(self, s ^ split[s]);
+        tree.nodes.push_back({l, r, kept[s]});
+        return static_cast<int>(tree.nodes.size()) - 1;
+    };
+    build(build, all);
+    return tree;
+}
+
+/**
+ * A contraction tree chosen one contraction at a time: among the pairs of current terms that
+ * share a letter (all pairs when none do), the one whose result removes the most elements
+ * (size of the result minus the sizes of both factors), then the least work, then the first.
+ */
+ContractionTree plan_greedy(const std::vector<LetterSet>& leaves, LetterSet output,
+                            const std::array<double, 52>& extent) {
+    ContractionTree tree;
+    std::vector<int> alive;
+    for (std::size_t i = 0; i < leaves.size(); ++i) {
+        tree.nodes.push_back({-1, -1, leaves[i]});
+        alive.push_back(static_cast<int>(i));
+    }
+    while (alive.size() > 1) {
+        // The letters each current term shares with the others or the output.
+        std::size_t best_i = 0, best_j = 1;
+        bool best_shares = false;
+        double best_gain = 0.0, best_work = 0.0;
+        bool found = false;
+        for (std::size_t i = 0; i < alive.size(); ++i) {
+            for (std::size_t j = i + 1; j < alive.size(); ++j) {
+                LetterSet others = output;
+                for (std::size_t o = 0; o < alive.size(); ++o) {
+                    if (o != i && o != j) {
+                        others |= tree.nodes[static_cast<std::size_t>(alive[o])].kept;
+                    }
+                }
+                const LetterSet a = tree.nodes[static_cast<std::size_t>(alive[i])].kept;
+                const LetterSet b = tree.nodes[static_cast<std::size_t>(alive[j])].kept;
+                const bool shares = (a & b) != 0;
+                const double gain =
+                    set_size((a | b) & others, extent) - set_size(a, extent) - set_size(b, extent);
+                const double work = set_size(a | b, extent);
+                const bool better = !found || (shares && !best_shares) ||
+                                    (shares == best_shares &&
+                                     (gain < best_gain || (gain == best_gain && work < best_work)));
+                if (better) {
+                    found = true;
+                    best_i = i;
+                    best_j = j;
+                    best_shares = shares;
+                    best_gain = gain;
+                    best_work = work;
+                }
+            }
+        }
+        LetterSet others = output;
+        for (std::size_t o = 0; o < alive.size(); ++o) {
+            if (o != best_i && o != best_j) {
+                others |= tree.nodes[static_cast<std::size_t>(alive[o])].kept;
+            }
+        }
+        const int l = alive[best_i], r = alive[best_j];
+        const LetterSet joined = (tree.nodes[static_cast<std::size_t>(l)].kept |
+                                  tree.nodes[static_cast<std::size_t>(r)].kept) &
+                                 others;
+        tree.nodes.push_back({l, r, joined});
+        alive.erase(alive.begin() + static_cast<std::ptrdiff_t>(best_j));
+        alive[best_i] = static_cast<int>(tree.nodes.size()) - 1;
+    }
+    return tree;
+}
+
+/**
+ * Operands without repeated letters. One is summed over the letters the output lacks; of several,
+ * each is first summed over the letters only it holds and the output lacks, then the contraction
+ * tree of least planned work is evaluated one pairwise contraction at a time (contract_pair), the
+ * root into the output's letters.
+ */
+NDArray contract_terms(std::vector<Term> terms, const std::string& output,
+                       const std::array<std::int64_t, 128>& extent, DType acc) {
+    for (std::size_t t = 0; t < terms.size(); ++t) {
+        // A reduction or a product of a narrower dtype would accumulate in that dtype; the cast
+        // comes first.
+        if (terms[t].array.dtype() != acc) {
+            WarningFlags ignored;
+            terms[t].array = cast(terms[t].array, acc, ignored);
+        }
+    }
+    if (terms.size() == 1) {
+        sum_out(terms[0], output);
+        return in_order(terms[0], output);
+    }
+    if (terms.size() == 2) {
+        // One order only: no plan to search.
+        return in_order(
+            contract_pair(std::move(terms[0]), std::move(terms[1]), output, extent, acc), output);
+    }
+    for (std::size_t t = 0; t < terms.size(); ++t) {
+        std::string keep = output;
+        for (std::size_t o = 0; o < terms.size(); ++o) {
+            if (o != t) {
+                keep += terms[o].letters;
+            }
+        }
+        sum_out(terms[t], keep);
+    }
+    std::array<double, 52> sizes{};
+    for (std::size_t c = 0; c < 128; ++c) {
+        if (extent[c] >= 0) {
+            sizes[static_cast<std::size_t>(std::countr_zero(letter_bit(static_cast<char>(c))))] =
+                static_cast<double>(extent[c]);
+        }
+    }
+    std::vector<LetterSet> leaves;
+    for (const Term& t : terms) {
+        leaves.push_back(letter_set(t.letters));
+    }
+    const LetterSet out_set = letter_set(output);
+    const ContractionTree tree = static_cast<int>(terms.size()) <= kOptimalOperands
+                                     ? plan_optimal(leaves, out_set, sizes)
+                                     : plan_greedy(leaves, out_set, sizes);
+    std::vector<Term> node_terms(tree.nodes.size());
+    for (std::size_t t = 0; t < terms.size(); ++t) {
+        node_terms[t] = std::move(terms[t]);
+    }
+    for (std::size_t i = terms.size(); i < tree.nodes.size(); ++i) {
+        const auto& node = tree.nodes[i];
+        Term& a = node_terms[static_cast<std::size_t>(node.left)];
+        Term& b = node_terms[static_cast<std::size_t>(node.right)];
+        // The root keeps the output's letters in their order; inner terms keep theirs in the
+        // order of their factors.
+        std::string keep;
+        if (i + 1 == tree.nodes.size()) {
+            keep = output;
+        } else {
+            for (char c : a.letters + b.letters) {
+                if ((node.kept & letter_bit(c)) != 0 && keep.find(c) == std::string::npos) {
+                    keep += c;
+                }
+            }
+        }
+        node_terms[i] = contract_pair(std::move(a), std::move(b), keep, extent, acc);
+    }
+    return in_order(node_terms.back(), output);
 }
 
 } // namespace
@@ -744,7 +903,6 @@ NDArray einsum(const std::string& subscripts, const std::vector<NDArray>& operan
     std::array<std::int64_t, 128> extent;
     extent.fill(-1);
     std::array<int, 128> occurrences{};
-    bool repeated = false;
     for (std::size_t t = 0; t < terms.size(); ++t) {
         const std::string& term = terms[t].letters;
         terms[t].array = operands[t];
@@ -769,7 +927,6 @@ NDArray einsum(const std::string& subscripts, const std::vector<NDArray>& operan
             }
             extent[ci] = e;
             ++occurrences[ci];
-            repeated = repeated || term.find(c, d + 1) != std::string::npos;
         }
     }
     if (!explicit_output) {
@@ -790,12 +947,6 @@ NDArray einsum(const std::string& subscripts, const std::vector<NDArray>& operan
         if (output.find(c, i + 1) != std::string::npos) {
             throw ValueError(std::string("einsum: output index '") + c +
                              "' appears twice; write each output index once");
-        }
-    }
-    std::string summed;
-    for (std::size_t c = 0; c < 128; ++c) {
-        if (extent[c] >= 0 && output.find(static_cast<char>(c)) == std::string::npos) {
-            summed += static_cast<char>(c);
         }
     }
     for (const NDArray& op : operands) {
@@ -820,9 +971,10 @@ NDArray einsum(const std::string& subscripts, const std::vector<NDArray>& operan
     bool complex = info(dtype).kind == 'c';
     DType acc =
         complex ? DType::Complex128 : (info(dtype).kind == 'f' ? DType::Float64 : DType::Int64);
-    NDArray out = !repeated && terms.size() <= 2
-                      ? contract_terms(std::move(terms), output, extent, acc)
-                      : contract_general(terms, output, summed, extent, acc);
+    for (Term& t : terms) {
+        take_diagonals(t);
+    }
+    NDArray out = contract_terms(std::move(terms), output, extent, acc);
     if (acc == dtype) {
         return out;
     }

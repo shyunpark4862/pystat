@@ -54,8 +54,8 @@ functions marked "nan option" take `nan="propagate" | "omit" | "raise"`
 | `broadcast_to(x, shape)` | include | Read-only broadcast view; used whenever an explicit full shape is needed | S | views | no |
 | `broadcast_shapes(*shapes)` | include | The broadcasting rule on shapes alone, for validating arguments and allocating outputs in upper layers | S | — | no |
 | `broadcast_arrays(*xs)` | exclude | `broadcast_to(x, broadcast_shapes(...))` per array | — | — | no |
-| `transpose(x, axes)` | include | Arbitrary axis permutation as a view; `axes` is required because the default reversal is `x.T` | S | views | no |
-| `move_axis(x, source, destination)` | include | Moves one or more axes to new positions while keeping the others in order; the common case of a permutation, hard to write correctly with `transpose` for batched code | S | `transpose` | no |
+| `transpose(x, *, axis)` | include | Arbitrary axis permutation as a view; `axis` (every axis once) is required because the default reversal is `x.T` | S | views | no |
+| `move_axis(x, *, axis, destination)` | include | Moves one or more axes to new positions while keeping the others in order; the common case of a permutation, hard to write correctly with `transpose` for batched code | S | `transpose` | no |
 | `swapaxes`, `rollaxis`, `permute_dims` | exclude | Special cases of `transpose` and `move_axis` | — | — | no |
 | `squeeze`, `expand_dims`, `atleast_1d`, `atleast_2d`, `atleast_3d`, `ravel`, `flatten` | exclude | `x.reshape(...)` and indexing with `None` express each explicitly; the `atleast_*` and argument-free `squeeze` forms guess shapes, which the conventions forbid | — | — | no |
 | `concat(arrays, axis=0)` | include | Joins arrays along an existing axis; the one joining primitive for arrays (strings included) | S | — | no |
@@ -69,9 +69,9 @@ functions marked "nan option" take `nan="propagate" | "omit" | "raise"`
 | `tile(x, reps)` | include | Repeats a whole array block-wise; building periodic and replicated designs | S | — | no |
 | `repeat(x, repeats, axis=None)` | include | Repeats each element by a scalar or per-element count; expanding grouped or weighted data to rows and the inverse of run-length counts | S | — | no |
 | `pad(x, width, mode="constant", value=0)` | include | Boundary extension for filters, convolutions and image operations; modes `constant`, `edge`, `reflect`, `symmetric`, `wrap` | M | — | no |
-| `where(condition, a, b)` | include | Element-wise selection with broadcasting; the vectorized `if`, also replacing nan-to-number helpers | S | broadcasting | yes |
+| `where(condition, a, b, *, out=None)` | include | Element-wise selection with broadcasting; the vectorized `if`, also replacing nan-to-number helpers | S | broadcasting | yes |
 | `select(conditions, choices, default)`, `choose`, `piecewise`, `nan_to_num` | exclude | Nested `where` covers them | — | — | no |
-| `clip(x, low=None, high=None)` | include | Bounds values to an interval; one pass instead of `maximum(minimum(...))`, needed for probabilities and robust statistics | S | — | yes |
+| `clip(x, *, low=None, high=None, out=None)` | include | Bounds values to an interval; one pass instead of `maximum(minimum(...))`, needed for probabilities and robust statistics | S | — | yes |
 | `nonzero(x)` | include | Tuple of index arrays of true or nonzero entries, usable directly as an index | S | — | no |
 | `argwhere`, `flatnonzero` | exclude | `stack(nonzero(x), axis=1)` and `nonzero(x)[0]` | — | — | no |
 | `take_along_axis(x, indices, axis)` | include | Gathers along one axis with an index array of matching shape; the partner of `argsort`, `argpartition`, `argmin` with `keepdims` in batched code, which plain indexing cannot express | S | — | no |
@@ -117,7 +117,7 @@ functions marked "nan option" take `nan="propagate" | "omit" | "raise"`
 | `bitwise_and`, `bitwise_or`, `bitwise_xor`, `invert`, `left_shift`, `right_shift`, `logical_and`, `logical_or`, `logical_not`, `logical_xor` | exclude | Operators `& \| ^ ~ << >>` on integer and bool arrays | — | — | no |
 | `add`, `subtract`, `multiply`, `divide`, `floor_divide`, `remainder`, `negative`, `equal`, `less`, `matmul` and similar | exclude | Operators | — | — | no |
 | `gcd`, `lcm`, `sinc`, `heaviside`, `expit`, `logit`, `i0` | exclude | Integer and special functions are `pyst.special` (`expit` is `pyst.special.logistic`, `i0` is `pyst.special.bessel_i(0, x)`); `sinc` is `pyst.signal` | — | — | no |
-| `isclose(a, b, rtol, atol, equal_nan=False)` | include | Element-wise tolerance comparison for floating-point results | S | element-wise kernel | yes |
+| `isclose(a, b, *, rtol, atol, equal_nan=False, out=None)` | include | Element-wise tolerance comparison for floating-point results | S | element-wise kernel | yes |
 | `allclose(a, b, rtol, atol, equal_nan=False)` | include | Whole-array tolerance comparison that first requires equal shapes; `all(isclose(...))` would broadcast and hide shape errors, and `rtol=0, atol=0` gives exact equality | S | `isclose` | no |
 | `array_equal`, `array_equiv` | exclude | `allclose(a, b, rtol=0, atol=0)` | — | — | no |
 | `sum(x, axis=None, keepdims=False, nan="propagate")` | include | The basic reduction; blocked pairwise accumulation for accuracy and reproducibility | M | reduction engine | yes |
@@ -139,7 +139,7 @@ functions marked "nan option" take `nan="propagate" | "omit" | "raise"`
 | `cummax(x, axis=None)`, `cummin(...)` | include | Running extremes: step-down and step-up multiple-comparison adjustments, drawdowns, isotonic and monotone envelopes | S | parallel scan | yes |
 | `diff(x, n=1, axis=-1, prepend=None, append=None)` | include | Finite differences of order `n`; increments of time series, run boundaries in sorted data, inverse of `cumsum` | S | — | yes |
 | `ediff1d`, `gradient`, `trapezoid`, `cumulative_trapezoid` | exclude | `diff` with `prepend`/`append`; sampled derivatives and integrals are `pyst.calculus` | — | — | no |
-| `einsum(subscripts, *operands, optimize=True)` | include | One notation for contractions, batched products, traces and outer products; with path optimization it replaces a family of product functions | L | `@` kernel, contraction-path search | no |
+| `einsum(subscripts, operands)` | include | One notation for contractions, batched products, traces and outer products; the contraction order is always optimized (an exhaustive search for few operands, greedy for many), so it replaces a family of product functions | L | `@` kernel, contraction-path search | no |
 | `dot`, `vdot`, `vecdot`, `inner`, `outer`, `tensordot`, `matvec`, `vecmat` | exclude | `@` for matrix products, broadcasting for outer products, `einsum` for the rest | — | — | no |
 | `trace`, `kron`, `cross`, `vander` | exclude | `trace`, `kron` and `cross` are `pyst.linalg`; `vander` is `pyst.poly` | — | — | no |
 | `sort(x, axis=-1, descending=False)` | include | Sorting along an axis; nan placed last, complex and string orders per the conventions; `descending` replaces a separate function. There is no `stable=` option: equal values are indistinguishable, so stability is unobservable when sorting values | M | radix and merge sorts | no |

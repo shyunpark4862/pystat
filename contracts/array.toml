@@ -4025,9 +4025,11 @@ tolerance = 1.0
 # section 3.5), measured with u = 2^-53 or 2^-24 of the dtype (the accumulation is in that
 # precision) over k = 1 to 1000 and normal, nearly cancelling and wide data (float64 only); complex
 # products are measured per part against the moduli, and their extra rounding of each product
-# shows. einsum accumulates every float dtype in float64: one or two operands as sums and matrix
-# products like @, more operands one product of m operands at a time: k terms and m - 1 roundings
-# of each product. Integer products of both are exact (they wrap like the integer operators).
+# shows. einsum accumulates every float dtype in float64 and contracts its operands two at a time
+# (sums over one operand's own indices, then matrix products like @), in the order of least work:
+# an output element's k terms are split among the m - 1 contractions, each with its own rounded
+# sums, which together stay within k + m - 1 roundings. Integer products are exact (they wrap
+# like the integer operators).
 
 [arange]
 function = "pystat.arange"

@@ -579,12 +579,11 @@ void bind_elementwise(nb::module_& m) {
     nb::object cls = m.attr("ndarray");
     def(
         m, "einsum",
-        [](nb::handle subscripts, nb::handle operands_value, nb::handle optimize) {
+        [](nb::handle subscripts, nb::handle operands_value) {
             if (!PyUnicode_Check(subscripts.ptr())) {
                 throw TypeError("einsum: expected a str for 'subscripts', got " +
                                 type_of(subscripts) + "; pass subscripts such as \"ij,jk->ik\"");
             }
-            bool_arg(optimize, "einsum", "optimize");
             nb::tuple operands = sequence_arg(operands_value, "einsum", "operands");
             std::vector<NDArray> ops;
             for (nb::handle h : operands) {
@@ -592,8 +591,9 @@ void bind_elementwise(nb::module_& m) {
             }
             return einsum(nb::cast<std::string>(subscripts), ops);
         },
-        nb::arg("subscripts"), nb::arg("operands"), nb::kw_only(), nb::arg("optimize") = true,
-        "Sum of products over contracted indices, written as subscripts such as \"ij,jk->ik\".");
+        nb::arg("subscripts"), nb::arg("operands"),
+        "Sum of products over contracted indices, written as subscripts such as \"ij,jk->ik\". "
+        "Several operands are contracted two at a time in the order of least work.");
     // x rounded to a multiple of 10^k (k >= 1), ties to even, on the exact binary value: the
     // exact decimal expansion is rounded as text and read back, as Python's round() does.
     auto round_to_tens = [](double x, std::int64_t k) {
