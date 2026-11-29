@@ -68,22 +68,3 @@ def ignore(*categories: type[PystWarning]) -> Iterator[None]:
         for category in categories or (PystWarning,):
             _warnings.simplefilter("ignore", category)
         yield
-
-
-def emit(
-    function: str,
-    category: type[PystWarning],
-    what: str,
-    count: int,
-    total: int,
-    handled: str,
-    stacklevel: int = 3,
-) -> None:
-    """Emit one warning in the standard message format.
-
-    The message reads ``<function>: <count> of <total> <what> <handled>``. This helper is internal;
-    it is not listed in ``__all__``.
-    """
-    _warnings.warn(
-        f"{function}: {count} of {total} {what} {handled}", category, stacklevel=stacklevel
-    )

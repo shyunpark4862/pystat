@@ -48,7 +48,7 @@ LAYERS = {
     # Beside the layers: may use everything, used by nothing.
     "plot": 5,
 }
-EXEMPT = {"bind", "_loader", "_verbose", "__init__"}
+EXEMPT = {"bind", "_loader", "__init__"}
 
 # The order inside L0: a module may depend only on those before it. The infrastructure modules
 # probe, tqdm and warnings stand with base.
