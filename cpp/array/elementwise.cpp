@@ -278,11 +278,18 @@ void unary_dtypes(Unary op, DType x, const char* name, DType& compute, DType& re
     if (x == DType::String) {
         undefined(name, x);
     }
+    if (x == DType::Bool && op != Unary::Invert && op != Unary::IsNan && op != Unary::IsInf &&
+        op != Unary::IsFinite) {
+        // Apart from ~ and the tests of floating-point classes, unary functions read bool as the
+        // integers 0 and 1 (conventions section 3): integer-valued ones give int64, real-valued
+        // ones float64. The loops convert the bool input on load.
+        x = DType::Int64;
+    }
     DType real_of = x == DType::Complex64 ? DType::Float32 : DType::Float64;
     DType floating = (x == DType::Bool || is_int_dtype(x)) ? DType::Float64 : x;
     switch (op) {
     case Unary::Negative:
-        compute = result = x == DType::Bool ? DType::Int64 : x;
+        compute = result = x;
         return;
     case Unary::Absolute:
         compute = x;
@@ -325,15 +332,12 @@ void unary_dtypes(Unary op, DType x, const char* name, DType& compute, DType& re
     case Unary::Ceil:
     case Unary::Trunc:
     case Unary::Rint:
-        if (is_complex_dtype(x) || x == DType::Bool) {
+        if (is_complex_dtype(x)) {
             undefined(name, x);
         }
         compute = result = x;
         return;
     case Unary::Sign:
-        if (x == DType::Bool) {
-            undefined(name, x);
-        }
         compute = result = x;
         return;
     case Unary::IsNan:
@@ -345,8 +349,8 @@ void unary_dtypes(Unary op, DType x, const char* name, DType& compute, DType& re
     case Unary::Real:
     case Unary::Imag:
     case Unary::Angle:
-        // angle of bool or integer input works on its float64 value, like the other real
-        // functions of integers.
+        // angle of integer input works on its float64 value, like the other real functions of
+        // integers.
         compute = op == Unary::Angle && !is_complex_dtype(x) ? floating : x;
         result = is_complex_dtype(x) ? real_of : (op == Unary::Angle ? floating : x);
         return;

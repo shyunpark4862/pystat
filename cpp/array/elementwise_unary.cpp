@@ -334,15 +334,10 @@ const UnaryLoop* int_unary(Unary op) {
     }
 }
 
+/** The unary operations that keep bool input bool; unary_dtypes computes the others in int64. */
 const UnaryLoop* bool_unary(Unary op) {
     using C = bool;
     switch (op) {
-    case Unary::Absolute:
-    case Unary::Real:
-    case Unary::Conj:
-        return &kUnaryLoop<C, C, Identity, kCheap>;
-    case Unary::Imag:
-        return &kUnaryLoop<C, C, Constant<false>, kCheap>;
     case Unary::Invert:
         return &kUnaryLoop<C, C, Invert, kCheap>;
     case Unary::IsNan:

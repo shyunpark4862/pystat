@@ -90,6 +90,25 @@ def test_bool_arithmetic_and_logic():
     assert values(~f) == [False, True]
 
 
+def test_bool_in_unary_functions_is_zero_and_one():
+    # Conventions section 3: integer-valued functions give int64, real-valued ones float64; ~ and
+    # the floating-point class tests keep bool.
+    b = pyst.array([True, False])
+    for f in (pyst.floor, pyst.ceil, pyst.trunc, pyst.rint, pyst.sign, pyst.real, pyst.conj):
+        assert f(b).dtype is pyst.int64 and values(f(b)) == [1, 0], f
+    assert pyst.imag(b).dtype is pyst.int64 and values(pyst.imag(b)) == [0, 0]
+    assert pyst.bit_count(b).dtype is pyst.int64 and values(pyst.bit_count(b)) == [1, 0]
+    assert abs(b).dtype is pyst.int64 and values(abs(b)) == [1, 0]
+    assert values(-b) == [-1, 0] and (-b).dtype is pyst.int64
+    assert round(b).dtype is pyst.int64 and round(b, 2).dtype is pyst.int64
+    assert pyst.exp(b).dtype is pyst.float64 and values(pyst.exp(b)) == [math.e, 1.0]
+    assert pyst.angle(b).dtype is pyst.float64
+    assert pyst.isnan(b).dtype is pyst.bool and (~b).dtype is pyst.bool
+    assert pyst.floor(True) == 1 and type(pyst.floor(True)) is int
+    out = pyst.zeros(2, dtype=pyst.int64)
+    assert pyst.sign(b, out=out) is out and values(out) == [1, 0]
+
+
 def test_comparisons():
     x = pyst.arange(0, 4)
     assert values(x >= 2) == [False, False, True, True]

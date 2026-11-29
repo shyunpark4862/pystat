@@ -243,11 +243,16 @@ constexpr UnaryEntry kUnaryFunctions[] = {
     {"asinh", Unary::Asinh, "Inverse hyperbolic sine, element-wise."},
     {"acosh", Unary::Acosh, "Inverse hyperbolic cosine, element-wise."},
     {"atanh", Unary::Atanh, "Inverse hyperbolic tangent, element-wise."},
-    {"floor", Unary::Floor, "Round toward negative infinity, element-wise."},
-    {"ceil", Unary::Ceil, "Round toward positive infinity, element-wise."},
-    {"trunc", Unary::Trunc, "Round toward zero, element-wise."},
-    {"rint", Unary::Rint, "Round to the nearest integer, ties to even, element-wise."},
-    {"sign", Unary::Sign, "-1, 0 or 1 by sign (x / |x| for complex input), element-wise."},
+    {"floor", Unary::Floor,
+     "Round toward negative infinity, element-wise; integers stay, bool gives int64."},
+    {"ceil", Unary::Ceil,
+     "Round toward positive infinity, element-wise; integers stay, bool gives int64."},
+    {"trunc", Unary::Trunc, "Round toward zero, element-wise; integers stay, bool gives int64."},
+    {"rint", Unary::Rint,
+     "Round to the nearest integer, ties to even, element-wise; integers stay, bool gives "
+     "int64."},
+    {"sign", Unary::Sign,
+     "-1, 0 or 1 by sign (x / |x| for complex input), element-wise; bool gives int64."},
     {"isnan", Unary::IsNan, "True where the value is nan."},
     {"isinf", Unary::IsInf, "True where the value is infinite."},
     {"isfinite", Unary::IsFinite, "True where the value is neither infinite nor nan."},
@@ -647,7 +652,9 @@ void bind_elementwise(nb::module_& m) {
             std::int64_t digits = index_arg(ndigits, "round", "ndigits");
             if (info(a.dtype()).kind != 'f') {
                 if (digits >= 0) {
-                    return a.copy();
+                    // Integers are already round; bool reads as the integers 0 and 1.
+                    return a.dtype() == DType::Bool ? unary(Unary::Rint, a, nullptr, "round")
+                                                    : a.copy();
                 }
                 throw TypeError("round: negative ndigits needs a float dtype; convert with "
                                 "x.astype(pyst.float64) first");
