@@ -215,7 +215,30 @@ function. Functions are added in dependency order; each section is written when 
 
 ## 7. Incomplete beta
 
-- The prefix `xᵃ (1 − x)ᵇ / (a B(a, b))` is a double-double exponential of
+- **Float64 path** (a, b in [10⁻³, 10⁵], 0 < x < 1). The side with `λ = a y − b x ≥ 0` (x at
+  most the mean; otherwise `I_y(b, a) = 1 − I_x(a, b)`) is evaluated by DiDonato and Morris's
+  power series (BPSER) where `b x ≤ 0.7` and `x ≤ 0.2`, else by their continued fraction (BFRAC)
+  in float64: the forward recurrence of the convergents (rescaled by powers of two) finds the
+  number of steps, at most 64 (256 for the inverse), and the value is evaluated backward from an
+  eighth further down, where the roundings are damped (about 2 ULP against up to 6 forward). The
+  series enters as `1 + a s` with `a s` exact, so its rounding shrinks with a.
+- Its prefix `xᵃ yᵇ / (d B(a, b))` keeps about 70 bits: `log_ext` of x and y, and
+  `−log B(a, b)` from Stirling's series after exact shifts of a, b and a + b to [8, 9) (the
+  terms −z cancel up to the integer shifts; the shift products multiply `exp_ext` as their
+  ratio). The parts of a and b run in the two lanes of NEON vectors. The batched kernel computes
+  the prefixes of a block of 32 elements before their series and fractions, whose loop exits are
+  hard to predict.
+- Where `1 − T` is wanted, it is taken when the error bound of T stays within one ULP of `1 − T`;
+  otherwise the other side is evaluated directly (the backward fraction keeps its accuracy a little
+  beyond the mean), or, where the fraction does not converge, the power series of the side whose
+  first parameter is small. Everything else (prefixes below e⁻⁷⁰⁰, other parameters, the rare
+  failures) takes the double-double path below. Sweep maxima: 4 ULP for I and 1 − I.
+- `beta_inc_inv` iterates as below on residuals from the float64 path, with B formed once and
+  the derivative in float64; the start also chooses the unknown (z or 1 − z), checked at 1/2 once
+  when a step crosses it. While the predicted next Halley step `step³ (curvature/2)²` exceeds
+  10⁻⁵, the evaluation is cheap (float64 prefix, series and fraction stopped at 2⁻³⁶); a full
+  evaluation with a step below 10⁻⁶ ends it. Its sweep maximum stays 1 ULP.
+- **Double-double path.** The prefix `xᵃ (1 − x)ᵇ / (a B(a, b))` is a double-double exponential of
   `a log x + b log(1 − x) − log a − log B(a, b)`, every term in double-double, with `1 − x`
   formed exactly by `two_sum`.
 - `beta_inc(a, b, x)` evaluates the continued fraction of I (modified Lentz in double-double) for
