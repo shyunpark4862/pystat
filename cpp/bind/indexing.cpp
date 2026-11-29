@@ -212,30 +212,6 @@ IndexFault direct_fault(const std::int64_t* idx, std::int64_t n, std::int64_t ex
     }
 }
 
-/** Call `f` with an empty value of the unsigned type of `itemsize` bytes, or false. */
-template <class F>
-bool with_item(std::int64_t itemsize, F&& f) {
-    struct Item16 {
-        std::uint64_t lo, hi;
-    };
-    switch (itemsize) {
-    case 1:
-        f(std::uint8_t{});
-        return true;
-    case 4:
-        f(std::uint32_t{});
-        return true;
-    case 8:
-        f(std::uint64_t{});
-        return true;
-    case 16:
-        f(Item16{});
-        return true;
-    default:
-        return false;
-    }
-}
-
 } // namespace
 
 bool has_array_index(nb::handle key) {
@@ -264,15 +240,14 @@ NDArray gather(const NDArray& a, nb::handle key) {
         out.share_strings(a);
         const char* origin = a.data();
         char* dst = out.data();
-        if (with_item(a.itemsize(), [&]<class T>(T) {
-                for (std::int64_t k = 0; k < n; ++k) {
-                    std::int64_t i = idx[k] < 0 ? idx[k] + extent : idx[k];
-                    std::memcpy(dst + k * static_cast<std::int64_t>(sizeof(T)), origin + i * stride,
-                                sizeof(T));
-                }
-            })) {
-            return out;
-        }
+        with_item_word(a.itemsize(), [&]<class T>() {
+            for (std::int64_t k = 0; k < n; ++k) {
+                std::int64_t i = idx[k] < 0 ? idx[k] + extent : idx[k];
+                std::memcpy(dst + k * static_cast<std::int64_t>(sizeof(T)), origin + i * stride,
+                            sizeof(T));
+            }
+        });
+        return out;
     }
     Selection s = plan(a, key, "__getitem__");
     NDArray out = NDArray::allocate(a.dtype(), s.result_shape());
@@ -356,17 +331,15 @@ void scatter(const NDArray& a, nb::handle key, nb::handle value) {
             raise_fault(fault, "assignment");
         }
         char* origin = a.data();
-        if (with_item(a.itemsize(), [&]<class T>(T) {
-                const std::int64_t step = scalar ? 0 : static_cast<std::int64_t>(sizeof(T));
-                for (std::int64_t k = 0; k < n; ++k) {
-                    std::int64_t i = idx[k] < 0 ? idx[k] + extent : idx[k];
-                    std::memcpy(origin + i * stride, data + k * step, sizeof(T));
-                }
-            })) {
-            emit_cast_warning("assignment", flags);
-            return;
-        }
-        s = plan(a, key, "assignment");
+        with_item_word(a.itemsize(), [&]<class T>() {
+            const std::int64_t step = scalar ? 0 : static_cast<std::int64_t>(sizeof(T));
+            for (std::int64_t k = 0; k < n; ++k) {
+                std::int64_t i = idx[k] < 0 ? idx[k] + extent : idx[k];
+                std::memcpy(origin + i * stride, data + k * step, sizeof(T));
+            }
+        });
+        emit_cast_warning("assignment", flags);
+        return;
     }
     IndexFault fault =
         maybe_without_gil(selected, [&] { return s.scatter(base, data, scalar, a.itemsize()); });
