@@ -31,54 +31,9 @@ namespace pyst::bind {
 
 namespace {
 
-/** Rank of the kinds for weak promotion: bool < integer < real < complex. */
-int kind_rank(DType d) {
-    switch (info(d).kind) {
-    case 'b':
-        return 0;
-    case 'u':
-    case 'i':
-        return 1;
-    case 'f':
-        return 2;
-    case 'c':
-        return 3;
-    default:
-        return 4;
-    }
-}
-
-int kind_rank(PyScalar k) {
-    switch (k) {
-    case PyScalar::Bool:
-        return 0;
-    case PyScalar::Int:
-        return 1;
-    case PyScalar::Float:
-        return 2;
-    case PyScalar::Complex:
-        return 3;
-    case PyScalar::Str:
-        return 4;
-    case PyScalar::None:
-        break;
-    }
-    return 5;
-}
-
-/**
- * The dtype a Python scalar takes next to an array of dtype `array_dtype` (weak promotion): the
- * array's dtype when the scalar's kind is not higher, otherwise the narrowest dtype of the
- * scalar's kind that keeps the array's precision.
- */
-DType weak_dtype(PyScalar kind, DType array_dtype) {
-    if (kind_rank(kind) <= kind_rank(array_dtype)) {
-        return array_dtype;
-    }
-    if (kind == PyScalar::Complex && array_dtype == DType::Float32) {
-        return DType::Complex64;
-    }
-    return natural_dtype(kind);
+/** The dtype of a Python scalar of `kind` next to an array of dtype `partner`. */
+DType weak_dtype(PyScalar kind, DType partner) {
+    return weak_promote(natural_dtype(kind), partner);
 }
 
 /**

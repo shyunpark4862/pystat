@@ -125,6 +125,39 @@ constexpr std::optional<DType> promote(DType a, DType b) {
     }
 }
 
+/**
+ * The dtype a Python scalar takes next to an array of dtype `array` (weak promotion, conventions
+ * section 3). `scalar` is the scalar's own dtype: bool, int64, float64, complex128 or string.
+ *
+ * The kinds rank bool < integer < real < complex < string. A scalar whose kind does not rank
+ * above the array's takes the array's dtype; otherwise it keeps its own dtype, except that a
+ * complex scalar next to float32 becomes complex64, the complex dtype of float32's precision.
+ */
+constexpr DType weak_promote(DType scalar, DType array) {
+    auto rank = [](DType d) {
+        switch (info(d).kind) {
+        case 'b':
+            return 0;
+        case 'u':
+        case 'i':
+            return 1;
+        case 'f':
+            return 2;
+        case 'c':
+            return 3;
+        default:
+            return 4;
+        }
+    };
+    if (rank(scalar) <= rank(array)) {
+        return array;
+    }
+    if (info(scalar).kind == 'c' && array == DType::Float32) {
+        return DType::Complex64;
+    }
+    return scalar;
+}
+
 /** The C++ element type of each dtype. */
 template <DType D>
 struct Element;

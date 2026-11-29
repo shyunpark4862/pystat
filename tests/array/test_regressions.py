@@ -218,3 +218,16 @@ def test_buffer_export_honours_the_requested_layout():
     assert _get_buffer(c, c_order) and not _get_buffer(c, f_order) and _get_buffer(c, any_order)
     assert not _get_buffer(f, c_order) and _get_buffer(f, f_order) and _get_buffer(f, any_order)
     assert not _get_buffer(gappy, any_order) and _get_buffer(gappy, strides)
+
+
+@pytest.mark.parametrize(
+    "dtype, value",
+    [("float32", 1j), ("float32", 2.5), ("uint8", 3), ("int32", 2.5), ("bool", 2), ("int64", 1j)],
+)
+def test_where_promotes_python_scalars_like_operators(dtype, value):
+    x = pyst.zeros((3,), dtype=dtype)
+    c = pyst.array([True, False, True])
+    want = (x + value).dtype
+    assert pyst.where(c, x, value).dtype == want
+    assert pyst.where(c, value, x).dtype == want
+    assert pyst.result_dtype([x, value]) == want

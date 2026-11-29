@@ -116,28 +116,18 @@ NDArray with_new_axis(const NDArray& x, int axis) {
     return x.with_geometry(x.offset(), shape, strides);
 }
 
-/** Bring two operands to their promoted dtype (Python scalars promote weakly). */
+/** An operand next to dtype `partner`: an array, or a Python scalar promoted weakly. */
 NDArray as_operand(nb::handle value, DType partner, const char* name, const char* parameter) {
-    if (nb::isinstance<NDArray>(value)) {
-        return nb::cast<NDArray>(value);
-    }
-    if (scalar_kind(value) == PyScalar::None) {
+    NDArray out;
+    WarningFlags flags;
+    if (!elementwise_operand(value, partner, out, flags, name)) {
         throw TypeError(std::string(name) + ": expected a pystat.ndarray or a Python number, got " +
                         nb::type_name(value.type()).c_str() + array_hint(value, parameter));
     }
-    WarningFlags flags;
-    PyScalar kind = scalar_kind(value);
-    auto rank = [](char k) {
-        return k == 'b' ? 0 : (k == 'u' || k == 'i') ? 1 : k == 'f' ? 2 : 3;
-    };
-    int scalar_rank = kind == PyScalar::Bool    ? 0
-                      : kind == PyScalar::Int   ? 1
-                      : kind == PyScalar::Float ? 2
-                                                : 3;
-    DType d = scalar_rank <= rank(info(partner).kind) ? partner : natural_dtype(kind);
-    NDArray one = scalar_array(value, d, flags, name);
-    emit_cast_warning(name, flags);
-    return one.with_geometry(one.offset(), {}, {});
+    if (flags.any()) {
+        emit_cast_warning(name, flags);
+    }
+    return out;
 }
 
 /**
@@ -1048,8 +1038,7 @@ void bind_shape(nb::module_& m) {
         [](nb::handle values_value) {
             nb::tuple items = sequence_arg(values_value, "result_dtype", "values");
             std::optional<DType> array_type;
-            int scalar_rank = -1;
-            PyScalar scalar = PyScalar::None;
+            std::optional<DType> scalar;
             for (nb::handle h : items) {
                 std::optional<DType> d;
                 if (nb::isinstance<NDArray>(h)) {
@@ -1057,15 +1046,10 @@ void bind_shape(nb::module_& m) {
                 } else if (PyUnicode_Check(h.ptr())) {
                     d = dtype_arg(h, "result_dtype", "arrays_or_dtypes");
                 } else if (scalar_kind(h) != PyScalar::None) {
-                    PyScalar k = scalar_kind(h);
-                    int r = k == PyScalar::Bool    ? 0
-                            : k == PyScalar::Int   ? 1
-                            : k == PyScalar::Float ? 2
-                                                   : 3;
-                    if (r > scalar_rank) {
-                        scalar_rank = r;
-                        scalar = k;
-                    }
+                    // The natural dtypes of numbers (bool, int64, float64, complex128) follow
+                    // the order of their kinds; the highest kind decides.
+                    DType k = natural_dtype(scalar_kind(h));
+                    scalar = scalar ? std::max(*scalar, k) : k;
                     continue;
                 } else {
                     d = dtype_arg(h, "result_dtype", "arrays_or_dtypes");
@@ -1082,22 +1066,14 @@ void bind_shape(nb::module_& m) {
                 }
             }
             if (!array_type) {
-                if (scalar == PyScalar::None) {
+                if (!scalar) {
                     throw ValueError("result_dtype: needs at least one argument; pass a "
                                      "non-empty list of arrays, dtypes or numbers");
                 }
-                return dtype_object(natural_dtype(scalar));
+                return dtype_object(*scalar);
             }
-            if (scalar != PyScalar::None) {
-                auto rank = [](char k) {
-                    return k == 'b' ? 0 : (k == 'u' || k == 'i') ? 1 : k == 'f' ? 2 : 3;
-                };
-                if (scalar_rank > rank(info(*array_type).kind)) {
-                    DType s = scalar == PyScalar::Complex && *array_type == DType::Float32
-                                  ? DType::Complex64
-                                  : natural_dtype(scalar);
-                    array_type = promote(*array_type, s);
-                }
+            if (scalar) {
+                array_type = promote(*array_type, weak_promote(*scalar, *array_type));
             }
             return dtype_object(*array_type);
         },
