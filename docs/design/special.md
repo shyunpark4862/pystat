@@ -31,6 +31,11 @@ function. Functions are added in dependency order; each section is written when 
   buffers of 256 elements (foundation section 3), and `float32` results are stored rounded once,
   so no full temporary is built. An argument that overlaps a result other than element for
   element is copied first. The bindings release the GIL above 2¹⁴ elements (`without_gil`).
+- **Call entries.** Every function is a CPython built-in with the fast-call convention in front
+  of its nanobind function: a call with exactly the positional arguments and no keywords runs the
+  binding's C++ function with the defaults of the other parameters, skipping nanobind's
+  dispatch; every other call is passed to the nanobind function, which parses it and raises the
+  usual errors.
 - **Small calls.** Arrays are borrowed from their Python objects and numbers enter as
   zero-dimensional arrays over stack elements. When every operand is contiguous or a single
   element and the work is serial, the driver hands the operands to the kernel in place (single
