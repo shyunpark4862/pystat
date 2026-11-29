@@ -73,6 +73,19 @@ def test_split_and_join_are_inverse():
     assert values(parts) == ["a", "", "b"]
     parts, _ = S.split(pyst.array(["a,b,c"]), separator=",", max_splits=1)
     assert values(parts) == ["a", "b,c"]
+    r = S.split(pyst.array(["a,b"]), separator=",", max_splits=0)
+    assert isinstance(r, S.results.Split) and values(r.values) == ["a,b"]
+    assert values(r.offsets) == [0, 1]
+
+
+def test_count_limits_are_none_or_at_least_zero():
+    x = pyst.array(["a-b-c"])
+    assert values(S.replace(x, "-", "+", max_replacements=0)) == ["a-b-c"]
+    assert values(S.replace(x, "-", "+", max_replacements=None)) == ["a+b+c"]
+    with pytest.raises(ValueError, match=r"^replace: max_replacements must be at least 0"):
+        S.replace(x, "-", "+", max_replacements=-1)
+    with pytest.raises(ValueError, match=r"^split: max_splits must be at least 0"):
+        S.split(x, separator="-", max_splits=-1)
 
 
 def test_too_long_results_are_rejected_before_writing():

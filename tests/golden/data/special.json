@@ -1337,7 +1337,7 @@
   ]
  },
  "fresnel": {
-  "tuple": [
+  "Fresnel": [
    {
     "head": [
      {
@@ -1860,7 +1860,7 @@
   ]
  },
  "jacobi_elliptic": {
-  "tuple": [
+  "JacobiElliptic": [
    {
     "head": [
      {

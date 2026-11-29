@@ -2,10 +2,12 @@
 """Element-wise functions on string arrays.
 
 Positions count Unicode code points. Patterns are literal text. Every function takes a Python
-str or a string array where text is expected, and broadcasts its arguments.
+str or a string array where text is expected, and broadcasts its arguments. Named-tuple results
+are in pystat.strings.results.
 """
 
 from pystat import _core
+from pystat.strings import results
 
 _impl = _core.strings
 
@@ -38,6 +40,7 @@ __all__ = [
     "normalize",
     "pad",
     "replace",
+    "results",
     "slice",
     "split",
     "starts_with",

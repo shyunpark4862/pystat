@@ -226,8 +226,9 @@ void bind_strings(nb::module_& parent) {
     def(
         m, "replace",
         [](nb::handle x, nb::handle old_value, nb::handle new_value, nb::handle count_value) {
+            // No limit is -1 for the kernel.
             std::int64_t limit =
-                count_value.is_none() ? -1 : index_arg(count_value, "replace", "max_replacements");
+                count_arg(count_value, "replace", "max_replacements", 0).value_or(-1);
             std::vector<NDArray> args{text_arg(x, "replace", "x"),
                                       text_arg(old_value, "replace", "old"),
                                       text_arg(new_value, "replace", "new")};
@@ -288,15 +289,15 @@ void bind_strings(nb::module_& parent) {
                         "split: separator must not be empty; leave it out to split at whitespace");
                 }
             }
-            std::int64_t limit =
-                max_value.is_none() ? -1 : index_arg(max_value, "split", "max_splits");
+            std::int64_t limit = count_arg(max_value, "split", "max_splits", 0).value_or(-1);
             auto [values, offsets] =
                 maybe_without_gil(a.size(), [&] { return strings::split(a, sep, limit); });
-            return nb::make_tuple(to_python(std::move(values)), to_python(std::move(offsets)));
+            return nb::module_::import_("pystat.strings.results")
+                .attr("Split")(to_python(std::move(values)), to_python(std::move(offsets)));
         },
         nb::arg("x"), nb::kw_only(), nb::arg("separator") = nb::none(),
         nb::arg("max_splits") = nb::none(),
-        "Split each string; returns (values, offsets): the parts of string i are "
+        "Split each string; returns Split(values, offsets): the parts of string i are "
         "values[offsets[i]:offsets[i + 1]]. Without `separator`, runs of white space separate "
         "parts.");
 

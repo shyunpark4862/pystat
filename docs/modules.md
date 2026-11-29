@@ -11,12 +11,13 @@ approximation) lives in base.
 | Module | Content |
 |---|---|
 | `pyst` | `ndarray`, dtypes, creation, indexing, views, broadcasting, element-wise mathematics, reductions, sorting and searching, set operations, cumulative operations and differences, `einsum`, basic descriptive statistics (`mean`, `var`, `std`, `median`, `quantile`) |
+| `pyst.strings.results` | the named-tuple results of `pyst.strings` (`Split`) |
 | `pyst.strings` | functions on `string` arrays |
 | `pyst.linalg` | solving, factorizations (LU, QR, Cholesky, SVD, eigenvalues), truncated decompositions (partial eigenvalues and singular values of dense and sparse matrices), norms, condition numbers, matrix functions, least squares, structured matrices (banded, Toeplitz, circulant) |
 | `pyst.linalg.results` | the named-tuple results of `pyst.linalg` |
-| `pyst.sparse.results` | the results of `pyst.sparse`: iterative methods (named tuples) and the `Factor` of a factorization |
+| `pyst.sparse.results` | the results of `pyst.sparse`: named tuples (`Coordinates`, iterative methods) and the `Factor` of a factorization |
 | `pyst.sparse` | CSR and CSC matrices, operations, direct and iterative solvers, matrix-free linear operators, the action of the matrix exponential |
-| `pyst.special.results` | the named-tuple results of `pyst.special` (`LogGamma`) |
+| `pyst.special.results` | the named-tuple results of `pyst.special` (`Fresnel`, `JacobiElliptic`, `LogGamma`) |
 | `pyst.special` | gamma, beta, error functions, incomplete functions, Bessel, hypergeometric and related functions; combinatorial and integer functions |
 | `pyst.random` | the Philox generator, basic sampling (uniform, integers, shuffling, choice), quasi-random sequences (Sobol, Halton, Latin hypercube) |
 | `pyst.fft` | complex and real FFT, DCT, DST |

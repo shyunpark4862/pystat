@@ -42,8 +42,10 @@ def test_log_gamma_and_its_sign():
     assert S.log_gamma(-0.0, return_sign=True).sign == -1.0
     assert math.isnan(S.log_gamma(-4.0, return_sign=True).sign)
     sign_out, value_out = pyst.zeros(2), pyst.zeros(2)
-    r = S.log_gamma(pyst.array([0.5, 3.0]), return_sign=True, out=(sign_out, value_out))
-    assert r.sign is sign_out and r.log_abs_gamma is value_out
+    out = (sign_out, value_out)
+    # A call with out returns that object.
+    assert S.log_gamma(pyst.array([0.5, 3.0]), return_sign=True, out=out) is out
+    assert np.asarray(sign_out).tolist() == [1.0, 1.0]
     with pytest.raises(TypeError, match="return_sign=True needs real x"):
         S.log_gamma(1j, return_sign=True)
 

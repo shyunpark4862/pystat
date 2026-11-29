@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <cstring>
 #include <initializer_list>
 #include <memory>
 #include <stdexcept>
@@ -297,47 +298,72 @@ nb::object real_or_complex_call(const char* name, nb::handle x, nb::handle out,
     return real_call<1, 1>(name, {x}, {"x"}, out, real_cost, real);
 }
 
-/** gcd or lcm element-wise over integer arguments; results wrap to the promoted dtype. */
+/**
+ * gcd or lcm element-wise, with the promotion and casts of the arithmetic operators
+ * (conventions section 3): a Python int or bool next to an array takes the array's dtype (an int
+ * that does not fit wraps and counts a CastWarning), two bool operands compute in int64, and
+ * results wrap to the result dtype.
+ */
 nb::object integer_call(const char* name, nb::handle a, nb::handle b, nb::handle out,
                         const sp::IntegerBatch& f) {
     std::array<nb::handle, 2> args{a, b};
     std::array<const char*, 2> params{"a", "b"};
     std::array<const NDArray*, 2> arrays{};
-    bool any_array = false;
-    DType promoted = DType::Int64;
+    std::array<DType, 2> dtypes{};
     for (std::size_t i = 0; i < 2; ++i) {
         nb::handle v = args[i];
         arrays[i] = array_ptr(v);
         if (arrays[i] != nullptr) {
-            DType d = arrays[i]->dtype();
-            if (!integer_dtype(d)) {
+            dtypes[i] = arrays[i]->dtype();
+            if (dtypes[i] != DType::Bool && !integer_dtype(dtypes[i])) {
                 bad_argument(name, params[i], v, Accepts::Integer);
             }
-            promoted = any_array ? promote(promoted, d).value() : d;
-            any_array = true;
-        } else if (scalar_kind(v) != PyScalar::Int) {
-            bad_argument(name, params[i], v, Accepts::Integer);
+        } else {
+            PyScalar kind = scalar_kind(v);
+            if (kind != PyScalar::Int && kind != PyScalar::Bool) {
+                bad_argument(name, params[i], v, Accepts::Integer);
+            }
+            dtypes[i] = natural_dtype(kind);
         }
     }
-    if (!any_array && out.is_none()) {
-        std::int64_t x = index_arg(a, name, "a");
-        std::int64_t y = index_arg(b, name, "b");
-        std::int64_t v = 0;
-        f(&x, &y, &v, 1);
-        return nb::int_(v);
+    // A Python number next to an array takes its weak dtype; two numbers keep their own.
+    for (std::size_t i = 0; i < 2; ++i) {
+        if (arrays[i] == nullptr && arrays[1 - i] != nullptr) {
+            dtypes[i] = weak_promote(dtypes[i], dtypes[1 - i]);
+        }
     }
+    DType compute = DType::Int64;
+    DType result = DType::Int64;
+    binary_dtypes(Binary::Add, dtypes[0], dtypes[1], name, compute, result);
+    WarningFlags flags;
     // Arrays are borrowed; numbers enter as zero-dimensional arrays over stack elements.
-    std::array<std::int64_t, 2> numbers{};
+    std::array<ScalarElement, 2> numbers{};
     std::array<NDArray, 2> borrowed;
     std::array<const NDArray*, 2> ops{};
     for (std::size_t i = 0; i < 2; ++i) {
         if (arrays[i] != nullptr) {
             ops[i] = arrays[i];
         } else {
-            numbers[i] = index_arg(args[i], name, params[i]);
-            borrowed[i] = NDArray::borrowed_scalar(&numbers[i], DType::Int64);
+            scalar_element(args[i], dtypes[i], flags, name, numbers[i]);
+            borrowed[i] = NDArray::borrowed_scalar(numbers[i].bytes, dtypes[i]);
             ops[i] = &borrowed[i];
         }
+    }
+    if (arrays[0] == nullptr && arrays[1] == nullptr && out.is_none()) {
+        // Two numbers: int64 or bool elements.
+        std::array<std::int64_t, 3> v{};
+        for (std::size_t i = 0; i < 2; ++i) {
+            if (dtypes[i] == DType::Int64) {
+                std::memcpy(&v[i], numbers[i].bytes, sizeof(std::int64_t));
+            } else {
+                v[i] = numbers[i].bytes[0] != 0 ? 1 : 0;
+            }
+        }
+        f(&v[0], &v[1], &v[2], 1);
+        if (flags.any()) {
+            emit_warnings(name, flags, special_warning_text());
+        }
+        return nb::int_(v[2]);
     }
     const Shape& s0 = ops[0]->shape();
     const Shape& s1 = ops[1]->shape();
@@ -345,11 +371,14 @@ nb::object integer_call(const char* name, nb::handle a, nb::handle b, nb::handle
     if (s0 != s1) {
         broadcast = broadcast_shapes(s0, s1, name);
     }
-    std::array<NDArray, 1> r = result_arrays<1>(out, promoted, s0 != s1 ? broadcast : s0, name);
+    std::array<NDArray, 1> r = result_arrays<1>(out, result, s0 != s1 ? broadcast : s0, name);
     maybe_without_gil(r[0].size(), [&] {
         sp::evaluate(f, *ops[0], *ops[1], r[0]);
         return WarningFlags{};
     });
+    if (flags.any()) {
+        emit_warnings(name, flags, special_warning_text());
+    }
     return as_result<1>(r, out);
 }
 
@@ -364,10 +393,31 @@ bool number_in(nb::handle value, std::initializer_list<double> values) {
     return std::find(values.begin(), values.end(), v) != values.end();
 }
 
-/** A named tuple of pystat.special.results. */
-template <class... Args>
-nb::object named(const char* cls, Args&&... args) {
-    return nb::module_::import_("pystat.special.results").attr(cls)(std::forward<Args>(args)...);
+/** The named-tuple classes of pystat.special.results. */
+enum class Result { Fresnel, JacobiElliptic, LogGamma };
+
+/**
+ * The named tuple `which` of the parts of the plain tuple `parts`, or `parts` itself when it is
+ * the caller's `out` (a call with `out` returns that object). The classes are looked up once and
+ * kept for the life of the process, so that scalar calls do not pay for the import.
+ */
+nb::object named(Result which, const nb::object& parts, nb::handle out) {
+    if (!out.is_none()) {
+        return parts;
+    }
+    static constexpr std::array<const char*, 3> kNames = {"Fresnel", "JacobiElliptic", "LogGamma"};
+    static std::array<PyObject*, 3> types{};
+    PyObject*& type = types[static_cast<std::size_t>(which)];
+    if (type == nullptr) {
+        nb::object cls = nb::module_::import_("pystat.special.results")
+                             .attr(kNames[static_cast<std::size_t>(which)]);
+        type = cls.release().ptr();
+    }
+    PyObject* r = PyObject_Call(type, parts.ptr(), nullptr);
+    if (r == nullptr) {
+        throw nb::python_error();
+    }
+    return nb::steal(r);
 }
 
 /**
@@ -499,12 +549,11 @@ void bind_special(nb::module_& parent) {
                             "log_gamma of complex x is the continuous complex logarithm; "
                             "drop return_sign and read the phase from the imaginary part");
         }
-        nb::object pair =
-            real_call<1, 2>("log_gamma", {x}, {"x"}, o, 60,
-                            [](const double* const* a, double* const* y, std::int64_t n,
-                               DomainCount& c) { sp::log_gamma(a[0], y[0], y[1], n, c); });
-        nb::tuple parts = nb::borrow<nb::tuple>(pair);
-        return named("LogGamma", parts[0], parts[1]);
+        return named(Result::LogGamma,
+                     real_call<1, 2>("log_gamma", {x}, {"x"}, o, 60,
+                                     [](const double* const* a, double* const* y, std::int64_t n,
+                                        DomainCount& c) { sp::log_gamma(a[0], y[0], y[1], n, c); }),
+                     o);
     };
     def(m, "log_gamma", log_gamma, nb::arg("x"), nb::kw_only(), nb::arg("return_sign") = false, out,
         "Return log |gamma(x)| for real x, the continuous principal branch of log gamma for "
@@ -636,12 +685,14 @@ void bind_special(nb::module_& parent) {
     PYST_UNARY(si, "x", 90, "Return the sine integral Si(x).");
     PYST_UNARY(ci, "x", 90, "Return the cosine integral Ci(x); nan for x < 0.");
     static constexpr auto fresnel = +[](nb::handle x, nb::handle o) {
-        return real_call<1, 2>("fresnel", {x}, {"x"}, o, 100,
-                               [](const double* const* a, double* const* y, std::int64_t n,
-                                  DomainCount& c) { sp::fresnel(a[0], y[0], y[1], n, c); });
+        return named(Result::Fresnel,
+                     real_call<1, 2>("fresnel", {x}, {"x"}, o, 100,
+                                     [](const double* const* a, double* const* y, std::int64_t n,
+                                        DomainCount& c) { sp::fresnel(a[0], y[0], y[1], n, c); }),
+                     o);
     };
     def(m, "fresnel", fresnel, nb::arg("x"), nb::kw_only(), out,
-        "Return the Fresnel integrals (S(x), C(x)) of sin(pi t**2 / 2) and "
+        "Return the Fresnel integrals Fresnel(S, C) of sin(pi t**2 / 2) and "
         "cos(pi t**2 / 2); `out` is a pair of arrays.");
     static constexpr auto lambert_w = +[](nb::handle x, nb::handle branch, nb::handle o) {
         std::int64_t k = index_arg(branch, "lambert_w", "branch");
@@ -717,14 +768,16 @@ void bind_special(nb::module_& parent) {
         "Return the complete elliptic integral of the third kind Pi(n | m), or the incomplete "
         "Pi(n; phi | m) when `phi` is given; the Cauchy principal value for n > 1.");
     static constexpr auto jacobi_elliptic = +[](nb::handle u, nb::handle mm, nb::handle o) {
-        return real_call<2, 3>(
-            "jacobi_elliptic", {u, mm}, {"u", "m"}, o, 270,
-            [](const double* const* a, double* const* y, std::int64_t n, DomainCount& c) {
-                sp::jacobi_elliptic(a[0], a[1], y[0], y[1], y[2], n, c);
-            });
+        return named(Result::JacobiElliptic,
+                     real_call<2, 3>("jacobi_elliptic", {u, mm}, {"u", "m"}, o, 270,
+                                     [](const double* const* a, double* const* y, std::int64_t n,
+                                        DomainCount& c) {
+                                         sp::jacobi_elliptic(a[0], a[1], y[0], y[1], y[2], n, c);
+                                     }),
+                     o);
     };
     def(m, "jacobi_elliptic", jacobi_elliptic, nb::arg("u"), nb::arg("m"), nb::kw_only(), out,
-        "Return Jacobi's elliptic functions (sn, cn, dn) of u with "
+        "Return Jacobi's elliptic functions JacobiElliptic(sn, cn, dn) of u with "
         "parameter m; `out` is a triple of arrays.");
     static constexpr auto erfc = +[](nb::handle x, nb::handle scaled, nb::handle o) {
         bool s = bool_arg(scaled, "erfc", "scaled");
@@ -747,16 +800,18 @@ void bind_special(nb::module_& parent) {
                                std::int64_t n) { sp::gcd(x, y, r, n); });
     };
     def(m, "gcd", gcd, nb::arg("a"), nb::arg("b"), nb::kw_only(), out,
-        "Return the greatest common divisor of the absolute values of integers; results wrap "
-        "like integer arithmetic, so gcd(-2**63, 0) is -2**63.");
+        "Return the greatest common divisor of the absolute values of integers or bools, which "
+        "promote and cast like the arithmetic operators; results wrap like integer arithmetic, "
+        "so gcd(-2**63, 0) is -2**63.");
     static constexpr auto lcm = +[](nb::handle a, nb::handle b, nb::handle o) {
         return integer_call("lcm", a, b, o,
                             [](const std::int64_t* x, const std::int64_t* y, std::int64_t* r,
                                std::int64_t n) { sp::lcm(x, y, r, n); });
     };
     def(m, "lcm", lcm, nb::arg("a"), nb::arg("b"), nb::kw_only(), out,
-        "Return the least common multiple of the absolute values of integers, 0 when either is "
-        "0; results wrap like integer arithmetic.");
+        "Return the least common multiple of the absolute values of integers or bools, 0 when "
+        "either is 0; arguments promote and cast like the arithmetic operators and results wrap "
+        "like integer arithmetic.");
 #undef PYST_UNARY
 #undef PYST_BINARY
 #undef PYST_TERNARY

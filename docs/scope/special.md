@@ -66,7 +66,7 @@ high-precision reference tools, with no external numerical code.
 | `ci(x)` | include | Cosine integral: the companion of Si in the same Fourier and filter integrals, antenna and radiation integrals | S | `si` | yes |
 | `shi(x)`, `chi(x)` | exclude | Hyperbolic sine and cosine integrals; used mainly in physics, and their small-argument series is extra work beyond Ei and E₁ | S | `ei`, `en` | no |
 | `li(x)` | exclude | Is `ei(log(x))`; its use is prime-counting estimates | S | `ei` | no |
-| `fresnel(x)` | include | Returns (S(x), C(x)), which share their auxiliary functions: Fresnel diffraction in optics, clothoid transition curves in road and rail design, the Cornu spiral | M | — | yes |
+| `fresnel(x)` | include | Returns `Fresnel(S, C)` (pyst.special.results), which share their auxiliary functions: Fresnel diffraction in optics, clothoid transition curves in road and rail design, the Cornu spiral | M | — | yes |
 | `bessel_j(nu, x)` | include | Real order ν, real x. Radial solutions of wave and heat equations, Hankel transforms, characteristic functions of uniform directions (random walks of unit steps, exact Rayleigh tests in circular statistics), reference solutions for `pyst.ode` tests. Needs Debye and Olver uniform expansions near v ≈ x, Steed's continued fractions and Hankel asymptotics | L | `gamma`, `reciprocal_gamma` | yes |
 | `bessel_y(nu, x)` | include | Second solution of Bessel's equation for the same problems; shares the J machinery and adds Temme's series for small x | M | `bessel_j` | yes |
 | `bessel_i(nu, x, scaled=False, log=False)` | include | Real order ν, real x; `scaled=True` gives exp(−\|x\|)·I. Von Mises and Rice densities, noncentral chi-square density, Skellam pmf, the Kaiser window and Kaiser filter design (`pyst.signal`), circular statistics. `log=True` returns log I for orders and arguments where I under- or overflows even when scaled: von Mises–Fisher normalizers in high dimension (clustering of embedding vectors), noncentral chi-square log-densities; it uses the same uniform expansion | M | `gamma`, `reciprocal_gamma` | yes |
@@ -100,7 +100,7 @@ high-precision reference tools, with no external numerical code.
 | `elliptic_k(m, *, phi=None)` | include | Complete integral K(m), or the incomplete F(φ \| m) when `phi` is given; parameter m = k². Pendulum periods, arc lengths, magnetic fields of current loops, elliptic (Cauer) filter design in `pyst.signal` | S | `carlson_rf` | yes |
 | `elliptic_e(m, *, phi=None)` | include | Complete E(m), or incomplete E(φ \| m): ellipse perimeters, ellipsoid surfaces, elastic curves | S | `carlson_rf`, `carlson_rd` | yes |
 | `elliptic_pi(n, m, *, phi=None)` | include | Complete or incomplete integral of the third kind: gravitational and magnetic fields of rings, geodesic problems; cheap once `carlson_rj` exists | S | `carlson_rj` | yes |
-| `jacobi_elliptic(u, m)` | include | Returns (sn, cn, dn): pole and zero placement of elliptic filters in `pyst.signal`, exact solutions of the nonlinear pendulum and Duffing oscillator (ODE reference problems). Accuracy near m → 1 and for large u needs care | M | `elliptic_k` | yes |
+| `jacobi_elliptic(u, m)` | include | Returns `JacobiElliptic(sn, cn, dn)` (pyst.special.results): pole and zero placement of elliptic filters in `pyst.signal`, exact solutions of the nonlinear pendulum and Duffing oscillator (ODE reference problems). Accuracy near m → 1 and for large u needs care | M | `elliptic_k` | yes |
 | Jacobi theta, nome, Weierstrass functions | exclude | Number theory and physics; not needed by upper layers | M | `elliptic_k` | no |
 | Heuman's lambda and Jacobi's zeta function | exclude | Compositions of K, E and F | S | `elliptic_k`, `elliptic_e` | no |
 | Orthogonal polynomials (Legendre, Chebyshev, Hermite, Laguerre, Jacobi, Gegenbauer) | exclude | Their evaluation, series and quadrature nodes belong to the orthogonal bases of `pyst.poly`; one path per feature | M | — | no |
@@ -117,8 +117,8 @@ high-precision reference tools, with no external numerical code.
 | `log1pmx(x)` | exclude | log(1 + x) − x is an internal kernel of `gamma_inc` and of saddle-point pmfs; `pyst.dist` reaches it through the C++ internals | S | — | no |
 | `exprel(x)` | exclude | (eˣ − 1)/x is `expm1(x) / x` within about 1.5 ULP except at the removable point x = 0; rarely needed | S | — | no |
 | Box–Cox transform and its inverse | exclude | Statistical transform; belongs to `pyst.stats` | S | — | no |
-| `gcd(a, b)` | include | Integer dtypes only: rational resampling factors in `pyst.signal`, reduction of fractions, periodicity of lattices | S | — | yes |
-| `lcm(a, b)` | include | Integer dtypes only: common periods and grid sizes, the companion of `gcd` | S | `gcd` | yes |
+| `gcd(a, b)` | include | Integers and bool, promoted like the arithmetic operators: rational resampling factors in `pyst.signal`, reduction of fractions, periodicity of lattices | S | — | yes |
+| `lcm(a, b)` | include | Integers and bool, promoted like the arithmetic operators: common periods and grid sizes, the companion of `gcd` | S | `gcd` | yes |
 | Primes (`is_prime`, prime lists) | exclude | Number theory is outside the library's subjects; the prime bases of Halton sequences in `pyst.random` are a fixed internal table | S | — | no |
 | `owens_t(h, a)` | include | Owen's T function: skew-normal CDF, bivariate normal probabilities of orthants and rectangles, noncentral t CDF at integer degrees of freedom. Patefield–Tandy selection of six methods | M | `erf`, `erfc` | yes |
 | `marcum_q(m, a, b)` | exclude | Is the survival function of the noncentral chi distribution; belongs to `pyst.dist` as a distribution method | M | `gamma_inc`, `bessel_i` | no |

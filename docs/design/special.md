@@ -13,14 +13,19 @@ function. Functions are added in dependency order; each section is written when 
   complex argument gives a complex result of the same complex dtype, evaluated in `complex128`
   and rounded once, and the guaranteed domain is a union of boxes over the real and imaginary
   parts. Integer functions
-  (`gcd`, `lcm`) are the exception: they take integer dtypes only and keep the promoted dtype.
+  (`gcd`, `lcm`) are the exception: they take integers and `bool` only (arrays or Python
+  numbers), which promote and cast like the arithmetic operators (conventions section 3): a
+  Python int takes the array's dtype weakly and wraps with a `CastWarning` when it does not fit,
+  two `bool` operands give `int64`, and the result has the dtype `a + b` would have.
 - **Evaluation.** Kernels are written for `float64`. A `float32` result is the `float64` value
   rounded once (owner rule C), so it is within 0.5 float32 ULP plus the `float64` error.
 - **Kernels.** Every function has batched C++ kernels in `cpp/special/special.hpp`, the API for
   upper layers: the same name and argument order as the Python function, contiguous `float64`
   inputs and outputs, the element count, the options, and a `DomainCount` for AccuracyWarning.
   Multi-result functions (`fresnel`, `jacobi_elliptic`, `log_gamma(return_sign=True)`) evaluate
-  their kernel once per element for all results. Each batched kernel is defined next to its
+  their kernel once per element for all results and return the named tuples `Fresnel(S, C)`,
+  `JacobiElliptic(sn, cn, dn)` and `LogGamma(sign, log_abs_gamma)` of `pyst.special.results`;
+  with `out=` they return the given tuple of arrays. Each batched kernel is defined next to its
   scalar kernel so that the scalar kernel inlines into the loop; the interface leaves room for
   vectorized loops. Scalar kernels stay callable for code with loops of its own.
 - **Scalars.** When every argument is a Python number, the binding calls the batched kernel on one
@@ -104,7 +109,7 @@ function. Functions are added in dependency order; each section is written when 
 | `log_add_exp(x, y)` | `m + log1p(exp(−|x − y|))` with `m = max(x, y)`; equal infinities return themselves |
 | `log_sub_exp(x, y)` | `x + log(−expm1(y − x))` when `y − x > −log 2`, `x + log1p(−exp(y − x))` otherwise; `−inf` for x = y, `nan` for x < y |
 | `x_log_y(x, y)`, `x_log1p_y(x, y)` | `0` when x = 0 and y is not `nan`, otherwise `x · log(y)` and `x · log1p(y)` |
-| `gcd(a, b)`, `lcm(a, b)` | Integer dtypes. Binary GCD of the absolute values; `lcm = |a / gcd · b|`, `0` when either is 0. Results wrap like integer arithmetic (conventions section 3), so `gcd(INT64_MIN, 0)` is `INT64_MIN` |
+| `gcd(a, b)`, `lcm(a, b)` | Integers and `bool`, cast like the operators (section 1). Binary GCD of the absolute values; `lcm = |a / gcd · b|`, `0` when either is 0. Results wrap like integer arithmetic (conventions section 3), so `gcd(INT64_MIN, 0)` is `INT64_MIN` |
 
 - Contracts: `log_add_exp` and `log_sub_exp` are guaranteed on the whole plane; where the result
   crosses zero the error is divided by the condition number (process section 5.2).
@@ -344,7 +349,7 @@ function. Functions are added in dependency order; each section is written when 
   64 and their asymptotic series beyond. Starting at 2 keeps the zero of Ci at 3.38 out of the
   cancelling small-x form. Ci oscillates, so its contract measures the error against the
   envelope `|Ci(x)| + 1/(1 + x)`.
-- `fresnel(x)` returns (S, C): `x³ P(x⁴)` and `x P(x⁴)` below 2 (powers in double-double), then
+- `fresnel(x)` returns `Fresnel(S, C)`: `x³ P(x⁴)` and `x P(x⁴)` below 2 (powers in double-double), then
   the auxiliary functions with θ = πx²/2: `S = 1/2 − f cos θ − g sin θ`,
   `C = 1/2 + f sin θ − g cos θ`. `x²/2` is formed exactly and `sin(πz)`, `cos(πz)` of a
   double-double are reduced exactly, including the parity of integer parts between 2⁵² and 2⁵³.

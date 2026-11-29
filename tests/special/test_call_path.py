@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 import pystat as pyst
-from pystat.warnings import AccuracyWarning
+from pystat.warnings import AccuracyWarning, CastWarning
 
 S = pyst.special
 REAL = [
@@ -246,9 +246,46 @@ def test_gcd_and_lcm():
     assert np.asarray(S.gcd(pyst.array(a.tolist()), pyst.array(b.tolist()))).tolist() == [
         math.gcd(int(u), int(v)) for u, v in zip(a, b, strict=True)
     ]
-    for bad in [1.5, True, pyst.array([1.0])]:
+    for bad in [1.5, pyst.array([1.0]), pyst.array(["4"])]:
         with pytest.raises(TypeError, match="integer"):
             S.gcd(bad, 2)
+
+
+def test_gcd_and_lcm_promote_and_cast_like_the_operators():
+    u8 = pyst.array([12, 200], dtype=pyst.uint8)
+    flags = pyst.array([True, False])
+    i32 = pyst.array([4, 6], dtype=pyst.int32)
+    cases = [
+        (u8, 300),
+        (u8, -1),
+        (pyst.array([1, 6]), 2**70 + 6),
+        (flags, flags),
+        (flags, 6),
+        (flags, True),
+        (i32, True),
+        (u8, i32),
+        (flags, u8),
+    ]
+    for a, b in cases:
+        with warnings.catch_warnings(record=True) as seen:
+            warnings.simplefilter("always")
+            g = S.gcd(a, b)
+            s = a + b
+            m = S.lcm(a, b)
+        assert g.dtype == s.dtype == m.dtype, (a, b)
+        # gcd, lcm and + warn alike.
+        categories = [w.category for w in seen]
+        assert categories in ([], [CastWarning] * 3), (a, b)
+    # The wrapped value enters: 300 is 44 in uint8, 2**70 + 6 is 6 in int64.
+    with pytest.warns(CastWarning, match=r"^gcd: 1 of 1 values were out of range"):
+        assert np.asarray(S.gcd(u8, 300)).tolist() == [4, 4]
+    with pytest.warns(CastWarning):
+        assert np.asarray(S.gcd(pyst.array([1, 6]), 2**70 + 6)).tolist() == [1, 6]
+    # Python numbers alone: bool is 0 and 1, an int beyond int64 wraps with a CastWarning.
+    assert S.gcd(True, 4) == 1 and S.gcd(False, 4) == 4 and S.lcm(True, True) == 1
+    with pytest.warns(CastWarning, match=r"^gcd: 1 of 2 values were out of range"):
+        assert S.gcd(2**70, 4) == 4
+    assert np.asarray(S.gcd(flags, flags)).tolist() == [1, 0]
 
 
 def test_results_do_not_depend_on_the_thread_count():
@@ -316,7 +353,15 @@ def test_multi_output_functions_compute_all_results_together():
     s, c = S.fresnel(x)
     assert (s.dtype, c.dtype) == (pyst.float64, pyst.float64)
     assert S.fresnel(2.5) == (np.asarray(s)[750], np.asarray(c)[750])
+    r = S.fresnel(2.5)
+    assert isinstance(r, pyst.special.results.Fresnel) and (r.S, r.C) == r
     sn, cn, dn = S.jacobi_elliptic(x, 0.5)
+    r = S.jacobi_elliptic(x, 0.5)
+    assert isinstance(r, pyst.special.results.JacobiElliptic)
+    assert np.array_equal(np.asarray(r.dn), np.asarray(dn))
+    out = (pyst.zeros(1001), pyst.zeros(1001))
+    # A call with out returns that object.
+    assert S.fresnel(x, out=out) is out
     assert S.jacobi_elliptic(np.asarray(x)[10].item(), 0.5) == (
         np.asarray(sn)[10],
         np.asarray(cn)[10],
