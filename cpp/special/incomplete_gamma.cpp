@@ -54,14 +54,61 @@ DD lgamma1p_ext(double a) {
 }
 
 /**
- * log(x^a e^-x / Gamma(a + 1)): about 70 bits below kExtA (absolute error below
- * 4e-20 + 3e-21 a (1 + |log x|)), double-double above.
+ * log(x^a e^-x / Gamma(a + 1)) given lg = lgamma1p_ext(a): about 70 bits below kExtA (absolute
+ * error below 4e-20 + 3e-21 a (1 + |log x|)), double-double above (where lg is not used).
  */
-DD log_prefix(double a, double x) {
+DD log_prefix(double a, double x, DD lg) {
     if (a < kExtA) {
-        return detail::log_ext(x) * a - x - lgamma1p_ext(a);
+        return detail::log_ext(x) * a - x - lg;
     }
     return log_prefix_dd(a, x);
+}
+
+/** log Gamma(1 + a) for log_prefix: lgamma1p_ext below kExtA. */
+DD lgamma1p_for_prefix(double a) {
+    return a < kExtA ? lgamma1p_ext(a) : DD{0.0, 0.0};
+}
+
+/** lgamma1p_for_prefix(a), evaluated once on first use, for the steps of the inverse. */
+struct Lgamma1p {
+    double a;
+    DD value{0.0, 0.0};
+    bool ready = false;
+
+    DD get() {
+        if (!ready) {
+            value = lgamma1p_for_prefix(a);
+            ready = true;
+        }
+        return value;
+    }
+};
+
+/**
+ * log Gamma(1 + a) for starting values and the slope of the inverse: -log1p(a (1 - a) P(a))
+ * below 1 (relative accuracy, which the start (t Gamma(1 + a))^(1 / a) needs), and above within
+ * about 1e-13 absolute (a final step of 1e-7 then has its slope to 1e-13), Stirling's series to
+ * 1 / z^9 at z = 1 + a + k >= 8 less the logarithm of the shift product.
+ */
+double lgamma1p_rough(double a) {
+    if (a < 1.0) {
+        return -std::log1p(a * (1.0 - a) * detail::piecewise(kRgamma1pm1, a));
+    }
+    double z = 1.0 + a;
+    double product = 1.0;
+    while (z < 8.0) {
+        product *= z;
+        z += 1.0;
+    }
+    double w = 1.0 / z;
+    double w2 = w * w;
+    double series =
+        std::fma(w2,
+                 std::fma(w2, std::fma(w2, std::fma(w2, 1.0 / 1188.0, -1.0 / 1680.0), 1.0 / 1260.0),
+                          -1.0 / 360.0),
+                 1.0 / 12.0);
+    double stirling = (z - 0.5) * std::log(z) - z + kHalfLogTwoPi.hi + w * series;
+    return stirling - std::log(product);
 }
 
 /** exp(l) s for a double-double s > 0, rounded once also where exp(l) is below the normal range. */
@@ -325,70 +372,82 @@ double upper_small_a(double a, double x) {
     return u - (1.0 + e) * (1.0 + g) * sum;
 }
 
-/** P or Q as a double-double with its accuracy: `fine` when it is good to about 2^-66. */
+/** P or Q as a double-double with a bound of its relative error. */
 struct Value {
     DD v;
-    bool fine;
+    double error;
 };
+
+/** The relative error bound of the float64 evaluations (about 2 ULP). */
+constexpr double kFloatError = 0x1p-52;
+
+/**
+ * The relative error of P from the 70-bit prefix (absolute in its exponent: 4e-20 +
+ * 3e-21 a (1 + |log x|), lgamma1p_ext and a log_ext(x)), or from the double-double prefix beyond
+ * kExtA, with the series summed to 1e-22.
+ */
+double fine_error(double a, double x) {
+    double scale = a * (1.0 + std::fabs(std::log(x)));
+    return a < kExtA ? 1e-22 + 4e-20 + 3e-21 * scale : 1e-22 + 1e-30 * (1.0 + scale);
+}
 
 /**
  * P or Q (`upper`) for a > 0 and 0 < x < inf in float64 arithmetic. Temme's expansion serves
  * a >= 20 near x = a; elsewhere Legendre's fraction gives Q for x >= max(a, 5/2), where it needs
  * fewer levels than the series needs terms (a level costs about half a term), and P = 1 - Q. Below,
  * the series gives P (to about 2^-66 with the 70-bit prefix when `fine` is asked, for the
- * inverse), and Q = 1 - P; where Q is small that needs the accurate P, and where even that is not
- * enough Q comes from the fraction. For a < 1 and x < 1/2, Q comes from Gautschi's form.
+ * inverse, which passes its lgamma1p_for_prefix(a)), and Q = 1 - P; where Q is small that needs
+ * the accurate P, and where even that is not enough Q comes from the fraction. For a < 1 and
+ * x < 1/2, Q comes from Gautschi's form.
  */
-Value gamma_pq(double a, double x, bool upper, bool fine = false) {
-    if (a < 1.0 && x < 0.5) {
-        if (!upper && fine) {
-            return {exp_times(log_prefix(a, x), lower_sum(a, x, 1e-17)), true};
-        }
-        if (!upper) {
-            return {{prefix_times(a, x, lower_sum_p(a, x)), 0.0}, false};
-        }
+Value gamma_pq(double a, double x, bool upper, bool fine = false, Lgamma1p* lg = nullptr) {
+    bool small = a < 1.0 && x < 0.5;
+    if (small && !upper) {
         if (fine) {
-            // For the inverse, 1 - P is good to 2^-59 of Q while P is at most 0.99.
-            DD p = exp_times(log_prefix(a, x), lower_sum(a, x, 1e-22));
+            return {exp_times(log_prefix(a, x, lg->get()), lower_sum(a, x, 1e-22)),
+                    fine_error(a, x)};
+        }
+        return {{prefix_times(a, x, lower_sum_p(a, x)), 0.0}, kFloatError};
+    }
+    if (small) {
+        if (fine) {
+            // 1 - P is good to about 2^-59 of Q while P is at most 0.99.
+            DD p = exp_times(log_prefix(a, x, lg->get()), lower_sum(a, x, 1e-22));
             if (p.hi <= 0.99) {
-                return {DD{1.0, 0.0} - p, true};
+                return {DD{1.0, 0.0} - p, fine_error(a, x) * p.hi / (1.0 - p.hi)};
             }
         }
-        return {{upper_small_a(a, x), 0.0}, false};
+        return {{upper_small_a(a, x), 0.0}, kFloatError};
     }
     if (a >= 20.0 && std::fabs(x - a) <= 0.4 * a) {
-        return {{temme(a, x, upper), 0.0}, false};
+        return {{temme(a, x, upper), 0.0}, kFloatError};
     }
     if (x < std::fmax(a, 2.5)) {
         if (!upper) {
             if (fine) {
-                return {exp_times(log_prefix(a, x), lower_sum(a, x, 1e-17)), true};
+                return {exp_times(log_prefix(a, x, lg->get()), lower_sum(a, x, 1e-22)),
+                        fine_error(a, x)};
             }
-            return {{prefix_times(a, x, lower_sum_p(a, x)), 0.0}, false};
+            return {{prefix_times(a, x, lower_sum_p(a, x)), 0.0}, kFloatError};
         }
         if (x < a && !fine) {
             // Q = 1 - P from a float64 P while P is small; elsewhere P has to be more accurate.
             double p = prefix_times(a, x, lower_sum_p(a, x));
             if (p <= 0.25) {
-                return {DD{1.0, 0.0} - p, false};
+                return {DD{1.0, 0.0} - p, kFloatError};
             }
         }
-        // Q = 1 - P amplifies the absolute error of P, below 4e-20 + 3e-21 a (1 + |log x|) with
-        // the 70-bit prefix (1e-30 (1 + ...) in double-double), by 1 / Q. P is below about 0.63
-        // for x < a.
-        DD p = exp_times(log_prefix(a, x), lower_sum(a, x, 1e-22));
+        // Q = 1 - P amplifies the error of P by P / Q; P is below about 0.63 for x < a.
+        DD p = exp_times(log_prefix(a, x, lg != nullptr ? lg->get() : lgamma1p_for_prefix(a)),
+                         lower_sum(a, x, 1e-22));
         DD q = DD{1.0, 0.0} - p;
-        if (x < a) {
-            return {q, true};
-        }
-        double scale = a * (1.0 + std::fabs(std::log(x)));
-        double error = a < kExtA ? 4e-20 + 3e-21 * scale : 1e-30 * (1.0 + scale);
-        if (q.hi * 0x1p-56 >= error) {
-            return {q, error <= q.hi * 0x1p-66};
+        double error = fine_error(a, x) * p.hi / q.hi;
+        if (x < a || (q.hi > 0 && error <= 0x1p-56)) {
+            return {q, error};
         }
     }
     double q = prefix_times(a, x, DD{a * upper_fraction_value(a, x), 0.0});
-    return {upper ? DD{q, 0.0} : DD{1.0, 0.0} - q, false};
+    return {upper ? DD{q, 0.0} : DD{1.0, 0.0} - q, kFloatError};
 }
 
 /**
@@ -538,39 +597,42 @@ double gamma_inc_inv(double a, double p, bool upper) {
     bool solve_lower = upper ? p > 0.5 : p <= 0.5;
     double t = (upper == solve_lower) ? 1.0 - p : p;
     // Starting value: Wilson-Hilferty, or the leading term of a tail.
+    double lga = lgamma1p_rough(a);
     double z = std::sqrt(2.0) * erfc_inv(2.0 * t) * (solve_lower ? -1.0 : 1.0);
     double c = 1.0 / (9.0 * a);
     double w = 1.0 - c + z * std::sqrt(c);
     double x = a * w * w * w;
     if (a < 1.0 || !(x > 0)) {
-        if (solve_lower) {
-            // P ~ x^a / Gamma(a + 1).
-            x = std::exp((std::log(t) + log_gamma(a + 1.0)) / a);
+        // P ~ x^a / Gamma(a + 1) for small x, also where Q is solved for but is not small.
+        double lower = std::exp((std::log(solve_lower ? t : 1.0 - t) + lga) / a);
+        if (solve_lower || (t > 0.05 && lower <= 1.0)) {
+            x = lower;
         } else {
             // Q ~ x^(a - 1) e^-x / Gamma(a).
             x = std::fmax(a, -std::log(t));
             for (int i = 0; i < 4; ++i) {
-                x = -std::log(t) - log_gamma(a) + (a - 1.0) * std::log(x);
+                x = -std::log(t) - (lga - std::log(a)) + (a - 1.0) * std::log(x);
                 x = std::fmax(x, 1e-300);
             }
         }
     }
     // Newton's method on log F against log x, with a bracket kept in x. F comes from the float64
-    // evaluation; where that is good to a few ULP only and the root is ill-conditioned
-    // (|x F' / F| below 2), the residuals near the root are double-doubles.
+    // evaluation; where its error, divided by the condition |x F' / F| of the root, could exceed
+    // an ULP of x, from the next step on from the evaluation with the more accurate P, and where
+    // even that does not suffice the residuals near the root are double-doubles.
+    Lgamma1p lg{a};
+    bool fine = false;
     double low = 0;
     double high = kInf;
     bool exact = false;
     for (int iteration = 0; iteration < 100; ++iteration) {
-        DD f_dd{0.0, 0.0};
-        bool fine = true;
+        Value v{{0.0, 0.0}, 1e-30};
         if (exact) {
-            f_dd = gamma_pq_dd(a, x, !solve_lower);
+            v.v = gamma_pq_dd(a, x, !solve_lower);
         } else {
-            Value v = gamma_pq(a, x, !solve_lower, true);
-            f_dd = v.v;
-            fine = v.fine;
+            v = gamma_pq(a, x, !solve_lower, fine, &lg);
         }
+        DD f_dd = v.v;
         double f = to_double(f_dd);
         if (f == 0 || !std::isfinite(f)) {
             // F underflowed: x is too small for P and too large for Q.
@@ -584,18 +646,17 @@ double gamma_inc_inv(double a, double p, bool upper) {
         double ratio = f / t;
         double g = ratio > 0.5 && ratio < 2.0 ? std::log1p(to_double((f_dd - t) / t))
                                               : std::log(f) - std::log(t);
-        // x F'(x) / F(x), with F'(x) = +-x^(a - 1) e^-x / Gamma(a); 70 bits are plenty for it.
-        double prefix =
-            a < 0x1p50 ? detail::exp_ext(log_prefix(a, x)) : to_double(exp_dd(log_prefix_dd(a, x)));
-        double derivative = a * prefix / f;
+        // x F'(x) / F(x), with F'(x) = +-x^(a - 1) e^-x / Gamma(a); a few digits are enough for
+        // the step, so float64 logarithms serve.
+        double derivative = a * std::exp(a * std::log(x) - x - lga - std::log(f));
         double slope = solve_lower ? derivative : -derivative;
-        // A float64 F is within a few ULP: its residual decides the bracket only when it is
-        // larger than that, and it gives the root within about one ULP only where |slope| >= 2.
-        bool accurate = fine || std::fabs(slope) >= 2.0;
-        bool reliable = accurate || std::fabs(g) >= 1e-13;
-        if (!accurate && std::fabs(g) < 1e-9) {
+        bool accurate = v.error <= 0x1p-53 * std::fabs(slope);
+        // The residual decides the bracket only where it exceeds its error.
+        bool reliable = accurate || std::fabs(g) >= 4.0 * v.error;
+        if (!accurate && fine && std::fabs(g) < 1e-9) {
             exact = true;
         }
+        fine = fine || !accurate;
         if (reliable) {
             if (g > 0) {
                 (solve_lower ? high : low) = x;
@@ -613,20 +674,22 @@ double gamma_inc_inv(double a, double p, bool upper) {
         // h'' = h' (a - x - h'), so the third-order correction costs no evaluation. It is taken
         // only where it changes the Newton step by less than half.
         double step = g / slope;
-        double halley = 1.0 - 0.5 * step * (a - x - slope);
+        double curvature = a - x - slope;
+        double halley = 1.0 - 0.5 * step * curvature;
         bool third_order = halley > 0.5 && halley < 2.0;
         if (third_order) {
             step /= halley;
         }
         double next = x * std::exp(-step);
-        // From an accurate residual, a Halley step below 1e-7 leaves an error of order 1e-21, and
-        // a converged step leaves none.
+        // From an accurate residual, a Halley step with |step| max(1, |h'' / h'|) below 1e-7
+        // leaves an error of order step^3 (h'' / h')^2, below 1e-21, and a converged step none.
+        double scaled_step = std::fabs(step) * std::fmax(1.0, std::fabs(curvature));
         if (accurate &&
-            (std::fabs(next - x) <= 4e-16 * x || (third_order && std::fabs(step) <= 1e-7))) {
+            (std::fabs(next - x) <= 4e-16 * x || (third_order && scaled_step <= 1e-7))) {
             return next;
         }
         if (std::fabs(next - x) <= 4e-16 * x) {
-            // Confirm with double-double residuals; the bracket test would reject next, since x
+            // Confirm with more accurate residuals; the bracket test would reject next, since x
             // has just become one of its ends.
             exact = true;
             x = next;
