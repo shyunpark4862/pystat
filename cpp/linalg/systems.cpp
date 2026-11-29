@@ -656,6 +656,46 @@ NDArray lu_solve(const NDArray& lu_in, const NDArray& perm_in, const NDArray& b_
     return finish_rhs(out, batch, m, vector);
 }
 
+namespace {
+
+/** The largest order factored by small_cholesky instead of LAPACK. */
+constexpr std::int64_t kSmallCholesky = 8;
+
+/**
+ * The Cholesky factor of the real n x n matrix in the lower triangle of the C-order a, into the
+ * C-order c (lower, or its transpose when `upper`), row by row with dot products in order of
+ * the column index. Returns 0, or the order of the first leading minor that is not positive.
+ */
+template <class T>
+std::int64_t small_cholesky(const T* a, std::int64_t n, T* c, bool upper) {
+    T l[kSmallCholesky][kSmallCholesky] = {};
+    for (std::int64_t i = 0; i < n; ++i) {
+        for (std::int64_t j = 0; j < i; ++j) {
+            T s = a[i * n + j];
+            for (std::int64_t k = 0; k < j; ++k) {
+                s -= l[i][k] * l[j][k];
+            }
+            l[i][j] = s / l[j][j];
+        }
+        T s = a[i * n + i];
+        for (std::int64_t k = 0; k < i; ++k) {
+            s -= l[i][k] * l[i][k];
+        }
+        if (!(s > T(0))) {
+            return i + 1;
+        }
+        l[i][i] = std::sqrt(s);
+    }
+    for (std::int64_t i = 0; i < n; ++i) {
+        for (std::int64_t j = 0; j < n; ++j) {
+            c[i * n + j] = upper ? l[j][i] : l[i][j];
+        }
+    }
+    return 0;
+}
+
+} // namespace
+
 NDArray cholesky(const NDArray& a_in, bool upper) {
     const char* name = "cholesky";
     need_square(a_in, name, "a");
@@ -666,6 +706,26 @@ NDArray cholesky(const NDArray& a_in, bool upper) {
     NDArray out = NDArray::allocate(d, a_in.shape());
     std::int64_t count = shape_size(batch, name);
     dispatch(d, [&]<class T>() {
+        if constexpr (!kComplex<T>) {
+            if (n <= kSmallCholesky) {
+                for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
+                    for (std::int64_t t = lo; t < hi; ++t) {
+                        const T* src = matrix_at<T>(a, t, n);
+                        if (!triangle_finite(src, n, true)) {
+                            fail_not_finite(name, t, count);
+                        }
+                        T* dst = reinterpret_cast<T*>(out.data()) + t * n * n;
+                        std::int64_t info = small_cholesky(src, n, dst, upper);
+                        if (info > 0) {
+                            fail_not_positive_definite(
+                                name, t, count, static_cast<Int>(info),
+                                "use pivoting=True for positive semidefinite matrices");
+                        }
+                    }
+                });
+                return;
+            }
+        }
         for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
             std::vector<T> w;
             for (std::int64_t t = lo; t < hi; ++t) {
