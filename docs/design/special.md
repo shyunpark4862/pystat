@@ -563,9 +563,19 @@ function. Functions are added in dependency order; each section is written when 
   sums terms up to `e^(|λ| h)`, with alternating signs when λ < 0, so steps are held to
   `|λ| h ≤ 24`. With parameters in the hundreds this takes up to a few thousand steps near
   x = 1 (about 1 to 3 ms) instead of returning `nan` or wrong values.
+- From z = 3/4 on (z the argument of the chosen form), the connection formula at `w = 1 − z`
+  (DLMF 15.8.4), with `s = c − p − q`,
+  `Γ(c)Γ(s)/(Γ(c − p)Γ(c − q)) 2F1(p, q; 1 − s; w) + wˢ Γ(c)Γ(−s)/(Γ(p)Γ(q)) 2F1(c − p, c − q; 1 + s; w)`,
+  replaces the slowly converging series: its Gamma ratios come from the 70-bit `GammaRatio`
+  (`gamma_ratio`), `wˢ` joins the second ratio's exponent, and the two series converge like wᵏ.
+  The terms, and the terms of each series, may cancel, so the formula is accepted only where a
+  bound on the relative error (the ratios' bounds, the sum of the magnitudes of the series terms
+  and the sizes of the two terms) is below 2⁻⁵⁰; otherwise, and for integer s, the forms above
+  apply. Series whose factors `p + k`, `q + k` or `c + k` change sign (here 1 ± s may be
+  negative) are not stopped by the tail bound before every factor is past its sign change.
 - Contracts for `hyp2f1`: c > 0 and one form with terms of one sign, for all x < 1, sampled up to
   1 − 10⁻¹² and down to −10¹⁵, and parameters up to 500 with c ≥ a + b above x = 0.9. The
-  results are within 1 ULP in every sample.
+  results are within 4 ULP in every sample (1 ULP without the connection formula).
 
 ## 15. Complex arguments
 

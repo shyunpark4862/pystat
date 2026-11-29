@@ -21,6 +21,7 @@
 
 #include <complex>
 #include <cstdint>
+#include <span>
 
 #include "special/double_double.hpp"
 
@@ -76,6 +77,14 @@ DD lgamma_dd(DD z);
  * lgamma_dd is not needed.
  */
 DD lgamma_ext(DD z);
+
+/**
+ * Gamma(a_0) ... Gamma(a_(k-1)) / (Gamma(b_0) ... Gamma(b_(l-1))) = m exp(e) with m and e
+ * double-doubles (about 70 bits) and `error` a bound on the absolute error of log |m| + e. False,
+ * with nothing set, unless every argument lies within 2^-300 <= |z| <= 256 off the poles.
+ */
+bool gamma_ratio(std::span<const DD> numerator, std::span<const DD> denominator, DD& m, DD& e,
+                 double& error);
 
 double gamma(double x);
 

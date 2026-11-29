@@ -5,6 +5,7 @@
  * section 14).
  */
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <limits>
@@ -97,7 +98,7 @@ constexpr double kFloatTail = 0x1p-8;
 template <bool Q>
 void float64_tail(const Shifted& sp, const Shifted& sq, const Shifted& sc, float64x2_t zh,
                   float64x2_t k, float64x2_t rh, float64x2_t th, float64x2_t tl, double room,
-                  float64x2_t& sl) {
+                  float64x2_t& sl, float64x2_t& magnitude) {
     float64x2_t pf = vaddq_f64(sp.f, sp.l);
     float64x2_t qf = vaddq_f64(sq.f, sq.l);
     float64x2_t cf = vaddq_f64(sc.f, sc.l);
@@ -122,6 +123,7 @@ void float64_tail(const Shifted& sp, const Shifted& sq, const Shifted& sc, float
         q = vbslq_f64(end, vdupq_n_f64(0.0), q);
         t = vmulq_f64(t, vmulq_f64(rh, vextq_f64(rh, q, 1)));
         sum = vaddq_f64(sum, t);
+        magnitude = vaddq_f64(magnitude, vabsq_f64(t));
         rh = q;
     };
     // Two steps per test of the tail bound.
@@ -149,17 +151,21 @@ void float64_tail(const Shifted& sp, const Shifted& sq, const Shifted& sc, float
  * carried as unnormalized hi + lo, so each keeps about 100 bits at a fraction of the cost of
  * double-double operations; each lane advances by two terms per step through the product of two
  * neighbouring ratios. Once the rest of the series weighs below kFloatTail of the sum, the terms
- * continue in float64 (float64_tail).
+ * continue in float64 (float64_tail). `magnitude` receives the sum of the magnitudes of the terms
+ * on the scale of m, which bounds the cancellation.
  */
 template <bool Q>
-bool lite_series(DD p, DD q, double c, DD z, double tail, DD& m, int& e) {
+bool lite_series(DD p, DD q, DD c, DD z, double tail, DD& m, int& e, double& magnitude) {
     Shifted sp = shifted(p);
     Shifted sq = shifted(q);
-    Shifted sc = shifted({c, 0.0});
+    Shifted sc = shifted(c);
     float64x2_t zh = vdupq_n_f64(z.hi);
     float64x2_t zl = vdupq_n_f64(z.lo);
     float64x2_t one = vdupq_n_f64(1.0);
     double az = std::fabs(z.hi);
+    // The tail bound holds once every factor p + k, q + k and c + k is past its sign change, so
+    // no test ends the series before.
+    double settled = std::fmax(std::fmax(-p.hi, Q ? -q.hi : 0.0), -c.hi) + 2.0;
     // N = (p + k)(q + k) z and D = (c + k)(k + 1) as hi + lo, for the two k of a pair.
     auto ratio_parts = [&](float64x2_t k, float64x2_t& nh, float64x2_t& nl, float64x2_t& dh,
                            float64x2_t& dl) {
@@ -211,6 +217,7 @@ bool lite_series(DD p, DD q, double c, DD z, double tail, DD& m, int& e) {
     float64x2_t tl = vsetq_lane_f64(0.0, vdupq_laneq_f64(rl, 0), 0);
     float64x2_t sh = th;
     float64x2_t sl = tl;
+    float64x2_t ab = vabsq_f64(th);
     e = 0;
     bool more = vgetq_lane_f64(nh, 0) != 0 && vgetq_lane_f64(nh, 1) != 0;
     for (double n = 2; more; n += 2) {
@@ -235,6 +242,7 @@ bool lite_series(DD p, DD q, double c, DD z, double tail, DD& m, int& e) {
         float64x2_t err = vaddq_f64(vsubq_f64(sh, vsubq_f64(s, bb)), vsubq_f64(th, bb));
         sh = s;
         sl = vaddq_f64(sl, vaddq_f64(err, tl));
+        ab = vaddq_f64(ab, vabsq_f64(th));
         rh = qh;
         rl = ql;
         // A zero ratio ends the series: every later term is zero.
@@ -256,12 +264,13 @@ bool lite_series(DD p, DD q, double c, DD z, double tail, DD& m, int& e) {
             }
             return small;
         };
-        if (below(tail * total)) {
+        bool past = vgetq_lane_f64(k, 0) >= settled;
+        if (past && below(tail * total)) {
             break;
         }
-        if (below(kFloatTail * total) && tail < kFloatTail) {
+        if (past && below(kFloatTail * total) && tail < kFloatTail) {
             // The rest weighs below kFloatTail of the sum: float64 terms suffice.
-            float64_tail<Q>(sp, sq, sc, zh, k, rh, th, tl, tail * total, sl);
+            float64_tail<Q>(sp, sq, sc, zh, k, rh, th, tl, tail * total, sl, ab);
             break;
         }
         if (total > 1e290) {
@@ -270,17 +279,20 @@ bool lite_series(DD p, DD q, double c, DD z, double tail, DD& m, int& e) {
             sl = vmulq_f64(sl, f);
             th = vmulq_f64(th, f);
             tl = vmulq_f64(tl, f);
+            ab = vmulq_f64(ab, f);
             e += 960;
         }
     }
     DD hi = two_sum(vgetq_lane_f64(sh, 0), vgetq_lane_f64(sh, 1));
     m = two_sum(hi.hi, hi.lo + (vgetq_lane_f64(sl, 0) + vgetq_lane_f64(sl, 1)));
+    magnitude = vgetq_lane_f64(ab, 0) + vgetq_lane_f64(ab, 1);
     return std::isfinite(m.hi);
 }
 
 /** sum_k (p)_k / (b)_k z^k / k! = m 2^e; false if it did not converge. */
 bool series_1f1(DD p, double b, double z, DD& m, int& e) {
-    return lite_series<false>(p, {0.0, 0.0}, b, {z, 0.0}, kSeriesTail, m, e);
+    double magnitude = 0;
+    return lite_series<false>(p, {0.0, 0.0}, {b, 0.0}, {z, 0.0}, kSeriesTail, m, e, magnitude);
 }
 
 /** sum_s (p)_s (q)_s / s! y^-s, false unless the terms fall below the rounding level before
@@ -326,10 +338,15 @@ double hyp1f1_infinite(double a, double b, double x) {
     return a > 0 ? 0.0 : gamma_sign(b) * gamma_sign(b - a) * kInf;
 }
 
-/** sum_k (p)_k (q)_k / (c)_k z^k / k! = m 2^e, z exact in double-double; false if it did not
- * converge. */
+/** sum_k (p)_k (q)_k / (c)_k z^k / k! = m 2^e, z exact in double-double, and the sum of the
+ * magnitudes of its terms on the same scale; false if it did not converge. */
+bool series_2f1(DD p, DD q, DD c, DD z, DD& m, int& e, double& magnitude) {
+    return lite_series<true>(p, q, c, z, kSeriesTail, m, e, magnitude);
+}
+
 bool series_2f1(DD p, DD q, double c, DD z, DD& m, int& e) {
-    return lite_series<true>(p, q, c, z, kSeriesTail, m, e);
+    double magnitude = 0;
+    return series_2f1(p, q, {c, 0.0}, z, m, e, magnitude);
 }
 
 /** K = 2F1(p, q; c; z0) - 1 and K' for 0 < z0 < 1, scaled by 2^-e, from the series. Leaving out
@@ -461,20 +478,104 @@ bool continued_2f1(DD p, DD q, double c, DD w_target, DD& m, int& e) {
     return true;
 }
 
-/** 2F1(p, q; c; z) for 0 <= z < 1 with w = 1 - z, both exact in double-double. */
-bool gauss_2f1(DD p, DD q, double c, DD z, DD w, DD& m, int& e) {
-    bool polynomial = is_nonpositive_integer(p.hi) && p.lo == 0;
-    polynomial = polynomial || (is_nonpositive_integer(q.hi) && q.lo == 0);
-    if (polynomial || z.hi <= 0.9) {
-        return series_2f1(p, q, c, z, m, e);
-    }
-    return continued_2f1(p, q, c, w, m, e);
-}
-
 /** w^p = m 2^e for w > 0 in double-double, from log_ext (absolute error below 5e-21). */
 DD pow_split(DD w, DD p, int& e) {
     DD l = detail::log_ext(w.hi) + w.lo / w.hi;
     return exp_split(l * p, e);
+}
+
+/** True for an exact integer. */
+bool is_integer_dd(DD v) {
+    return v.lo == 0 && v.hi == std::nearbyint(v.hi);
+}
+
+/** The smallest z from which gauss_2f1 tries the connection formula at 1 - z. */
+constexpr double kConnectionFrom = 0.75;
+
+/** The largest bound on the relative error at which the connection formula is accepted. */
+constexpr double kConnectionError = 0x1p-50;
+
+/**
+ * 2F1(p, q; c; z) = m 2^e for 1/2 < z < 1 by the connection formula at w = 1 - z (DLMF 15.8.4),
+ * with s = c - p - q:
+ *   Gamma(c) Gamma(s) / (Gamma(c - p) Gamma(c - q)) 2F1(p, q; 1 - s; w)
+ *   + w^s Gamma(c) Gamma(-s) / (Gamma(p) Gamma(q)) 2F1(c - p, c - q; 1 + s; w),
+ * whose series converge like w^k instead of z^k. The Gamma ratios carry about 70 bits; the two
+ * terms may cancel, and so may the terms of each series, so the result is accepted only where a
+ * bound on its relative error, from the ratios' bounds, the magnitudes of the series terms and the
+ * sizes of the two terms, is below kConnectionError. False otherwise, also for integer s (where
+ * the formula needs its limit) and outside the range of the Gamma ratios.
+ */
+bool connection_2f1(DD p, DD q, double c, DD w, DD& m, int& e) {
+    DD cc{c, 0.0};
+    DD s = cc - p - q;
+    if (is_integer_dd(s)) {
+        return false;
+    }
+    DD cp = cc - p;
+    DD cq = cc - q;
+    // Each term as a double-double mantissa times 2^k with a bound on its relative error; a
+    // factor 1 / Gamma at a pole makes the term zero.
+    DD v[2] = {{0.0, 0.0}, {0.0, 0.0}};
+    int k[2] = {0, 0};
+    double bound[2] = {0.0, 0.0};
+    DD lw = detail::log_ext(w.hi) + w.lo / w.hi;
+    for (int t = 0; t < 2; ++t) {
+        DD a = t == 0 ? p : cp;
+        DD b = t == 0 ? q : cq;
+        DD den[2] = {t == 0 ? cp : p, t == 0 ? cq : q};
+        if ((is_nonpositive_integer(den[0].hi) && den[0].lo == 0) ||
+            (is_nonpositive_integer(den[1].hi) && den[1].lo == 0)) {
+            continue;
+        }
+        DD sign_s = t == 0 ? s : -s;
+        DD num[2] = {cc, sign_s};
+        DD ratio{0.0, 0.0};
+        DD exponent{0.0, 0.0};
+        double error = 0;
+        if (!gamma_ratio(num, den, ratio, exponent, error)) {
+            return false;
+        }
+        DD f{0.0, 0.0};
+        int ef = 0;
+        double magnitude = 0;
+        if (!series_2f1(a, b, DD{1.0, 0.0} - sign_s, w, f, ef, magnitude)) {
+            return false;
+        }
+        if (t == 1) {
+            DD power = lw * s;
+            exponent = exponent + power;
+            error += std::fabs(power.hi) * 0x1p-66;
+        }
+        int ke = 0;
+        v[t] = ratio * f * exp_split(exponent, ke);
+        k[t] = ke + ef;
+        bound[t] = error + 0x1p-60 * magnitude / std::fabs(f.hi);
+    }
+    int top = std::max(k[0], k[1]);
+    DD a0 = v[0] * std::ldexp(1.0, std::max(k[0] - top, -1000));
+    DD a1 = v[1] * std::ldexp(1.0, std::max(k[1] - top, -1000));
+    DD total = a0 + a1;
+    double error = std::fabs(a0.hi) * bound[0] + std::fabs(a1.hi) * bound[1];
+    if (!(error <= kConnectionError * std::fabs(total.hi))) {
+        return false;
+    }
+    m = total;
+    e = top;
+    return true;
+}
+
+/** 2F1(p, q; c; z) for 0 <= z < 1 with w = 1 - z, both exact in double-double. */
+bool gauss_2f1(DD p, DD q, double c, DD z, DD w, DD& m, int& e) {
+    bool polynomial = is_nonpositive_integer(p.hi) && p.lo == 0;
+    polynomial = polynomial || (is_nonpositive_integer(q.hi) && q.lo == 0);
+    if (!polynomial && z.hi >= kConnectionFrom && connection_2f1(p, q, c, w, m, e)) {
+        return true;
+    }
+    if (polynomial || z.hi <= 0.9) {
+        return series_2f1(p, q, c, z, m, e);
+    }
+    return continued_2f1(p, q, c, w, m, e);
 }
 
 } // namespace

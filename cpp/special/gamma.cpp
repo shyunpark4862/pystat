@@ -522,6 +522,28 @@ DD lgamma_dd(DD z) {
     return lgamma_dd(z + static_cast<double>(k)) - log_dd(product);
 }
 
+bool gamma_ratio(std::span<const DD> numerator, std::span<const DD> denominator, DD& m, DD& e,
+                 double& error) {
+    for (std::span<const DD> part : {numerator, denominator}) {
+        for (DD z : part) {
+            if (!ratio_range(z.hi) || is_pole(z)) {
+                return false;
+            }
+        }
+    }
+    GammaRatio r;
+    for (DD z : numerator) {
+        r.add(z, true);
+    }
+    for (DD z : denominator) {
+        r.add(z, false);
+    }
+    m = r.ratio();
+    e = r.exponent();
+    error = r.error_bound();
+    return true;
+}
+
 double gamma(double x) {
     if (std::isnan(x) || x == kInf) {
         return x;

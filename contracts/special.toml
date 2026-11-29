@@ -2694,7 +2694,7 @@ function = "pystat.special.hyp2f1"
 reference = "arb"
 expression = "hypgeom_2f1(x, a, b, c)"
 inputs = ["a", "b", "c", "x"]
-tolerance_ulp = 1
+tolerance_ulp = 4
 
 [[hyp2f1.domain]]
 a = [0.0, 50.0]
