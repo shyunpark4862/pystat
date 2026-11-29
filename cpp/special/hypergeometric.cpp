@@ -21,6 +21,8 @@ constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
 constexpr double kMaxTerms = 1e7;
 // Beyond this |x| the exponentially small half of Kummer's asymptotic expansion is negligible.
 constexpr double kAsymptotic = 750.0;
+// Largest |lambda| h of a Taylor step of the hypergeometric equation (continued_2f1).
+constexpr double kStiffStep = 24.0;
 
 bool is_nonpositive_integer(double v) {
     return v <= 0 && v == std::nearbyint(v);
@@ -195,10 +197,21 @@ bool continued_2f1(DD p, DD q, double c, DD w_target, DD& m, int& e) {
     DD pq1 = p + q + 1.0;
     while ((w - w_target).hi > 0) {
         DD h = w * 0.5;
+        DD z0 = DD{1.0, 0.0} - w;
+        // Locally K behaves like e^(lambda t) with z0 w lambda^2 + B lambda - p q = 0,
+        // B = c - (p + q + 1) z0. A Taylor step of length h sums terms up to e^(|lambda| h)
+        // (with alternating signs when lambda < 0), so the step is held to kStiffStep / |lambda|.
+        double bz_hi = c - pq1.hi * z0.hi;
+        double zw = z0.hi * w.hi;
+        double lambda =
+            (std::fabs(bz_hi) + std::sqrt(bz_hi * bz_hi + 4.0 * zw * std::fabs(pq.hi))) /
+            (2.0 * zw);
+        if (lambda * h.hi > kStiffStep) {
+            h = DD{kStiffStep / lambda, 0.0};
+        }
         if ((w - h - w_target).hi < 0) {
             h = w - w_target;
         }
-        DD z0 = DD{1.0, 0.0} - w;
         // With u_n = k_n h^n the Taylor coefficients of K at z0 satisfy
         // u_(n+2) = ((n + p)(n + q) h^2 u_n - (n + 1)((1 - 2 z0) n + c - (p + q + 1) z0) h u_(n+1)
         //           + [n = 0] p q h^2) / (z0 (1 - z0) (n + 1)(n + 2)).
