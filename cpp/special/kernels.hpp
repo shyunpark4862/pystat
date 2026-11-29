@@ -31,8 +31,10 @@ inline bool is_pole(double x) {
 /**
  * The piecewise polynomial f at t in [breaks[0], breaks[K]], with the piece chosen by counting
  * break points instead of a loop that exits on a comparison: the inputs of a vector of arguments
- * fall into pieces at random, and the mispredicted exits cost more than the polynomial. Horner
- * rule evaluates it: its rounding error is about half that of Estrin's scheme on these fits.
+ * fall into pieces at random, and the mispredicted exits cost more than the polynomial. Horner's
+ * rule evaluates it: its rounding error is about half that of Estrin's scheme on these fits. (The
+ * tails of sincos_shifted take Estrin's scheme for its shorter dependency chain: they are small
+ * against the leading term, so their rounding hardly reaches the result.)
  */
 template <std::size_t K, std::size_t N>
 [[nodiscard]] inline double piecewise(const Piecewise<K, N>& f, double t) {
@@ -107,6 +109,25 @@ template <const auto& F>
     }
 }
 
+/** 4 / pi, the reduction factor of sincos_shifted and its variants. */
+inline constexpr double kFourOverPi = 0x1.45f306dc9c883p0;
+/** pi/4 = kPiOver4A + kPiOver4B + kPiOver4C: 33 bits, the remaining 20 bits of kPiDd.hi / 4, and
+ * kPiDd.lo / 4. The first two are short enough that j times them is exact for |j| < 2^20. */
+inline constexpr double kPiOver4A = 0x1.921fb544p-1;
+inline constexpr double kPiOver4B = kPiDd.hi * 0.25 - kPiOver4A;
+inline constexpr double kPiOver4C = kPiDd.lo * 0.25;
+/** 2^18 pi: below it the reductions by kPiOver4A and kPiOver4B are exact. */
+inline constexpr double kSincosReductionLimit = 0x1.921fb54442d18p19;
+
+/** sin and cos of k pi/2 + r from sr = sin r and cr = cos r, by the quadrant of k. */
+inline void sincos_quadrant(double k, double sr, double cr, double& s, double& c) {
+    auto q = static_cast<std::int64_t>(k) & 3;
+    double s0 = (q & 1) != 0 ? cr : sr;
+    double c0 = (q & 1) != 0 ? sr : cr;
+    s = (q & 2) != 0 ? -s0 : s0;
+    c = ((q + 1) & 2) != 0 ? -c0 : c0;
+}
+
 /** sincos_shifted for large |x|, out of line to keep the reduced path short. */
 [[gnu::noinline]] inline void sincos_shifted_large(double x, int m, double& s, double& c) {
     double sx = 0;
@@ -130,35 +151,25 @@ template <const auto& F>
  * library's sincos of x and the angle-difference formulas.
  */
 inline void sincos_shifted(double x, int m, double& s, double& c) {
-    constexpr double kFourOverPi = 0x1.45f306dc9c883p0;
-    // pi/4 = kPio4a + kPio4b + kPio4c: 33 bits, the remaining 20 bits of kPiDd.hi / 4, and
-    // kPiDd.lo / 4.
-    constexpr double kPio4a = 0x1.921fb544p-1;
-    constexpr double kPio4b = kPiDd.hi * 0.25 - kPio4a;
-    constexpr double kPio4c = kPiDd.lo * 0.25;
-    if (!(std::fabs(x) < 0x1.921fb54442d18p19)) {
+    if (!(std::fabs(x) < kSincosReductionLimit)) {
         sincos_shifted_large(x, m, s, c);
         return;
     }
     auto shift = static_cast<double>(m);
     double k = std::nearbyint((x * kFourOverPi - shift) * 0.5);
     double j = 2.0 * k + shift;
-    double r1 = x - j * kPio4a;
-    double b = -j * kPio4b;
+    double r1 = x - j * kPiOver4A;
+    double b = -j * kPiOver4B;
     double h0 = r1 + b;
     double v = h0 - r1;
-    double e = ((r1 - (h0 - v)) + (b - v)) - j * kPio4c;
-    // j kPio4c reaches 1e-11: renormalize so that the low part is below half an ULP of h.
+    double e = ((r1 - (h0 - v)) + (b - v)) - j * kPiOver4C;
+    // j kPiOver4C reaches 1e-11: renormalize so that the low part is below half an ULP of h.
     double h = h0 + e;
     double l = e - (h - h0);
     double h2 = h * h;
     double sr = h + std::fma(h * h2, kSinTail.pieces[0].estrin(h2), std::fma(-0.5 * h2, l, l));
     double cr = 1.0 + std::fma(h2, kCosTail.pieces[0].estrin(h2), -h * l);
-    auto q = static_cast<std::int64_t>(k) & 3;
-    double s0 = (q & 1) != 0 ? cr : sr;
-    double c0 = (q & 1) != 0 ? sr : cr;
-    s = (q & 2) != 0 ? -s0 : s0;
-    c = ((q + 1) & 2) != 0 ? -c0 : c0;
+    sincos_quadrant(k, sr, cr, s, c);
 }
 
 /** sin x and cos x for finite x, within about one ULP (sincos_shifted with m = 0). */

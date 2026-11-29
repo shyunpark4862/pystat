@@ -313,26 +313,21 @@ void bessel_jy_positive(double nu, double x, double& j, double& y) {
  * sincos_shifted.
  */
 inline void sincos_modulus(double x, int m, double& s, double& c) {
-    constexpr double kFourOverPi = 0x1.45f306dc9c883p0;
-    constexpr double kPio4a = 0x1.921fb544p-1;
-    constexpr double kPio4b = kPiDd.hi * 0.25 - kPio4a;
-    constexpr double kPio4c = kPiDd.lo * 0.25;
-    if (!(x < 0x1.921fb54442d18p19)) {
+    using detail::kPiOver4A;
+    using detail::kPiOver4B;
+    using detail::kPiOver4C;
+    if (!(x < detail::kSincosReductionLimit)) {
         detail::sincos_shifted(x, m, s, c);
         return;
     }
     auto shift = static_cast<double>(m);
-    double k = std::nearbyint((x * kFourOverPi - shift) * 0.5);
+    double k = std::nearbyint((x * detail::kFourOverPi - shift) * 0.5);
     double j = 2.0 * k + shift;
-    double h = std::fma(-j, kPio4c, std::fma(-j, kPio4b, x - j * kPio4a));
+    double h = std::fma(-j, kPiOver4C, std::fma(-j, kPiOver4B, x - j * kPiOver4A));
     double h2 = h * h;
     double sr = std::fma(h * h2, kSinTail.pieces[0].estrin(h2), h);
     double cr = std::fma(h2, kCosTail.pieces[0].estrin(h2), 1.0);
-    auto q = static_cast<std::int64_t>(k) & 3;
-    double s0 = (q & 1) != 0 ? cr : sr;
-    double c0 = (q & 1) != 0 ? sr : cr;
-    s = (q & 2) != 0 ? -s0 : s0;
-    c = ((q + 1) & 2) != 0 ? -c0 : c0;
+    detail::sincos_quadrant(k, sr, cr, s, c);
 }
 
 // The modulus and phase fits share five pieces of width 1/25 on [0, 1/5].
