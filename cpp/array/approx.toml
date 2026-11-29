@@ -40,3 +40,17 @@ f = "(atanh(x) - x) / (x * x * x)"
 x = "sqrt(t)"
 breaks = [0.0, 0.0295]
 tolerance = 1e-9
+
+# sin(r) = r + r^3 P(r^2) and cos(r) = 1 - r^2 / 2 + r^4 Q(r^2) for |r| <= pi / 4 (as tan_tail),
+# for the float64 sine and cosine kernel of the complex functions.
+[sin_tail]
+f = "(sin(x) - x) / (x * x * x)"
+x = "sqrt(t)"
+breaks = [0.0, 0.62]
+tolerance = 1e-17
+
+[cos_tail]
+f = "(cos(x) - 1 + x * x / 2) / (x * x * x * x)"
+x = "sqrt(t)"
+breaks = [0.0, 0.62]
+tolerance = 1e-17

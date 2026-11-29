@@ -39,3 +39,19 @@ inline constexpr Piecewise<1, 5> kLogTailF32{
         {0.01475, 67.79661016949153, {0x1.5862e6786c701p-2, 0x1.8af3d20e2a640p-9, 0x1.0dea4db568b1bp-15, 0x1.920157f74c7b2p-22, 0x1.3af33627d88abp-28}},
     }},
 };
+
+// sin_tail: (sin(x) - x) / (x * x * x) with x = sqrt(t); degree 6, relative error 7.42e-20 (4.63e-17 with float64 coefficients).
+inline constexpr Piecewise<1, 7> kSinTail{
+    {0.0, 0.62},
+    {{
+        {0.31, 3.2258064516129035, {-0x1.5014e067f7836p-3, 0x1.4da2eb8e9725fp-9, -0x1.3bca430b19ac3p-16, 0x1.5ca504d5a5b61p-24, -0x1.f7bc8d09d6496p-33, 0x1.00899bfec7418p-41, -0x1.8420c8d939e92p-51}},
+    }},
+};
+
+// cos_tail: (cos(x) - 1 + x * x / 2) / (x * x * x * x) with x = sqrt(t); degree 6, relative error 1.63e-20 (8.38e-17 with float64 coefficients).
+inline constexpr Piecewise<1, 7> kCosTail{
+    {0.0, 0.62},
+    {{
+        {0.31, 3.2258064516129035, {0x1.51d35fc72aa0ap-5, -0x1.be7f5f331d43ap-12, 0x1.3c9bd7beccd1dp-19, -0x1.1770ef99820d6p-27, 0x1.504d546eb1054p-36, -0x1.2582bf9bc4458p-45, 0x1.8478f428c5928p-55}},
+    }},
+};

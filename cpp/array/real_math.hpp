@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <tuple>
 
 #include <arm_neon.h>
 
@@ -392,5 +393,149 @@ struct TanhF64 {
         }
     }
 };
+
+// ---------------------------------------------------------------------------------------------
+// float64 sine, cosine and hyperbolic sine and cosine in NEON lanes, for the complex functions.
+
+/** sin and cos, or sinh and cosh, of two lanes. */
+struct SinCos2 {
+    float64x2_t sin;
+    float64x2_t cos;
+};
+
+/** Below this magnitude sincos_lanes reduces its argument itself (as tan_f64_reduced). */
+inline constexpr double kSinCosReduceLimit = 0x1p30;
+
+/** Estrin's scheme (pyst::estrin) on coefficients that are already two-lane values. */
+template <std::size_t N>
+float64x2_t estrin_lanes(const std::array<float64x2_t, N>& c, float64x2_t s) {
+    if constexpr (N == 1) {
+        return c[0];
+    } else {
+        std::array<float64x2_t, (N + 1) / 2> d{};
+        for (std::size_t i = 0; i < N / 2; ++i) {
+            d[i] = vfmaq_f64(c[2 * i], c[2 * i + 1], s);
+        }
+        if constexpr (N % 2 == 1) {
+            d[N / 2] = c[N - 1];
+        }
+        return estrin_lanes(d, vmulq_f64(s, s));
+    }
+}
+
+/** The polynomial of a tools/approx.py piece at t in two lanes, by Estrin's scheme: its chains
+ * are short, and only the first level adds constants (a register copy each, since the fused
+ * multiply-add overwrites its addend). */
+template <class Piece>
+float64x2_t piece_lanes(const Piece& piece, float64x2_t t) {
+    const float64x2_t s =
+        vfmaq_f64(vdupq_n_f64(-piece.mid * piece.scale), t, vdupq_n_f64(piece.scale));
+    std::array<float64x2_t, std::tuple_size_v<decltype(piece.c)>> c{};
+    for (std::size_t i = 0; i < c.size(); ++i) {
+        c[i] = vdupq_n_f64(piece.c[i]);
+    }
+    return estrin_lanes(c, s);
+}
+
+/**
+ * sin y and cos y for |y| < kSinCosReduceLimit, within about 0.52 ulp each: y = k pi / 2 + r with
+ * r as the double-double rh + rl of tan_f64_reduced's reduction, then sin r = rh + (rh^3 P(rh^2) +
+ * rl (1 - rh^2 / 2)) and cos r = w + (e + rh^4 Q(rh^2) - rh rl), where w = 1 - rh^2 / 2 rounded,
+ * e collects the rounding errors of w and of rh^2, and P, Q come from tools/approx.py (kSinTail,
+ * kCosTail); both tails are below a third of the value, so that the final sum carries about one
+ * rounding. The quadrant k mod 4 exchanges and negates the two. A zero keeps its sign in sin.
+ */
+inline SinCos2 sincos_lanes(float64x2_t y) {
+    using F2 = float64x2_t;
+    const F2 k = vrndnq_f64(vmulq_f64(y, vdupq_n_f64(kTwoOverPi)));
+    const F2 ph = vmulq_f64(k, vdupq_n_f64(kHalfPiHi));
+    const F2 pl = vfmaq_f64(vnegq_f64(ph), k, vdupq_n_f64(kHalfPiHi));
+    const F2 qh = vmulq_f64(k, vdupq_n_f64(kHalfPiMid));
+    const F2 ql = vfmaq_f64(vnegq_f64(qh), k, vdupq_n_f64(kHalfPiMid));
+    // r = (y - ph) - (pl + qh) - (ql + k kHalfPiLo) by error-free sums; y - ph is exact.
+    const F2 a = vsubq_f64(y, ph);
+    const F2 th = vaddq_f64(pl, qh);
+    const F2 tv = vsubq_f64(th, pl);
+    const F2 tl = vaddq_f64(vsubq_f64(pl, vsubq_f64(th, tv)), vsubq_f64(qh, tv));
+    const F2 r0 = vsubq_f64(a, th);
+    const F2 rv = vsubq_f64(r0, a);
+    const F2 re = vsubq_f64(vsubq_f64(a, vsubq_f64(r0, rv)), vaddq_f64(th, rv));
+    const F2 lo = vsubq_f64(vsubq_f64(re, tl), vfmaq_f64(ql, k, vdupq_n_f64(kHalfPiLo)));
+    const F2 rh = vaddq_f64(r0, lo);
+    const F2 rl = vsubq_f64(lo, vsubq_f64(rh, r0));
+    const F2 z = vmulq_f64(rh, rh);
+    const F2 half_z = vmulq_f64(vdupq_n_f64(0.5), z);
+    const F2 sin_tail =
+        vfmaq_f64(vfmsq_f64(rl, half_z, rl), vmulq_f64(rh, z), piece_lanes(kSinTail.pieces[0], z));
+    const F2 sin_r = vaddq_f64(rh, sin_tail);
+    const F2 one = vdupq_n_f64(1.0);
+    const F2 w = vsubq_f64(one, half_z);
+    const F2 e = vsubq_f64(vsubq_f64(one, w), half_z);
+    const F2 ez = vfmaq_f64(vnegq_f64(z), rh, rh);
+    const F2 cos_tail = vfmaq_f64(vsubq_f64(e, vfmaq_f64(vmulq_f64(rh, rl), vdupq_n_f64(0.5), ez)),
+                                  vmulq_f64(z, z), piece_lanes(kCosTail.pieces[0], z));
+    const F2 cos_r = vaddq_f64(w, cos_tail);
+    // The quadrant: odd k exchanges sin and cos, k mod 4 in {2, 3} negates sin and {1, 2} cos.
+    const int64x2_t ki = vcvtq_s64_f64(k);
+    const uint64x2_t swap = vtstq_s64(ki, vdupq_n_s64(1));
+    const uint64x2_t sign_bit = vdupq_n_u64(0x8000000000000000);
+    const uint64x2_t sin_sign = vandq_u64(vtstq_s64(ki, vdupq_n_s64(2)), sign_bit);
+    const uint64x2_t cos_sign =
+        vandq_u64(vtstq_s64(vaddq_s64(ki, vdupq_n_s64(1)), vdupq_n_s64(2)), sign_bit);
+    F2 s = vbslq_f64(swap, cos_r, sin_r);
+    F2 c = vbslq_f64(swap, sin_r, cos_r);
+    s = vreinterpretq_f64_u64(veorq_u64(vreinterpretq_u64_f64(s), sin_sign));
+    c = vreinterpretq_f64_u64(veorq_u64(vreinterpretq_u64_f64(c), cos_sign));
+    return {vbslq_f64(vceqzq_f64(y), y, s), c};
+}
+
+/** Above this magnitude sinh_cosh_lanes does not apply (e^22 < 2^32 keeps 2^m - 1 exact). */
+inline constexpr double kSinhCoshLimit = 22.0;
+
+/**
+ * sinh x and cosh x for |x| <= kSinhCoshLimit, within about 0.51 ulp each: E = expm1(|x|) as
+ * the double-double Eh + El (the reduction and polynomial of tanh_f64 with the rounding errors of
+ * r, of expm1(r) and of E kept; 2^m eh is exact and the sum with 2^m - 1 error-free), then
+ * D = E + 1 and G = 1 / D as double-doubles (an error-free sum, and the reciprocal corrected by
+ * its residual), sinh |x| = (E + E G) / 2 and cosh x = (D + G) / 2, each from an error-free sum
+ * of its leading parts and rounded once.
+ */
+inline SinCos2 sinh_cosh_lanes(float64x2_t x) {
+    using F2 = float64x2_t;
+    constexpr const auto& piece = kExpm1Tail.pieces[0];
+    const F2 one = vdupq_n_f64(1.0);
+    const F2 a = vabsq_f64(x);
+    const F2 shift = vdupq_n_f64(kExpShift);
+    const F2 sh = vfmaq_f64(shift, a, vdupq_n_f64(kInvLn2));
+    const F2 m = vsubq_f64(sh, shift);
+    const F2 r1 = vfmsq_f64(a, m, vdupq_n_f64(kLn2Hi));
+    const F2 rh = vfmsq_f64(r1, m, vdupq_n_f64(kLn2Lo));
+    const F2 rl = vfmsq_f64(vsubq_f64(r1, rh), m, vdupq_n_f64(kLn2Lo));
+    const F2 h = vmulq_f64(rh, piece_lanes(piece, rh));
+    const F2 tail = vfmaq_f64(rl, rh, h);
+    const F2 eh = vaddq_f64(rh, tail);
+    const F2 el = vsubq_f64(tail, vsubq_f64(eh, rh));
+    const F2 scale = vreinterpretq_f64_u64(vshlq_n_u64(vreinterpretq_u64_f64(sh), 52));
+    const F2 s1 = vsubq_f64(scale, one);
+    const F2 t = vmulq_f64(scale, eh);
+    const F2 big_e = vaddq_f64(s1, t);
+    const F2 small_e = vfmaq_f64(vsubq_f64(t, vsubq_f64(big_e, s1)), scale, el);
+    const F2 dh = vaddq_f64(big_e, one);
+    const F2 dl = vaddq_f64(
+        vaddq_f64(vsubq_f64(vmaxnmq_f64(big_e, one), dh), vminnmq_f64(big_e, one)), small_e);
+    const F2 g0 = vdivq_f64(one, dh);
+    const F2 gl = vmulq_f64(g0, vfmsq_f64(vfmsq_f64(one, g0, dh), g0, dl));
+    const F2 fh = vmulq_f64(big_e, g0);
+    const F2 fl = vaddq_f64(vfmaq_f64(vnegq_f64(fh), big_e, g0),
+                            vfmaq_f64(vmulq_f64(big_e, gl), small_e, g0));
+    const F2 half = vdupq_n_f64(0.5);
+    const F2 s_hi = vaddq_f64(big_e, fh);
+    const F2 s_lo = vaddq_f64(vaddq_f64(vsubq_f64(big_e, s_hi), fh), vaddq_f64(small_e, fl));
+    const F2 c_hi = vaddq_f64(dh, g0);
+    const F2 c_lo = vaddq_f64(vaddq_f64(vsubq_f64(dh, c_hi), g0), vaddq_f64(dl, gl));
+    const F2 sinh_a = vmulq_f64(half, vaddq_f64(s_hi, s_lo));
+    return {vbslq_f64(vdupq_n_u64(0x8000000000000000), x, sinh_a),
+            vmulq_f64(half, vaddq_f64(c_hi, c_lo))};
+}
 
 } // namespace pyst::detail
