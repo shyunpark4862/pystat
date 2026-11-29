@@ -399,7 +399,9 @@ enum class Result { Fresnel, JacobiElliptic, LogGamma };
 /**
  * The named tuple `which` of the parts of the plain tuple `parts`, or `parts` itself when it is
  * the caller's `out` (a call with `out` returns that object). The classes are looked up once and
- * kept for the life of the process, so that scalar calls do not pay for the import.
+ * kept for the life of the process, and the tuple is built by tuple's own constructor, which
+ * skips the Python-level __new__ of the class: a named tuple is a plain tuple subclass, so both
+ * give the same object.
  */
 nb::object named(Result which, const nb::object& parts, nb::handle out) {
     if (!out.is_none()) {
@@ -413,7 +415,11 @@ nb::object named(Result which, const nb::object& parts, nb::handle out) {
                              .attr(kNames[static_cast<std::size_t>(which)]);
         type = cls.release().ptr();
     }
-    PyObject* r = PyObject_Call(type, parts.ptr(), nullptr);
+    nb::object args = nb::steal(PyTuple_Pack(1, parts.ptr()));
+    if (!args.is_valid()) {
+        throw nb::python_error();
+    }
+    PyObject* r = PyTuple_Type.tp_new(reinterpret_cast<PyTypeObject*>(type), args.ptr(), nullptr);
     if (r == nullptr) {
         throw nb::python_error();
     }
