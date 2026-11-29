@@ -132,12 +132,15 @@ void row_fixed(const T* ar, const T* bt, T* cr, std::int64_t k) {
  * same operations, so every column gets the same bits wherever it falls.
  */
 void row_complex(const std::complex<double>* ar, const std::complex<double>* bt,
-                 std::complex<double>* cr, std::int64_t k, std::int64_t n) {
+                 std::complex<double>* cr, std::int64_t k, std::int64_t n, std::int64_t start = 0) {
+    // With a start, bt and cr point at column `start` and the columns from there are computed;
+    // n stays the row length of B.
     const auto* a = reinterpret_cast<const double*>(ar);
     const auto* b = reinterpret_cast<const double*>(bt);
     auto* c = reinterpret_cast<double*>(cr);
+    const std::int64_t columns = n - start;
     std::int64_t j = 0;
-    for (; j + 8 <= n; j += 8) {
+    for (; j + 8 <= columns; j += 8) {
         float64x2_t re[4], im[4];
         for (int v = 0; v < 4; ++v) {
             re[v] = vdupq_n_f64(0.0);
@@ -156,7 +159,7 @@ void row_complex(const std::complex<double>* ar, const std::complex<double>* bt,
             vst2q_f64(c + 2 * j + 4 * v, (float64x2x2_t{re[v], im[v]}));
         }
     }
-    for (; j + 2 <= n; j += 2) {
+    for (; j + 2 <= columns; j += 2) {
         float64x2_t re = vdupq_n_f64(0.0), im = vdupq_n_f64(0.0);
         for (std::int64_t p = 0; p < k; ++p) {
             const float64x2_t xr = vdupq_n_f64(a[2 * p]), xi = vdupq_n_f64(a[2 * p + 1]);
@@ -166,7 +169,7 @@ void row_complex(const std::complex<double>* ar, const std::complex<double>* bt,
         }
         vst2q_f64(c + 2 * j, (float64x2x2_t{re, im}));
     }
-    for (; j < n; ++j) {
+    for (; j < columns; ++j) {
         double re = 0.0, im = 0.0;
         for (std::int64_t p = 0; p < k; ++p) {
             const double xr = a[2 * p], xi = a[2 * p + 1];
@@ -176,6 +179,50 @@ void row_complex(const std::complex<double>* ar, const std::complex<double>* bt,
         }
         c[2 * j] = re;
         c[2 * j + 1] = im;
+    }
+}
+
+/**
+ * Two rows of C = A B for complex<double> (rows ar0 and ar1 of A, the same B): the columns that
+ * row_complex takes eight at a time, with the same operations in the same order for each, so the
+ * bits are those of row_complex. The two rows give twice the independent chains of fused
+ * operations, which hides their latency; the loads of B serve both.
+ */
+void rows_complex(const std::complex<double>* ar0, const std::complex<double>* ar1,
+                  const std::complex<double>* bt, std::complex<double>* cr0,
+                  std::complex<double>* cr1, std::int64_t k, std::int64_t n) {
+    const auto* a0 = reinterpret_cast<const double*>(ar0);
+    const auto* a1 = reinterpret_cast<const double*>(ar1);
+    const auto* b = reinterpret_cast<const double*>(bt);
+    auto* c0 = reinterpret_cast<double*>(cr0);
+    auto* c1 = reinterpret_cast<double*>(cr1);
+    const std::int64_t wide = n / 8 * 8;
+    for (std::int64_t j = 0; j < wide; j += 8) {
+        float64x2_t re0[4], im0[4], re1[4], im1[4];
+        for (int v = 0; v < 4; ++v) {
+            re0[v] = im0[v] = re1[v] = im1[v] = vdupq_n_f64(0.0);
+        }
+        for (std::int64_t p = 0; p < k; ++p) {
+            const float64x2_t xr0 = vdupq_n_f64(a0[2 * p]), xi0 = vdupq_n_f64(a0[2 * p + 1]);
+            const float64x2_t xr1 = vdupq_n_f64(a1[2 * p]), xi1 = vdupq_n_f64(a1[2 * p + 1]);
+            const double* bp = b + 2 * (p * n + j);
+            for (int v = 0; v < 4; ++v) {
+                const float64x2x2_t y = vld2q_f64(bp + 4 * v);
+                re0[v] = vfmsq_f64(vfmaq_f64(re0[v], xr0, y.val[0]), xi0, y.val[1]);
+                im0[v] = vfmaq_f64(vfmaq_f64(im0[v], xr0, y.val[1]), xi0, y.val[0]);
+                re1[v] = vfmsq_f64(vfmaq_f64(re1[v], xr1, y.val[0]), xi1, y.val[1]);
+                im1[v] = vfmaq_f64(vfmaq_f64(im1[v], xr1, y.val[1]), xi1, y.val[0]);
+            }
+        }
+        for (int v = 0; v < 4; ++v) {
+            vst2q_f64(c0 + 2 * j + 4 * v, (float64x2x2_t{re0[v], im0[v]}));
+            vst2q_f64(c1 + 2 * j + 4 * v, (float64x2x2_t{re1[v], im1[v]}));
+        }
+    }
+    if (wide < n) {
+        // The narrower columns of each row, as row_complex computes them.
+        row_complex(ar0, bt + wide, cr0 + wide, k, n, wide);
+        row_complex(ar1, bt + wide, cr1 + wide, k, n, wide);
     }
 }
 
@@ -205,6 +252,13 @@ void product_rows(std::int64_t batches, std::int64_t m, std::int64_t n, std::int
             const T* bt = b + t * k * n;
             T* cr = c + r * n;
             if constexpr (std::is_same_v<T, std::complex<double>>) {
+                if (n >= 8 && r + 1 < last && i + 1 < m) {
+                    // Two rows of the same product at once.
+                    rows_complex(ar, ar + k, bt, cr, cr + n, k, n);
+                    ++r;
+                    ++i;
+                    continue;
+                }
                 if (n > 1) {
                     row_complex(ar, bt, cr, k, n);
                     continue;
@@ -299,40 +353,12 @@ void gemm(std::int64_t m, std::int64_t n, std::int64_t k, const T* a, const T* b
 
 } // namespace
 
-NDArray matmul(const NDArray& a_in, const NDArray& b_in) {
-    DType compute, result;
-    binary_dtypes(Binary::Multiply, a_in.dtype(), b_in.dtype(), "__matmul__", compute, result);
-    // Integer products accumulate in int64 like sums (conventions section 7, Bounds).
-    if (compute == DType::Bool || compute == DType::UInt8 || compute == DType::Int32) {
-        compute = result = DType::Int64;
-    }
-    bool vector_a = a_in.ndim() == 1, vector_b = b_in.ndim() == 1;
-    NDArray a = vector_a ? a_in.reshaped({1, a_in.shape()[0]}) : a_in;
-    NDArray b = vector_b ? b_in.reshaped({b_in.shape()[0], 1}) : b_in;
-    std::int64_t m = a.shape()[static_cast<std::size_t>(a.ndim() - 2)];
-    std::int64_t k = a.shape()[static_cast<std::size_t>(a.ndim() - 1)];
-    std::int64_t k2 = b.shape()[static_cast<std::size_t>(b.ndim() - 2)];
-    std::int64_t n = b.shape()[static_cast<std::size_t>(b.ndim() - 1)];
-    if (k != k2) {
-        throw ValueError("__matmul__: inner extents differ (" + std::to_string(k) + " and " +
-                         std::to_string(k2) +
-                         "); the last axis of the left operand must match the second-to-last "
-                         "axis of the right one");
-    }
-    Shape batch_a(a.shape().begin(), a.shape().end() - 2);
-    Shape batch_b(b.shape().begin(), b.shape().end() - 2);
-    Shape batch = broadcast_shapes(batch_a, batch_b, "__matmul__");
-    Shape full_a = batch, full_b = batch, out_shape = batch;
-    full_a.insert(full_a.end(), {m, k});
-    full_b.insert(full_b.end(), {k, n});
-    out_shape.insert(out_shape.end(), {m, n});
-    NDArray ab =
-        as_contiguous(a.with_geometry(a.offset(), full_a, broadcast_strides(a, full_a)), compute);
-    NDArray bb =
-        as_contiguous(b.with_geometry(b.offset(), full_b, broadcast_strides(b, full_b)), compute);
-    NDArray out = NDArray::allocate(compute, out_shape);
-    std::int64_t batches = shape_size(batch, "__matmul__");
-    std::int64_t item = out.itemsize();
+namespace {
+
+/** C_t = A_t B_t over `batches` contiguous products of compute dtype `compute`, into `out`. */
+void products(DType compute, const NDArray& ab, const NDArray& bb, const NDArray& out,
+              std::int64_t batches, std::int64_t m, std::int64_t n, std::int64_t k) {
+    const std::int64_t item = out.itemsize();
     auto run = [&]<class T>() {
         if (std::is_integral_v<T> || m * n * k < kBlasWork) {
             // Small products cost less in the loops than in a BLAS call each.
@@ -372,6 +398,59 @@ NDArray matmul(const NDArray& a_in, const NDArray& b_in) {
     default:
         throw TypeError("__matmul__: not defined for these dtypes");
     }
+}
+
+[[noreturn]] void inner_mismatch(std::int64_t k, std::int64_t k2) {
+    throw ValueError("__matmul__: inner extents differ (" + std::to_string(k) + " and " +
+                     std::to_string(k2) +
+                     "); the last axis of the left operand must match the second-to-last "
+                     "axis of the right one");
+}
+
+} // namespace
+
+NDArray matmul(const NDArray& a_in, const NDArray& b_in) {
+    DType compute, result;
+    binary_dtypes(Binary::Multiply, a_in.dtype(), b_in.dtype(), "__matmul__", compute, result);
+    // Integer products accumulate in int64 like sums (conventions section 7, Bounds).
+    if (compute == DType::Bool || compute == DType::UInt8 || compute == DType::Int32) {
+        compute = result = DType::Int64;
+    }
+    if (a_in.ndim() == 2 && b_in.ndim() == 2 && a_in.dtype() == compute &&
+        b_in.dtype() == compute && a_in.c_contiguous() && b_in.c_contiguous()) {
+        // Two matrices as they are: no batch axes, conversions or reshaping.
+        const std::int64_t m = a_in.shape()[0], k = a_in.shape()[1];
+        const std::int64_t k2 = b_in.shape()[0], n = b_in.shape()[1];
+        if (k != k2) {
+            inner_mismatch(k, k2);
+        }
+        NDArray out = NDArray::allocate(compute, {m, n});
+        products(compute, a_in, b_in, out, 1, m, n, k);
+        return out;
+    }
+    bool vector_a = a_in.ndim() == 1, vector_b = b_in.ndim() == 1;
+    NDArray a = vector_a ? a_in.reshaped({1, a_in.shape()[0]}) : a_in;
+    NDArray b = vector_b ? b_in.reshaped({b_in.shape()[0], 1}) : b_in;
+    std::int64_t m = a.shape()[static_cast<std::size_t>(a.ndim() - 2)];
+    std::int64_t k = a.shape()[static_cast<std::size_t>(a.ndim() - 1)];
+    std::int64_t k2 = b.shape()[static_cast<std::size_t>(b.ndim() - 2)];
+    std::int64_t n = b.shape()[static_cast<std::size_t>(b.ndim() - 1)];
+    if (k != k2) {
+        inner_mismatch(k, k2);
+    }
+    Shape batch_a(a.shape().begin(), a.shape().end() - 2);
+    Shape batch_b(b.shape().begin(), b.shape().end() - 2);
+    Shape batch = broadcast_shapes(batch_a, batch_b, "__matmul__");
+    Shape full_a = batch, full_b = batch, out_shape = batch;
+    full_a.insert(full_a.end(), {m, k});
+    full_b.insert(full_b.end(), {k, n});
+    out_shape.insert(out_shape.end(), {m, n});
+    NDArray ab =
+        as_contiguous(a.with_geometry(a.offset(), full_a, broadcast_strides(a, full_a)), compute);
+    NDArray bb =
+        as_contiguous(b.with_geometry(b.offset(), full_b, broadcast_strides(b, full_b)), compute);
+    NDArray out = NDArray::allocate(compute, out_shape);
+    products(compute, ab, bb, out, shape_size(batch, "__matmul__"), m, n, k);
     Shape final_shape = batch;
     if (!vector_a) {
         final_shape.push_back(m);

@@ -144,3 +144,19 @@ def test_scans_last_axis(op):
     assert np.allclose(omitted, g(filled, axis=1))
     i = pyst.asarray(np.arange(1, 40))
     assert f(i).to_numpy().tolist() == g(np.arange(1, 40)).tolist()
+
+
+@pytest.mark.parametrize("shape", [(8, 8, 8), (9, 5, 11), (3, 7, 16), (2, 4, 1), (5, 3, 13)])
+def test_complex_matmul_rows(shape):
+    # Rows computed in pairs give the bits of rows computed alone (a one-row product).
+    m, k, n = shape
+    rng = np.random.default_rng(10)
+    a = rng.standard_normal((m, k)) + 1j * rng.standard_normal((m, k))
+    b = rng.standard_normal((k, n)) + 1j * rng.standard_normal((k, n))
+    x, y = pyst.asarray(a), pyst.asarray(b)
+    whole = (x @ y).to_numpy()
+    for i in range(m):
+        assert (x[i : i + 1] @ y).to_numpy().tobytes() == whole[i : i + 1].tobytes()
+    batched = (pyst.asarray(np.stack([a, a])) @ y).to_numpy()
+    assert batched[1].tobytes() == whole.tobytes()
+    assert np.allclose(whole, a @ b, rtol=1e-13, atol=1e-13)
