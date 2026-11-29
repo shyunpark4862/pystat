@@ -108,7 +108,19 @@ DD rf_dd(double x0, double y0, double z0) {
  * x, y, z. Double-double keeps the many steps needed for very unequal arguments from
  * accumulating roundings.
  */
+double rj_wide(double x0, double y0, double z0, double p0);
+
 double rj_positive(double x0, double y0, double z0, double p0) {
+    // Arguments beyond 2^+-300 (zero apart) go to the scaled form, whose products cannot leave
+    // the float64 range.
+    double top = std::max({x0, y0, z0, p0});
+    double bottom = p0;
+    for (double v : {x0, y0, z0}) {
+        bottom = v > 0 ? std::min(bottom, v) : bottom;
+    }
+    if (top > 0x1p300 || bottom < 0x1p-300) {
+        return rj_wide(x0, y0, z0, p0);
+    }
     DD x{x0, 0.0};
     DD y{y0, 0.0};
     DD z{z0, 0.0};
@@ -120,7 +132,7 @@ double rj_positive(double x0, double y0, double z0, double p0) {
     double q =
         std::max({std::fabs(a0 - x0), std::fabs(a0 - y0), std::fabs(a0 - z0), std::fabs(a0 - p0)}) /
         kDeviation;
-    for (int m = 0; m < 300 && power * q >= std::fabs(a.hi); ++m) {
+    for (int m = 0; m < 400 && power * q >= std::fabs(a.hi); ++m) {
         DD sx = sqrt_dd(x);
         DD sy = sqrt_dd(y);
         DD sz = sqrt_dd(z);
@@ -143,6 +155,106 @@ double rj_positive(double x0, double y0, double z0, double p0) {
     double vp = -(vx + vy + vz) / 2.0;
     double ah = to_double(a);
     return to_double(sum * 3.0 + power * std::pow(ah, -1.5) * series_rdj({vx, vy, vz, vp, vp}));
+}
+
+/** R_C(r^2, y) for r >= 0, y > 0 without forming r^2 outside the float64 range: R_C is
+ * homogeneous of degree -1/2, so both arguments are scaled by a power of 4 first. */
+double rc_square(double r, double y) {
+    double sy = std::sqrt(y);
+    if (sy < 1e-100 * r) {
+        // R_C(r^2, y) = acosh(r / sqrt y) / sqrt(r^2 - y), with acosh t = log(2t) to far below
+        // the rounding for t > 1e100 (y would underflow in the scaling below).
+        return (kLn2.hi + std::log(r) - std::log(sy)) / r;
+    }
+    int k = std::ilogb(std::fmax(r, sy));
+    double rs = std::ldexp(r, -k);
+    return std::ldexp(rc(rs * rs, std::ldexp(y, -2 * k)), -k);
+}
+
+/**
+ * R_J for p > 0 with arguments beyond 2^+-300 (up to 1e600 apart): the duplication of rj_positive
+ * with the term R_C(alpha^2, p beta^2), beta = p + lambda, written as R_C(r^2, p) / beta with
+ * r = alpha / beta = (p / beta)(sqrt x + sqrt y + sqrt z) + (sqrt(x y) / beta) sqrt z, so that no
+ * product leaves the float64 range. As the duplication shrinks the arguments they are scaled up
+ * by 4^100 whenever their mean falls below 2^-100: R_J(4^j v) = 8^-j R_J(v), so the weights
+ * 4^-m 8^j of the terms and 4^-m 4^j of the deviations are powers of two, kept as exponents.
+ */
+double rj_wide(double x0, double y0, double z0, double p0) {
+    DD x{x0, 0.0};
+    DD y{y0, 0.0};
+    DD z{z0, 0.0};
+    DD p{p0, 0.0};
+    // The sum of the terms is sum 2^base, so that a result outside the float64 range is rounded
+    // only once at the end.
+    DD sum{0.0, 0.0};
+    int base = 0;
+    auto add = [&](double t, int exponent) {
+        if (sum.hi == 0) {
+            sum = DD{t, 0.0};
+            base = exponent;
+            return;
+        }
+        if (exponent > base) {
+            sum = DD{std::ldexp(sum.hi, base - exponent), std::ldexp(sum.lo, base - exponent)};
+            base = exponent;
+        }
+        sum = sum + std::ldexp(t, exponent - base);
+    };
+    int weight = 0; // log2 of 4^-m 8^j
+    int shift = 0;  // log2 of 4^-m 4^j
+    DD a = (x + y + z + p * 2.0) / 5.0;
+    DD a0_dd = a;
+    double q = std::max({std::fabs(a.hi - x0), std::fabs(a.hi - y0), std::fabs(a.hi - z0),
+                         std::fabs(a.hi - p0)}) /
+               kDeviation;
+    for (int m = 0; m < 1200 && std::ldexp(q, shift) >= std::fabs(a.hi); ++m) {
+        if (a.hi < 0x1p-100) {
+            x = x * 0x1p200;
+            y = y * 0x1p200;
+            z = z * 0x1p200;
+            p = p * 0x1p200;
+            a = a * 0x1p200;
+            shift += 200;
+            weight += 300;
+        }
+        DD sx = sqrt_dd(x);
+        DD sy = sqrt_dd(y);
+        DD sz = sqrt_dd(z);
+        DD lambda = sx * sy + sx * sz + sy * sz;
+        DD beta = p + lambda;
+        DD r = p / beta * (sx + sy + sz) + sx * sy / beta * sz;
+        // The term with the exponent of beta taken out, so that it never leaves the normal range.
+        int eb = std::ilogb(beta.hi);
+        add(rc_square(to_double(r), to_double(p)) / std::ldexp(to_double(beta), -eb), weight - eb);
+        x = (x + lambda) * 0.25;
+        y = (y + lambda) * 0.25;
+        z = (z + lambda) * 0.25;
+        p = (p + lambda) * 0.25;
+        a = (a + lambda) * 0.25;
+        shift -= 2;
+        weight -= 2;
+    }
+    auto deviation = [&](double v) {
+        // (A_0 - v) 2^shift / A with the power of two applied last, where the deviation is about
+        // 1e-3: the parts of the double-double would otherwise pass below the normal range.
+        DD d = a0_dd - v;
+        if (d.hi == 0) {
+            return 0.0;
+        }
+        int e = std::ilogb(d.hi);
+        DD scaled{std::ldexp(d.hi, -e), std::ldexp(d.lo, -e)};
+        return std::ldexp(to_double(scaled / a), shift + e);
+    };
+    double vx = deviation(x0);
+    double vy = deviation(y0);
+    double vz = deviation(z0);
+    double vp = -(vx + vy + vz) / 2.0;
+    double ah = to_double(a);
+    double tail = std::pow(ah, -1.5) * series_rdj({vx, vy, vz, vp, vp});
+    sum = sum * 3.0;
+    add(tail, weight);
+    // One rounding into the float64 range: overflow gives inf, a subnormal R_J its nearest value.
+    return std::ldexp(to_double(sum), base);
 }
 
 /**
@@ -220,12 +332,12 @@ void jacobi_unit(double u, double m, double& sn, double& cn, double& dn) {
  * product or a sum of positive terms (dn^2 - k2' only where cn is small), so nothing is
  * ill-conditioned as m approaches 1, unlike the asin steps of the descending scheme.
  */
-void jacobi_ascending(double u, double kp, double& sn, double& cn, double& dn) {
+void jacobi_ascending(DD u, double kp, double& sn, double& cn, double& dn) {
     std::array<double, 8> steps{};
     int n = 0;
     // The argument w = u / prod (1 + k2') in double-double: dn and cn change relatively by
     // about w times the relative change of w, so a rounded w would cost several ULP.
-    DD w{u, 0.0};
+    DD w = u;
     while (kp >= 1e-8 && n < 8) {
         double k = std::sqrt((1.0 - kp) * (1.0 + kp));
         kp = kp * kp / ((1.0 + k) * (1.0 + k));
@@ -259,6 +371,50 @@ void jacobi_ascending(double u, double kp, double& sn, double& cn, double& dn) {
     sn = to_double(s);
     cn = to_double(c);
     dn = to_double(d);
+}
+
+/** K = pi / (2 AGM(1, sqrt(mc))) in double-double from the complementary parameter mc = 1 - m,
+ * 0 < mc <= 1, given as a double-double. */
+DD complete_k_complement_dd(DD mc) {
+    DD a{1.0, 0.0};
+    DD b = sqrt_dd(mc);
+    for (int i = 0; i < 60; ++i) {
+        DD c = (a - b) * 0.5;
+        if (std::fabs(c.hi) <= 1e-33 * a.hi) {
+            break;
+        }
+        DD next = (a + b) * 0.5;
+        b = sqrt_dd(a * b);
+        a = next;
+    }
+    return kPiDd / (a.hi * 2.0) - kPiDd * (a.lo / (2.0 * a.hi * a.hi));
+}
+
+/**
+ * sn, cn, dn of the double-double argument u for 0 < m < 1 with the complementary parameter
+ * mc = 1 - m as a double-double: u is reduced modulo 2K (K in double-double, with the sign
+ * changes of sn and cn), so that the Landen schemes see |r| <= K; the ascending one takes r in
+ * double-double.
+ */
+void jacobi_reduced(DD u, double m, DD mc, double& sn, double& cn, double& dn) {
+    // sn(u + 2K) = -sn(u), cn(u + 2K) = -cn(u), dn(u + 2K) = dn(u).
+    DD two_k = complete_k_complement_dd(mc) * 2.0;
+    double halves = std::nearbyint(u.hi / two_k.hi);
+    DD r = u;
+    if (halves != 0) {
+        r = (u - two_prod(halves, two_k.hi)) - halves * two_k.lo;
+    }
+    if (m > 0.5) {
+        // The asin steps of the descending scheme lose accuracy as m grows and become
+        // ill-conditioned near 1; the ascending transformation is also the faster one here.
+        jacobi_ascending(r, std::sqrt(to_double(mc)), sn, cn, dn);
+    } else {
+        jacobi_unit(to_double(r), m, sn, cn, dn);
+    }
+    if (std::fmod(halves, 2.0) != 0) {
+        sn = -sn;
+        cn = -cn;
+    }
 }
 
 } // namespace
@@ -435,6 +591,18 @@ double elliptic_pi(double n, double m) {
         return n == 1 && !(m > 1) ? kInf : kNan;
     }
     double y = to_double(two_sum(1.0, -m));
+    if (n < -1 && m < 0 && 4.0 * m <= n) {
+        // Carlson's transformation with the distinguished argument 0 (DLMF 19.21.12 as x -> 0,
+        // where the R_C term vanishes): p R_J(0, y, 1, p) + q R_J(0, y, 1, q) = 3 R_F(0, y, 1)
+        // with p q = y. With p = 1 - n and q = y / (1 - n),
+        // Pi(n | m) = (R_F(0, y, 1) - (n / 3) q R_J(0, y, 1, q)) / (1 - n),
+        // two positive terms for n < 0, whatever the sign of m. R_F(0, y, 1) = K(m) comes from
+        // the arithmetic-geometric mean in double-double. For m < 0 with 1 - m / n > 3/4 the
+        // form below is the more accurate one (its negative term is then small).
+        double p = 1.0 - n;
+        double q = y / p;
+        return (elliptic_k(m) - n / 3.0 * q * carlson_rj(0.0, y, 1.0, q)) / p;
+    }
     if (n < 0 && (m >= 0 || 3.0 * n < 4.0 * m)) {
         // R_F(0, y, 1) + (n / 3) R_J(0, y, 1, 1 - n) cancels as n falls below -1. Carlson's
         // transformation of R_J (DLMF 19.21.12) with the distinguished argument 1, p = 1 - n and
@@ -478,7 +646,20 @@ double elliptic_e_incomplete(double phi, double m) {
     if (y < 0 || (k != 0 && !(m <= 1))) {
         return kNan;
     }
-    double value = s * carlson_rf(c * c, y, 1.0) - m * s * s * s * carlson_rd(c * c, y, 1.0) / 3.0;
+    double value = 0;
+    if (m == 1) {
+        value = s; // E(r | 1) = sin r for |r| <= pi / 2.
+    } else if (m > 0.999 && m < 1) {
+        // Near m = 1 and phi = pi / 2 the two terms below cancel (both grow as cos^2 r + (1 - m)
+        // sin^2 r falls to 0). DLMF 19.25.10, scaled by sin^2 r through homogeneity, has three
+        // non-negative terms for 0 <= m <= 1 (cos r >= 0 for |r| <= pi / 2):
+        // E = (1 - m) s R_F(c^2, y, 1) + m (1 - m) s^3 R_D(c^2, 1, y) / 3 + m s c / sqrt(y).
+        double m1 = to_double(two_sum(1.0, -m));
+        value = m1 * s * carlson_rf(c * c, y, 1.0) +
+                m * m1 * s * s * s * carlson_rd(c * c, 1.0, y) / 3.0 + m * s * c / std::sqrt(y);
+    } else {
+        value = s * carlson_rf(c * c, y, 1.0) - m * s * s * s * carlson_rd(c * c, y, 1.0) / 3.0;
+    }
     if (s == 0) {
         value = r;
     }
@@ -523,50 +704,38 @@ void jacobi_elliptic(double u, double m, double& sn, double& cn, double& dn) {
         dn = cn;
         return;
     }
+    // The transformations below (DLMF 22.17.2-22.17.4 and 22.17.6-22.17.8) scale the argument by
+    // sqrt(m) or sqrt(1 - m); the scaled argument and the complementary parameter of the new
+    // modulus are double-doubles, so that neither the rounding of the product nor that of the new
+    // parameter (which moves its period) enters the reduction modulo 2K.
     if (m > 1) {
-        // Reciprocal modulus: sn(u|m) = sn(u sqrt(m) | 1/m) / sqrt(m), cn = dn(..), dn = cn(..).
-        double k = std::sqrt(m);
+        // Reciprocal modulus: sn(u|m) = sn(u sqrt(m) | 1/m) / sqrt(m), cn = dn(..), dn = cn(..),
+        // with 1 - 1/m = (m - 1) / m.
+        DD k = sqrt_dd(DD{m, 0.0});
         double s = 0;
         double c = 0;
         double d = 0;
-        jacobi_elliptic(u * k, 1.0 / m, s, c, d);
-        sn = s / k;
+        jacobi_reduced(k * u, 1.0 / m, two_sum(m, -1.0) / m, s, c, d);
+        sn = s / k.hi;
         cn = d;
         dn = c;
         return;
     }
     if (m < 0) {
-        // Imaginary modulus: with mu = -m / (1 - m) and v = u sqrt(1 - m),
+        // Imaginary modulus: with mu = -m / (1 - m), 1 - mu = 1 / (1 - m) and v = u sqrt(1 - m),
         // sn = sd(v|mu) / sqrt(1 - m), cn = cd(v|mu), dn = nd(v|mu).
-        double w = std::sqrt(1.0 - m);
+        DD one_minus_m = two_sum(1.0, -m);
+        DD w = sqrt_dd(one_minus_m);
         double s = 0;
         double c = 0;
         double d = 0;
-        jacobi_elliptic(u * w, -m / (1.0 - m), s, c, d);
-        sn = s / (d * w);
+        jacobi_reduced(w * u, -m / one_minus_m.hi, DD{1.0, 0.0} / one_minus_m, s, c, d);
+        sn = s / (d * w.hi);
         cn = c / d;
         dn = 1.0 / d;
         return;
     }
-    // Reduce u modulo 2K, with K in double-double: sn(u + 2K) = -sn(u), cn(u + 2K) = -cn(u),
-    // dn(u + 2K) = dn(u), so that the Landen scheme sees |r| <= K.
-    DD two_k = complete_k_dd(m) * 2.0;
-    double halves = std::nearbyint(u / two_k.hi);
-    double r = u;
-    if (halves != 0) {
-        r = to_double((DD{u, 0.0} - two_prod(halves, two_k.hi)) - halves * two_k.lo);
-    }
-    if (m > 0.5) {
-        // The asin steps of the descending scheme lose accuracy as m grows and become
-        // ill-conditioned near 1; the ascending transformation is also the faster one here.
-        jacobi_ascending(r, std::sqrt(to_double(two_sum(1.0, -m))), sn, cn, dn);
-    } else {
-        jacobi_unit(r, m, sn, cn, dn);
-    }
-    if (std::fmod(halves, 2.0) != 0) {
-        sn = -sn;
-        cn = -cn;
-    }
+    jacobi_reduced(DD{u, 0.0}, m, two_sum(1.0, -m), sn, cn, dn);
 }
 
 void carlson_rf(const double* x, const double* y, const double* z, double* r, std::int64_t n,

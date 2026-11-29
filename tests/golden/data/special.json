@@ -1873,7 +1873,7 @@
       "float": "-0x1.e79692a040400p-1"
      },
      {
-      "float": "-0x1.e79cdb23b1568p-1"
+      "float": "-0x1.e79cdb23b1567p-1"
      },
      {
       "float": "-0x1.e7a322a653e57p-1"
@@ -1889,7 +1889,7 @@
      }
     ],
     "ndarray": "float64",
-    "sha256": "95c94101e8189a397cc36b4c0fc755eeae4a9f0a8758c33814b4bb57671e4066",
+    "sha256": "5a66f893f526d90eeecfbe6275aeb84ca5a8c6b1e448db5bd8cbaff9c210c3d7",
     "shape": [
      200000
     ]
@@ -1900,29 +1900,29 @@
       "float": "-0x1.38ba571a3ad20p-2"
      },
      {
-      "float": "-0x1.389319419e63ep-2"
+      "float": "-0x1.389319419e63fp-2"
      },
      {
-      "float": "-0x1.386bdc3dd47bcp-2"
+      "float": "-0x1.386bdc3dd47bfp-2"
      },
      {
-      "float": "-0x1.3844a00ed409bp-2"
+      "float": "-0x1.3844a00ed409dp-2"
      },
      {
       "float": "-0x1.381d64b493f90p-2"
      },
      {
-      "float": "-0x1.37f62a2f0b263p-2"
+      "float": "-0x1.37f62a2f0b265p-2"
      },
      {
-      "float": "-0x1.37cef07e30782p-2"
+      "float": "-0x1.37cef07e30783p-2"
      },
      {
       "float": "-0x1.37a7b7a1fab8cp-2"
      }
     ],
     "ndarray": "float64",
-    "sha256": "84be9ccd602d278bf74a598c87c345f34423746e31b0fdd5bd510130312393f1",
+    "sha256": "f8be81c10a11f45841d0518a5a55ac1a9da6be6f32d3fff9d5cd15d619de3fe1",
     "shape": [
      200000
     ]
@@ -1933,13 +1933,13 @@
       "float": "0x1.0c4e8b691c348p-1"
      },
      {
-      "float": "0x1.0c45660514b93p-1"
+      "float": "0x1.0c45660514b94p-1"
      },
      {
-      "float": "0x1.0c3c41a8b9a46p-1"
+      "float": "0x1.0c3c41a8b9a47p-1"
      },
      {
-      "float": "0x1.0c331e541121cp-1"
+      "float": "0x1.0c331e541121dp-1"
      },
      {
       "float": "0x1.0c29fc07215b5p-1"
@@ -1955,7 +1955,7 @@
      }
     ],
     "ndarray": "float64",
-    "sha256": "a7e8f3d2147aa70f102cdcc86a27fc7f4f7f37b37c26bf18b32ad36311aec9e0",
+    "sha256": "3738a4e0b1e783279c8ce25ea3a90e79199c747577b16bb5cdf9028d7fac798f",
     "shape": [
      200000
     ]
