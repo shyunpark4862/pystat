@@ -72,6 +72,15 @@ bool may_share_memory(const NDArray& a, const NDArray& b) {
     return alo != ahi && blo != bhi && alo < bhi && blo < ahi;
 }
 
+void require_writeable(const NDArray& a, const char* function, bool out) {
+    if (!a.writeable()) {
+        throw ValueError(std::string(function) +
+                         (out ? ": out is read-only; pass a writeable array"
+                              : ": the array is read-only; write into a writeable copy made with "
+                                "x.copy()"));
+    }
+}
+
 Shape contiguous_strides(const Shape& shape, std::int64_t itemsize) {
     Shape strides(shape.size());
     // An empty array addresses no element, so its strides need not reach past the first one;

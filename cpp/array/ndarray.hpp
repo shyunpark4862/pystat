@@ -136,6 +136,14 @@ std::pair<const char*, const char*> byte_range(const NDArray& a);
  */
 bool may_share_memory(const NDArray& a, const NDArray& b);
 
+/**
+ * Check that `a` can be written: an array written in place, or with `out` set an `out=`
+ * argument.
+ *
+ * @throws ValueError naming `function` when `a` is read-only.
+ */
+void require_writeable(const NDArray& a, const char* function, bool out = false);
+
 /** Number of elements of `shape`; throws ValueError on negative extents or overflow. */
 std::int64_t shape_size(const Shape& shape, const char* function);
 

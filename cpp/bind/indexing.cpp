@@ -295,10 +295,7 @@ NDArray gather(const NDArray& a, nb::handle key) {
 }
 
 void scatter(const NDArray& a, nb::handle key, nb::handle value) {
-    if (!a.writeable()) {
-        throw ValueError("assignment: the array is read-only; assign into a writeable copy made "
-                         "with x.copy()");
-    }
+    require_writeable(a, "assignment");
     const NDArray* direct = direct_index(a, key);
     Selection s = direct != nullptr ? Selection{} : plan(a, key, "assignment");
     WarningFlags flags;

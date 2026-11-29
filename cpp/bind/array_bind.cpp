@@ -172,10 +172,7 @@ NDArray basic_index(const NDArray& a, nb::handle key, const char* function) {
 }
 
 void assign(const NDArray& target, nb::handle value) {
-    if (!target.writeable()) {
-        throw ValueError("assignment: the array is read-only; assign into a writeable copy made "
-                         "with x.copy()");
-    }
+    require_writeable(target, "assignment");
     WarningFlags flags;
     if (const NDArray* from = array_ptr(value)) {
         NDArray source = *from;
@@ -348,10 +345,7 @@ int assign_subscript_slot(PyObject* self, PyObject* key, PyObject* value) noexce
             // A number into one element of a vector: written directly, as assign does for the
             // zero-dimensional view.
             std::int64_t i = axis_index(key, a.shape()[0], 0, "assignment");
-            if (!a.writeable()) {
-                throw ValueError("assignment: the array is read-only; assign into a writeable "
-                                 "copy made with x.copy()");
-            }
+            require_writeable(a, "assignment");
             WarningFlags flags;
             ScalarElement e;
             scalar_element(value, a.dtype(), flags, "assignment", e);

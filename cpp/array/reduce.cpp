@@ -164,9 +164,7 @@ NDArray prepare(const Shape& shape, DType dtype, const NDArray* out, const std::
                          std::string(info(dtype).name) +
                          "; pass an array of exactly that shape and dtype, or out=None");
     }
-    if (!out->writeable()) {
-        throw ValueError(name + ": out is read-only; pass a writeable array");
-    }
+    require_writeable(*out, name.c_str(), true);
     return *out;
 }
 

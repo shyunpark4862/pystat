@@ -116,11 +116,6 @@ nb::object binary_operator(Binary op, const NDArray& a, nb::handle other, bool r
 /** An augmented assignment: compute, then store into self by the casting rules. */
 nb::object inplace_operator(Binary op, nb::handle self, const NDArray& a, nb::handle other,
                             const char* name) {
-    if (!a.writeable()) {
-        throw ValueError(std::string(name) +
-                         ": the array is read-only; use the operator without assignment "
-                         "(x = x + y), which returns a new array");
-    }
     ScalarOperand scalar;
     WarningFlags flags;
     const NDArray* b = operand(other, a.dtype(), scalar, flags, name);

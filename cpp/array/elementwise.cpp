@@ -93,9 +93,7 @@ NDArray prepare_out(const Shape& shape, DType dtype, const NDArray* out, const c
                          std::string(info(dtype).name) +
                          "; pass an array of exactly that shape and dtype, or out=None");
     }
-    if (!out->writeable()) {
-        throw ValueError(std::string(name) + ": out is read-only; pass a writeable array");
-    }
+    require_writeable(*out, name, true);
     return *out;
 }
 
@@ -430,10 +428,7 @@ NDArray binary(Binary op, const NDArray& a, const NDArray& b, const NDArray* out
 
 void binary_assign(Binary op, const NDArray& target, const NDArray& other, const char* name,
                    WarningFlags& flags) {
-    if (!target.writeable()) {
-        throw ValueError(std::string(name) +
-                         ": the array is read-only; assign to a writeable copy, x.copy()");
-    }
+    require_writeable(target, name);
     DType compute, result;
     binary_dtypes(op, target.dtype(), other.dtype(), name, compute, result);
     if (result == target.dtype() &&

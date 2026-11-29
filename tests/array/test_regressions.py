@@ -3,6 +3,7 @@
 
 import math
 import random
+import re
 import warnings
 
 import numpy as np
@@ -271,3 +272,20 @@ def test_print_options_are_validated(option, value):
     with pytest.raises(ValueError, match="^set_print_options: "):
         pyst.set_print_options(**{"threshold": 10, option: value})
     assert repr(pyst.arange(0, 2000)) == before
+
+
+def test_read_only_errors_share_one_wording():
+    x = pyst.broadcast_to(pyst.zeros((3,)), (2, 3))
+    hint = "the array is read-only; write into a writeable copy made with x.copy()"
+    for write in (
+        lambda: x.__setitem__(0, 1.0),
+        lambda: x.__setitem__((0, 1), 1.0),
+        lambda: x.__setitem__(pyst.array([0]), 1.0),
+        lambda: x.__iadd__(1.0),
+    ):
+        with pytest.raises(ValueError, match=re.escape(hint)):
+            write()
+    with pytest.raises(ValueError, match="out is read-only; pass a writeable array"):
+        pyst.sum(pyst.zeros((2, 3)), axis=0, out=x[0])
+    with pytest.raises(ValueError, match="out is read-only; pass a writeable array"):
+        pyst.exp(pyst.zeros((2, 3)), out=x)
