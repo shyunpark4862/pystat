@@ -6,9 +6,12 @@
  */
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+
+#include <arm_neon.h>
 
 #include "special/approx.hpp"
 #include "special/batch.hpp"
@@ -445,6 +448,102 @@ double log_abs_gamma_negative(double x) {
     return to_double(kLogPi - log_dd(abs_sinpi_dd(x)) - lgamma_dd(two_sum(1.0, -x)));
 }
 
+/**
+ * exp_ext(log_ext(a) * -s) in both lanes of a > 0, the powers of two direct terms of
+ * euler_maclaurin_zeta at once: the algorithms of log_ext and exp_ext_dd (about 70 bits) with
+ * vector operations, and the scalar functions for a lane outside their fast paths (a subnormal
+ * base, a result beyond the normal range or nan).
+ */
+float64x2_t power_pair(float64x2_t a, double s) {
+    using detail::exp_ext;
+    using detail::log_ext;
+    double a0 = vgetq_lane_f64(a, 0);
+    double a1 = vgetq_lane_f64(a, 1);
+    if (!(std::fmin(a0, a1) >= 0x1p-1022)) {
+        return float64x2_t{exp_ext(log_ext(a0) * -s), exp_ext(log_ext(a1) * -s)};
+    }
+    // log_ext: a = 2^e m, c = kLogTableC[i] with r = m c - 1 exact, the series of log1p(r) - r.
+    uint64x2_t bits = vreinterpretq_u64_f64(a);
+    float64x2_t e =
+        vcvtq_f64_s64(vsubq_s64(vreinterpretq_s64_u64(vshrq_n_u64(bits, 52)), vdupq_n_s64(1023)));
+    std::uint64_t i0 = (vgetq_lane_u64(bits, 0) >> 45U) & 127U;
+    std::uint64_t i1 = (vgetq_lane_u64(bits, 1) >> 45U) & 127U;
+    float64x2_t m = vreinterpretq_f64_u64(vorrq_u64(
+        vandq_u64(bits, vdupq_n_u64(0x000fffffffffffffULL)), vdupq_n_u64(0x3ff0000000000000ULL)));
+    float64x2_t c = {kLogTableC[i0], kLogTableC[i1]};
+    float64x2_t r = vfmaq_f64(vdupq_n_f64(-1.0), m, c);
+    float64x2_t q = vfmaq_f64(vdupq_n_f64(-1.0 / 8.0), r, vdupq_n_f64(1.0 / 9.0));
+    q = vfmaq_f64(vdupq_n_f64(1.0 / 7.0), r, q);
+    q = vfmaq_f64(vdupq_n_f64(-1.0 / 6.0), r, q);
+    q = vfmaq_f64(vdupq_n_f64(1.0 / 5.0), r, q);
+    q = vfmaq_f64(vdupq_n_f64(-1.0 / 4.0), r, q);
+    q = vfmaq_f64(vdupq_n_f64(1.0 / 3.0), r, q);
+    q = vfmaq_f64(vdupq_n_f64(-0.5), r, q);
+    q = vmulq_f64(q, vmulq_f64(r, r));
+    auto two_sum2 = [](float64x2_t x, float64x2_t y, float64x2_t& lo) {
+        float64x2_t sum = vaddq_f64(x, y);
+        float64x2_t v = vsubq_f64(sum, x);
+        lo = vaddq_f64(vsubq_f64(x, vsubq_f64(sum, v)), vsubq_f64(y, v));
+        return sum;
+    };
+    float64x2_t ln2 = vdupq_n_f64(kLn2.hi);
+    float64x2_t ah = vmulq_f64(e, ln2);
+    float64x2_t al = vfmaq_f64(vnegq_f64(ah), e, ln2);
+    float64x2_t bl;
+    float64x2_t bh = two_sum2(ah, float64x2_t{kLogTableHi[i0], kLogTableHi[i1]}, bl);
+    float64x2_t ul;
+    float64x2_t uh = two_sum2(bh, r, ul);
+    float64x2_t low =
+        vaddq_f64(vaddq_f64(vfmaq_f64(al, e, vdupq_n_f64(kLn2.lo)),
+                            vaddq_f64(bl, float64x2_t{kLogTableLo[i0], kLogTableLo[i1]})),
+                  vaddq_f64(ul, q));
+    float64x2_t lh = vaddq_f64(uh, low);
+    float64x2_t ll = vsubq_f64(low, vsubq_f64(lh, uh));
+    // Times -s: the exponent x = xh + xl, as DD times double.
+    float64x2_t ms = vdupq_n_f64(-s);
+    float64x2_t ph = vmulq_f64(lh, ms);
+    float64x2_t pl = vaddq_f64(vfmaq_f64(vnegq_f64(ph), lh, ms), vmulq_f64(ll, ms));
+    float64x2_t xh = vaddq_f64(ph, pl);
+    float64x2_t xl = vsubq_f64(pl, vsubq_f64(xh, ph));
+    double x0 = vgetq_lane_f64(xh, 0);
+    double x1 = vgetq_lane_f64(xh, 1);
+    if (!(std::fmax(x0, x1) < 700.0 && std::fmin(x0, x1) > -700.0)) {
+        return float64x2_t{exp_ext({x0, vgetq_lane_f64(xl, 0)}),
+                           exp_ext({x1, vgetq_lane_f64(xl, 1)})};
+    }
+    // exp_ext_dd: x = k log 2 / 64 + t + l, 2^(k / 64) (1 + expm1(t + l)).
+    constexpr double kInvLn2x64 = 0x1.71547652b82fep0 * 64.0;
+    constexpr double kLn2a = 0x1.62e42fefap-7;
+    constexpr double kLn2b = (kLn2.hi - 0x1.62e42fefap-1) * 0x1p-6;
+    constexpr double kLn2c = kLn2.lo * 0x1p-6;
+    float64x2_t kd = vrndnq_f64(vmulq_f64(xh, vdupq_n_f64(kInvLn2x64)));
+    float64x2_t rh = vfmsq_f64(xh, kd, vdupq_n_f64(kLn2a));
+    float64x2_t rl;
+    float64x2_t t = two_sum2(rh, vmulq_f64(vnegq_f64(kd), vdupq_n_f64(kLn2b)), rl);
+    float64x2_t l = vaddq_f64(rl, vfmsq_f64(xl, kd, vdupq_n_f64(kLn2c)));
+    float64x2_t poly = vfmaq_f64(vdupq_n_f64(1.0 / 720.0), t, vdupq_n_f64(1.0 / 5040.0));
+    poly = vfmaq_f64(vdupq_n_f64(1.0 / 120.0), t, poly);
+    poly = vfmaq_f64(vdupq_n_f64(1.0 / 24.0), t, poly);
+    poly = vfmaq_f64(vdupq_n_f64(1.0 / 6.0), t, poly);
+    poly = vfmaq_f64(vdupq_n_f64(0.5), t, poly);
+    float64x2_t one = vdupq_n_f64(1.0);
+    float64x2_t pm =
+        vaddq_f64(t, vfmaq_f64(vmulq_f64(l, vaddq_f64(one, t)), vmulq_f64(t, t), poly));
+    int64x2_t k = vcvtq_s64_f64(kd);
+    int64x2_t j = vandq_s64(k, vdupq_n_s64(63));
+    auto j0 = static_cast<std::size_t>(vgetq_lane_s64(j, 0));
+    auto j1 = static_cast<std::size_t>(vgetq_lane_s64(j, 1));
+    float64x2_t th = {kExp2CoarseHi[j0], kExp2CoarseHi[j1]};
+    float64x2_t tl = {kExp2CoarseLo[j0], kExp2CoarseLo[j1]};
+    float64x2_t yl = vfmaq_f64(vmulq_f64(tl, vaddq_f64(one, pm)), th, pm);
+    float64x2_t yh = vaddq_f64(th, yl);
+    yl = vsubq_f64(yl, vsubq_f64(yh, th));
+    // |x| < 700 keeps 2^n, n = (k - j) / 64, a normal number.
+    int64x2_t n = vshrq_n_s64(vsubq_s64(k, j), 6);
+    float64x2_t scale = vreinterpretq_f64_s64(vshlq_n_s64(vaddq_s64(n, vdupq_n_s64(1023)), 52));
+    return vmulq_f64(vaddq_f64(yh, yl), scale);
+}
+
 /** Hurwitz zeta(s, q) for s > 1 (or q = 1 and s < 1, s != 1), q > 0, by Euler-Maclaurin. */
 double euler_maclaurin_zeta(double s, double q) {
     // Direct terms up to a >= 8.5 + 0.36 s: the remainder terms, of relative size about
@@ -455,15 +554,29 @@ double euler_maclaurin_zeta(double s, double q) {
     double sum = 0;
     double carry = 0;
     double k = 0;
-    for (; q + k < target; ++k) {
-        DD a = two_sum(q, k);
+    // Two terms at a time; a second term at or beyond the target is not added.
+    for (; q + k < target; k += 2.0) {
+        DD a0 = two_sum(q, k);
+        DD a1 = two_sum(q, k + 1.0);
         // pow of the rounded base, corrected to first order for the rounding.
-        double t = detail::exp_ext(detail::log_ext(a.hi) * (-s)) * (1.0 - s * a.lo / a.hi);
-        double u = sum + t;
-        carry += std::fabs(sum) >= std::fabs(t) ? (sum - u) + t : (t - u) + sum;
-        sum = u;
-        if (s > 1 && std::fabs(t) <= 1e-18 * std::fabs(sum)) {
-            return sum + carry;
+        float64x2_t hi = {a0.hi, a1.hi};
+        float64x2_t lo = {a0.lo, a1.lo};
+        float64x2_t sv = vdupq_n_f64(s);
+        float64x2_t power = vmulq_f64(
+            power_pair(hi, s), vsubq_f64(vdupq_n_f64(1.0), vdivq_f64(vmulq_f64(sv, lo), hi)));
+        bool second = q + (k + 1.0) < target;
+        for (int lane = 0; lane < (second ? 2 : 1); ++lane) {
+            double t = lane == 0 ? vgetq_lane_f64(power, 0) : vgetq_lane_f64(power, 1);
+            double u = sum + t;
+            carry += std::fabs(sum) >= std::fabs(t) ? (sum - u) + t : (t - u) + sum;
+            sum = u;
+            if (s > 1 && std::fabs(t) <= 1e-18 * std::fabs(sum)) {
+                return sum + carry;
+            }
+        }
+        if (!second) {
+            k += 1.0;
+            break;
         }
     }
     DD a = two_sum(q, k);

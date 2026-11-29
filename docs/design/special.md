@@ -193,7 +193,9 @@ function. Functions are added in dependency order; each section is written when 
   entire function `(s − 1) ζ(s)` as a piecewise polynomial on [−1, 1.5], `1 + (ζ(s) − 1)` with
   `ζ(s) − 1` fitted up to 4 and `(ζ(s) − 1) 2ˢ` fitted up to 64, `1 + 2⁻ˢ + 3⁻ˢ` beyond, and the
   functional equation in double-double logarithms below −1. The powers of the direct terms and
-  of the tail come from `log_ext` and `exp_ext`.
+  of the tail come from `log_ext` and `exp_ext`; the direct terms two at a time, the two powers in
+  the lanes of one vector (the scalar functions take a lane with a subnormal base or a result
+  beyond the normal range), and are added one by one in their order.
 - `pochhammer(x, m)`: the product in double-double for integer 1 ≤ m ≤ 64; for x and x + m ≥ 8
   the difference of the Stirling series written without cancellation,
   `(x − ½) log1p(m/x) + m log(x + m) − m + μ(x + m) − μ(x)`, in double-double; otherwise a
