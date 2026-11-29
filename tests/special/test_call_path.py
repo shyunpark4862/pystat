@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """pystat.special: the shared call path, edge values and the integer functions."""
 
+import inspect
 import math
 import warnings
 
@@ -81,6 +82,96 @@ def test_broadcasting_and_out():
     with pytest.raises(ValueError, match="shape and dtype"):
         S.log_add_exp(x, y, out=pyst.zeros((3, 2)))
     assert S.erf(pyst.array([0.5]), out=pyst.zeros(1)).shape == (1,)
+
+
+# Sample values of the positional arguments of every function, a few per argument, inside the
+# guaranteed domains where there is one. Integer lists stay integer.
+SAMPLES = {
+    "airy_ai": [[-2.5, 0.5, 3.0]],
+    "airy_bi": [[-2.5, 0.5, 3.0]],
+    "bessel_i": [[0.0, 0.5, 2.5], [0.5, 1.5, 4.0, 10.0]],
+    "bessel_j": [[0.0, 0.5, 2.5], [0.5, 1.5, 4.0, 10.0]],
+    "bessel_k": [[0.0, 0.5, 2.5], [0.5, 1.5, 4.0, 10.0]],
+    "bessel_y": [[0.0, 0.5, 2.5], [0.5, 1.5, 4.0, 10.0]],
+    "beta": [[1.0, 2.0, 3.0], [0.5, 1.0, 1.5, 2.0]],
+    "beta_inc": [[0.5, 2.0, 5.0], [1.0, 3.5, 7.0, 0.25], [0.1, 0.6]],
+    "beta_inc_inv": [[0.5, 2.0, 5.0], [1.0, 3.5, 7.0, 0.25], [0.1, 0.6]],
+    "binomial": [[5.0, 7.5, 10.0], [0.0, 2.0, 3.5, 4.0]],
+    "carlson_rd": [[0.5, 1.0, 2.0], [1.0, 3.0, 0.2, 4.0], [0.7, 2.0]],
+    "carlson_rf": [[0.5, 1.0, 2.0], [1.0, 3.0, 0.2, 4.0], [0.7, 2.0]],
+    "carlson_rg": [[0.5, 1.0, 2.0], [1.0, 3.0, 0.2, 4.0], [0.7, 2.0]],
+    "carlson_rj": [[0.5, 1.0, 2.0], [1.0, 3.0, 0.2, 4.0], [0.7, 2.0], [0.3, 2.5]],
+    "ci": [[0.5, 2.0, 7.0]],
+    "dawson": [[-1.0, 0.5, 7.0]],
+    "ei": [[-1.0, 0.5, 7.0]],
+    "elliptic_e": [[0.1, 0.5, 0.9]],
+    "elliptic_k": [[0.1, 0.5, 0.9]],
+    "elliptic_pi": [[0.1, 0.3, -0.5], [0.2, 0.5, 0.7, 0.9]],
+    "en": [[0, 1, 3], [0.5, 1.0, 2.5, 10.0]],
+    "erf": [[-1.0, 0.5, 3.0]],
+    "erf_inv": [[-0.9, 0.1, 0.5]],
+    "erfc": [[-1.0, 0.5, 3.0]],
+    "erfc_inv": [[0.1, 1.0, 1.9]],
+    "fresnel": [[-1.0, 0.5, 3.0]],
+    "gamma": [[-1.5, 0.5, 3.2]],
+    "gamma_inc": [[0.5, 2.0, 10.0], [0.3, 1.0, 5.0, 20.0]],
+    "gamma_inc_inv": [[0.5, 2.0, 10.0], [0.1, 0.5, 0.9, 0.99]],
+    "gcd": [[6, 10, 15], [4, 6, 9, 25]],
+    "hyp1f1": [[0.5, 1.0, 2.0], [1.5, 3.0, 4.5, 2.0], [0.3, -1.2]],
+    "hyp2f1": [[0.5, 1.0, 2.0], [1.5, 0.3, 1.0, 2.5], [2.5, 3.7], [0.2, -0.5]],
+    "jacobi_elliptic": [[0.5, 1.0, 2.0], [0.1, 0.5, 0.8, 0.9]],
+    "lambert_w": [[-0.2, 0.5, 3.0]],
+    "lcm": [[6, 10, 15], [4, 6, 9, 25]],
+    "log_add_exp": [[-1.0, 0.5, 3.0], [0.0, 1.0, -2.0, 4.0]],
+    "log_beta": [[1.0, 2.0, 3.0], [0.5, 1.0, 1.5, 2.0]],
+    "log_gamma": [[-1.5, 0.5, 3.2]],
+    "log_sub_exp": [[3.0, 4.0, 5.0], [0.0, 1.0, 2.0, -1.0]],
+    "logistic": [[-1.0, 0.5, 3.0]],
+    "logit": [[0.1, 0.5, 0.9]],
+    "owens_t": [[0.5, 1.0, 2.0], [0.2, 1.0, 3.0, -0.5]],
+    "pochhammer": [[0.5, 2.0, 3.0], [0.0, 1.0, 2.5, 3.0]],
+    "polygamma": [[0, 1, 3], [0.5, 2.0, 7.0, 10.0]],
+    "reciprocal_gamma": [[-1.5, 0.5, 3.2]],
+    "si": [[-1.0, 0.5, 7.0]],
+    "softplus": [[-1.0, 0.5, 3.0]],
+    "x_log1p_y": [[0.0, 0.5, 3.0], [0.5, 1.0, 2.0, 4.0]],
+    "x_log_y": [[0.0, 0.5, 3.0], [0.5, 1.0, 2.0, 4.0]],
+    "zeta": [[0.5, 2.0, 3.5]],
+}
+FUNCTIONS = [name for name in S.__all__ if callable(getattr(S, name))]
+
+
+def test_samples_cover_every_function():
+    assert sorted(SAMPLES) == sorted(FUNCTIONS)
+    for name in FUNCTIONS:
+        parameters = inspect.signature(getattr(S, name)).parameters.values()
+        positional = [p for p in parameters if p.kind is p.POSITIONAL_OR_KEYWORD]
+        assert len(SAMPLES[name]) == len(positional), name
+
+
+def _parts(r):
+    return [np.asarray(v) for v in r] if isinstance(r, tuple) else [np.asarray(r)]
+
+
+@pytest.mark.parametrize("name", FUNCTIONS)
+def test_broadcast_results_equal_scalar_calls(name):
+    f = getattr(S, name)
+    values = SAMPLES[name]
+    k = len(values)
+    lengths = [len(v) for v in values]
+    # Argument i varies along axis i only, so each argument is contiguous with fewer elements
+    # than the result; then the same with the first argument at the full shape.
+    shaped = [np.reshape(v, [1] * i + [len(v)] + [1] * (k - 1 - i)) for i, v in enumerate(values)]
+    layouts = [shaped]
+    if k > 1:
+        layouts.append([np.broadcast_to(shaped[0], lengths).copy(), *shaped[1:]])
+    with pyst.warnings.ignore(AccuracyWarning):
+        for layout in layouts:
+            got = _parts(f(*[pyst.array(a.tolist()) for a in layout]))
+            for index in np.ndindex(*lengths):
+                want = _parts(f(*[v[j] for v, j in zip(values, index, strict=True)]))
+                for g, w in zip(got, want, strict=True):
+                    assert np.array_equal(g[index], w, equal_nan=True), (name, index)
 
 
 def test_accuracy_warning_outside_the_guaranteed_domain():
@@ -213,7 +304,7 @@ def test_options_are_keyword_only():
     assert S.elliptic_k(0.5, phi=math.pi / 2) == pytest.approx(S.elliptic_k(0.5), rel=1e-15)
 
 
-def test_renamed_functions_have_no_aliases():
+def test_no_aliases_of_other_spellings():
     for old in ["erfinv", "erfcinv", "xlogy", "xlog1py"]:
         assert not hasattr(S, old)
     assert S.erf_inv(S.erf(0.25)) == pytest.approx(0.25, rel=1e-15)

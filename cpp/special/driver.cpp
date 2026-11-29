@@ -227,8 +227,9 @@ bool evaluate_flat(const RealBatch& kernel, std::span<const NDArray* const> args
             continue;
         }
         // An argument broadcast to the results with as many elements has their shape up to
-        // leading ones, so a contiguous one is in their order.
-        if (!a.c_contiguous()) {
+        // leading ones, so a contiguous one is in their order. One with fewer elements repeats
+        // along some axis and takes the general loop.
+        if (a.size() != n || !a.c_contiguous()) {
             return false;
         }
         for (const NDArray& r : results) {
@@ -462,14 +463,17 @@ void evaluate(const IntegerBatch& kernel, const NDArray& a, const NDArray& b,
         }
     };
     // Small contiguous calls (or single elements repeated) on this thread without the geometry
-    // of strided_loop; an argument in the result's buffer qualifies only as the same elements.
+    // of strided_loop. An argument qualifies only with as many elements as the result (then it
+    // has the result's shape up to leading ones), and in the result's buffer only as the same
+    // elements.
     auto flat_step = [&](const NDArray& v, std::int64_t& step) {
         if (v.size() == 1 && total > 1) {
             step = 0;
             return true;
         }
         step = v.itemsize();
-        return v.c_contiguous() && (v.buffer() != result.buffer() || v.data() == result.data());
+        return v.size() == total && v.c_contiguous() &&
+               (v.buffer() != result.buffer() || v.data() == result.data());
     };
     std::array<std::int64_t, 3> steps{0, 0, result.itemsize()};
     if (total * kIntegerCost < kSerialWork && flat_step(a, steps[0]) && flat_step(b, steps[1]) &&
