@@ -316,9 +316,10 @@ function. Functions are added in dependency order; each section is written when 
 ## 10. Owen's T
 
 - For 0 < a ≤ 1, `T(h, a) = e^(−h²/2) / (2π) ∫₀ᵃ e^(−h²x²/2) / (1 + x²) dx`: the integrand is
-  positive, so composite 20-point Gauss–Legendre keeps relative accuracy. Panels are at most 1/h
-  wide and end at 10/h, beyond which the integrand is below e⁻⁵⁰ of its value at 0. The prefactor
-  is a double-double exponential of `−h²/2`.
+  positive, so composite 20-point Gauss–Legendre keeps relative accuracy. Panels are at most 3/h
+  wide (within 2·10⁻²⁵ against 40-digit quadrature) and end at 10/h, beyond which the integrand
+  is below e⁻⁵⁰ of its value at 0. The weighted values are summed with their exact product errors;
+  the prefactor is a double-double exponential of `−h²/2`.
 - For a > 1, `T(h, a) = (Q(h) + Q(ah))/2 − Q(h) Q(ah) − T(ah, 1/a)` with `ah` formed exactly;
   `Q(x) = erfc(x/√2)/2` applies the low part of `x/√2` to first order, since the relative
   sensitivity of Q grows like x². Above `ah = 40`, Q(ah) and `T(ah, 1/a) ≤ Q(ah)` are below the
@@ -407,8 +408,11 @@ function. Functions are added in dependency order; each section is written when 
 - `hyp1f1(a, b, x)`: the series `Σ (a)ₖ/(b)ₖ xᵏ/k!` in double-double, carried as `m · 2ᵉ`, with
   every `a + k` and `b + k` exact. For x < 0 Kummer's transformation
   `1F1(a; b; x) = eˣ 1F1(b − a; b; −x)` with `b − a` exact in double-double makes the terms of
-  one sign for a ≤ b; `eˣ` comes from the double-double exponential as `m · 2ᵉ`. For |x| > 750
-  Kummer's asymptotic expansion `Γ(b)/Γ(b − a) |x|^(−a) Σ (a)ₛ(1 + a − b)ₛ/s! |x|^(−s)` (x < 0)
+  one sign for a ≤ b; `eˣ` comes from the double-double exponential as `m · 2ᵉ`. The series stop
+  once the bound `t ρ/(1 − ρ)` of the tail is below 10⁻²⁴ of the sum (ρ the next term ratio, or its
+  limit |z| if larger), and the Taylor steps of `hyp2f1` at 10⁻²⁸; the term ratios are formed
+  apart from the terms, so one product and one compensated addition lie on the dependency chain.
+  For |x| > 750 Kummer's asymptotic expansion `Γ(b)/Γ(b − a) |x|^(−a) Σ (a)ₛ(1 + a − b)ₛ/s! |x|^(−s)` (x < 0)
   or `Γ(b)/Γ(a) eˣ x^(a−b) Σ (b − a)ₛ(1 − a)ₛ/s! x^(−s)` (x > 0) replaces the series when its
   terms fall below the rounding level before they grow; the other half of each expansion is
   below e^(−750) relative. The logarithms of the gamma ratios are formed with `lgamma_dd`.
