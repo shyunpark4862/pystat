@@ -130,8 +130,9 @@ lands.
   `"symmetric"` (real input) or `"hermitian"` reads the lower triangle (`"symmetric"` with complex
   input, a complex symmetric matrix, is a `TypeError`); the whole spectrum is divide and conquer (`syevd`/`heevd`, whose vectors
   stay orthogonal where `syevr` loses up to 50 n ε on clustered eigenvalues; real matrices up to
-  order 8 by cyclic Jacobi rotations, which has smaller residuals and orthogonality errors than
-  `syevd` there and avoids its per-matrix overhead: 2.2 times faster on batches of 4 x 4), a subset is
+  order 6 (5 for the values alone) by cyclic Jacobi rotations, which has smaller residuals and
+  orthogonality errors than `syevd` there and avoids its per-matrix overhead: 2.2 times faster on
+  batches of 4 x 4, slower than `syevd` from order 7), a subset is
   `syevr`/`heevr`: `index_range=(i, j)` is the half-open range of ascending positions, as a
   slice, and `value_range=(lo, hi)` the eigenvalues in `(lo, hi]`, for a single matrix only (the
   count differs between matrices). With b positive definite: `sygvd`/`hegvd`, vectors normalized

@@ -83,6 +83,11 @@ T fix_phase(T* x, std::int64_t n, std::int64_t stride) {
  * most twice that). */
 constexpr std::int64_t kSmallJacobi = 8;
 
+/** The largest orders of the symmetric eigenproblems given to small_jacobi with and without
+ * the vectors: above them syevd is faster (measured per matrix in batches). */
+constexpr std::int64_t kJacobiEigh = 6;
+constexpr std::int64_t kJacobiEighValues = 5;
+
 /** The largest smaller side of the singular values computed alone by small_svd: above it the
  * bidiagonal reduction of LAPACK is faster without the vectors. */
 constexpr std::int64_t kSmallJacobiValues = 6;
@@ -918,7 +923,8 @@ void eig(const NDArray& a_in, const NDArray* b_in, bool hermitian, bool vectors,
                 if (b_in == nullptr) {
                     Int got = 0;
                     if constexpr (!kComplex<T>) {
-                        if (n > 0 && n <= kSmallJacobi && !range.by_index && !range.by_value) {
+                        if (n > 0 && n <= (vectors ? kJacobiEigh : kJacobiEighValues) &&
+                            !range.by_index && !range.by_value) {
                             small_jacobi(n, wa.data(), values.data(), vectors ? z.data() : nullptr);
                             found = n;
                             return;
