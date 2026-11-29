@@ -12,7 +12,9 @@
 #include <complex>
 #include <initializer_list>
 #include <memory>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -405,10 +407,10 @@ nb::object named(const char* cls, Args&&... args) {
 // Call entries.
 //
 // Every function is a CPython built-in with the fast-call convention in front of its nanobind
-// function: a call with exactly the positional arguments and no keywords goes to the binding's
-// C++ function directly, with the defaults of the other parameters, so nanobind's dispatch is
-// skipped; every other call (keywords, wrong counts) goes to the nanobind function, which parses
-// it and raises the usual errors.
+// function: a call with exactly the positional arguments, and keywords only among the
+// keyword-only parameters, goes to the binding's C++ function directly, with the defaults of the
+// parameters it leaves out, so nanobind's dispatch is skipped; every other call (other keywords,
+// wrong counts) goes to the nanobind function, which parses it and raises the usual errors.
 
 /** The value a fast entry passes for a parameter that a positional call leaves out. */
 enum class Default { None, False, Zero, One };
@@ -436,23 +438,81 @@ PyObject*& fallback() {
     return function;
 }
 
-template <auto Fn, Default... D, std::size_t... I>
-nb::object call_positional(PyObject* const* args, std::index_sequence<I...>) {
-    return Fn(nb::handle(args[I])..., default_value(D)...);
+/** The interned names of the keyword-only parameters of Fn, in the order of its defaults. */
+template <auto Fn, std::size_t K>
+std::array<PyObject*, K>& keyword_names() {
+    static std::array<PyObject*, K> names{};
+    return names;
+}
+
+template <auto Fn, std::size_t P, std::size_t... I, std::size_t... J>
+nb::object call_fast(PyObject* const* args, const std::array<PyObject*, sizeof...(J)>& options,
+                     std::index_sequence<I...>, std::index_sequence<J...>) {
+    return Fn(nb::handle(args[I])..., nb::handle(options[J])...);
 }
 
 template <auto Fn, std::size_t P, Default... D>
 PyObject* fast_entry(PyObject*, PyObject* const* args, Py_ssize_t nargs,
                      PyObject* kwnames) noexcept {
-    if (kwnames == nullptr && nargs == static_cast<Py_ssize_t>(P)) [[likely]] {
-        try {
-            return call_positional<Fn, D...>(args, std::make_index_sequence<P>{}).release().ptr();
-        } catch (...) {
-            set_python_error();
-            return nullptr;
+    constexpr std::size_t K = sizeof...(D);
+    if (nargs == static_cast<Py_ssize_t>(P)) [[likely]] {
+        std::array<PyObject*, K> options{default_value(D).ptr()...};
+        // Keywords given by their interned names (as in every call written in Python code) fill
+        // their parameters; any other keyword, and None for a parameter whose default is not None
+        // (which nanobind rejects), leaves the call to nanobind.
+        constexpr std::array<bool, K> takes_none{(D == Default::None)...};
+        bool known = true;
+        if (kwnames != nullptr) {
+            const auto& names = keyword_names<Fn, K>();
+            Py_ssize_t count = PyTuple_GET_SIZE(kwnames);
+            for (Py_ssize_t i = 0; i < count && known; ++i) {
+                PyObject* name = PyTuple_GET_ITEM(kwnames, i);
+                PyObject* value = args[P + static_cast<std::size_t>(i)];
+                known = false;
+                for (std::size_t j = 0; j < K; ++j) {
+                    if (names[j] == name && (value != Py_None || takes_none[j])) {
+                        options[j] = value;
+                        known = true;
+                    }
+                }
+            }
+        }
+        if (known) {
+            try {
+                return call_fast<Fn, P>(args, options, std::make_index_sequence<P>{},
+                                        std::make_index_sequence<K>{})
+                    .release()
+                    .ptr();
+            } catch (...) {
+                set_python_error();
+                return nullptr;
+            }
         }
     }
     return PyObject_Vectorcall(fallback<Fn>(), args, static_cast<std::size_t>(nargs), kwnames);
+}
+
+/** The names of the parameters after the `*` of a signature such as "(s, *, q=1.0, out=None)". */
+std::vector<std::string> keyword_parameters(std::string_view signature) {
+    std::vector<std::string> names;
+    std::size_t star = signature.find('*');
+    if (star == std::string_view::npos) {
+        return names;
+    }
+    std::size_t at = star + 1;
+    while (at < signature.size()) {
+        std::size_t start = signature.find_first_not_of(", ", at);
+        if (start == std::string_view::npos || signature[start] == ')') {
+            break;
+        }
+        std::size_t end = signature.find_first_of("=,)", start);
+        names.emplace_back(signature.substr(start, end - start));
+        at = signature.find_first_of(",)", end);
+        if (at == std::string_view::npos || signature[at] == ')') {
+            break;
+        }
+    }
+    return names;
 }
 
 /**
@@ -463,6 +523,16 @@ PyObject* fast_entry(PyObject*, PyObject* const* args, Py_ssize_t nargs,
  */
 template <auto Fn, std::size_t P, Default... D, class... Extra>
 void def(nb::module_& m, const char* name, const char* signature, const Extra&... extra) {
+    std::vector<std::string> keywords = keyword_parameters(signature);
+    if (keywords.size() != sizeof...(D)) {
+        throw std::logic_error(std::string(name) + ": the signature does not list the defaults; "
+                                                   "give one keyword-only parameter per default");
+    }
+    auto& names = keyword_names<Fn, sizeof...(D)>();
+    for (std::size_t j = 0; j < keywords.size(); ++j) {
+        // Interned once; the names live as long as the process.
+        names[j] = PyUnicode_InternFromString(keywords[j].c_str());
+    }
     m.def(name, Fn, extra...);
     nb::object original = m.attr(name);
     std::string doc = nb::cast<std::string>(original.attr("__doc__"));
