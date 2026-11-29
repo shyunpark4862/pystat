@@ -29,9 +29,8 @@ from _cli import CPP_SUFFIXES, ROOT, source_files
 CPP_DIRS = ("cpp",)
 PY_DIRS = ("src/pystat",)
 
-# Exceptions that carry no message of their own: they re-raise a Python error that is already set
-# or report an allocation failure that the bindings translate.
-_NO_MESSAGE = {"nb::python_error", "std::bad_alloc", "la::PythonErrorPending", "PythonErrorPending"}
+# Exceptions that carry no message of their own: they re-raise a Python error that is already set.
+_NO_MESSAGE = {"nb::python_error", "la::PythonErrorPending", "PythonErrorPending"}
 
 _PREFIX = re.compile(r"^(\{\}|[A-Za-z_][\w.]*)(\(\))?: ")
 
@@ -45,7 +44,6 @@ EXEMPT: dict[tuple[str, str], str] = {
     ("cpp/array/indexing.cpp", "index: unsupported element size"): _INVARIANT,
     ("cpp/array/matmul.cpp", "__matmul__: not defined for these dtypes"): _INVARIANT,
     ("cpp/bind/array_bind.cpp", "expected a pystat.ndarray"): _INVARIANT,
-    ("cpp/bind/sort_bind.cpp", "sorting string arrays is not available"): _INVARIANT,
     ("cpp/bind/strings_bind.cpp", "strings: invalid UTF-8"): _INVARIANT,
     ("cpp/linalg/operator.cpp", "LinearMap: applied with a buffer"): _INVARIANT,
     ("cpp/sparse/factor.cpp", "Factor: unrecognized kind"): _INVARIANT,

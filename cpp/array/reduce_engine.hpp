@@ -30,16 +30,17 @@
 #include <type_traits>
 #include <vector>
 
+#include "array/element.hpp"
 #include "array/iterate.hpp"
 #include "array/ndarray.hpp"
 #include "base/thread_pool.hpp"
 
 namespace pyst::reduce_detail {
 
-template <class T>
-inline constexpr bool is_complex_v = false;
-template <class T>
-inline constexpr bool is_complex_v<std::complex<T>> = true;
+using detail::is_complex_v;
+using detail::is_nan;
+using detail::wrap_add;
+using detail::wrap_mul;
 
 /** Elements of one chunk of a reduced axis: the unit of parallel work and of combination. */
 inline constexpr std::int64_t kChunk = 8192;
@@ -55,35 +56,6 @@ using AxisList = SmallVector<int, kInlineDims>;
 
 /** The {first element, length} spans of a line that are reduced as units. */
 using Spans = SmallVector<std::array<std::int64_t, 2>, 8>;
-
-template <class T>
-bool is_nan(T v) {
-    if constexpr (is_complex_v<T>) {
-        return std::isnan(v.real()) || std::isnan(v.imag());
-    } else if constexpr (std::is_floating_point_v<T>) {
-        return std::isnan(v);
-    } else {
-        return false;
-    }
-}
-
-template <class A>
-A wrap_mul(A x, A y) {
-    if constexpr (std::is_same_v<A, std::int64_t>) {
-        return static_cast<A>(static_cast<std::uint64_t>(x) * static_cast<std::uint64_t>(y));
-    } else {
-        return x * y;
-    }
-}
-
-template <class A>
-A wrap_add(A x, A y) {
-    if constexpr (std::is_same_v<A, std::int64_t>) {
-        return static_cast<A>(static_cast<std::uint64_t>(x) + static_cast<std::uint64_t>(y));
-    } else {
-        return x + y;
-    }
-}
 
 /** Loads element i of a run whose elements are adjacent. */
 template <class T>

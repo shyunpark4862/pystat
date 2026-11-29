@@ -82,7 +82,11 @@ enum class Unary {
     BitCount,
 };
 
-/** How `Maximum` and `Minimum` treat nan (the `nan=` option). */
+/**
+ * The `nan=` option: how nan inputs are treated by the element-wise `Maximum` and `Minimum`, the
+ * reductions and the cumulative operations. Propagate gives nan, Omit skips nan inputs, Raise
+ * throws ValueError when one is present.
+ */
 enum class NanPolicy { Propagate, Omit, Raise };
 
 /**

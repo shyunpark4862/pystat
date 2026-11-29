@@ -23,6 +23,7 @@
 #include <nanobind/stl/string.h>
 
 #include "array/cast.hpp"
+#include "array/element.hpp"
 #include "array/elementwise.hpp"
 #include "array/reduce.hpp"
 #include "array/sort.hpp"
@@ -39,47 +40,9 @@ namespace pyst::bind {
 
 namespace {
 
-template <class T>
-inline constexpr bool is_complex_v = false;
-template <class T>
-inline constexpr bool is_complex_v<std::complex<T>> = true;
-
-template <class F>
-decltype(auto) visit(DType d, F&& f) {
-    switch (d) {
-    case DType::Bool:
-        return f.template operator()<bool>();
-    case DType::UInt8:
-        return f.template operator()<std::uint8_t>();
-    case DType::Int32:
-        return f.template operator()<std::int32_t>();
-    case DType::Int64:
-        return f.template operator()<std::int64_t>();
-    case DType::Float32:
-        return f.template operator()<float>();
-    case DType::Float64:
-        return f.template operator()<double>();
-    case DType::Complex64:
-        return f.template operator()<std::complex<float>>();
-    case DType::Complex128:
-        return f.template operator()<std::complex<double>>();
-    case DType::String:
-        break;
-    }
-    // TODO: string sorting arrives with the string dtype implementation.
-    throw TypeError("sorting string arrays is not available yet");
-}
-
-template <class T>
-bool is_nan(T v) {
-    if constexpr (is_complex_v<T>) {
-        return std::isnan(v.real()) || std::isnan(v.imag());
-    } else if constexpr (std::is_floating_point_v<T>) {
-        return std::isnan(v);
-    } else {
-        return false;
-    }
-}
+using detail::is_complex_v;
+using detail::is_nan;
+using detail::visit;
 
 /** Strict ordering with nan last; `descending` reverses the order of non-nan values. */
 template <class T>

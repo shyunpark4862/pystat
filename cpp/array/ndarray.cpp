@@ -81,6 +81,19 @@ void require_writeable(const NDArray& a, const char* function, bool out) {
     }
 }
 
+NDArray prepare_out(const Shape& shape, DType dtype, const NDArray* out, const char* function) {
+    if (out == nullptr) {
+        return NDArray::allocate(dtype, shape);
+    }
+    if (out->shape() != shape || out->dtype() != dtype) {
+        throw ValueError(std::string(function) + ": out must have the result's shape and dtype " +
+                         std::string(info(dtype).name) +
+                         "; pass an array of exactly that shape and dtype, or out=None");
+    }
+    require_writeable(*out, function, true);
+    return *out;
+}
+
 Shape contiguous_strides(const Shape& shape, std::int64_t itemsize) {
     Shape strides(shape.size());
     // An empty array addresses no element, so its strides need not reach past the first one;

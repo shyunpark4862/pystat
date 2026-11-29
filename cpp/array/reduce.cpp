@@ -33,29 +33,7 @@ namespace {
 
 using namespace reduce_detail;
 
-template <class F>
-decltype(auto) visit(DType d, F&& f) {
-    switch (d) {
-    case DType::Bool:
-        return f.template operator()<bool>();
-    case DType::UInt8:
-        return f.template operator()<std::uint8_t>();
-    case DType::Int32:
-        return f.template operator()<std::int32_t>();
-    case DType::Int64:
-        return f.template operator()<std::int64_t>();
-    case DType::Float32:
-        return f.template operator()<float>();
-    case DType::Float64:
-        return f.template operator()<double>();
-    case DType::Complex64:
-        return f.template operator()<std::complex<float>>();
-    case DType::Complex128:
-    case DType::String:
-        break;
-    }
-    return f.template operator()<std::complex<double>>();
-}
+using detail::visit;
 
 /** Accumulator of sums and products: int64 for integers, double precision for floating types. */
 template <class T>
@@ -155,19 +133,6 @@ DType real_dtype(DType d) {
     return d;
 }
 
-NDArray prepare(const Shape& shape, DType dtype, const NDArray* out, const std::string& name) {
-    if (out == nullptr) {
-        return NDArray::allocate(dtype, shape);
-    }
-    if (out->shape() != shape || out->dtype() != dtype) {
-        throw ValueError(name + ": out must have the result's shape and dtype " +
-                         std::string(info(dtype).name) +
-                         "; pass an array of exactly that shape and dtype, or out=None");
-    }
-    require_writeable(*out, name.c_str(), true);
-    return *out;
-}
-
 /** Write a contiguous result into a possibly strided `out`. */
 NDArray deliver(const NDArray& contiguous, NDArray target) {
     if (target.buffer() != contiguous.buffer()) {
@@ -176,47 +141,9 @@ NDArray deliver(const NDArray& contiguous, NDArray target) {
     return target;
 }
 
-template <class T>
-bool any_nan(const Arranged& a) {
-    if constexpr (std::is_floating_point_v<T> || is_complex_v<T>) {
-        const T* p = reinterpret_cast<const T*>(a.data.data());
-        std::int64_t n = a.rows * a.cols;
-        for (std::int64_t i = 0; i < n; ++i) {
-            if (is_nan(p[i])) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
-/** True when some element of x is nan; a parallel strided scan. */
-template <class T>
+/** True when some element of `x` is nan. */
 bool has_nan(const NDArray& x) {
-    if constexpr (std::is_floating_point_v<T> || is_complex_v<T>) {
-        std::atomic<bool> found{false};
-        strided_loop<1>(x.shape(), {x.data()}, {x.strides()},
-                        [&](std::int64_t, const std::array<char*, 1>& p,
-                            const std::array<std::int64_t, 1>& s, std::int64_t n) {
-                            if (found.load(std::memory_order_relaxed)) {
-                                return;
-                            }
-                            bool f = with_loader<T>(p[0], s[0], [&](auto at) {
-                                bool any = false;
-                                for (std::int64_t i = 0; i < n; ++i) {
-                                    any = any || is_nan(at(i));
-                                }
-                                return any;
-                            });
-                            if (f) {
-                                found = true;
-                            }
-                        });
-        return found;
-    } else {
-        (void)x;
-        return false;
-    }
+    return detail::any_element(x, [](auto v) { return detail::is_nan(v); });
 }
 
 // Policies of the sum-like reductions (reduce_engine.hpp describes the interface).
@@ -1030,7 +957,7 @@ NDArray reduce_strings(Reduce op, const NDArray& x_in, const ReduceOptions& o,
     if (o.out == nullptr) {
         return shaped;
     }
-    return deliver(shaped, prepare(shape, shaped.dtype(), o.out, name));
+    return deliver(shaped, prepare_out(shape, shaped.dtype(), o.out, name.c_str()));
 }
 
 DType reduce_dtype(Reduce op, DType d) {
@@ -1174,7 +1101,7 @@ NDArray reduce(Reduce op, const NDArray& x_in, const ReduceOptions& o, const std
     const DType rd = reduce_dtype(op, x.dtype());
     NDArray target;
     if (o.out != nullptr) {
-        target = prepare(shape, rd, o.out, name);
+        target = prepare_out(shape, rd, o.out, name.c_str());
     }
     // Results go straight into out unless out shares memory with an input, or an error found
     // during the reduction must leave out untouched.
@@ -1212,8 +1139,7 @@ NDArray reduce(Reduce op, const NDArray& x_in, const ReduceOptions& o, const std
             }
         });
     }
-    if (o.nan == NanPolicy::Raise && outcome.maybe_nan &&
-        visit(x.dtype(), [&]<class T>() { return has_nan<T>(x); })) {
+    if (o.nan == NanPolicy::Raise && outcome.maybe_nan && has_nan(x)) {
         throw ValueError(name +
                          ": the input contains nan and nan=\"raise\"; remove the nan values or "
                          "pass nan=\"omit\" to skip them");
@@ -1269,12 +1195,8 @@ NDArray scan(Scan op, const NDArray& x_in, std::optional<int> axis, NanPolicy na
     }
     NDArray r = NDArray::allocate(rd, view.shape());
     visit(x.dtype(), [&]<class T>() {
-        if (nan == NanPolicy::Raise) {
-            Arranged probe;
-            probe.data = c;
-            probe.rows = rows;
-            probe.cols = cols;
-            if (any_nan<T>(probe)) {
+        if (nan == NanPolicy::Raise && (std::is_floating_point_v<T> || is_complex_v<T>)) {
+            if (has_nan(c)) {
                 throw ValueError(
                     name + ": the input contains nan and nan=\"raise\"; remove the nan values or "
                            "pass nan=\"omit\" to skip them");
@@ -1355,7 +1277,7 @@ NDArray scan(Scan op, const NDArray& x_in, std::optional<int> axis, NanPolicy na
         }
         shaped = r.transposed(inverse);
     }
-    NDArray target = prepare(shaped.shape(), shaped.dtype(), out, name);
+    NDArray target = prepare_out(shaped.shape(), shaped.dtype(), out, name.c_str());
     copy_into(shaped, target);
     return target;
 }

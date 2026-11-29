@@ -144,6 +144,14 @@ bool may_share_memory(const NDArray& a, const NDArray& b);
  */
 void require_writeable(const NDArray& a, const char* function, bool out = false);
 
+/**
+ * The array a result is written into: a new one of `shape` and `dtype`, or `out` (an `out=`
+ * argument) after checking that it has exactly that shape and dtype and is writeable.
+ *
+ * @throws ValueError naming `function` when `out` does not qualify.
+ */
+NDArray prepare_out(const Shape& shape, DType dtype, const NDArray* out, const char* function);
+
 /** Number of elements of `shape`; throws ValueError on negative extents or overflow. */
 std::int64_t shape_size(const Shape& shape, const char* function);
 

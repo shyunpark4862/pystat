@@ -84,60 +84,6 @@ bool unsafe_overlap(const NDArray& out, const NDArray& in) {
              broadcast_strides(in, out.shape()) == out.strides());
 }
 
-NDArray prepare_out(const Shape& shape, DType dtype, const NDArray* out, const char* name) {
-    if (out == nullptr) {
-        return NDArray::allocate(dtype, shape);
-    }
-    if (out->shape() != shape || out->dtype() != dtype) {
-        throw ValueError(std::string(name) + ": out must have the result's shape and dtype " +
-                         std::string(info(dtype).name) +
-                         "; pass an array of exactly that shape and dtype, or out=None");
-    }
-    require_writeable(*out, name, true);
-    return *out;
-}
-
-template <class T>
-T load(const char* p) {
-    T v;
-    std::memcpy(&v, p, sizeof(T));
-    return v;
-}
-
-/**
- * True when some element of `a` satisfies `pred`, called with the element in the C++ type of
- * `a`'s own dtype. The checks below ask questions (zero, negative, nan) whose answer the
- * widening to the compute dtype does not change.
- */
-template <class Pred>
-bool any_of(const NDArray& a, Pred pred) {
-    return detail::visit(a.dtype(), [&]<class T>() {
-        constexpr std::int64_t kCost = 1;
-        std::vector<char> found(static_cast<std::size_t>(loop_blocks_upper_bound(a.shape(), kCost)),
-                                0);
-        std::array<char*, 1> base{a.data()};
-        std::array<Shape, 1> strides{a.strides()};
-        strided_loop<1>(
-            a.shape(), base, strides,
-            [&](std::int64_t block, const std::array<char*, 1>& p,
-                const std::array<std::int64_t, 1>& s, std::int64_t n) {
-                for (std::int64_t i = 0; i < n; ++i) {
-                    if (pred(load<T>(p[0] + i * s[0]))) {
-                        found[static_cast<std::size_t>(block)] = 1;
-                        return;
-                    }
-                }
-            },
-            kCost);
-        for (char f : found) {
-            if (f != 0) {
-                return true;
-            }
-        }
-        return false;
-    });
-}
-
 /** The loops of `op` for compute dtype `compute`, or null when the operation is not defined. */
 const BinaryLoop* binary_loop(Binary op, DType compute, NanPolicy nan) {
     switch (op) {
@@ -180,7 +126,7 @@ void check_operands(Binary op, DType compute, const NDArray& a, const NDArray& b
                     NanPolicy nan) {
     if (is_int_dtype(compute)) {
         if (op == Binary::FloorDivide || op == Binary::Remainder) {
-            if (any_of(b, [](auto v) { return v == decltype(v){}; })) {
+            if (detail::any_element(b, [](auto v) { return v == decltype(v){}; })) {
                 throw ZeroDivisionError(
                     std::string(name) +
                     ": integer division by zero; convert to a float dtype for inf and nan results");
@@ -194,12 +140,13 @@ void check_operands(Binary op, DType compute, const NDArray& a, const NDArray& b
                     return false;
                 }
             };
-            if (op == Binary::Power && any_of(b, negative)) {
+            if (op == Binary::Power && detail::any_element(b, negative)) {
                 throw ValueError(std::string(name) +
                                  ": integers to negative integer powers are not "
                                  "integers; convert to a float dtype first");
             }
-            if ((op == Binary::LeftShift || op == Binary::RightShift) && any_of(b, negative)) {
+            if ((op == Binary::LeftShift || op == Binary::RightShift) &&
+                detail::any_element(b, negative)) {
                 throw ValueError(std::string(name) + ": shift counts must be non-negative; shift "
                                                      "the other way for a negative count");
             }
@@ -209,7 +156,7 @@ void check_operands(Binary op, DType compute, const NDArray& a, const NDArray& b
         auto has_nan = [](auto v) {
             return is_nan(v);
         };
-        if (any_of(a, has_nan) || any_of(b, has_nan)) {
+        if (detail::any_element(a, has_nan) || detail::any_element(b, has_nan)) {
             throw ValueError(
                 std::string(name) +
                 ": the input contains nan and nan=\"raise\"; remove the nan values or pass "
