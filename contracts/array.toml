@@ -862,12 +862,12 @@ sweep_points = 10000
 # tan has its own float64 kernel (cpp/array/real_math.hpp): within 1 ULP below 2^30 and 2 ULP
 # above, where it divides the platform's sin by its cos. tanh has its own vectorized kernels: in
 # float64 with a corrected quotient (1 ULP), and in float32 arithmetic for float32 (2 ULP). sin and
-# cos of float32 are evaluated in float64 and rounded once. float64 power, atan2, asinh and atanh
-# have NEON kernels (cpp/array/real_lanes.hpp) that round a double-double result once: over the
-# sweeps against the references rounded to float64, asinh and atanh err by 0 ULP and power and
-# atan2 by at most 1 ULP (about 0.503 and 0.5 ULP against exact values on random samples). power
-# takes the correctly rounded operation for the exponents 1, 2, 1/2 and -1; special values and the
-# ends of the range go to the platform's functions. The other functions are the platform's (in
+# cos of float32 are evaluated in float64 and rounded once. float64 power, asinh and atanh have
+# NEON kernels (cpp/array/real_lanes.hpp) that round a double-double result once: over the sweeps
+# against the references rounded to float64, asinh and atanh err by 0 ULP and power by at most
+# 1 ULP (about 0.503 ULP against exact values on random samples). power takes the correctly
+# rounded operation for the exponents 1, 2, 1/2 and -1; special values and the ends of the range
+# go to the platform's functions. The other functions are the platform's (in
 # contiguous loops their vector versions).
 
 [exp]

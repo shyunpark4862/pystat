@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
-"""float64 power, atan2, asinh and atanh in NEON lanes: special values as IEEE 754 and C99 give
-them, the same bits for an element whatever its neighbours and layout, and Python floats as
+"""float64 power, asinh and atanh in NEON lanes, and atan2: special values as IEEE 754 and C99
+give them, the same bits for an element whatever its neighbours and layout, and Python floats as
 arrays."""
 
 import math

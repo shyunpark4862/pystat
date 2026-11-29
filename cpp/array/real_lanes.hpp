@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
  * @file
- * float64 power, atan2, asinh and atanh in the float64 lanes of NEON registers, with the tables
- * and the double-double argument of the complex power (cpp/array/complex_power.hpp). Each result
+ * float64 power, asinh and atanh in the float64 lanes of NEON registers, with the logarithm and
+ * exponential tables of the complex power (cpp/array/complex_power.hpp). Each result
  * is formed as a double-double whose relative error stays near 2^-70 and is rounded once, so
  * that it lies within about half an ulp of the exact value; the measured errors are in
  * contracts/array.toml.
@@ -156,20 +156,6 @@ inline constexpr double kPowerExpLimit = 708.0;
     const M2 negate = vandq_u64(vcltzq_f64(x), odd);
     out = vbslq_f64(negate, vnegq_f64(re), re);
     return cp::lanes_not(ok);
-}
-
-/**
- * atan2(y, x) for both lanes where max(|x|, |y|) lies in [2^-500, 2^500]: the double-double
- * argument of x + iy (complex_power::arg2, absolute error about 2^-80, relative 2^-75 where it
- * is small), rounded once. Returns the other lanes (zeros, non-finite and extreme values).
- */
-[[gnu::always_inline]] inline M2 atan2(F2 y, F2 x, F2& out) {
-    const F2 m = vmaxq_f64(vabsq_f64(x), vabsq_f64(y));
-    const M2 ok = vandq_u64(vcgeq_f64(m, splat(0x1p-500)), vcleq_f64(m, splat(0x1p500)));
-    // The other lanes become 1 + i, which keeps arg2's table index in range.
-    const F2 xs = vbslq_f64(ok, x, splat(1.0)), ys = vbslq_f64(ok, y, splat(1.0));
-    out = complex_power::arg2(xs, ys, vabsq_f64(xs), vabsq_f64(ys)).hi;
-    return complex_power::lanes_not(ok);
 }
 
 /**

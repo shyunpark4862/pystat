@@ -406,25 +406,7 @@ struct Power {
 struct Atan2 {
     template <class T>
     T operator()(T x, T y) const {
-        if constexpr (std::is_same_v<T, double>) {
-            return real_lanes::binary_one(x, y, kernel, rare);
-        } else {
-            return std::atan2(x, y);
-        }
-    }
-
-    // float64 in NEON lanes (real_lanes::atan2); zeros, infinities, nan and extreme magnitudes
-    // go to the platform library.
-    static constexpr auto kernel = [](F2 y, F2 x, F2& r) {
-        return real_lanes::atan2(y, x, r);
-    };
-    static constexpr auto rare = [](double y, double x) {
-        return std::atan2(y, x);
-    };
-
-    void block(const double* a, std::int64_t a_step, const double* b, std::int64_t b_step,
-               double* out, std::int64_t n) const {
-        real_lanes::binary_block(a, a_step, b, b_step, out, n, kernel, rare);
+        return std::atan2(x, y);
     }
 };
 
