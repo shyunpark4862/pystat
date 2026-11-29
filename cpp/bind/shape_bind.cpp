@@ -642,6 +642,20 @@ void bind_shape(nb::module_& m) {
         m, "move_axis",
         [](nb::handle x, nb::handle axis, nb::handle destination) {
             const NDArray& a = array_arg(x, "move_axis", "x");
+            if (PyLong_CheckExact(axis.ptr()) && PyLong_CheckExact(destination.ptr())) {
+                // One axis, the common case, without the lists of several.
+                const int s = axis_arg(axis, a.ndim(), "move_axis");
+                const int d = axis_arg(destination, a.ndim(), "move_axis", "destination");
+                std::vector<int> order;
+                order.reserve(static_cast<std::size_t>(a.ndim()));
+                for (int k = 0; k < a.ndim(); ++k) {
+                    if (k != s) {
+                        order.push_back(k);
+                    }
+                }
+                order.insert(order.begin() + d, s);
+                return a.transposed(order);
+            }
             std::vector<int> source = axes_arg(axis, a.ndim(), "move_axis");
             std::vector<int> target = axes_arg(destination, a.ndim(), "move_axis", "destination");
             if (source.size() != target.size()) {
