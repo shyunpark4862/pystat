@@ -261,3 +261,13 @@ def test_number_options_reject_bool_and_other_objects():
         pyst.isclose(x, x, rtol=math.nan)
     assert pyst.linspace(0, 2, 3).to_numpy().tolist() == [0.0, 1.0, 2.0]
     assert pyst.allclose(x, x + 1e-12, atol=1e-9)
+
+
+@pytest.mark.parametrize(
+    "option, value", [("threshold", -5), ("width", 0), ("edge_items", -1), ("edge_items", 0)]
+)
+def test_print_options_are_validated(option, value):
+    before = repr(pyst.arange(0, 2000))
+    with pytest.raises(ValueError, match="^set_print_options: "):
+        pyst.set_print_options(**{"threshold": 10, option: value})
+    assert repr(pyst.arange(0, 2000)) == before

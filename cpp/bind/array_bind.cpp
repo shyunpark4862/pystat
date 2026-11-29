@@ -1182,16 +1182,26 @@ void bind_array(nb::module_& m) {
     m.def(
         "set_print_options",
         [](nb::handle threshold, nb::handle edge_items, nb::handle width) {
+            // Every value is read and checked before any option changes.
+            auto read = [](nb::handle value, const char* parameter, std::int64_t least,
+                           std::int64_t current) {
+                if (value.is_none()) {
+                    return current;
+                }
+                std::int64_t v = index_arg(value, "set_print_options", parameter);
+                if (v < least) {
+                    throw ValueError(std::string("set_print_options: ") + parameter + " must be " +
+                                     std::to_string(least) + " or more, got " + std::to_string(v) +
+                                     "; pass a count of at least " + std::to_string(least));
+                }
+                return v;
+            };
             PrintOptions& o = print_options();
-            if (!threshold.is_none()) {
-                o.threshold = index_arg(threshold, "set_print_options", "threshold");
-            }
-            if (!edge_items.is_none()) {
-                o.edge_items = index_arg(edge_items, "set_print_options", "edge_items");
-            }
-            if (!width.is_none()) {
-                o.width = index_arg(width, "set_print_options", "width");
-            }
+            PrintOptions next = o;
+            next.threshold = read(threshold, "threshold", 0, o.threshold);
+            next.edge_items = read(edge_items, "edge_items", 1, o.edge_items);
+            next.width = read(width, "width", 1, o.width);
+            o = next;
         },
         nb::kw_only(), nb::arg("threshold") = nb::none(), nb::arg("edge_items") = nb::none(),
         nb::arg("width") = nb::none(),
