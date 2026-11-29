@@ -92,12 +92,16 @@ struct ErfState {
 };
 
 /** The argument -h of exp and the state of erf and erfc at x. */
+/** erfcx(b) (1 - l) for b >= 1/2, with b^2 = h + l exactly. */
+double large_factor(double b) {
+    double l = std::fma(b, b, -(b * b));
+    double c = erfcx_large(b);
+    return std::fma(-c, l, c);
+}
+
 std::pair<double, ErfState> erf_pre(double x) {
     double b = std::fmax(std::fabs(x), 0.5);
-    double h = b * b;
-    double l = std::fma(b, b, -h);
-    double c = erfcx_large(b);
-    return {-h, {erf_small(x), std::fma(-c, l, c)}};
+    return {-(b * b), {erf_small(x), large_factor(b)}};
 }
 
 double erf_post(double x, const ErfState& s, double e) {
@@ -121,6 +125,25 @@ double erfc_post(double x, const ErfState& s, double e) {
 
 double exp_call(double x) {
     return std::exp(x);
+}
+
+/** erf with a branch on |x| < 1/2: one value costs less this way than both forms, with the
+ * same bits. */
+double erf_one(double x) {
+    double a = std::fabs(x);
+    if (a < 0.5) {
+        return erf_small(x);
+    }
+    return erf_post(x, {0.0, large_factor(a)}, std::exp(-a * a));
+}
+
+/** erfc the same way. */
+double erfc_one(double x) {
+    double a = std::fabs(x);
+    if (a < 0.5) {
+        return 1.0 - erf_small(x);
+    }
+    return erfc_post(x, {0.0, large_factor(a)}, std::exp(-a * a));
 }
 
 } // namespace
@@ -223,12 +246,18 @@ int erfc_inv_branch(double q) {
 } // namespace
 
 void erf(const double* x, double* y, std::int64_t n, DomainCount& count) {
+    if (n == 1) {
+        detail::batch<1>(kDomainErf, [](double a) { return erf_one(a); }, {x}, y, n, count);
+        return;
+    }
     detail::batch_around(kDomainErf, erf_pre, exp_call, erf_post, x, y, n, count);
 }
 
 void erfc(const double* x, double* y, std::int64_t n, bool scaled, DomainCount& count) {
     if (scaled) {
         detail::batch<1>(kDomainErfcScaled, [](double a) { return erfcx(a); }, {x}, y, n, count);
+    } else if (n == 1) {
+        detail::batch<1>(kDomainErfc, [](double a) { return erfc_one(a); }, {x}, y, n, count);
     } else {
         detail::batch_around(kDomainErfc, erf_pre, exp_call, erfc_post, x, y, n, count);
     }
