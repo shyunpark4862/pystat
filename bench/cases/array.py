@@ -16,10 +16,9 @@ from benchkit import Case, own
 
 import pystat as pyst
 
-SWEEP = [10, 10**3, 10**5, 10**7]
-# Element-wise loops: call overhead, in-cache throughput, and memory bandwidth (parallel).
-ELEMENTWISE_SWEEP = [10, 10**4, 10**7]
-SORT_SWEEP = [10, 10**3, 10**5, 10**6]
+# Call overhead, in-cache throughput, and memory bandwidth (parallel above 2^17 elements).
+SWEEP = [10, 10**4, 10**7]
+SORT_SWEEP = [10, 10**4, 10**6]
 NUMPY = "the standard array library; its loops are the fastest widely used ones without numexpr"
 POLARS = "multithreaded sort and hashing of columns, faster than NumPy for large inputs"
 
@@ -58,7 +57,6 @@ _DOMAINS = {
     "log": (0.01, 100.0),
     "log1p": (-0.5, 10.0),
     "log2": (0.01, 100.0),
-    "log10": (0.01, 100.0),
     "sqrt": (0.0, 100.0),
     "cbrt": (-100.0, 100.0),
     "sin": (-10.0, 10.0),
@@ -68,14 +66,11 @@ _DOMAINS = {
     "acos": (-1.0, 1.0),
     "atan": (-10.0, 10.0),
     "sinh": (-5.0, 5.0),
-    "cosh": (-5.0, 5.0),
     "tanh": (-5.0, 5.0),
     "asinh": (-10.0, 10.0),
     "acosh": (1.0, 10.0),
     "atanh": (-0.99, 0.99),
     "floor": (-100.0, 100.0),
-    "rint": (-100.0, 100.0),
-    "sign": (-1.0, 1.0),
     "isnan": (-1.0, 1.0),
     "abs": (-1.0, 1.0),
 }
@@ -138,7 +133,7 @@ def _unary_case(name, dtype, setup):
     ours, theirs = _functions(name)
     return _numpy_case(
         f"{name} {dtype}",
-        ELEMENTWISE_SWEEP,
+        SWEEP,
         setup,
         lambda d: lambda: ours(d[1]),
         lambda d: lambda: theirs(d[0]),
@@ -184,7 +179,7 @@ def _binary_input(dtype, other=None, positive=False):
 def _binary_case(label, ours, theirs, setup):
     return _numpy_case(
         label,
-        ELEMENTWISE_SWEEP,
+        SWEEP,
         setup,
         lambda d: lambda: ours(d[2], d[3]),
         lambda d: lambda: theirs(d[0], d[1]),
@@ -203,10 +198,10 @@ def _elementwise_cases():
         result.append(_unary_case(name, "complex64", _complex_input("complex64")))
 
     plan = [
-        ("float64", ["+", "-", "*", "/", "**", "//", "%", "<", "=="], True),
+        ("float64", ["+", "*", "/", "**", "//", "%", "<", "=="], True),
         ("float32", ["+", "*", "/", "<"], True),
         ("int32", ["+", "*", "//", "%", "<"], False),
-        ("int64", ["+", "*", "//"], False),
+        ("int64", ["+", "//"], False),
         ("uint8", ["+"], False),
         ("complex128", ["+", "*", "/", "**", "=="], False),
         ("complex64", ["+", "*"], False),
@@ -231,7 +226,7 @@ def _elementwise_cases():
     result.append(
         _numpy_case(
             "* float64 by scalar",
-            ELEMENTWISE_SWEEP,
+            SWEEP,
             scalar_setup,
             lambda d: lambda: d[1] * 1.5,
             lambda d: lambda: d[0] * 1.5,
@@ -240,7 +235,7 @@ def _elementwise_cases():
     result.append(
         _numpy_case(
             "+= float64",
-            ELEMENTWISE_SWEEP,
+            SWEEP,
             _binary_input("float64"),
             lambda d: lambda: d[2].__iadd__(d[3]),
             lambda d: lambda: d[0].__iadd__(d[1]),
@@ -249,7 +244,7 @@ def _elementwise_cases():
     result.append(
         _numpy_case(
             "where float64",
-            ELEMENTWISE_SWEEP,
+            SWEEP,
             _binary_input("float64"),
             lambda d: lambda: pyst.where(d[2] < d[3], d[2], d[3]),
             lambda d: lambda: np.where(d[0] < d[1], d[0], d[1]),
@@ -258,7 +253,7 @@ def _elementwise_cases():
     result.append(
         _numpy_case(
             "clip float64",
-            ELEMENTWISE_SWEEP,
+            SWEEP,
             scalar_setup,
             lambda d: lambda: pyst.clip(d[1], low=-1.0, high=1.0),
             lambda d: lambda: np.clip(d[0], -1.0, 1.0),
@@ -299,41 +294,42 @@ def _creation_cases():
     def floats(n):
         return _rng().uniform(-1.0, 1.0, n).tolist()
 
-    def wrapped(n):
-        return np.ones(n)
+    def foreign(n):
+        a = np.ones(n)
+        return a, own(a)
 
     return [
         _numpy_case(
             "zeros",
-            ELEMENTWISE_SWEEP,
+            SWEEP,
             lambda n: n,
             lambda n: lambda: pyst.zeros(n),
             lambda n: lambda: np.zeros(n),
         ),
         _numpy_case(
             "full",
-            ELEMENTWISE_SWEEP,
+            SWEEP,
             lambda n: n,
             lambda n: lambda: pyst.full(n, 1.5),
             lambda n: lambda: np.full(n, 1.5),
         ),
         _numpy_case(
             "arange",
-            ELEMENTWISE_SWEEP,
+            SWEEP,
             lambda n: n,
             lambda n: lambda: pyst.arange(0, n),
             lambda n: lambda: np.arange(n),
         ),
         _numpy_case(
             "linspace",
-            ELEMENTWISE_SWEEP,
+            SWEEP,
             lambda n: n,
             lambda n: lambda: pyst.linspace(0.0, 1.0, n),
             lambda n: lambda: np.linspace(0.0, 1.0, n),
         ),
         _numpy_case(
             "eye",
-            ELEMENTWISE_SWEEP,
+            SWEEP,
             side,
             lambda n: lambda: pyst.eye(n),
             lambda n: lambda: np.eye(n),
@@ -346,11 +342,12 @@ def _creation_cases():
             lambda d: lambda: np.array(d),
         ),
         _numpy_case(
-            "asarray from numpy",
+            "asarray foreign buffer",
             [10, 10**7],
-            wrapped,
-            lambda d: lambda: pyst.asarray(d),
-            lambda d: lambda: np.asarray(d),
+            foreign,
+            lambda d: lambda: pyst.asarray(d[0]),
+            lambda d: lambda: np.asarray(d[1]),
+            "NumPy wrapping a foreign (pystat) buffer without a copy, the same operation",
         ),
         _numpy_case(
             "to_numpy",
@@ -391,7 +388,7 @@ def _cast_cases():
         result.append(
             _numpy_case(
                 f"astype {source} to {target}",
-                ELEMENTWISE_SWEEP,
+                SWEEP,
                 setup,
                 lambda d, t=target: lambda: d[1].astype(t),
                 lambda d, t=target: lambda: d[0].astype(t),
@@ -1000,7 +997,7 @@ def _product_cases():
     )
 
     einsums = [
-        ("ij,jk->ik", _square("float64"), MATMUL_SIDES, True),
+        ("ij,jk->ik", _square("float64"), MATMUL_SIDES[:3], True),
         ("ij,ij->i", _square("float64"), MATMUL_SIDES, False),
         ("ij->j", _square("float64"), MATMUL_SIDES, False),
         ("bij,bjk->bik", batch, [10, 10**3, 10**5], True),

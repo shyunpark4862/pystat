@@ -14,7 +14,7 @@ from benchkit import Case
 import pystat as pyst
 
 S = pyst.strings
-SIZES = [10, 10**3, 10**5, 10**6]
+SIZES = [10, 10**4, 10**6]
 ARROW = "Arrow's C++ compute kernels, the reference columnar string implementation"
 POLARS = "Polars' string kernels on Arrow string views, the layout pystat uses"
 REASONS = {"pyarrow": ARROW, "polars": POLARS}
