@@ -188,6 +188,41 @@ void solve_typed(const Factor& f, B* y, std::int64_t k, bool transpose) {
     auto row = [&](std::int64_t i) {
         return y + i * k;
     };
+    if (k == 1) {
+        // One right-hand side: the same operations in the same order, without the loop over
+        // columns of y.
+        if (!transpose) {
+            for (std::int64_t c = 0; c < n; ++c) {
+                B yc = y[c];
+                for (std::int64_t t = Lp[c]; t < Lp[c + 1]; ++t) {
+                    y[Li[t]] -= widen<B>(Lx[t]) * yc;
+                }
+            }
+            for (std::int64_t c = n - 1; c >= 0; --c) {
+                B yc = y[c] / widen<B>(Ux[Up[c + 1] - 1]);
+                y[c] = yc;
+                for (std::int64_t t = Up[c]; t < Up[c + 1] - 1; ++t) {
+                    y[Ui[t]] -= widen<B>(Ux[t]) * yc;
+                }
+            }
+            return;
+        }
+        for (std::int64_t c = 0; c < n; ++c) {
+            B yc = y[c];
+            for (std::int64_t t = Up[c]; t < Up[c + 1] - 1; ++t) {
+                yc -= widen<B>(Ux[t]) * y[Ui[t]];
+            }
+            y[c] = yc / widen<B>(Ux[Up[c + 1] - 1]);
+        }
+        for (std::int64_t c = n - 1; c >= 0; --c) {
+            B yc = y[c];
+            for (std::int64_t t = Lp[c]; t < Lp[c + 1]; ++t) {
+                yc -= widen<B>(Lx[t]) * y[Li[t]];
+            }
+            y[c] = yc;
+        }
+        return;
+    }
     if (!transpose) {
         for (std::int64_t c = 0; c < n; ++c) {
             const B* yc = row(c);
