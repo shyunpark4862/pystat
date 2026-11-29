@@ -390,3 +390,27 @@ def test_calls_from_several_threads():
     for t in threads:
         t.join()
     assert results == [expected] * 4
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: S.fresnel(0.5),
+        lambda: S.fresnel(pyst.array([0.25, 0.5])),
+        lambda: S.jacobi_elliptic(0.5, 0.25),
+        lambda: S.log_gamma(-2.5, return_sign=True),
+        lambda: pyst.strings.split(pyst.array(["a b", "c"])),
+        lambda: pyst.sparse.coordinates(pyst.sparse.from_dense(pyst.eye(2))),
+    ],
+)
+def test_named_tuple_results_are_whole_tuples(call):
+    import gc
+
+    r = call()
+    plain = tuple(r)
+    # Built without the class's __new__: the instance is tracked by the collector, its fields
+    # read the items, and its hash and comparisons are those of the plain tuple.
+    assert type(r).__bases__ == (tuple,) and gc.is_tracked(r)
+    assert [getattr(r, f) for f in type(r)._fields] == list(plain)
+    if all(isinstance(v, float) for v in plain):
+        assert hash(r) == hash(plain) and r == plain and {plain: 1}[r] == 1

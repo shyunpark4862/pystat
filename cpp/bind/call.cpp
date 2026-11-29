@@ -173,18 +173,19 @@ namespace detail {
 
 PyObject* call_reading(const Function& f, PyObject* self, PyObject* const* args, Py_ssize_t nargs,
                        PyObject* kwnames) noexcept {
-    std::array<PyObject*, kMaxParameters + 1> values;
-    PyObject** v = values.data();
-    if (f.method) {
-        *v++ = self;
-    }
+    std::array<PyObject*, kMaxParameters> values;
     try {
-        read_arguments(f, args, nargs, kwnames, v);
+        read_arguments(f, args, nargs, kwnames, values.data());
     } catch (...) {
         set_python_error();
         return nullptr;
     }
-    return f.invoke(f.body, values.data());
+    return f.invoke(f, self, values.data(), f.parameters);
+}
+
+PyObject* call_declined(const Function& f, PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                        PyObject* kwnames) noexcept {
+    return call(f, self, args, nargs, kwnames);
 }
 
 void add_function(nb::handle scope, Function* f, const std::string& signature, const char* doc,

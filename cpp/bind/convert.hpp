@@ -97,11 +97,11 @@ nb::tuple sequence_arg(nb::handle value, const char* function, const char* param
 nb::handle result_class(const char* module, const char* name);
 
 /**
- * An instance of the named-tuple class `cls` holding the items of the tuple `parts`, built by
- * tuple's own constructor: a named tuple is a plain tuple subclass, and the Python-level __new__
- * of its class costs some 100 ns more, a large part of a small call.
+ * An instance of the named-tuple class `cls` holding `items`, built as tuple's own constructor
+ * builds an instance of a subclass: a named tuple is a plain tuple subclass, and the Python-level
+ * __new__ of its class costs some 100 ns more, a large part of a small call.
  */
-nb::object named_tuple(nb::handle cls, nb::handle parts);
+nb::object named_tuple(nb::handle cls, std::initializer_list<nb::handle> items);
 
 // Argument readers. Every public function reads its arguments, which reach it as nb::handle,
 // with these: a wrong type is a TypeError and a value outside an option's set or range a

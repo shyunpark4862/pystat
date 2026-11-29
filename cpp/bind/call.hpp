@@ -46,11 +46,19 @@ struct fast_path {
     const void* data = nullptr;
 };
 
+struct Function;
+
+/**
+ * Calls the body of `f` with self (for a method) and one value per parameter: args[i] for the
+ * first `given` parameters, the defaults for the rest.
+ */
+using Invoke = PyObject* (*)(const Function& f, PyObject* self, PyObject* const* args,
+                             std::size_t given);
+
 /** A function registered by `def` or `def_method`; it lives as long as the process. */
 struct Function {
     // What every call reads comes first.
-    /** Calls the body with one value per C++ parameter (self first for a method). */
-    PyObject* (*invoke)(const void* body, PyObject* const* values) = nullptr;
+    Invoke invoke = nullptr;
     const void* body = nullptr;
     const void* fast_data = nullptr;
     std::size_t parameters = 0;         ///< The Python parameters (self not included).
@@ -79,26 +87,23 @@ void add_function(nb::handle scope, Function* f, const std::string& signature, c
 PyObject* call_reading(const Function& f, PyObject* self, PyObject* const* args, Py_ssize_t nargs,
                        PyObject* kwnames) noexcept;
 
-/** A call of `f`: the positional arguments and the defaults of the options need no reading. */
+/**
+ * A call of `f`: the positional arguments and the defaults of the options need no reading, and
+ * reach the body where they are, without a copy.
+ */
 inline PyObject* call(const Function& f, PyObject* self, PyObject* const* args, Py_ssize_t nargs,
                       PyObject* kwnames) noexcept {
     const auto given = static_cast<std::size_t>(nargs);
     if (kwnames == nullptr && given == f.positional && f.options_have_defaults) [[likely]] {
-        std::array<PyObject*, kMaxParameters + 1> values;
-        PyObject** v = values.data();
-        if (f.method) {
-            *v++ = self;
-        }
-        for (std::size_t i = 0; i < given; ++i) {
-            v[i] = args[i];
-        }
-        for (std::size_t i = given; i < f.parameters; ++i) {
-            v[i] = f.defaults[i];
-        }
-        return f.invoke(f.body, values.data());
+        return f.invoke(f, self, args, given);
     }
     return call_reading(f, self, args, nargs, kwnames);
 }
+
+/** A call that a fast path left to `f`: call, out of line, so that the entry of the fast path
+ * keeps the small frame of the fast path. */
+PyObject* call_declined(const Function& f, PyObject* self, PyObject* const* args, Py_ssize_t nargs,
+                        PyObject* kwnames) noexcept;
 
 /** The most functions that share one fast path. */
 inline constexpr std::size_t kMaxFastFunctions = 48;
@@ -120,7 +125,7 @@ PyObject* fast_entry(PyObject* self, PyObject* const* args, Py_ssize_t nargs,
             return result;
         }
     }
-    return call(f, self, args, nargs, kwnames);
+    return call_declined(f, self, args, nargs, kwnames);
 }
 
 template <FastPath Path, std::size_t... I>
@@ -161,15 +166,27 @@ nb::object to_object(T&& value) {
     }
 }
 
-template <class F, std::size_t... I>
-PyObject* invoke(const void* body, PyObject* const* values, std::index_sequence<I...>) {
-    const F& f = *static_cast<const F*>(body);
+template <class F, bool Method, std::size_t... I>
+PyObject* invoke(const Function& fn, PyObject* self, PyObject* const* args, std::size_t given,
+                 std::index_sequence<I...>) {
+    const F& f = *static_cast<const F*>(fn.body);
+    // Parameter i: the argument given, or the default.
+    auto value = [&](std::size_t i) {
+        return nb::handle(i < given ? args[i] : fn.defaults[i]);
+    };
+    auto run = [&]() -> decltype(auto) {
+        if constexpr (Method) {
+            return f(nb::handle(self), value(I)...);
+        } else {
+            return f(value(I)...);
+        }
+    };
     try {
-        if constexpr (std::is_void_v<decltype(f(nb::handle(values[I])...))>) {
-            f(nb::handle(values[I])...);
+        if constexpr (std::is_void_v<decltype(run())>) {
+            run();
             Py_RETURN_NONE;
         } else {
-            return to_object(f(nb::handle(values[I])...)).release().ptr();
+            return to_object(run()).release().ptr();
         }
     } catch (...) {
         set_python_error();
@@ -177,9 +194,10 @@ PyObject* invoke(const void* body, PyObject* const* values, std::index_sequence<
     }
 }
 
-template <class F, std::size_t N>
-PyObject* invoke_body(const void* body, PyObject* const* values) {
-    return invoke<F>(body, values, std::make_index_sequence<N>{});
+template <class F, bool Method, std::size_t N>
+PyObject* invoke_body(const Function& fn, PyObject* self, PyObject* const* args,
+                      std::size_t given) {
+    return invoke<F, Method>(fn, self, args, given, std::make_index_sequence<N>{});
 }
 
 template <class E>
@@ -209,7 +227,12 @@ void define(nb::handle scope, const char* name, F&& body, const Extra&... extra)
             f->positional += keyword ? 0 : 1;
             signature += std::string(separator) + e.name_;
             if constexpr (requires { e.value; }) {
-                f->defaults[i] = nb::object(e.value).release().ptr();
+                PyObject* value = nb::object(e.value).release().ptr();
+                // A str default is interned, so that option readers find it by identity.
+                if (PyUnicode_CheckExact(value)) {
+                    PyUnicode_InternInPlace(&value);
+                }
+                f->defaults[i] = value;
                 signature += "=" + std::string(nb::repr(e.value).c_str());
             }
         } else if constexpr (requires { E::kPath; }) {
@@ -223,7 +246,7 @@ void define(nb::handle scope, const char* name, F&& body, const Extra&... extra)
     };
     (add(extra), ...);
     // A method's body takes self first.
-    f->invoke = &invoke_body<Body, kArguments + (Method ? 1 : 0)>;
+    f->invoke = &invoke_body<Body, Method, kArguments>;
     f->body = new Body(std::forward<F>(body));
     add_function(scope, f, signature + ")", doc, entry);
 }

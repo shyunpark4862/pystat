@@ -166,11 +166,13 @@ with the fast-call convention, registered by one registrar (`def` and `def_metho
   `help` show, and keeps the defaults as Python objects. `def_method` defines methods of the C++
   classes (`ndarray.astype`, `SparseMatrix.asformat`) the same way.
 - One argument reader serves every function. A call with exactly the positional arguments and no
-  keywords copies them and the defaults of the options and runs the body; any other call is read
-  by name (interned keywords by pointer, others by value), and every mismatch raises `TypeError`
-  in the format of conventions section 7: `sum: unknown keyword argument 'axs'; did you mean
-  'axis'?`, `sum: takes 1 positional argument, got 2; options are keyword-only, for example
-  axis=None`, `hypot: missing argument 'b'; pass a value for 'b'`.
+  keywords runs the body on the arguments where CPython passes them, with the defaults of the
+  options, without a copy. Str defaults are interned, so that `nan_arg` finds them, like the
+  values written in Python code, by pointer. Any other call is read by name (interned keywords
+  by pointer, others by value), and every mismatch raises `TypeError` in the format of
+  conventions section 7: `sum: unknown keyword argument 'axs'; did you mean 'axis'?`,
+  `sum: takes 1 positional argument, got 2; options are keyword-only, for example axis=None`,
+  `hypot: missing argument 'b'; pass a value for 'b'`.
 - The body reads its arguments with the readers of `cpp/bind/convert.hpp` (`array_arg`,
   `bool_arg`, `float_arg`, `index_arg`, `choice_arg`, `nan_arg`, `axis_arg`, `axes_arg`,
   `out_arg`, `tolerance_arg`, `count_arg`, `dtype_arg`, `shape_arg`, `generator_arg`), so a wrong

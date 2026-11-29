@@ -263,16 +263,20 @@ nb::handle result_class(const char* module, const char* name) {
     return cls.release();
 }
 
-nb::object named_tuple(nb::handle cls, nb::handle parts) {
-    nb::object args = nb::steal(PyTuple_Pack(1, parts.ptr()));
-    if (!args.is_valid()) {
-        throw nb::python_error();
-    }
-    PyObject* r =
-        PyTuple_Type.tp_new(reinterpret_cast<PyTypeObject*>(cls.ptr()), args.ptr(), nullptr);
+nb::object named_tuple(nb::handle cls, std::initializer_list<nb::handle> items) {
+    // What tuple's constructor does for a subclass, without the argument tuple and the plain tuple
+    // of the items it makes on the way: the class allocates the instance (tracked by the
+    // collector), the items are filled in and the hash cache starts empty.
+    auto* type = reinterpret_cast<PyTypeObject*>(cls.ptr());
+    PyObject* r = type->tp_alloc(type, static_cast<Py_ssize_t>(items.size()));
     if (r == nullptr) {
         throw nb::python_error();
     }
+    Py_ssize_t i = 0;
+    for (nb::handle item : items) {
+        PyTuple_SET_ITEM(r, i++, Py_NewRef(item.ptr()));
+    }
+    reinterpret_cast<PyTupleObject*>(r)->ob_hash = -1;
     return nb::steal(r);
 }
 
@@ -443,6 +447,16 @@ std::string choice_arg(nb::handle value, const char* function, const char* param
 
 NanPolicy nan_arg(nb::handle value, const char* function) {
     constexpr NanPolicy kPolicies[] = {NanPolicy::Propagate, NanPolicy::Omit, NanPolicy::Raise};
+    // The default (def interns it) and the values written in Python code are interned strings,
+    // found by identity before any text is read.
+    static PyObject* const kInterned[] = {PyUnicode_InternFromString("propagate"),
+                                          PyUnicode_InternFromString("omit"),
+                                          PyUnicode_InternFromString("raise")};
+    for (std::size_t i = 0; i < std::size(kPolicies); ++i) {
+        if (value.ptr() == kInterned[i]) {
+            return kPolicies[i];
+        }
+    }
     return kPolicies[choice_index(value, function, "nan", {"propagate", "omit", "raise"})];
 }
 

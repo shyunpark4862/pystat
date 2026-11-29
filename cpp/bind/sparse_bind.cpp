@@ -1129,8 +1129,8 @@ void bind_sparse(nb::module_& parent) {
             NDArray r, c, v;
             sp::coordinates(matrix_arg(a, "coordinates"), r, c, v);
             static const nb::handle cls = result_class("pystat.sparse.results", "Coordinates");
-            return named_tuple(cls, nb::make_tuple(to_python(std::move(r)), to_python(std::move(c)),
-                                                   to_python(std::move(v))));
+            return named_tuple(
+                cls, {to_python(std::move(r)), to_python(std::move(c)), to_python(std::move(v))});
         },
         nb::arg("a"),
         "Coordinates(rows, cols, values) of the stored entries in storage order; the inverse of "

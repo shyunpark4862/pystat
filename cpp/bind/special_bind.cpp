@@ -139,18 +139,33 @@ std::array<NDArray, K> result_arrays(nb::handle out, DType d, const Shape& shape
     return r;
 }
 
-/** The arrays as the function's result: one array, or a tuple. */
+/** The named-tuple classes of pystat.special.results, for functions of several results. */
+enum class Result { None, Fresnel, JacobiElliptic, LogGamma };
+
+/** The class of the named tuple `which`. */
+nb::handle result_type(Result which) {
+    static const std::array<nb::handle, 3> types = {
+        result_class("pystat.special.results", "Fresnel"),
+        result_class("pystat.special.results", "JacobiElliptic"),
+        result_class("pystat.special.results", "LogGamma")};
+    return types[static_cast<std::size_t>(which) - 1];
+}
+
+/**
+ * The arrays as the function's result: one array, or the named tuple `which` of K arrays; a call
+ * with `out` returns out itself.
+ */
 template <std::size_t K>
-nb::object as_result(std::array<NDArray, K>& r, nb::handle out) {
+nb::object as_result(std::array<NDArray, K>& r, nb::handle out, Result which = Result::None) {
     if (!out.is_none()) {
         return nb::borrow(out);
     }
     return std::apply(
-        [](auto&... a) -> nb::object {
+        [&](auto&... a) -> nb::object {
             if constexpr (K == 1) {
                 return to_python(std::move(a)...);
             } else {
-                return nb::make_tuple(to_python(std::move(a))...);
+                return named_tuple(result_type(which), {to_python(std::move(a))...});
             }
         },
         r);
@@ -160,12 +175,13 @@ nb::object as_result(std::array<NDArray, K>& r, nb::handle out) {
  * Call the batched real kernel `f` of N arguments and K results element-wise
  * (docs/design/special.md section 1): Python numbers give Python floats, arrays give arrays of the
  * promoted float dtype. `f(x, y, n, count)` evaluates n elements of contiguous float64 runs;
- * `cost` is its typical work per element in units of one addition (sp::evaluate).
+ * `cost` is its typical work per element in units of one addition (sp::evaluate). K > 1 results
+ * come as the named tuple `which`.
  */
 template <std::size_t N, std::size_t K, class F>
 nb::object real_call(const char* name, const std::array<nb::handle, N>& args,
                      const std::array<const char*, N>& params, nb::handle out, std::int64_t cost,
-                     F f) {
+                     F f, Result which = Result::None) {
     bool any_array = false;
     DType promoted = DType::Bool;
     std::array<const NDArray*, N> arrays{};
@@ -207,11 +223,11 @@ nb::object real_call(const char* name, const std::array<nb::handle, N>& args,
             emit_warnings(name, flags, special_warning_text());
         }
         return std::apply(
-            [](auto... v) -> nb::object {
+            [&](auto... v) -> nb::object {
                 if constexpr (K == 1) {
                     return nb::float_(v...);
                 } else {
-                    return nb::make_tuple(nb::float_(v)...);
+                    return named_tuple(result_type(which), {nb::float_(v)...});
                 }
             },
             y);
@@ -245,7 +261,7 @@ nb::object real_call(const char* name, const std::array<nb::handle, N>& args,
     sp::RealBatch kernel = f;
     flags.merge(maybe_without_gil(r[0].size(), [&] { return sp::evaluate(kernel, ops, r, cost); }));
     emit_warnings(name, flags, special_warning_text());
-    return as_result<K>(r, out);
+    return as_result<K>(r, out, which);
 }
 
 /**
@@ -393,24 +409,6 @@ bool number_in(nb::handle value, std::initializer_list<double> values) {
     return std::find(values.begin(), values.end(), v) != values.end();
 }
 
-/** The named-tuple classes of pystat.special.results. */
-enum class Result { Fresnel, JacobiElliptic, LogGamma };
-
-/**
- * The named tuple `which` of the parts of the plain tuple `parts`, or `parts` itself when it is
- * the caller's `out` (a call with `out` returns that object).
- */
-nb::object named(Result which, const nb::object& parts, nb::handle out) {
-    if (!out.is_none()) {
-        return parts;
-    }
-    static const std::array<nb::handle, 3> types = {
-        result_class("pystat.special.results", "Fresnel"),
-        result_class("pystat.special.results", "JacobiElliptic"),
-        result_class("pystat.special.results", "LogGamma")};
-    return named_tuple(types[static_cast<std::size_t>(which)], parts);
-}
-
 /**
  * The fast path of erf: a Python float inside the guaranteed domain is the kernel on one element,
  * as real_call runs it; a float outside it is left to real_call, which warns.
@@ -540,11 +538,12 @@ void bind_special(nb::module_& parent) {
                             "log_gamma of complex x is the continuous complex logarithm; "
                             "drop return_sign and read the phase from the imaginary part");
         }
-        return named(Result::LogGamma,
-                     real_call<1, 2>("log_gamma", {x}, {"x"}, o, 60,
-                                     [](const double* const* a, double* const* y, std::int64_t n,
-                                        DomainCount& c) { sp::log_gamma(a[0], y[0], y[1], n, c); }),
-                     o);
+        return real_call<1, 2>(
+            "log_gamma", {x}, {"x"}, o, 60,
+            [](const double* const* a, double* const* y, std::int64_t n, DomainCount& c) {
+                sp::log_gamma(a[0], y[0], y[1], n, c);
+            },
+            Result::LogGamma);
     };
     def(m, "log_gamma", log_gamma, nb::arg("x"), nb::kw_only(), nb::arg("return_sign") = false, out,
         "Return log |gamma(x)| for real x, the continuous principal branch of log gamma for "
@@ -676,11 +675,12 @@ void bind_special(nb::module_& parent) {
     PYST_UNARY(si, "x", 90, "Return the sine integral Si(x).");
     PYST_UNARY(ci, "x", 90, "Return the cosine integral Ci(x); nan for x < 0.");
     static constexpr auto fresnel = +[](nb::handle x, nb::handle o) {
-        return named(Result::Fresnel,
-                     real_call<1, 2>("fresnel", {x}, {"x"}, o, 100,
-                                     [](const double* const* a, double* const* y, std::int64_t n,
-                                        DomainCount& c) { sp::fresnel(a[0], y[0], y[1], n, c); }),
-                     o);
+        return real_call<1, 2>(
+            "fresnel", {x}, {"x"}, o, 100,
+            [](const double* const* a, double* const* y, std::int64_t n, DomainCount& c) {
+                sp::fresnel(a[0], y[0], y[1], n, c);
+            },
+            Result::Fresnel);
     };
     def(m, "fresnel", fresnel, nb::arg("x"), nb::kw_only(), out,
         "Return the Fresnel integrals Fresnel(S, C) of sin(pi t**2 / 2) and "
@@ -759,13 +759,12 @@ void bind_special(nb::module_& parent) {
         "Return the complete elliptic integral of the third kind Pi(n | m), or the incomplete "
         "Pi(n; phi | m) when `phi` is given; the Cauchy principal value for n > 1.");
     static constexpr auto jacobi_elliptic = +[](nb::handle u, nb::handle mm, nb::handle o) {
-        return named(Result::JacobiElliptic,
-                     real_call<2, 3>("jacobi_elliptic", {u, mm}, {"u", "m"}, o, 270,
-                                     [](const double* const* a, double* const* y, std::int64_t n,
-                                        DomainCount& c) {
-                                         sp::jacobi_elliptic(a[0], a[1], y[0], y[1], y[2], n, c);
-                                     }),
-                     o);
+        return real_call<2, 3>(
+            "jacobi_elliptic", {u, mm}, {"u", "m"}, o, 270,
+            [](const double* const* a, double* const* y, std::int64_t n, DomainCount& c) {
+                sp::jacobi_elliptic(a[0], a[1], y[0], y[1], y[2], n, c);
+            },
+            Result::JacobiElliptic);
     };
     def(m, "jacobi_elliptic", jacobi_elliptic, nb::arg("u"), nb::arg("m"), nb::kw_only(), out,
         "Return Jacobi's elliptic functions JacobiElliptic(sn, cn, dn) of u with "

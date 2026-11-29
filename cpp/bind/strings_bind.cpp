@@ -293,8 +293,7 @@ void bind_strings(nb::module_& parent) {
             auto [values, offsets] =
                 maybe_without_gil(a.size(), [&] { return strings::split(a, sep, limit); });
             static const nb::handle cls = result_class("pystat.strings.results", "Split");
-            return named_tuple(
-                cls, nb::make_tuple(to_python(std::move(values)), to_python(std::move(offsets))));
+            return named_tuple(cls, {to_python(std::move(values)), to_python(std::move(offsets))});
         },
         nb::arg("x"), nb::kw_only(), nb::arg("separator") = nb::none(),
         nb::arg("max_splits") = nb::none(),
