@@ -233,8 +233,8 @@ bool evaluate_flat(const RealBatch& kernel, std::span<const NDArray* const> args
             return false;
         }
         for (const NDArray& r : results) {
-            // An argument in a result's buffer is read in place only as the same elements.
-            if (r.buffer() == a.buffer() && r.data() != a.data()) {
+            // An argument in a result's memory is read in place only as the same elements.
+            if (r.data() != a.data() && may_share_memory(r, a)) {
                 return false;
             }
         }
