@@ -21,6 +21,9 @@ namespace {
 /** Elements per call of a batched kernel: the conversion buffers stay in the L1 cache. */
 constexpr std::int64_t kChunk = 256;
 
+/** The measured work of one element of the integer kernels (gcd, lcm), as a cost. */
+constexpr std::int64_t kIntegerCost = 100;
+
 /**
  * The fewest elements of a parallel block of a one-dimensional loop. Kernels that take
  * microseconds per element (iterative inverses, hypergeometric series) are worth spreading over
@@ -424,12 +427,8 @@ WarningFlags evaluate(const ComplexBatch& kernel, const NDArray& z, const NDArra
 void evaluate(const IntegerBatch& kernel, const NDArray& a, const NDArray& b,
               const NDArray& result) {
     const Shape& shape = result.shape();
-    std::array<NDArray, 2> args{without_overlap(a, std::span<const NDArray>(&result, 1)),
-                                without_overlap(b, std::span<const NDArray>(&result, 1))};
-    std::array<char*, 3> base{args[0].data(), args[1].data(), result.data()};
-    std::array<Shape, 3> strides{broadcast_strides(args[0], shape),
-                                 broadcast_strides(args[1], shape), result.strides()};
-    std::array<DType, 3> dtypes{args[0].dtype(), args[1].dtype(), result.dtype()};
+    const std::int64_t total = result.size();
+    std::array<DType, 3> dtypes{a.dtype(), b.dtype(), result.dtype()};
     auto load_integer = [](const char* q, std::int64_t step, DType d, std::int64_t* out,
                            std::int64_t n) {
         for (std::int64_t i = 0; i < n; ++i) {
@@ -439,31 +438,51 @@ void evaluate(const IntegerBatch& kernel, const NDArray& a, const NDArray& b,
                                          : load<std::uint8_t>(e);
         }
     };
-    strided_loop<3>(shape, base, strides,
-                    [&](std::int64_t, const std::array<char*, 3>& p,
-                        const std::array<std::int64_t, 3>& step, std::int64_t n) {
-                        std::array<std::array<std::int64_t, kChunk>, 3> v;
-                        for (std::int64_t start = 0; start < n; start += kChunk) {
-                            std::int64_t m = std::min(kChunk, n - start);
-                            for (std::size_t i = 0; i < 2; ++i) {
-                                load_integer(p[i] + start * step[i], step[i], dtypes[i],
-                                             v[i].data(), m);
-                            }
-                            kernel(v[0].data(), v[1].data(), v[2].data(), m);
-                            char* o = p[2] + start * step[2];
-                            for (std::int64_t i = 0; i < m; ++i) {
-                                std::int64_t r = v[2][static_cast<std::size_t>(i)];
-                                char* e = o + i * step[2];
-                                if (dtypes[2] == DType::Int64) {
-                                    store(e, r);
-                                } else if (dtypes[2] == DType::Int32) {
-                                    store(e, static_cast<std::int32_t>(r));
-                                } else {
-                                    store(e, static_cast<std::uint8_t>(r));
-                                }
-                            }
-                        }
-                    });
+    auto body = [&](std::int64_t, const std::array<char*, 3>& p,
+                    const std::array<std::int64_t, 3>& step, std::int64_t n) {
+        std::array<std::array<std::int64_t, kChunk>, 3> v;
+        for (std::int64_t start = 0; start < n; start += kChunk) {
+            std::int64_t m = std::min(kChunk, n - start);
+            for (std::size_t i = 0; i < 2; ++i) {
+                load_integer(p[i] + start * step[i], step[i], dtypes[i], v[i].data(), m);
+            }
+            kernel(v[0].data(), v[1].data(), v[2].data(), m);
+            char* o = p[2] + start * step[2];
+            for (std::int64_t i = 0; i < m; ++i) {
+                std::int64_t r = v[2][static_cast<std::size_t>(i)];
+                char* e = o + i * step[2];
+                if (dtypes[2] == DType::Int64) {
+                    store(e, r);
+                } else if (dtypes[2] == DType::Int32) {
+                    store(e, static_cast<std::int32_t>(r));
+                } else {
+                    store(e, static_cast<std::uint8_t>(r));
+                }
+            }
+        }
+    };
+    // Small contiguous calls (or single elements repeated) on this thread without the geometry
+    // of strided_loop; an argument in the result's buffer qualifies only as the same elements.
+    auto flat_step = [&](const NDArray& v, std::int64_t& step) {
+        if (v.size() == 1 && total > 1) {
+            step = 0;
+            return true;
+        }
+        step = v.itemsize();
+        return v.c_contiguous() && (v.buffer() != result.buffer() || v.data() == result.data());
+    };
+    std::array<std::int64_t, 3> steps{0, 0, result.itemsize()};
+    if (total * kIntegerCost < kSerialWork && flat_step(a, steps[0]) && flat_step(b, steps[1]) &&
+        result.c_contiguous()) {
+        body(0, {a.data(), b.data(), result.data()}, steps, total);
+        return;
+    }
+    std::array<NDArray, 2> args{without_overlap(a, std::span<const NDArray>(&result, 1)),
+                                without_overlap(b, std::span<const NDArray>(&result, 1))};
+    std::array<char*, 3> base{args[0].data(), args[1].data(), result.data()};
+    std::array<Shape, 3> strides{broadcast_strides(args[0], shape),
+                                 broadcast_strides(args[1], shape), result.strides()};
+    strided_loop<3>(shape, base, strides, body);
 }
 
 } // namespace pyst::special

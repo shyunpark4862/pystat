@@ -323,12 +323,14 @@ nb::object integer_call(const char* name, nb::handle a, nb::handle b, nb::handle
                         const sp::IntegerBatch& f) {
     std::array<nb::handle, 2> args{a, b};
     std::array<const char*, 2> params{"a", "b"};
+    std::array<const NDArray*, 2> arrays{};
     bool any_array = false;
     DType promoted = DType::Int64;
     for (std::size_t i = 0; i < 2; ++i) {
         nb::handle v = args[i];
-        if (nb::isinstance<NDArray>(v)) {
-            DType d = nb::cast<NDArray>(v).dtype();
+        arrays[i] = array_ptr(v);
+        if (arrays[i] != nullptr) {
+            DType d = arrays[i]->dtype();
             if (!integer_dtype(d)) {
                 bad_argument(name, params[i], v, Accepts::Integer);
             }
@@ -345,20 +347,28 @@ nb::object integer_call(const char* name, nb::handle a, nb::handle b, nb::handle
         f(&x, &y, &v, 1);
         return nb::int_(v);
     }
-    std::array<NDArray, 2> ops;
+    // Arrays are borrowed; numbers enter as zero-dimensional arrays over stack elements.
+    std::array<std::int64_t, 2> numbers{};
+    std::array<NDArray, 2> borrowed;
+    std::array<const NDArray*, 2> ops{};
     for (std::size_t i = 0; i < 2; ++i) {
-        if (nb::isinstance<NDArray>(args[i])) {
-            ops[i] = nb::cast<NDArray>(args[i]);
+        if (arrays[i] != nullptr) {
+            ops[i] = arrays[i];
         } else {
-            NDArray one = NDArray::allocate(DType::Int64, {1});
-            *reinterpret_cast<std::int64_t*>(one.data()) = index_arg(args[i], name, params[i]);
-            ops[i] = one.with_geometry(one.offset(), {}, {});
+            numbers[i] = index_arg(args[i], name, params[i]);
+            borrowed[i] = NDArray::borrowed_scalar(&numbers[i], DType::Int64);
+            ops[i] = &borrowed[i];
         }
     }
-    Shape shape = broadcast_shapes(ops[0].shape(), ops[1].shape(), name);
-    std::array<NDArray, 1> r = result_arrays<1>(out, promoted, shape, name);
+    const Shape& s0 = ops[0]->shape();
+    const Shape& s1 = ops[1]->shape();
+    Shape broadcast;
+    if (s0 != s1) {
+        broadcast = broadcast_shapes(s0, s1, name);
+    }
+    std::array<NDArray, 1> r = result_arrays<1>(out, promoted, s0 != s1 ? broadcast : s0, name);
     run(r[0].size(), [&] {
-        sp::evaluate(f, ops[0], ops[1], r[0]);
+        sp::evaluate(f, *ops[0], *ops[1], r[0]);
         return WarningFlags{};
     });
     return as_result<1>(r, out);
