@@ -738,10 +738,11 @@ NDArray array_from_python(nb::handle obj, nb::handle dtype_value) {
     if (nb::isinstance<NDArray>(obj)) {
         NDArray a = nb::cast<NDArray>(obj);
         if (dtype_value.is_none()) {
-            return a.copy();
+            return maybe_without_gil(a.size(), [&] { return a.copy(); });
         }
+        DType dtype = dtype_arg(dtype_value, "array", "dtype");
         WarningFlags flags;
-        NDArray out = cast(a, dtype_arg(dtype_value, "array", "dtype"), flags);
+        NDArray out = maybe_without_gil(a.size(), [&] { return cast(a, dtype, flags); });
         emit_cast_warning("array", flags);
         return out;
     }
@@ -782,7 +783,7 @@ NDArray array_from_python(nb::handle obj, nb::handle dtype_value) {
         NDArray text = NDArray::allocate(DType::String, d.shape);
         char* q = text.data();
         fill_strings(obj, q, flags, *text.strings(), d.text_bound);
-        out = cast(text, dtype, flags);
+        out = maybe_without_gil(text.size(), [&] { return cast(text, dtype, flags); });
         emit_cast_warning("array", flags);
         return out;
     }
@@ -818,7 +819,7 @@ NDArray asarray(nb::handle obj, nb::handle dtype_value) {
         return a;
     }
     WarningFlags flags;
-    NDArray out = cast(a, dtype, flags);
+    NDArray out = maybe_without_gil(a.size(), [&] { return cast(a, dtype, flags); });
     emit_cast_warning("asarray", flags);
     return out;
 }
@@ -963,7 +964,7 @@ void bind_array(nb::module_& m) {
            [](const NDArray& a, nb::handle dtype_value) {
                DType dtype = dtype_arg(dtype_value, "astype", "dtype");
                WarningFlags flags;
-               NDArray out = cast(a, dtype, flags);
+               NDArray out = maybe_without_gil(a.size(), [&] { return cast(a, dtype, flags); });
                emit_cast_warning("astype", flags);
                return to_python(std::move(out));
            },
@@ -971,7 +972,10 @@ void bind_array(nb::module_& m) {
            "Return a copy converted to `dtype` by the casting rules; lossy conversions emit "
            "CastWarning.")
         .def(
-            "copy", [](const NDArray& a) { return to_python(a.copy()); },
+            "copy",
+            [](const NDArray& a) {
+                return to_python(maybe_without_gil(a.size(), [&] { return a.copy(); }));
+            },
             "Return a C-contiguous copy.")
         .def(
             "reshape",

@@ -245,7 +245,9 @@ void bind_reduce(nb::module_& m) {
                 std::optional<int> ax =
                     normalize_axes({index_arg(axis, name, "axis")}, a.ndim(), name)[0];
                 const NDArray* o = optional_array(out, name, "out");
-                NDArray r = scan(op, a, ax, nan_arg(nan, name), o, name);
+                NanPolicy policy = nan_arg(nan, name);
+                NDArray r =
+                    maybe_without_gil(a.size(), [&] { return scan(op, a, ax, policy, o, name); });
                 return o != nullptr ? nb::borrow(out) : nb::cast(std::move(r));
             },
             nb::arg("x"), nb::kw_only(), nb::arg("axis") = -1, nb::arg("nan") = "propagate",
@@ -258,7 +260,8 @@ void bind_reduce(nb::module_& m) {
             name,
             [log, name](nb::handle x, nb::handle axis) {
                 NDArray a = array_arg(x, name);
-                return softmax(a, axes_arg(axis, a.ndim(), name), log);
+                auto axes = axes_arg(axis, a.ndim(), name);
+                return maybe_without_gil(a.size(), [&] { return softmax(a, axes, log); });
             },
             nb::arg("x"), nb::kw_only(), nb::arg("axis") = -1,
             log ? "log of softmax computed in one pass, accurate for tiny probabilities."
@@ -318,7 +321,12 @@ void bind_reduce(nb::module_& m) {
                 count > kOnStack
                     ? std::span<const NDArray>(many)
                     : std::span<const NDArray>(few.data(), static_cast<std::size_t>(count));
-            return to_python(concat(parts, index_arg(axis, "concat", "axis"), "concat"));
+            const std::int64_t ax = index_arg(axis, "concat", "axis");
+            std::int64_t size = 0;
+            for (const NDArray& part : parts) {
+                size += part.size();
+            }
+            return to_python(maybe_without_gil(size, [&] { return concat(parts, ax, "concat"); }));
         },
         nb::arg("arrays"), nb::kw_only(), nb::arg("axis") = 0,
         "Join arrays along an existing axis; the dtype is the promotion of the inputs.");
@@ -361,22 +369,24 @@ void bind_reduce(nb::module_& m) {
             if (!append.is_none()) {
                 parts.push_back(edge(append));
             }
-            NDArray cur = parts.size() == 1 ? a : concat(parts, ax, "diff");
-            for (std::int64_t k = 0; k < n; ++k) {
-                std::int64_t len = cur.shape()[static_cast<std::size_t>(ax)];
-                if (len == 0) {
-                    break;
+            return maybe_without_gil(a.size(), [&] {
+                NDArray cur = parts.size() == 1 ? a : concat(parts, ax, "diff");
+                for (std::int64_t k = 0; k < n; ++k) {
+                    std::int64_t len = cur.shape()[static_cast<std::size_t>(ax)];
+                    if (len == 0) {
+                        break;
+                    }
+                    Shape s = cur.shape();
+                    s[static_cast<std::size_t>(ax)] = len - 1;
+                    std::int64_t step = cur.strides()[static_cast<std::size_t>(ax)];
+                    NDArray hi = cur.with_geometry(cur.offset() + step, s, cur.strides());
+                    NDArray lo = cur.with_geometry(cur.offset(), s, cur.strides());
+                    cur = cur.dtype() == DType::Bool
+                              ? binary(Binary::NotEqual, hi, lo, nullptr, "diff")
+                              : binary(Binary::Subtract, hi, lo, nullptr, "diff");
                 }
-                Shape s = cur.shape();
-                s[static_cast<std::size_t>(ax)] = len - 1;
-                std::int64_t step = cur.strides()[static_cast<std::size_t>(ax)];
-                NDArray hi = cur.with_geometry(cur.offset() + step, s, cur.strides());
-                NDArray lo = cur.with_geometry(cur.offset(), s, cur.strides());
-                cur = cur.dtype() == DType::Bool
-                          ? binary(Binary::NotEqual, hi, lo, nullptr, "diff")
-                          : binary(Binary::Subtract, hi, lo, nullptr, "diff");
-            }
-            return cur;
+                return cur;
+            });
         },
         nb::arg("x"), nb::kw_only(), nb::arg("n") = 1, nb::arg("axis") = -1,
         nb::arg("prepend") = nb::none(), nb::arg("append") = nb::none(),

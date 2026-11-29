@@ -430,20 +430,23 @@ void bind_shape(nb::module_& m) {
                 }
                 result[q] *= reps[q];
             }
-            shape_size(result, "tile"); // the result must fit before any copy is made
-            NDArray cur = a;
-            for (int d = 0; d < a.ndim(); ++d) {
-                std::vector<NDArray> copies(
-                    static_cast<std::size_t>(reps[static_cast<std::size_t>(d)]), cur);
-                if (copies.empty()) {
-                    Shape s = cur.shape();
-                    s[static_cast<std::size_t>(d)] = 0;
-                    cur = NDArray::allocate(cur.dtype(), s);
-                } else {
-                    cur = concat(copies, d, "tile");
+            // The result must fit before any copy is made.
+            const std::int64_t size = shape_size(result, "tile");
+            return maybe_without_gil(size, [&] {
+                NDArray cur = a;
+                for (int d = 0; d < a.ndim(); ++d) {
+                    std::vector<NDArray> copies(
+                        static_cast<std::size_t>(reps[static_cast<std::size_t>(d)]), cur);
+                    if (copies.empty()) {
+                        Shape s = cur.shape();
+                        s[static_cast<std::size_t>(d)] = 0;
+                        cur = NDArray::allocate(cur.dtype(), s);
+                    } else {
+                        cur = concat(copies, d, "tile");
+                    }
                 }
-            }
-            return cur;
+                return cur;
+            });
         },
         nb::arg("x"), nb::arg("repetitions"),
         "Repeat the whole array the given number of times per axis.");
@@ -480,19 +483,21 @@ void bind_shape(nb::module_& m) {
             }
             Shape result = base.shape();
             result[static_cast<std::size_t>(ax)] = total;
-            shape_size(result, "repeat");
-            std::vector<NDArray> parts;
-            for (std::int64_t i = 0; i < n; ++i) {
-                for (std::int64_t k = 0; k < counts[static_cast<std::size_t>(i)]; ++k) {
-                    parts.push_back(slice_axis(base, ax, i, i + 1));
+            const std::int64_t size = shape_size(result, "repeat");
+            return maybe_without_gil(size, [&] {
+                std::vector<NDArray> parts;
+                for (std::int64_t i = 0; i < n; ++i) {
+                    for (std::int64_t k = 0; k < counts[static_cast<std::size_t>(i)]; ++k) {
+                        parts.push_back(slice_axis(base, ax, i, i + 1));
+                    }
                 }
-            }
-            if (parts.empty()) {
-                Shape s = base.shape();
-                s[static_cast<std::size_t>(ax)] = 0;
-                return NDArray::allocate(a.dtype(), s);
-            }
-            return concat(parts, ax, "repeat");
+                if (parts.empty()) {
+                    Shape s = base.shape();
+                    s[static_cast<std::size_t>(ax)] = 0;
+                    return NDArray::allocate(a.dtype(), s);
+                }
+                return concat(parts, ax, "repeat");
+            });
         },
         nb::arg("x"), nb::arg("repeats"), nb::kw_only(), nb::arg("axis") = -1,
         "Repeat each element along an axis (the last by default).");
@@ -535,70 +540,72 @@ void bind_shape(nb::module_& m) {
                                        : scalar_array(value, a.dtype(), flags, "pad");
                 emit_cast_warning("pad", flags);
             }
-            NDArray cur = a;
-            for (int d = 0; d < a.ndim(); ++d) {
-                auto [before, after] = w[static_cast<std::size_t>(d)];
-                if (before < 0 || after < 0) {
-                    throw ValueError("pad: widths must be non-negative; pass widths of 0 or "
-                                     "more");
-                }
-                std::int64_t n = cur.shape()[static_cast<std::size_t>(d)];
-                if (mode != "constant" && n == 0 && before + after > 0) {
-                    throw ValueError("pad: mode \"" + mode +
-                                     "\" needs a non-empty axis; use mode=\"constant\" for "
-                                     "empty axes");
-                }
-                // The index of the source element for each padded position along this axis.
-                auto source = [&](std::int64_t i) -> std::int64_t {
-                    if (mode == "edge") {
-                        return std::clamp<std::int64_t>(i, 0, n - 1);
+            return maybe_without_gil(a.size(), [&] {
+                NDArray cur = a;
+                for (int d = 0; d < a.ndim(); ++d) {
+                    auto [before, after] = w[static_cast<std::size_t>(d)];
+                    if (before < 0 || after < 0) {
+                        throw ValueError("pad: widths must be non-negative; pass widths of 0 or "
+                                         "more");
                     }
-                    if (mode == "wrap") {
-                        return ((i % n) + n) % n;
+                    std::int64_t n = cur.shape()[static_cast<std::size_t>(d)];
+                    if (mode != "constant" && n == 0 && before + after > 0) {
+                        throw ValueError("pad: mode \"" + mode +
+                                         "\" needs a non-empty axis; use mode=\"constant\" for "
+                                         "empty axes");
                     }
-                    std::int64_t period = mode == "reflect" ? 2 * (n - 1) : 2 * n;
-                    if (period == 0) {
-                        return 0;
-                    }
-                    std::int64_t j = ((i % period) + period) % period;
-                    if (mode == "reflect") {
-                        return j < n ? j : period - j;
-                    }
-                    return j < n ? j : period - 1 - j;
-                };
-                std::vector<NDArray> parts;
-                Shape edge_shape = cur.shape();
-                auto constant_block = [&](std::int64_t count) {
-                    Shape s = cur.shape();
-                    s[static_cast<std::size_t>(d)] = count;
-                    NDArray block = NDArray::allocate(cur.dtype(), s);
-                    copy_into(fill.with_geometry(fill.offset(), {}, {}), block);
-                    return block;
-                };
-                if (before > 0) {
-                    if (mode == "constant") {
-                        parts.push_back(constant_block(before));
-                    } else {
-                        for (std::int64_t i = -before; i < 0; ++i) {
-                            std::int64_t s = source(i);
-                            parts.push_back(slice_axis(cur, d, s, s + 1));
+                    // The index of the source element for each padded position along this axis.
+                    auto source = [&](std::int64_t i) -> std::int64_t {
+                        if (mode == "edge") {
+                            return std::clamp<std::int64_t>(i, 0, n - 1);
+                        }
+                        if (mode == "wrap") {
+                            return ((i % n) + n) % n;
+                        }
+                        std::int64_t period = mode == "reflect" ? 2 * (n - 1) : 2 * n;
+                        if (period == 0) {
+                            return 0;
+                        }
+                        std::int64_t j = ((i % period) + period) % period;
+                        if (mode == "reflect") {
+                            return j < n ? j : period - j;
+                        }
+                        return j < n ? j : period - 1 - j;
+                    };
+                    std::vector<NDArray> parts;
+                    Shape edge_shape = cur.shape();
+                    auto constant_block = [&](std::int64_t count) {
+                        Shape s = cur.shape();
+                        s[static_cast<std::size_t>(d)] = count;
+                        NDArray block = NDArray::allocate(cur.dtype(), s);
+                        copy_into(fill.with_geometry(fill.offset(), {}, {}), block);
+                        return block;
+                    };
+                    if (before > 0) {
+                        if (mode == "constant") {
+                            parts.push_back(constant_block(before));
+                        } else {
+                            for (std::int64_t i = -before; i < 0; ++i) {
+                                std::int64_t s = source(i);
+                                parts.push_back(slice_axis(cur, d, s, s + 1));
+                            }
                         }
                     }
-                }
-                parts.push_back(cur);
-                if (after > 0) {
-                    if (mode == "constant") {
-                        parts.push_back(constant_block(after));
-                    } else {
-                        for (std::int64_t i = n; i < n + after; ++i) {
-                            std::int64_t s = source(i);
-                            parts.push_back(slice_axis(cur, d, s, s + 1));
+                    parts.push_back(cur);
+                    if (after > 0) {
+                        if (mode == "constant") {
+                            parts.push_back(constant_block(after));
+                        } else {
+                            for (std::int64_t i = n; i < n + after; ++i) {
+                                std::int64_t s = source(i);
+                                parts.push_back(slice_axis(cur, d, s, s + 1));
+                            }
                         }
                     }
+                    cur = parts.size() == 1 ? cur : concat(parts, d, "pad");
                 }
-                cur = parts.size() == 1 ? cur : concat(parts, d, "pad");
-            }
-            return cur.buffer() == a.buffer() ? cur.copy() : cur;
+                return cur.buffer() == a.buffer() ? cur.copy() : cur;
+            });
         },
         nb::arg("x"), nb::arg("width"), nb::kw_only(), nb::arg("mode") = "constant",
         nb::arg("value") = nb::none(),
@@ -615,8 +622,10 @@ void bind_shape(nb::module_& m) {
             DType partner = nb::isinstance<NDArray>(a)   ? nb::cast<NDArray>(a).dtype()
                             : nb::isinstance<NDArray>(b) ? nb::cast<NDArray>(b).dtype()
                                                          : DType::Bool;
-            NDArray r = where(c, as_operand(a, partner, "where", "a"),
-                              as_operand(b, partner, "where", "b"));
+            NDArray x = as_operand(a, partner, "where", "a");
+            NDArray y = as_operand(b, partner, "where", "b");
+            NDArray r = maybe_without_gil(std::max({c.size(), x.size(), y.size()}),
+                                          [&] { return where(c, x, y); });
             bool all_scalar =
                 scalar_c && !nb::isinstance<NDArray>(a) && !nb::isinstance<NDArray>(b);
             return elementwise_result(r, all_scalar);
@@ -629,15 +638,19 @@ void bind_shape(nb::module_& m) {
         [](nb::handle x, nb::handle low, nb::handle high) -> nb::object {
             bool scalar = false;
             NDArray a = elementwise_arg(x, "clip", "x", scalar);
-            NDArray r = a;
-            if (!low.is_none()) {
-                r = binary(Binary::Maximum, r, bound_operand(low, a.dtype(), "clip", "low"),
-                           nullptr, "clip");
-            }
-            if (!high.is_none()) {
-                r = binary(Binary::Minimum, r, bound_operand(high, a.dtype(), "clip", "high"),
-                           nullptr, "clip");
-            }
+            NDArray lo = low.is_none() ? NDArray() : bound_operand(low, a.dtype(), "clip", "low");
+            NDArray hi =
+                high.is_none() ? NDArray() : bound_operand(high, a.dtype(), "clip", "high");
+            NDArray r = maybe_without_gil(a.size(), [&] {
+                NDArray v = a;
+                if (!low.is_none()) {
+                    v = binary(Binary::Maximum, v, lo, nullptr, "clip");
+                }
+                if (!high.is_none()) {
+                    v = binary(Binary::Minimum, v, hi, nullptr, "clip");
+                }
+                return v;
+            });
             return elementwise_result(r.buffer() == a.buffer() ? r.copy() : r, scalar);
         },
         nb::arg("x"), nb::kw_only(), nb::arg("low") = nb::none(), nb::arg("high") = nb::none(),

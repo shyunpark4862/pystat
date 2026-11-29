@@ -352,3 +352,39 @@ def test_take_along_axis_needs_integer_indices():
     assert pyst.take_along_axis(v, j, axis=2).to_numpy().tolist() == want.tolist()
     with pytest.raises(IndexError, match="^take_along_axis: index 4 is out of bounds"):
         pyst.take_along_axis(x, pyst.asarray(np.array([[4]])), axis=1)
+
+
+def test_large_calls_from_several_threads():
+    # These run without the GIL above the release threshold; concurrent calls give the results
+    # of a single call.
+    import threading
+
+    x = pyst.asarray(np.random.default_rng(1).uniform(-2.0, 2.0, (300, 200)))
+    i = pyst.asarray(np.argsort(x.to_numpy(), axis=1))
+    calls = [
+        lambda: x.astype(pyst.float32),
+        lambda: x.copy(),
+        lambda: pyst.array(x, dtype=pyst.complex64),
+        lambda: pyst.cumsum(x, axis=0),
+        lambda: pyst.softmax(x),
+        lambda: pyst.concat((x, x), axis=1),
+        lambda: pyst.diff(x, n=2),
+        lambda: pyst.where(x > 0, x, 0.0),
+        lambda: pyst.clip(x, low=-1.0, high=1.0),
+        lambda: pyst.pad(x, 2, mode="reflect"),
+        lambda: pyst.tile(x, (2, 1)),
+        lambda: pyst.repeat(x, 2, axis=0),
+        lambda: pyst.take_along_axis(x, i, axis=1),
+    ]
+    expected = [c().to_numpy().tobytes() for c in calls]
+    results = [None] * 4
+
+    def work(k):
+        results[k] = [c().to_numpy().tobytes() for c in calls]
+
+    threads = [threading.Thread(target=work, args=(k,)) for k in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert results == [expected] * 4
