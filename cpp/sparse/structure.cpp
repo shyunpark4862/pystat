@@ -89,38 +89,6 @@ SparseMatrix select_major(const SparseMatrix& a, const std::vector<std::int64_t>
                  });
 }
 
-/** The minor positions of a in the order of `which`. */
-/** Values of `Bytes` bytes as an unsigned type or two words: copies keep every bit. */
-template <int Bytes>
-using ValueBits = std::conditional_t<
-    Bytes == 1, std::uint8_t,
-    std::conditional_t<Bytes == 2, std::uint16_t,
-                       std::conditional_t<Bytes == 4, std::uint32_t,
-                                          std::conditional_t<Bytes == 8, std::uint64_t,
-                                                             std::array<std::uint64_t, 2>>>>>;
-
-/** Run f.template operator()<ValueBits<size>>() for the value sizes of the dtypes. */
-template <class F>
-void with_value_bits(std::int64_t size, F f) {
-    switch (size) {
-    case 1:
-        f.template operator()<ValueBits<1>>();
-        return;
-    case 2:
-        f.template operator()<ValueBits<2>>();
-        return;
-    case 4:
-        f.template operator()<ValueBits<4>>();
-        return;
-    case 8:
-        f.template operator()<ValueBits<8>>();
-        return;
-    default:
-        f.template operator()<ValueBits<16>>();
-        return;
-    }
-}
-
 /** Sort the n entries of a line by their distinct indices, moving the values along: insertion
  * for short lines, an index sort through scratch space otherwise. */
 template <class V>
@@ -208,7 +176,7 @@ SparseMatrix select_minor(const SparseMatrix& a, const std::vector<std::int64_t>
     SparseMatrix out = allocate(rows, cols, a.csr, a.dtype(), counts.back());
     std::copy(counts.begin(), counts.end(), ptr_of(out));
     std::int32_t* oi = idx_of(out);
-    with_value_bits(item, [&]<class V>() {
+    with_item_word(item, [&]<class V>() {
         const V* src = reinterpret_cast<const V*>(a.data.data());
         V* od = reinterpret_cast<V*>(out.data.data());
         parallel_lines(a.major(), nnz, [&](std::int64_t i) {

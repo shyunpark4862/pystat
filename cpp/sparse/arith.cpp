@@ -24,38 +24,6 @@ namespace pyst::sparse {
 
 namespace {
 
-/** Values of `bytes` bytes as an unsigned type or an array of words: copies keep every bit, and
- * the zero of every dtype is all bits zero. */
-template <int Bytes>
-using Bits = std::conditional_t<
-    Bytes == 1, std::uint8_t,
-    std::conditional_t<Bytes == 2, std::uint16_t,
-                       std::conditional_t<Bytes == 4, std::uint32_t,
-                                          std::conditional_t<Bytes == 8, std::uint64_t,
-                                                             std::array<std::uint64_t, 2>>>>>;
-
-/** Run f.template operator()<Bits<size>>() for the value sizes of the dtypes. */
-template <class F>
-void with_bits(std::int64_t size, F f) {
-    switch (size) {
-    case 1:
-        f.template operator()<Bits<1>>();
-        return;
-    case 2:
-        f.template operator()<Bits<2>>();
-        return;
-    case 4:
-        f.template operator()<Bits<4>>();
-        return;
-    case 8:
-        f.template operator()<Bits<8>>();
-        return;
-    default:
-        f.template operator()<Bits<16>>();
-        return;
-    }
-}
-
 /** The position of a merge in line i of a and b: [s, ea) of a, [t, eb) of b, output q. */
 struct Cursor {
     std::int64_t s, ea, t, eb, q;
@@ -95,9 +63,9 @@ inline void common_counts(const std::int32_t* ia, const std::int32_t* ib, Cursor
 /** All bits of v when `keep`, else zero: a select without a branch. */
 template <class A>
 inline A keep_bits(A v, bool keep) {
-    if constexpr (std::is_same_v<A, std::array<std::uint64_t, 2>>) {
+    if constexpr (std::is_same_v<A, Word16>) {
         std::uint64_t m = 0 - static_cast<std::uint64_t>(keep);
-        return {v[0] & m, v[1] & m};
+        return {v.lo & m, v.hi & m};
     } else {
         return static_cast<A>(v & static_cast<A>(0 - static_cast<A>(keep)));
     }
@@ -249,8 +217,8 @@ void align(const SparseMatrix& a, const SparseMatrix& b, bool intersect, SparseM
     vb = NDArray::allocate(b.dtype(), {nnz});
     pattern.data = va;
     auto* idx = reinterpret_cast<std::int32_t*>(pattern.indices.data());
-    with_bits(va.itemsize(), [&]<class A>() {
-        with_bits(vb.itemsize(), [&]<class B>() {
+    with_item_word(va.itemsize(), [&]<class A>() {
+        with_item_word(vb.itemsize(), [&]<class B>() {
             A* oa = reinterpret_cast<A*>(va.data());
             B* ob = reinterpret_cast<B*>(vb.data());
             auto put = [&](std::int64_t q, A x, B y) {
@@ -272,7 +240,7 @@ void align(const SparseMatrix& a, const SparseMatrix& b, bool intersect, SparseM
 template <class T, int Op>
 void fused_values(const SparseMatrix& a, const SparseMatrix& b,
                   const std::vector<std::int64_t>& count, SparseMatrix& out) {
-    using U = Bits<sizeof(T)>;
+    using U = item_word_t<sizeof(T)>;
     auto* idx = reinterpret_cast<std::int32_t*>(out.indices.data());
     T* o = reinterpret_cast<T*>(out.data.data());
     // An operand without an entry contributes its zero, as in the operation on the aligned

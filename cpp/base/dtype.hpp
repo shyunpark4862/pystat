@@ -251,6 +251,44 @@ B widen(T v) {
     }
 }
 
+/** A 16-byte element (complex128, string) as two words, moved as one unit. */
+struct Word16 {
+    std::uint64_t lo, hi;
+
+    friend bool operator==(const Word16&, const Word16&) = default;
+};
+
+/**
+ * The unsigned word type of an element of `Bytes` bytes (1, 4, 8 or 16; every itemsize of
+ * kDTypeInfo), for code that moves elements without looking at them: copies keep every bit, and
+ * the zero of every dtype is the zero word.
+ */
+template <int Bytes>
+using item_word_t =
+    std::conditional_t<Bytes == 1, std::uint8_t,
+                       std::conditional_t<Bytes == 4, std::uint32_t,
+                                          std::conditional_t<Bytes == 8, std::uint64_t, Word16>>>;
+
+/**
+ * Call f.template operator()<W>() with W = item_word_t<itemsize>, and return what it returns.
+ *
+ * @pre itemsize is 1, 4, 8 or 16.
+ */
+template <class F>
+decltype(auto) with_item_word(std::int64_t itemsize, F&& f) {
+    switch (itemsize) {
+    case 1:
+        return f.template operator()<std::uint8_t>();
+    case 4:
+        return f.template operator()<std::uint32_t>();
+    case 8:
+        return f.template operator()<std::uint64_t>();
+    default:
+        PYST_ASSERT(itemsize == 16);
+        return f.template operator()<Word16>();
+    }
+}
+
 // Visitors from a dtype to its C++ element type: each calls f.template operator()<T>() and
 // returns what it returns.
 

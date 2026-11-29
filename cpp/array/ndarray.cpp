@@ -313,11 +313,6 @@ Shape broadcast_strides(const NDArray& array, const Shape& target) {
 
 namespace {
 
-/** A 16-byte item (complex128, a string view), moved as one unit. */
-struct Item16 {
-    std::uint64_t low, high;
-};
-
 /**
  * Copy n items of type W from steps of ss bytes to steps of sd bytes. A fixed item size lets each
  * item move as one load and one store instead of a call to memcpy.
@@ -594,20 +589,7 @@ void copy_into(const NDArray& source, const NDArray& target) {
         out.publish();
         return;
     }
-    switch (target.itemsize()) {
-    case 1:
-        copy_items<std::uint8_t>(source, target);
-        break;
-    case 4:
-        copy_items<std::uint32_t>(source, target);
-        break;
-    case 8:
-        copy_items<std::uint64_t>(source, target);
-        break;
-    default:
-        copy_items<Item16>(source, target);
-        break;
-    }
+    with_item_word(target.itemsize(), [&]<class W>() { copy_items<W>(source, target); });
 }
 
 NDArray concat(std::span<const NDArray> arrays, std::int64_t axis, const char* name) {

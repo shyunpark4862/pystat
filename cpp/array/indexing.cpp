@@ -31,35 +31,6 @@ namespace pyst {
 
 namespace {
 
-/** A 16-byte element (complex128, string). */
-struct Bytes16 {
-    std::uint64_t lo, hi;
-};
-
-/** Call `f` with a value of the unsigned word type of `itemsize` bytes. */
-template <class F>
-void with_word(std::int64_t itemsize, F&& f) {
-    switch (itemsize) {
-    case 1:
-        f(std::uint8_t{});
-        return;
-    case 2:
-        f(std::uint16_t{});
-        return;
-    case 4:
-        f(std::uint32_t{});
-        return;
-    case 8:
-        f(std::uint64_t{});
-        return;
-    case 16:
-        f(Bytes16{});
-        return;
-    default:
-        throw ValueError("index: unsupported element size " + std::to_string(itemsize));
-    }
-}
-
 template <class T>
 T load(const char* p) {
     T v;
@@ -78,7 +49,7 @@ T pick(bool m, T a, T b) {
     return m ? a : b;
 }
 
-Bytes16 pick(bool m, Bytes16 a, Bytes16 b) {
+Word16 pick(bool m, Word16 a, Word16 b) {
     return {m ? a.lo : b.lo, m ? a.hi : b.hi};
 }
 
@@ -570,7 +541,7 @@ IndexFault take_along_axis(const NDArray& a, const NDArray& indices, int axis, c
     const std::int64_t extent = a.shape()[ax], stride = a.strides()[ax];
     constexpr std::int64_t kCost = 2;
     std::vector<IndexFault> faults(static_cast<std::size_t>(loop_blocks_upper_bound(shape, kCost)));
-    with_word(a.itemsize(), [&]<class T>(T) {
+    with_item_word(a.itemsize(), [&]<class T>() {
         strided_loop<3>(
             shape, {out.data(), indices.data(), a.data()},
             {out.strides(), broadcast_strides(indices, shape), source},
@@ -746,7 +717,7 @@ IndexFault Selection::gather(const char* base, char* out, std::int64_t item) {
         const auto* m = reinterpret_cast<const unsigned char*>(ix.values.data());
         std::int64_t n = ix.values.size();
         std::int64_t size = mask_block_size(n, inner, mask_block_);
-        with_word(item, [&]<class T>(T) {
+        with_item_word(item, [&]<class T>() {
             parallel_for(static_cast<std::int64_t>(starts.size()) - 1, [&](std::int64_t b) {
                 std::int64_t first = b * size;
                 std::int64_t last = std::min(n, first + size);
@@ -778,7 +749,7 @@ IndexFault Selection::gather(const char* base, char* out, std::int64_t item) {
         const std::int64_t stride = ix.stride;
         Blocks blocks(index_count_, inner, in.splittable());
         SmallVector<IndexFault, 16> faults(static_cast<std::size_t>(blocks.count));
-        with_word(item, [&]<class T>(T) {
+        with_item_word(item, [&]<class T>() {
             blocks.run([&](std::int64_t block, std::int64_t first, std::int64_t last,
                            std::int64_t j0, std::int64_t j1) {
                 IndexFault& f = faults[static_cast<std::size_t>(block)];
@@ -807,7 +778,7 @@ IndexFault Selection::gather(const char* base, char* out, std::int64_t item) {
     const std::int64_t count = index_count_;
     const std::int64_t* where = io.offsets.data();
     Blocks blocks(outer_count_ * count, inner, in.splittable());
-    with_word(item, [&]<class T>(T) {
+    with_item_word(item, [&]<class T>() {
         blocks.run([&](std::int64_t, std::int64_t first, std::int64_t last, std::int64_t j0,
                        std::int64_t j1) {
             Walk ow(outer_g_shape_, outer_g_strides_);
@@ -862,7 +833,7 @@ IndexFault Selection::scatter(char* base, const char* value, bool scalar, std::i
             index_shape();
             starts = &mask_starts_[0];
         }
-        with_word(item, [&]<class T>(T) {
+        with_item_word(item, [&]<class T>() {
             parallel_for(n_blocks, [&](std::int64_t b) {
                 std::int64_t first = b * size;
                 std::int64_t last = std::min(n, first + size);
@@ -923,7 +894,7 @@ IndexFault Selection::scatter(char* base, const char* value, bool scalar, std::i
         }
         if (inner == 1 && (count < kSerialElements || num_threads() == 1)) {
             // On one thread a write in result order is the specified result; no check needed.
-            with_word(item, [&]<class T>(T) {
+            with_item_word(item, [&]<class T>() {
                 put_loop<T>(origin, idx, 0, count, extent, stride, value, step);
             });
             return {};
@@ -942,7 +913,7 @@ IndexFault Selection::scatter(char* base, const char* value, bool scalar, std::i
         Blocks blocks(count, inner, in.splittable());
         auto body = [&](std::int64_t, std::int64_t first, std::int64_t last, std::int64_t j0,
                         std::int64_t j1) {
-            with_word(item, [&]<class T>(T) {
+            with_item_word(item, [&]<class T>() {
                 if (inner == 1) {
                     put_loop<T>(origin, idx, first, last, extent, stride, value, step);
                     return;
@@ -989,7 +960,7 @@ IndexFault Selection::scatter(char* base, const char* value, bool scalar, std::i
     Blocks blocks(outer_count_ * count, inner, in.splittable());
     auto body = [&](std::int64_t, std::int64_t first, std::int64_t last, std::int64_t j0,
                     std::int64_t j1) {
-        with_word(item, [&]<class T>(T) {
+        with_item_word(item, [&]<class T>() {
             Walk ow(outer_g_shape_, outer_g_strides_);
             ow.seek(first / count);
             std::int64_t b = first % count;

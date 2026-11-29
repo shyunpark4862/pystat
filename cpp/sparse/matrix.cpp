@@ -177,38 +177,18 @@ SparseMatrix asformat(const SparseMatrix& a, bool csr) {
         }
         ptr[j + 1] = base;
     }
-    // The value copy with the item size known at compile time for the common sizes.
-    auto scatter = [&]<std::size_t N>() {
+    // The value copy with the item size known at compile time.
+    with_item_word(item, [&]<class W>() {
+        constexpr std::int64_t kItem = sizeof(W);
         run([&](std::int64_t b) {
             std::int64_t* next = count.data() + b * lines;
             range(b, [&](std::int64_t i, std::int64_t t) {
                 std::int64_t p = next[old_idx[t]]++;
                 idx[p] = static_cast<std::int32_t>(i);
-                if constexpr (N > 0) {
-                    std::memcpy(dst + p * static_cast<std::int64_t>(N),
-                                src + t * static_cast<std::int64_t>(N), N);
-                } else {
-                    std::memcpy(dst + p * item, src + t * item, static_cast<std::size_t>(item));
-                }
+                std::memcpy(dst + p * kItem, src + t * kItem, kItem);
             });
         });
-    };
-    switch (item) {
-    case 1:
-        scatter.template operator()<1>();
-        break;
-    case 4:
-        scatter.template operator()<4>();
-        break;
-    case 8:
-        scatter.template operator()<8>();
-        break;
-    case 16:
-        scatter.template operator()<16>();
-        break;
-    default:
-        scatter.template operator()<0>();
-    }
+    });
     return out;
 }
 
