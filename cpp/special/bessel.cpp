@@ -12,6 +12,7 @@
 #include "special/batch.hpp"
 #include "special/double_double.hpp"
 #include "special/kernels.hpp"
+#include "special/lentz.hpp"
 #include "special/special.hpp"
 
 namespace pyst::special {
@@ -19,7 +20,6 @@ namespace pyst::special {
 namespace {
 
 constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
-constexpr double kTiny = 1e-300;
 /** Orders from which the Debye expansion is used. */
 constexpr double kDebyeOrder = 50.0;
 
@@ -464,20 +464,15 @@ void scaled_ik(double nu, double x, Wide& is, Wide& ks, bool want_i, bool want_k
     }
     // I_(nu+1) / I_nu by its continued fraction (modified Lentz, in double-double: it takes
     // about x steps).
-    DD h{kTiny, 0.0};
-    DD c = h;
-    DD d{0.0, 0.0};
+    // Every a_k and b_k is positive: no guards.
+    detail::Lentz<DD, false> fraction{
+        {detail::kLentzTiny, 0.0}, {detail::kLentzTiny, 0.0}, {0.0, 0.0}};
     for (double k = 1; k < 1e6; ++k) {
-        DD b = two_sum(nu, k) * 2.0 / x;
-        d = DD{1.0, 0.0} / (b + d);
-        c = b + DD{1.0, 0.0} / c;
-        DD delta = c * d;
-        h = h * delta;
-        if (std::fabs((delta - 1.0).hi) < 1e-20) {
+        if (fraction.step({1.0, 0.0}, two_sum(nu, k) * 2.0 / x, 1e-20)) {
             break;
         }
     }
-    double ratio = to_double(h); // I_(nu+1) / I_nu; Lentz absorbs the leading tiny
+    double ratio = to_double(fraction.f); // I_(nu+1) / I_nu; Lentz absorbs the leading tiny
     // Downward recurrence I_(k-1) = (2k / x) I_k + I_(k+1) from nu to mu, starting from I_nu = 1.
     // Both recurrences run in double-double: up to 50 steps would otherwise accumulate one
     // rounding each.

@@ -21,6 +21,7 @@
 #include "special/double_double.hpp"
 #include "special/kernels.hpp"
 #include "special/kernels_neon.hpp"
+#include "special/lentz.hpp"
 #include "special/special.hpp"
 
 namespace pyst::special {
@@ -28,7 +29,6 @@ namespace pyst::special {
 namespace {
 
 constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
-constexpr double kTiny = 1e-300;
 constexpr int kMaxTerms = 2'000'000;
 /** Parameters a up to which 1 - I comes from complement_small_a for x <= 1/2 and b x <= 1. */
 constexpr double kSmallA = 1e-6;
@@ -52,32 +52,22 @@ DD continued_fraction(double a, double b, DD z, double tolerance) {
     DD qap = DD{a, 0.0} + 1.0;
     DD qam = DD{a, 0.0} - 1.0;
     DD one{1.0, 0.0};
-    auto guard = [](DD v) {
-        return std::fabs(v.hi) < kTiny ? DD{kTiny, 0.0} : v;
-    };
-    DD c = one;
-    DD d = guard(one - qab * z / qap);
-    d = one / d;
-    DD h = d;
+    // The fraction after its first step (numerator 1, denominator 1 - qab z / qap); every later
+    // denominator is 1.
+    DD d = one / detail::lentz_guard(one - qab * z / qap);
+    detail::Lentz<DD> fraction{d, one, d};
     for (int m = 1; m < kMaxTerms; ++m) {
         auto dm = static_cast<double>(m);
         double m2 = 2.0 * dm;
         // Even step: m (b - m) z / ((a - 1 + 2m) (a + 2m)).
-        DD aa = (DD{b, 0.0} - dm) * dm * z / ((qam + m2) * (DD{a, 0.0} + m2));
-        d = one / guard(one + aa * d);
-        c = guard(one + aa / c);
-        h = h * d * c;
+        fraction.step((DD{b, 0.0} - dm) * dm * z / ((qam + m2) * (DD{a, 0.0} + m2)), one, 0.0);
         // Odd step: -(a + m) (a + b + m) z / ((a + 2m) (a + 1 + 2m)).
-        aa = -((DD{a, 0.0} + dm) * (qab + dm) * z) / ((DD{a, 0.0} + m2) * (qap + m2));
-        d = one / guard(one + aa * d);
-        c = guard(one + aa / c);
-        DD delta = d * c;
-        h = h * delta;
-        if (std::fabs((delta - 1.0).hi) < tolerance) {
+        if (fraction.step(-((DD{a, 0.0} + dm) * (qab + dm) * z) / ((DD{a, 0.0} + m2) * (qap + m2)),
+                          one, tolerance)) {
             break;
         }
     }
-    return h;
+    return fraction.f;
 }
 
 /** Parameters up to which the prefix may come from the 70-bit kernels (lgamma_ext). */

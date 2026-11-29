@@ -24,7 +24,6 @@ constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
 constexpr double kEuler = 0x1.2788cfc6fb619p-1;
 constexpr double kHalfPi = 0x1.921fb54442d18p0;
 constexpr double kPi = 0x1.921fb54442d18p1;
-constexpr double kTiny = 1e-300;
 
 /** sum_{n <= 22} n! u^n, or with alternating signs: the asymptotic series of Ei and E1. */
 double factorial_series(double u, bool alternating) {
@@ -139,25 +138,8 @@ double en_series(double n, double x) {
 /** E_n(x) for integer n >= 1 and x >= 700: the continued fraction (modified Lentz,
  * double-double), with e^-x applied through logarithms below the normal range. */
 double en_fraction(double n, double x) {
-    DD one{1.0, 0.0};
-    DD b = DD{x, 0.0} + n;
-    DD c{1.0 / kTiny, 0.0};
-    DD d = one / b;
-    DD h = d;
-    for (double i = 1; i < 100000; ++i) {
-        DD a = -((DD{n - 1.0, 0.0} + i) * i);
-        b = b + 2.0;
-        d = a * d + b;
-        d = std::fabs(d.hi) < kTiny ? DD{kTiny, 0.0} : d;
-        c = b + a / c;
-        c = std::fabs(c.hi) < kTiny ? DD{kTiny, 0.0} : c;
-        d = one / d;
-        DD delta = c * d;
-        h = h * delta;
-        if (std::fabs((delta - 1.0).hi) < 1e-20) {
-            break;
-        }
-    }
+    // E_n(x) = x^(n-1) Gamma(1 - n, x) = e^-x times Legendre's fraction for Gamma(1 - n, x).
+    DD h = legendre_fraction_dd(1.0 - n, x);
     // e^-x h with one rounding; near the bottom of the range e^-x alone would be subnormal.
     return x < 700.0 ? to_double(exp_dd(DD{-x, 0.0}) * h) : to_double(exp_dd(log_dd(h) - x));
 }

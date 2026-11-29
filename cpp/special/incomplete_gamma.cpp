@@ -13,6 +13,7 @@
 #include "special/batch.hpp"
 #include "special/double_double.hpp"
 #include "special/kernels.hpp"
+#include "special/lentz.hpp"
 #include "special/special.hpp"
 
 namespace pyst::special {
@@ -22,7 +23,6 @@ namespace {
 constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
 /** Iteration limit of the series and the continued fraction (about 9 sqrt(a) steps are needed). */
 constexpr int kMaxTerms = 2'000'000;
-constexpr double kTiny = 1e-300;
 
 /** log(x^a e^-x / Gamma(a + 1)) in double-double. */
 DD log_prefix_dd(double a, double x) {
@@ -520,32 +520,9 @@ DD lower_series_dd(double a, double x) {
     return prefix_times_dd(a, x, sum.value());
 }
 
-/** Q by Legendre's continued fraction (modified Lentz) in double-double. */
+/** Q by Legendre's continued fraction in double-double. */
 DD upper_fraction_dd(double a, double x) {
-    DD b = DD{x, 0.0} + 1.0 - a;
-    DD c{1.0 / kTiny, 0.0};
-    DD d = DD{1.0, 0.0} / b;
-    DD h = d;
-    for (int n = 1; n < kMaxTerms; ++n) {
-        auto dn = static_cast<double>(n);
-        DD an = -((DD{dn, 0.0} - a) * dn);
-        b = b + 2.0;
-        d = an * d + b;
-        if (std::fabs(d.hi) < kTiny) {
-            d = {kTiny, 0.0};
-        }
-        c = b + an / c;
-        if (std::fabs(c.hi) < kTiny) {
-            c = {kTiny, 0.0};
-        }
-        d = DD{1.0, 0.0} / d;
-        DD delta = c * d;
-        h = h * delta;
-        if (std::fabs((delta - 1.0).hi) < 1e-20) {
-            break;
-        }
-    }
-    return prefix_times_dd(a, x, h * a);
+    return prefix_times_dd(a, x, legendre_fraction_dd(a, x) * a);
 }
 
 /**
@@ -687,6 +664,21 @@ double inverse_start(double a, double t, bool solve_lower, double lga) {
 }
 
 } // namespace
+
+DD legendre_fraction_dd(double a, double x) {
+    // The fraction after its first step: f = d = 1 / b_0 and C = 1 / kLentzTiny.
+    DD b = DD{x, 0.0} + 1.0 - a;
+    DD d = DD{1.0, 0.0} / b;
+    detail::Lentz<DD> fraction{d, {1.0 / detail::kLentzTiny, 0.0}, d};
+    for (int n = 1; n < kMaxTerms; ++n) {
+        auto dn = static_cast<double>(n);
+        b = b + 2.0;
+        if (fraction.step(-((DD{dn, 0.0} - a) * dn), b, 1e-20)) {
+            break;
+        }
+    }
+    return fraction.f;
+}
 
 double gamma_inc(double a, double x, bool upper) {
     if (std::isnan(a) || std::isnan(x) || !(a > 0) || x < 0) {

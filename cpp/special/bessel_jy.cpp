@@ -14,6 +14,7 @@
 #include "special/complex_dd.hpp"
 #include "special/double_double.hpp"
 #include "special/kernels.hpp"
+#include "special/lentz.hpp"
 #include "special/special.hpp"
 
 namespace pyst::special {
@@ -21,7 +22,6 @@ namespace pyst::special {
 namespace {
 
 constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
-constexpr double kTiny = 1e-300;
 
 /**
  * Y_mu and Y_(mu+1) for |mu| <= 1/2 and 0 < x < 2 by Temme's series, in double-double:
@@ -230,35 +230,22 @@ void bessel_jy_positive(double nu, double x, double& j, double& y) {
         return;
     }
     // J_(nu+1) / J_nu = 1 / (2(nu+1)/x - 1 / (2(nu+2)/x - ...)) (modified Lentz, double-double).
-    DD h{kTiny, 0.0};
-    DD c = h;
-    DD d{0.0, 0.0};
+    detail::Lentz<DD> fraction{{detail::kLentzTiny, 0.0}, {detail::kLentzTiny, 0.0}, {0.0, 0.0}};
     double sign_nu = 1.0;
     for (double k = 1; k < 1e7; ++k) {
-        DD b = two_sum(nu, k) * 2.0 / x;
-        d = b - d;
-        if (std::fabs(d.hi) < kTiny) {
-            d = {kTiny, 0.0};
-        }
-        c = b - DD{1.0, 0.0} / c;
-        if (std::fabs(c.hi) < kTiny) {
-            c = {kTiny, 0.0};
-        }
-        d = DD{1.0, 0.0} / d;
+        bool done = fraction.step({-1.0, 0.0}, two_sum(nu, k) * 2.0 / x, 1e-20);
         // d approximates J_(nu+k) / J_(nu+k-1); J_(nu+k) > 0 for large k, so the product of the
         // signs of d is the sign of J_nu (Barnett).
-        if (d.hi < 0) {
+        if (fraction.d.hi < 0) {
             sign_nu = -sign_nu;
         }
-        DD delta = c * d;
-        h = h * delta;
-        if (std::fabs((delta - 1.0).hi) < 1e-20) {
+        if (done) {
             break;
         }
     }
     // Every step used the numerator -1, the first one too, whose numerator is +1: the result is
     // the negated fraction.
-    DD ratio = -h; // J_(nu+1) / J_nu
+    DD ratio = -fraction.f; // J_(nu+1) / J_nu
     // Downward recurrence J_(k-1) = (2k/x) J_k - J_(k+1) from nu to mu, starting with J_nu equal
     // to its sign.
     DD jv{sign_nu, 0.0};
@@ -293,27 +280,15 @@ void bessel_jy_positive(double nu, double x, double& j, double& y) {
         // Steed's complex continued fraction: p + i q = (J' + i Y') / (J + i Y)
         // = -1/(2x) + i + (i/x) a_1 / (b_1 + a_2 / (b_2 + ...)), a_k = (k - 1/2)^2 - mu^2,
         // b_k = 2 (x + i k), evaluated by the modified Lentz method in double-double.
-        ComplexDd tail{{kTiny, 0.0}, {0.0, 0.0}};
-        ComplexDd cl = tail;
-        ComplexDd dl{{0.0, 0.0}, {0.0, 0.0}};
+        const ComplexDd tiny{{detail::kLentzTiny, 0.0}, {0.0, 0.0}};
+        detail::Lentz<ComplexDd> steed{tiny, tiny, {{0.0, 0.0}, {0.0, 0.0}}};
         for (double k = 1; k < 1e6; ++k) {
             DD ak = DD{k - 0.5, 0.0} * (k - 0.5) - two_prod(mu, mu);
-            ComplexDd bk{{2.0 * x, 0.0}, {2.0 * k, 0.0}};
-            dl = bk + dl * ak;
-            if (magnitude(dl) < kTiny) {
-                dl = {{kTiny, 0.0}, {0.0, 0.0}};
-            }
-            cl = bk + reciprocal(cl) * ak;
-            if (magnitude(cl) < kTiny) {
-                cl = {{kTiny, 0.0}, {0.0, 0.0}};
-            }
-            dl = reciprocal(dl);
-            ComplexDd delta = cl * dl;
-            tail = tail * delta;
-            if (std::fabs((delta.re - 1.0).hi) + std::fabs(delta.im.hi) < 1e-20) {
+            if (steed.step(ak, {{2.0 * x, 0.0}, {2.0 * k, 0.0}}, 1e-20)) {
                 break;
             }
         }
+        const ComplexDd& tail = steed.f;
         // p + i q = -1/(2x) + i + (i / x) tail.
         DD p = DD{-0.5, 0.0} / x - tail.im / x;
         DD q = DD{1.0, 0.0} + tail.re / x;

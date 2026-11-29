@@ -72,6 +72,13 @@ double cospi_dd(DD z);
 DD lgamma_dd(DD z);
 
 /**
+ * Legendre's continued fraction 1 / (x + 1 - a - 1 (1 - a) / (x + 3 - a - 2 (2 - a) / ...)) =
+ * e^x x^-a Gamma(a, x) for x > 0, by the modified Lentz method in double-double; it converges
+ * fast for x well beyond a.
+ */
+DD legendre_fraction_dd(double a, double x);
+
+/**
  * log Gamma(z) for 0 < z < 2^52 with about 70 bits: the absolute error is below
  * 2e-21 (z + 8) + 1e-20, enough for float64 results within 0.51 ULP where the double-double of
  * lgamma_dd is not needed.

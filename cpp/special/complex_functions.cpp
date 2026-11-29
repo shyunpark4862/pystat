@@ -16,6 +16,7 @@
 #include "special/complex_dd.hpp"
 #include "special/double_double.hpp"
 #include "special/kernels.hpp"
+#include "special/lentz.hpp"
 #include "special/special.hpp"
 
 namespace pyst::special {
@@ -208,20 +209,13 @@ constexpr double kErfcTolerance = 1e-34;
  * sqrt(pi) erfcx(z) = 1 / (z + (1/2) / (z + 1 / (z + (3/2) / (z + ...)))) (modified Lentz). */
 ComplexDd erfcx_fraction(Complex z) {
     ComplexDd zd = lift(z);
-    ComplexDd f = zd;
-    ComplexDd c = zd;
-    ComplexDd d{{0.0, 0.0}, {0.0, 0.0}};
+    detail::Lentz<ComplexDd, false> fraction{zd, zd, {{0.0, 0.0}, {0.0, 0.0}}};
     for (double k = 1; k < 5000; ++k) {
-        DD a{0.5 * k, 0.0};
-        d = reciprocal(zd + d * a);
-        c = zd + reciprocal(c) * a;
-        ComplexDd delta = c * d;
-        f = f * delta;
-        if (std::fabs(delta.re.hi - 1.0) + std::fabs(delta.im.hi) < 1e-20) {
+        if (fraction.step({0.5 * k, 0.0}, zd, 1e-20)) {
             break;
         }
     }
-    return reciprocal(f) * kInvSqrtPiDd;
+    return reciprocal(fraction.f) * kInvSqrtPiDd;
 }
 
 /** The Taylor series serves |z| < 8 with Re z <= 3.7: its terms reach e^|z|^2, and erfc = 1 - erf
