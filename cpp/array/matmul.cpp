@@ -23,6 +23,7 @@
 #include "array/elementwise.hpp"
 #include "array/iterate.hpp"
 #include "array/reduce.hpp"
+#include "base/assert.hpp"
 #include "base/error.hpp"
 #include "base/thread_pool.hpp"
 
@@ -392,7 +393,9 @@ void products(DType compute, const NDArray& ab, const NDArray& bb, const NDArray
         run.template operator()<std::complex<double>>();
         break;
     default:
-        throw TypeError("__matmul__: not defined for these dtypes");
+        // The caller computes bool in int64 and rejects strings.
+        PYST_ASSERT(compute != DType::Bool && compute != DType::String);
+        break;
     }
 }
 

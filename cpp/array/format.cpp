@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "array/string_heap.hpp"
+#include "base/assert.hpp"
 #include "base/error.hpp"
 
 namespace pyst {
@@ -199,7 +200,9 @@ std::string format_number(const char* p, DType d) {
     case DType::String:
         break;
     }
-    throw TypeError("format_number: not a numeric dtype");
+    // Strings have their own text; no caller passes them.
+    PYST_ASSERT(d != DType::String);
+    return {};
 }
 
 namespace {
@@ -492,9 +495,8 @@ struct Writer {
 };
 
 std::string layout(const NDArray& array, bool expression, std::size_t indent) {
-    if (array.ndim() == 0) {
-        throw ValueError("format_array: zero-dimensional arrays do not exist");
-    }
+    // pystat has no zero-dimensional arrays.
+    PYST_ASSERT(array.ndim() > 0);
     Writer w{array,      array.size() > print_options().threshold,          print_options(),
              expression, ElementText(array.dtype(), array.strings().get()), 0,
              {}};

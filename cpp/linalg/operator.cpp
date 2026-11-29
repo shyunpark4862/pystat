@@ -12,6 +12,7 @@
 #include <string>
 #include <type_traits>
 
+#include "base/assert.hpp"
 #include "base/error.hpp"
 #include "linalg/csr.hpp"
 #include "linalg/element.hpp"
@@ -61,10 +62,8 @@ bool LinearMap::has_adjoint() const {
 }
 
 void LinearMap::check_type(std::size_t size, bool adjoint) const {
-    if (size != static_cast<std::size_t>(info(dtype).itemsize)) {
-        throw ValueError("LinearMap: applied with a buffer of another dtype than " +
-                         std::string(info(dtype).name));
-    }
+    // Callers realize the map for the dtype of the buffers they apply it to.
+    PYST_ASSERT(size == static_cast<std::size_t>(info(dtype).itemsize));
     if (adjoint && !adjoint_) {
         throw TypeError("LinearOperator: the operator's adjoint is not available; give the "
                         "LinearOperator an rmatvec");

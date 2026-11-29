@@ -39,11 +39,6 @@ _PREFIX = re.compile(r"^(\{\}|[A-Za-z_][\w.]*)(\(\))?: ")
 # exceptions, and stay listed here until then.
 _INVARIANT = "internal invariant, not a user error; it should be an assertion"
 EXEMPT: dict[tuple[str, str], str] = {
-    ("cpp/array/format.cpp", "format_number: not a numeric dtype"): _INVARIANT,
-    ("cpp/array/format.cpp", "format_array: zero-dimensional arrays"): _INVARIANT,
-    ("cpp/array/matmul.cpp", "__matmul__: not defined for these dtypes"): _INVARIANT,
-    ("cpp/linalg/operator.cpp", "LinearMap: applied with a buffer"): _INVARIANT,
-    ("cpp/sparse/factor.cpp", "Factor: unrecognized kind"): _INVARIANT,
     ("cpp/array/string_heap.cpp", "string: too many string blocks"): (
         "a capacity limit of the string heap (2^32 data blocks) that no argument changes"
     ),

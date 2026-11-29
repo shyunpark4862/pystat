@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/assert.hpp"
 #include "base/error.hpp"
 #include "linalg/element.hpp"
 
@@ -106,7 +107,9 @@ const char* factor_kind_name(FactorKind kind) {
             return name;
         }
     }
-    throw ValueError("Factor: unrecognized kind");
+    // kKindNames names every kind.
+    PYST_ASSERT(false);
+    return "";
 }
 
 std::optional<FactorKind> factor_kind_from_name(const std::string& name) {
@@ -282,7 +285,9 @@ FactorParts parts_from_arrays(FactorKind kind, DType dtype, const std::vector<ND
     case FactorKind::IncompleteCholesky:
         return IncompleteCholeskyParts::from_arrays(arrays, dtype);
     }
-    throw ValueError("Factor: unrecognized kind");
+    // The switch covers every kind.
+    PYST_ASSERT(false);
+    return {};
 }
 
 } // namespace pyst::sparse

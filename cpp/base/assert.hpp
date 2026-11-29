@@ -22,11 +22,12 @@ namespace pyst::detail {
 
 /**
  * Check the internal invariant `condition` in debug builds, where a violation aborts with its
- * place; release builds (NDEBUG) do not evaluate it. Code after a failed assertion stays well
- * defined, so release builds of an unreachable branch still return a value.
+ * place; release builds (NDEBUG) do not evaluate it (it stays an unevaluated operand, so the
+ * variables it names count as used). Code after a failed assertion stays well defined, so
+ * release builds of an unreachable branch still return a value.
  */
 #ifdef NDEBUG
-#define PYST_ASSERT(condition) static_cast<void>(0)
+#define PYST_ASSERT(condition) static_cast<void>(sizeof(condition))
 #else
 #define PYST_ASSERT(condition)                                                                     \
     ((condition) ? static_cast<void>(0)                                                            \
