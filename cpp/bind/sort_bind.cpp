@@ -309,17 +309,16 @@ void bind_sort(nb::module_& m) {
         [](nb::handle x, nb::handle axis, nb::handle order_value, nb::handle return_index,
            nb::handle return_inverse, nb::handle return_counts) -> nb::object {
             const NDArray& a = array_arg(x, "unique", "x");
-            if (!axis.is_none()) {
-                // TODO: unique subarrays along an axis follow with the row hashing kernels.
-                index_arg(axis, "unique", "axis");
-                throw ValueError("unique: axis is not available yet; use axis=None");
-            }
+            const bool along = !axis.is_none();
+            const int ax = along ? axis_arg(axis, a.ndim(), "unique") : 0;
             std::string order = choice_arg(order_value, "unique", "order", {"sorted", "first"});
             bool ri = bool_arg(return_index, "unique", "return_indices");
             bool rv = bool_arg(return_inverse, "unique", "return_inverse");
             bool rc = bool_arg(return_counts, "unique", "return_counts");
             bool first = order == "first";
-            Unique u = maybe_without_gil(a.size(), [&] { return unique(a, first, ri, rv, rc); });
+            Unique u = maybe_without_gil(a.size(), [&] {
+                return along ? unique_along(a, ax, first, rv) : unique(a, first, ri, rv, rc);
+            });
             if (!ri && !rv && !rc) {
                 return to_python(std::move(u.values));
             }
@@ -329,7 +328,8 @@ void bind_sort(nb::module_& m) {
                 out.append(to_python(int64_vector(u.first_index)));
             }
             if (rv) {
-                out.append(to_python(int64_vector(u.inverse).reshaped(a.shape())));
+                NDArray codes = int64_vector(u.inverse);
+                out.append(to_python(along ? std::move(codes) : codes.reshaped(a.shape())));
             }
             if (rc) {
                 out.append(to_python(int64_vector(u.counts)));
@@ -340,7 +340,9 @@ void bind_sort(nb::module_& m) {
         nb::arg("return_indices") = false, nb::arg("return_inverse") = false,
         nb::arg("return_counts") = false,
         "Distinct values, sorted or in order of first appearance; optionally the first index of "
-        "each, the code of every input element (factorization) and the counts.");
+        "each, the code of every input element (factorization) and the counts. With `axis`, the "
+        "distinct sub-arrays along that axis, sorted lexically by their elements in C order; "
+        "indices, codes and counts then refer to positions along the axis.");
 
     def(
         m, "isin",

@@ -23,6 +23,7 @@ def cases():
     yield "astype narrowing", lambda: pyst.arange(250, 260).astype(pyst.uint8)
     yield "transpose view", lambda: pyst.arange(0, 6).reshape((2, 3)).T
     yield "slice view", lambda: pyst.arange(0, 10)[8:1:-3]
+    yield "asarray unaligned", lambda: pyst.asarray(memoryview(bytes(range(17)))[1:].cast("i"))
     yield "repr", lambda: repr(pyst.array([[1.5, -2.0], [1e-7, 3.0]]))
     yield from elementwise_cases()
     yield from reduction_cases()
@@ -144,6 +145,23 @@ def sort_cases():
         lambda: pyst.lexical_argsort((pyst.arange(0, 6) % 2, pyst.arange(0, 6) % 3)),
     )
     yield "unique factorize", lambda: pyst.unique(x, order="first", return_inverse=True)
+    rows = pyst.array([[2.5, 0.0], [math.nan, 1.0], [2.5, -0.0], [-1.0, math.nan], [math.nan, 1.0]])
+    yield (
+        "unique axis 0",
+        lambda: pyst.unique(
+            rows, axis=0, return_indices=True, return_inverse=True, return_counts=True
+        ),
+    )
+    yield (
+        "unique axis 1 first",
+        lambda: pyst.unique(rows.T, axis=1, order="first", return_inverse=True),
+    )
+    many = (pyst.arange(0, 300_000) * 7919 % 13).reshape((100_000, 3))
+    yield "unique axis large", lambda: pyst.unique(many, axis=0, return_inverse=True)
+    wide = (pyst.arange(0, 20_000) * 31 % 3).reshape((1000, 20)) * (1 + 1j)
+    yield "unique axis wide complex", lambda: pyst.unique(wide, axis=0, return_counts=True)
+    words = pyst.array([["b", "a"], ["a", "a long string here"], ["b", "a"]])
+    yield "unique axis strings", lambda: pyst.unique(words, axis=0, return_inverse=True)
     yield "isin", lambda: pyst.isin(pyst.arange(0, 6), pyst.array([4.0, 1.0]))
     yield "hash", lambda: pyst.hash_values((pyst.arange(0, 4), x[:4]))
     yield "bincount weights", lambda: pyst.bincount(pyst.array([0, 3, 3]), weights=x[:3])

@@ -62,6 +62,16 @@ struct Unique {
  */
 Unique unique(const NDArray& x, bool first_order, bool positions, bool inverse, bool counts);
 
+/**
+ * The distinct sub-arrays of `x` along `axis` (the slices at each position of the axis), sorted
+ * lexically by their elements in C order or in order of first appearance. `values` has the shape
+ * of `x` with the axis shortened to their number; `first_index`, `counts` and (with `inverse`)
+ * `inverse`, of the axis's length, count positions along the axis.
+ *
+ * @pre `axis` is a valid axis of `x`.
+ */
+Unique unique_along(const NDArray& x, int axis, bool first_order, bool inverse);
+
 /** Sorted distinct values that occur in `a` or `b`. @throws TypeError when strings meet numbers. */
 NDArray set_union(const NDArray& a, const NDArray& b);
 

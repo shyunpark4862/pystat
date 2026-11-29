@@ -337,6 +337,58 @@ NDArray searchsorted_numeric(const NDArray& sorted, const NDArray& values, bool 
     return out;
 }
 
+/**
+ * The groups of unique from `order`, the positions 0, ..., n - 1 sorted stably so that equal
+ * ones (`equal(i, j)`) are adjacent: the first position and the count of each group, in sorted
+ * order or in order of first appearance, and with `inverse` the group of every position.
+ */
+template <class Equal>
+void group_runs(const std::vector<std::int64_t>& order, Equal&& equal, bool first_order,
+                bool inverse, Unique& u) {
+    const auto n = static_cast<std::int64_t>(order.size());
+    // Runs of equal values in sorted order; the stable order puts each run's first input
+    // position first.
+    std::vector<std::int64_t> group_of(inverse ? static_cast<std::size_t>(n) : 0);
+    std::int64_t groups = 0;
+    for (std::int64_t k = 0; k < n; ++k) {
+        std::int64_t i = order[static_cast<std::size_t>(k)];
+        if (k == 0 || !equal(i, order[static_cast<std::size_t>(k - 1)])) {
+            u.first_index.push_back(i);
+            u.counts.push_back(0);
+            ++groups;
+        }
+        u.counts.back() += 1;
+        if (inverse) {
+            group_of[static_cast<std::size_t>(i)] = groups - 1;
+        }
+    }
+    std::vector<std::int64_t> rank;
+    if (first_order) {
+        std::vector<std::int64_t> by_first(static_cast<std::size_t>(groups));
+        std::iota(by_first.begin(), by_first.end(), std::int64_t{0});
+        argsort_values(DType::Int64, u.first_index.data(), groups, false, by_first.data());
+        rank.assign(static_cast<std::size_t>(groups), 0);
+        std::vector<std::int64_t> first(static_cast<std::size_t>(groups));
+        std::vector<std::int64_t> count(static_cast<std::size_t>(groups));
+        for (std::int64_t g = 0; g < groups; ++g) {
+            std::int64_t old = by_first[static_cast<std::size_t>(g)];
+            rank[static_cast<std::size_t>(old)] = g;
+            first[static_cast<std::size_t>(g)] = u.first_index[static_cast<std::size_t>(old)];
+            count[static_cast<std::size_t>(g)] = u.counts[static_cast<std::size_t>(old)];
+        }
+        u.first_index = std::move(first);
+        u.counts = std::move(count);
+    }
+    if (inverse) {
+        u.inverse.resize(static_cast<std::size_t>(n));
+        for (std::int64_t i = 0; i < n; ++i) {
+            std::int64_t g = group_of[static_cast<std::size_t>(i)];
+            u.inverse[static_cast<std::size_t>(i)] =
+                first_order ? rank[static_cast<std::size_t>(g)] : g;
+        }
+    }
+}
+
 Unique unique_numeric(const NDArray& x, bool first_order, bool positions, bool inverse,
                       bool counts) {
     NDArray f = flat(x);
@@ -410,52 +462,85 @@ Unique unique_numeric(const NDArray& x, bool first_order, bool positions, bool i
                 return before(p[i], p[j], false);
             });
         }
-        // Runs of equal values in sorted order; the stable order puts each run's first input
-        // position first.
-        std::vector<std::int64_t> group_of(inverse ? static_cast<std::size_t>(n) : 0);
-        std::int64_t groups = 0;
-        for (std::int64_t k = 0; k < n; ++k) {
-            std::int64_t i = order[static_cast<std::size_t>(k)];
-            if (k == 0 || !same(p[i], p[order[static_cast<std::size_t>(k - 1)]])) {
-                u.first_index.push_back(i);
-                u.counts.push_back(0);
-                ++groups;
-            }
-            u.counts.back() += 1;
-            if (inverse) {
-                group_of[static_cast<std::size_t>(i)] = groups - 1;
-            }
-        }
-        std::vector<std::int64_t> rank;
-        if (first_order) {
-            std::vector<std::int64_t> by_first(static_cast<std::size_t>(groups));
-            std::iota(by_first.begin(), by_first.end(), std::int64_t{0});
-            argsort_values(DType::Int64, u.first_index.data(), groups, false, by_first.data());
-            rank.assign(static_cast<std::size_t>(groups), 0);
-            std::vector<std::int64_t> first(static_cast<std::size_t>(groups));
-            std::vector<std::int64_t> count(static_cast<std::size_t>(groups));
-            for (std::int64_t g = 0; g < groups; ++g) {
-                std::int64_t old = by_first[static_cast<std::size_t>(g)];
-                rank[static_cast<std::size_t>(old)] = g;
-                first[static_cast<std::size_t>(g)] = u.first_index[static_cast<std::size_t>(old)];
-                count[static_cast<std::size_t>(g)] = u.counts[static_cast<std::size_t>(old)];
-            }
-            u.first_index = std::move(first);
-            u.counts = std::move(count);
-        }
-        if (inverse) {
-            u.inverse.resize(static_cast<std::size_t>(n));
-            for (std::int64_t i = 0; i < n; ++i) {
-                std::int64_t g = group_of[static_cast<std::size_t>(i)];
-                u.inverse[static_cast<std::size_t>(i)] =
-                    first_order ? rank[static_cast<std::size_t>(g)] : g;
-            }
-        }
+        group_runs(
+            order, [p](std::int64_t i, std::int64_t j) { return same(p[i], p[j]); }, first_order,
+            inverse, u);
+        const auto groups = static_cast<std::int64_t>(u.first_index.size());
         u.values = NDArray::allocate(f.dtype(), {groups});
         T* w = reinterpret_cast<T*>(u.values.data());
         for (std::int64_t g = 0; g < groups; ++g) {
             w[g] = p[u.first_index[static_cast<std::size_t>(g)]];
         }
+    });
+    return u;
+}
+
+/**
+ * Sub-arrays sort by one stable radix pass for each of their first kRadixElements elements, the
+ * last first; runs that tie on all of these are then sorted by comparison of the rest. Eight
+ * passes over a million int64 sub-arrays with few distinct values take a third of the time a
+ * comparison sort does.
+ */
+constexpr std::int64_t kRadixElements = 8;
+
+/**
+ * The first index, count and code of the distinct sub-arrays of `keys` (numeric) along `axis`,
+ * in lexical order of their elements in C order, or in order of first appearance.
+ */
+Unique unique_keys_along(const NDArray& keys, int axis, bool first_order, bool inverse) {
+    // Row c of `r` holds element c of every sub-array: element c of sub-array i is p[c * n + i].
+    Rows r = rows_of(keys, axis);
+    const std::int64_t n = r.cols, m = r.rows;
+    std::vector<std::int64_t> order(static_cast<std::size_t>(n));
+    std::iota(order.begin(), order.end(), std::int64_t{0});
+    Unique u;
+    const DType dtype = keys.dtype();
+    visit_numeric(dtype, [&]<class T>() {
+        const T* p = reinterpret_cast<const T*>(r.data.data());
+        // Lexical comparison and equality of sub-arrays i and j over elements [from, m).
+        auto less = [p, n, m](std::int64_t from) {
+            return [p, n, m, from](std::int64_t i, std::int64_t j) {
+                for (std::int64_t c = from; c < m; ++c) {
+                    if (before(p[c * n + i], p[c * n + j], false)) {
+                        return true;
+                    }
+                    if (before(p[c * n + j], p[c * n + i], false)) {
+                        return false;
+                    }
+                }
+                return false;
+            };
+        };
+        auto equal = [p, n](std::int64_t to) {
+            return [p, n, to](std::int64_t i, std::int64_t j) {
+                for (std::int64_t c = 0; c < to; ++c) {
+                    if (!same(p[c * n + i], p[c * n + j])) {
+                        return false;
+                    }
+                }
+                return true;
+            };
+        };
+        const std::int64_t radix = radix_sortable(dtype) ? std::min(m, kRadixElements) : 0;
+        for (std::int64_t c = radix; c-- > 0;) {
+            argsort_values(dtype, p + c * n, n, false, order.data());
+        }
+        if (radix < m) {
+            // Ties on the first `radix` elements keep the input order, so sorting each run of
+            // them stably by the rest gives the stable lexical order.
+            const auto tied = equal(radix);
+            const auto rest = less(radix);
+            for (std::int64_t k = 0; k < n;) {
+                std::int64_t end = k + 1;
+                while (end < n && tied(order[static_cast<std::size_t>(k)],
+                                       order[static_cast<std::size_t>(end)])) {
+                    ++end;
+                }
+                std::stable_sort(order.begin() + k, order.begin() + end, rest);
+                k = end;
+            }
+        }
+        group_runs(order, equal(m), first_order, inverse, u);
     });
     return u;
 }
@@ -547,6 +632,32 @@ Unique unique(const NDArray& x, bool first_order, bool positions, bool inverse, 
     u.inverse = std::move(s.codes);
     u.counts = std::move(s.counts);
     u.values = pick(x, u.first_index);
+    return u;
+}
+
+Unique unique_along(const NDArray& x, int axis, bool first_order, bool inverse) {
+    // Ranks keep the order and equality of strings, so the numeric kernel serves them.
+    Unique u = unique_keys_along(x.dtype() == DType::String ? string_kernels().ranks(x) : x, axis,
+                                 first_order, inverse);
+    // The chosen sub-arrays, gathered with the axis first and moved back.
+    std::vector<int> order{axis};
+    for (int d = 0; d < x.ndim(); ++d) {
+        if (d != axis) {
+            order.push_back(d);
+        }
+    }
+    const NDArray moved = x.transposed(order).copy();
+    Shape shape = moved.shape();
+    shape[0] = static_cast<std::int64_t>(u.first_index.size());
+    NDArray values = NDArray::allocate(x.dtype(), shape);
+    values.share_strings(moved);
+    const std::int64_t n = moved.shape()[0];
+    const std::int64_t bytes = n == 0 ? 0 : moved.size() / n * moved.itemsize();
+    for (std::size_t g = 0; g < u.first_index.size(); ++g) {
+        std::memcpy(values.data() + static_cast<std::int64_t>(g) * bytes,
+                    moved.data() + u.first_index[g] * bytes, static_cast<std::size_t>(bytes));
+    }
+    u.values = restore(values, order);
     return u;
 }
 

@@ -266,6 +266,120 @@ def test_unique_against_reference(dtype, n):
         assert np.array_equal(inv.to_numpy(), rank[codes])
 
 
+def _element_key(v):
+    """The sort key of one element: nan last and all nan equal, zeros of either sign equal."""
+    if isinstance(v, str):
+        return (False, v.encode())
+    if isinstance(v, complex):
+        nan = math.isnan(v.real) or math.isnan(v.imag)
+        return (nan, 0.0, 0.0) if nan else (False, v.real + 0.0, v.imag + 0.0)
+    if isinstance(v, float) and math.isnan(v):
+        return (True, 0)
+    return (False, v + 0)
+
+
+def _unique_along_reference(a, axis, first_order):
+    """First index, counts, codes and the sub-arrays of a lexical (or first-appearance) unique."""
+    moved = np.moveaxis(a, axis, 0)
+    keys = [tuple(_element_key(v) for v in moved[i].ravel().tolist()) for i in range(len(moved))]
+    groups = {}
+    for i, k in enumerate(keys):
+        groups.setdefault(k, []).append(i)
+    ordered = list(groups.items()) if first_order else sorted(groups.items())
+    index = np.array([members[0] for _, members in ordered], dtype=np.int64)
+    counts = np.array([len(members) for _, members in ordered], dtype=np.int64)
+    codes = np.empty(len(keys), dtype=np.int64)
+    for g, (_, members) in enumerate(ordered):
+        codes[members] = g
+    return index, counts, codes, np.take(a, index, axis=axis)
+
+
+def _axis_sample(dtype, shape, seed):
+    g = np.random.default_rng(seed)
+    n = math.prod(shape)
+    if dtype == "string":
+        words = np.array(["", "ab", "long text past twelve bytes"])
+        return words[g.integers(0, 3, n)].reshape(shape)
+    if dtype == "complex128":
+        parts = np.array([0.0, -0.0, 1.0, np.nan])
+        return (parts[g.integers(0, 4, n)] + 1j * parts[g.integers(0, 3, n)]).reshape(shape)
+    a = _sample(dtype, n, 2)
+    if dtype in ("uint8", "int32", "int64"):
+        a = (a % 3).astype(dtype)
+    elif dtype != "bool":
+        a = np.array([0.0, -0.0, 1.5, np.nan], dtype=dtype)[g.integers(0, 4, n)]
+    return a.reshape(shape)
+
+
+@pytest.mark.parametrize("dtype", [*SORT_DTYPES, "complex128", "string"])
+@pytest.mark.parametrize(
+    "shape, axis",
+    [
+        ((40, 1), 0),
+        ((60, 3), 0),
+        ((3, 60), 1),
+        ((50, 8), 0),
+        ((50, 9), 0),
+        ((30, 20), 0),
+        ((4, 25, 2), 1),
+        ((5, 3, 30), 2),
+        ((0, 3), 0),
+        ((3, 0), 0),
+        ((3, 0), 1),
+    ],
+)
+@pytest.mark.parametrize("first_order", [False, True])
+def test_unique_along_axis_against_reference(dtype, shape, axis, first_order):
+    a = _axis_sample(dtype, shape, 7)
+    if dtype != "string":
+        x = pyst.asarray(a)
+    elif a.size:
+        x = pyst.array(a.tolist())
+    else:
+        x = pyst.full(shape, "", dtype=pyst.string)
+    index, counts, codes, sub = _unique_along_reference(a, axis, first_order)
+    order = "first" if first_order else "sorted"
+    v, i, inv, c = pyst.unique(
+        x, axis=axis, order=order, return_indices=True, return_inverse=True, return_counts=True
+    )
+    assert np.array_equal(i.to_numpy(), index)
+    assert np.array_equal(c.to_numpy(), counts)
+    assert np.array_equal(inv.to_numpy(), codes)
+    if dtype == "string":
+        assert v.shape == sub.shape and v.reshape(-1).to_numpy().tolist() == sub.ravel().tolist()
+    else:
+        assert np.array_equal(v.to_numpy(), sub, equal_nan=True)
+    plain = pyst.unique(x, axis=axis, order=order)
+    assert plain.shape == v.shape
+
+
+def test_unique_along_axis_options():
+    x = pyst.array([[1, 2], [0, 5], [1, 2], [0, 4]])
+    assert values(pyst.unique(x, axis=0)) == [[0, 4], [0, 5], [1, 2]]
+    assert values(pyst.unique(x, axis=-2, order="first")) == [[1, 2], [0, 5], [0, 4]]
+    assert values(pyst.unique(x, axis=1)) == [[1, 2], [0, 5], [1, 2], [0, 4]]
+    with pytest.raises(ValueError, match="axis"):
+        pyst.unique(x, axis=2)
+    with pytest.raises(TypeError):
+        pyst.unique(x, axis=(0,))
+
+
+def test_unique_along_axis_is_thread_independent():
+    g = np.random.default_rng(5)
+    a = g.integers(0, 4, (300_000, 3))
+    x = pyst.asarray(a)
+    results = []
+    before = pyst.get_num_threads()
+    try:
+        for threads in (1, 3, 10):
+            pyst.set_num_threads(threads)
+            results.append([r.to_numpy() for r in pyst.unique(x, axis=0, return_inverse=True)])
+    finally:
+        pyst.set_num_threads(before)
+    for r in results[1:]:
+        assert all(np.array_equal(p, q) for p, q in zip(r, results[0], strict=True))
+
+
 @pytest.mark.parametrize("dtype", SORT_DTYPES)
 def test_isin_against_reference(dtype):
     for seed in (1, 2):

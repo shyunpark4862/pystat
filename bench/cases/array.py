@@ -653,6 +653,22 @@ def _sorting_cases():
             lambda d: lambda: np.unique(d[0], return_counts=True),
         )
     )
+
+    def rows(n):
+        # n rows of 3 small integers: about 10^3 distinct rows, so that ties decide the cost.
+        a = _rng().integers(0, 10, (n, 3))
+        return a, own(a)
+
+    result.append(
+        _numpy_case(
+            "unique int64 axis 0",
+            SORT_SWEEP,
+            rows,
+            lambda d: lambda: pyst.unique(d[1], axis=0, return_counts=True),
+            lambda d: lambda: np.unique(d[0], axis=0, return_counts=True),
+            "the standard implementation of distinct rows (a sort of the rows viewed as records)",
+        )
+    )
     result.append(
         Case(
             name="unique int64 first appearance",
