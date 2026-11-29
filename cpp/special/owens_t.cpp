@@ -4,6 +4,7 @@
  * Owen's T function (docs/design/special.md section 10).
  */
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -105,6 +106,10 @@ double normal_q(DD x) {
     DD y = x * kInvSqrt2;
     if (y.hi > 0.5) {
         DD p = two_prod(y.hi, y.hi);
+        // exp(-y^2) is zero in float64 beyond this; it also keeps the low part of y^2 finite.
+        if (!(p.hi < 746.0)) {
+            return 0.0;
+        }
         double e = std::exp(-p.hi);
         e = std::fma(-e, p.lo, e);
         return 0.5 * e * std::fma(-kTwoOverSqrtPi, y.lo, erfcx_upper(y.hi));
@@ -123,9 +128,15 @@ double normal_q(DD x) {
  */
 double owens_t_small_a(DD h, double a) {
     double hh = h.hi;
+    // The prefactor exp(-h^2 / 2) / (2 pi) is zero in float64 beyond this; it also keeps h^2
+    // finite.
+    if (!(0.5 * hh * hh < 746.0)) {
+        return 0.0;
+    }
     double upper = std::fmin(a, kCut / hh);
     double width = hh * upper;
-    auto column = static_cast<std::size_t>(std::fmin(std::ceil(2.0 * width) - 1.0, 17.0));
+    // A width that underflows to zero takes the first column, like every width up to 0.5.
+    auto column = static_cast<std::size_t>(std::clamp(std::ceil(2.0 * width) - 1.0, 0.0, 17.0));
     auto row = static_cast<std::size_t>(std::fmax(std::ceil(4.0 * upper) - 1.0, 0.0));
     const Rule& r = kRules[kRuleTable[row][width > 0.5 ? column : 0]];
     double half = 0.5 * upper;

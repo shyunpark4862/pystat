@@ -24,6 +24,15 @@ def test_special_values():
     assert S.owens_t(1.0, 0.0) == 0.0 and S.owens_t(math.inf, 2.0) == 0.0
 
 
+def test_extreme_h():
+    # Large h: the result underflows to zero instead of becoming nan.
+    for a in [1e-300, 0.5, 1.0, 3.0]:
+        assert S.owens_t(1e300, a) == 0.0 and S.owens_t(40.0, a) == 0.0
+    # Tiny h: T(h, a) tends to atan(a) / (2 pi).
+    for a in [1e-300, 0.5, 1.0]:
+        assert S.owens_t(1e-320, a) == pytest.approx(math.atan(a) / (2 * math.pi), rel=1e-15)
+
+
 def test_symmetries():
     assert S.owens_t(-1.3, 0.7) == S.owens_t(1.3, 0.7)
     assert S.owens_t(1.3, -0.7) == -S.owens_t(1.3, 0.7)
