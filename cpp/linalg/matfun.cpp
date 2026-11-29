@@ -457,10 +457,20 @@ void expm_one(std::int64_t n, Mat<T>& a, Mat<T>& r, ExpmWork<T>& w) {
     double d6 = std::pow(static_cast<double>(one_norm(n, A6)), 1.0 / 6);
     double eta1 = std::max(d4, d6);
     Ell<T> ell(n, A);
-    // r = (v - a u)⁻¹ (v + a u) with u (without the factor a) in w.u and v in w.v.
+    // r = (v - a u)⁻¹ (v + a u) with u (without the factor a) in w.u and v in w.v. The scaling
+    // 2^-s of a and its powers is carried by the coefficients and by f = 2^-s on a u: products
+    // by powers of two are exact, so the bits are those of the scaled matrices without the
+    // passes that scale them.
+    double f = 1;
     auto solve = [&]() {
         mul(n, A, w.u.data(), w.w2.data());
-        const T* au = w.w2.data();
+        T* au = w.w2.data();
+        if (f != 1) {
+            auto ff = static_cast<Real<T>>(f);
+            for (std::int64_t i = 0; i < n * n; ++i) {
+                au[i] *= ff;
+            }
+        }
         const T* v = w.v.data();
         T* q = w.w1.data();
         for (std::size_t i = 0; i < r.size(); ++i) {
@@ -473,13 +483,16 @@ void expm_one(std::int64_t n, Mat<T>& a, Mat<T>& r, ExpmWork<T>& w) {
         const auto& b = pade(m);
         T* u = w.u.data();
         T* v = w.v.data();
+        double f2 = f * f;
+        double f4 = f2 * f2;
+        double f6 = f4 * f2;
         if (m == 3) {
             combine_pair<T, 1>(n, {A2}, {b[3]}, b[1], u, {A2}, {b[2]}, b[0], v);
         } else if (m == 5) {
             combine_pair<T, 2>(n, {A4, A2}, {b[5], b[3]}, b[1], u, {A4, A2}, {b[4], b[2]}, b[0], v);
         } else if (m == 7) {
-            combine_pair<T, 3>(n, {A6, A4, A2}, {b[7], b[5], b[3]}, b[1], u, {A6, A4, A2},
-                               {b[6], b[4], b[2]}, b[0], v);
+            combine_pair<T, 3>(n, {A6, A4, A2}, {b[7] * f6, b[5] * f4, b[3] * f2}, b[1], u,
+                               {A6, A4, A2}, {b[6] * f6, b[4] * f4, b[2] * f2}, b[0], v);
         } else {
             const T* A8 = w.a8.data();
             combine_pair<T, 4>(n, {A8, A6, A4, A2}, {b[9], b[7], b[5], b[3]}, b[1], u,
@@ -539,11 +552,19 @@ void expm_one(std::int64_t n, Mat<T>& a, Mat<T>& r, ExpmWork<T>& w) {
             m[i] *= ff;
         }
     };
-    double f = std::ldexp(1.0, -s);
-    scale_by(A, f);
-    scale_by(A2, f * f);
-    scale_by(A4, f * f * f * f);
-    scale_by(A6, f * f * f * f * f * f);
+    f = std::ldexp(1.0, -s);
+    // The coefficients times 2^-6s must stay normal numbers (the smallest coefficient is 1);
+    // otherwise the matrices are scaled.
+    if (6 * s > std::numeric_limits<Real<T>>::max_exponent - 4) {
+        scale_by(A, f);
+        scale_by(A2, f * f);
+        scale_by(A4, f * f * f * f);
+        scale_by(A6, f * f * f * f * f * f);
+        f = 1;
+    }
+    double f2 = f * f;
+    double f4 = f2 * f2;
+    double f6 = f4 * f2;
     if (single) {
         pade_low(7);
     } else {
@@ -552,12 +573,13 @@ void expm_one(std::int64_t n, Mat<T>& a, Mat<T>& r, ExpmWork<T>& w) {
         T* w2 = w.w2.data();
         T* w3 = w.w3.data();
         T* w4 = w.w4.data();
-        combine_pair<T, 3>(n, {A6, A4, A2}, {b[13], b[11], b[9]}, 0.0, w1, {A6, A4, A2},
-                           {b[12], b[10], b[8]}, 0.0, w3);
+        combine_pair<T, 3>(n, {A6, A4, A2}, {b[13] * f6, b[11] * f4, b[9] * f2}, 0.0, w1,
+                           {A6, A4, A2}, {b[12] * f6, b[10] * f4, b[8] * f2}, 0.0, w3);
         mul(n, A6, w1, w2);
         mul(n, A6, w3, w4);
-        combine_pair<T, 4>(n, {w2, A6, A4, A2}, {1.0, b[7], b[5], b[3]}, b[1], w.u.data(),
-                           {w4, A6, A4, A2}, {1.0, b[6], b[4], b[2]}, b[0], w.v.data());
+        combine_pair<T, 4>(n, {w2, A6, A4, A2}, {f6, b[7] * f6, b[5] * f4, b[3] * f2}, b[1],
+                           w.u.data(), {w4, A6, A4, A2}, {f6, b[6] * f6, b[4] * f4, b[2] * f2},
+                           b[0], w.v.data());
         solve();
     }
     T* cur = r.data();
