@@ -20,6 +20,7 @@
 
 #include "array/cast.hpp"
 #include "array/elementwise.hpp"
+#include "array/indexing.hpp"
 #include "array/ndarray.hpp"
 #include "base/error.hpp"
 #include "bind/bindings.hpp"
@@ -597,38 +598,7 @@ void bind_shape(nb::module_& m) {
         "Limit values to [low, high]; nan stays nan.");
 
     m.def(
-        "nonzero",
-        [](nb::handle x) {
-            NDArray a = array_arg(x, "nonzero");
-            NDArray c = a.c_contiguous() ? a : a.copy();
-            WarningFlags ignored;
-            NDArray flags = cast(c, DType::Bool, ignored);
-            const bool* p = reinterpret_cast<const bool*>(flags.data());
-            std::vector<std::vector<std::int64_t>> coords(static_cast<std::size_t>(a.ndim()));
-            Shape index(static_cast<std::size_t>(a.ndim()), 0);
-            for (std::int64_t k = 0; k < a.size(); ++k) {
-                if (p[k]) {
-                    for (int d = 0; d < a.ndim(); ++d) {
-                        coords[static_cast<std::size_t>(d)].push_back(
-                            index[static_cast<std::size_t>(d)]);
-                    }
-                }
-                for (std::size_t d = index.size(); d-- > 0;) {
-                    if (++index[d] < a.shape()[d]) {
-                        break;
-                    }
-                    index[d] = 0;
-                }
-            }
-            std::vector<NDArray> out;
-            for (const auto& c_d : coords) {
-                NDArray r =
-                    NDArray::allocate(DType::Int64, {static_cast<std::int64_t>(c_d.size())});
-                std::memcpy(r.data(), c_d.data(), c_d.size() * sizeof(std::int64_t));
-                out.push_back(r);
-            }
-            return to_tuple(out);
-        },
+        "nonzero", [](nb::handle x) { return to_tuple(nonzero(array_arg(x, "nonzero"))); },
         nb::arg("x"), "Indices of the nonzero elements, one int64 array per axis.");
 
     m.def(

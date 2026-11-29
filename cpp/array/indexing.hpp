@@ -97,4 +97,11 @@ private:
     std::vector<std::vector<std::int64_t>> mask_starts_;
 };
 
+/**
+ * The multi-indices of the nonzero elements of `x` in row-major order, one int64 array per axis.
+ * Blocks of the input count their nonzero elements in parallel; a running sum in block order
+ * places each block's indices, which are written without branching on the elements.
+ */
+std::vector<NDArray> nonzero(const NDArray& x);
+
 } // namespace pyst

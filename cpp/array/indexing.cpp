@@ -12,12 +12,17 @@
 #include "array/indexing.hpp"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cstdlib>
 #include <cstring>
 #include <numeric>
 #include <string>
 #include <utility>
 
+#include <arm_neon.h>
+
+#include "array/cast.hpp"
 #include "array/iterate.hpp"
 #include "base/error.hpp"
 #include "base/thread_pool.hpp"
@@ -941,6 +946,139 @@ IndexFault Selection::scatter(char* base, const char* value, bool scalar, std::i
         blocks.run(body);
     }
     return {};
+}
+
+/** For each pattern of eight flags, the positions of its set flags, in order. */
+constexpr std::array<std::array<std::uint8_t, 8>, 256> kSetBits = [] {
+    std::array<std::array<std::uint8_t, 8>, 256> t{};
+    for (unsigned m = 0; m < 256; ++m) {
+        unsigned c = 0;
+        for (unsigned b = 0; b < 8; ++b) {
+            if (m & (1U << b)) {
+                t[m][c++] = static_cast<std::uint8_t>(b);
+            }
+        }
+    }
+    return t;
+}();
+
+std::vector<NDArray> nonzero(const NDArray& x) {
+    NDArray flags = x;
+    if (x.dtype() != DType::Bool || !x.c_contiguous()) {
+        WarningFlags ignored;
+        flags = cast(x, DType::Bool, ignored);
+    }
+    const auto* p = reinterpret_cast<const std::uint8_t*>(flags.data());
+    const std::int64_t n = flags.size();
+    const auto nd = static_cast<std::size_t>(std::max(1, x.ndim()));
+    const Shape shape = x.ndim() == 0 ? Shape{1} : x.shape();
+    const std::int64_t row = shape[nd - 1];
+    const std::int64_t blocks = (n + kBlockElements - 1) / kBlockElements;
+    std::vector<std::int64_t> starts(static_cast<std::size_t>(blocks) + 1, 0);
+    const bool parallel = n >= kSerialElements;
+    auto count = [&](std::int64_t b) {
+        const std::int64_t first = b * kBlockElements, last = std::min(n, first + kBlockElements);
+        std::int64_t c = 0;
+        for (std::int64_t k = first; k < last; ++k) {
+            c += p[k];
+        }
+        starts[static_cast<std::size_t>(b) + 1] = c;
+    };
+    if (parallel) {
+        parallel_for(blocks, count);
+    } else {
+        for (std::int64_t b = 0; b < blocks; ++b) {
+            count(b);
+        }
+    }
+    std::partial_sum(starts.begin(), starts.end(), starts.begin());
+    const std::int64_t total = starts.back();
+    std::vector<NDArray> out;
+    std::vector<std::int64_t*> dst;
+    for (std::size_t d = 0; d < nd; ++d) {
+        out.push_back(NDArray::allocate(DType::Int64, {total}));
+        dst.push_back(reinterpret_cast<std::int64_t*>(out.back().data()));
+    }
+    auto place = [&](std::int64_t b) {
+        const std::int64_t first = b * kBlockElements;
+        std::int64_t pos = starts[static_cast<std::size_t>(b)];
+        const std::int64_t end = starts[static_cast<std::size_t>(b) + 1];
+        if (pos == end) {
+            return;
+        }
+        // Past the block's last nonzero element every write would land on the next block's first
+        // position, so the walk stops there.
+        std::int64_t last = std::min(n, first + kBlockElements);
+        while (p[last - 1] == 0) {
+            --last;
+        }
+        if (nd == 1) {
+            std::int64_t* o = dst[0];
+            std::int64_t k = first;
+            // Eight flags at a time: their bit pattern selects the offsets of the set flags from
+            // a table, and eight indices are stored while that cannot reach past the block.
+            const int8x8_t shifts = {0, 1, 2, 3, 4, 5, 6, 7};
+            for (; k + 8 <= last && pos + 8 <= end; k += 8) {
+                uint8x8_t v = vshl_u8(vld1_u8(p + k), shifts);
+                const unsigned bits = vaddv_u8(v);
+                const std::uint8_t* t = kSetBits[bits].data();
+                const int64x2_t base = vdupq_n_s64(k);
+                uint16x8_t wide = vmovl_u8(vld1_u8(t));
+                uint32x4_t low = vmovl_u16(vget_low_u16(wide)),
+                           high = vmovl_u16(vget_high_u16(wide));
+                std::int64_t* q = o + pos;
+                vst1q_s64(q, vaddq_s64(base, vreinterpretq_s64_u64(vmovl_u32(vget_low_u32(low)))));
+                vst1q_s64(q + 2,
+                          vaddq_s64(base, vreinterpretq_s64_u64(vmovl_u32(vget_high_u32(low)))));
+                vst1q_s64(q + 4,
+                          vaddq_s64(base, vreinterpretq_s64_u64(vmovl_u32(vget_low_u32(high)))));
+                vst1q_s64(q + 6,
+                          vaddq_s64(base, vreinterpretq_s64_u64(vmovl_u32(vget_high_u32(high)))));
+                pos += std::popcount(bits);
+            }
+            for (; k < last; ++k) {
+                o[pos] = k;
+                pos += p[k];
+            }
+            return;
+        }
+        // Runs along the last axis: the outer coordinates are constant within a run.
+        Shape index(nd, 0);
+        std::int64_t rest = first;
+        for (std::size_t d = nd; d-- > 0;) {
+            index[d] = rest % shape[d];
+            rest /= shape[d];
+        }
+        std::int64_t k = first;
+        while (k < last) {
+            const std::int64_t j0 = index[nd - 1];
+            const std::int64_t run = std::min(row - j0, last - k);
+            std::int64_t* o = dst[nd - 1];
+            for (std::int64_t j = 0; j < run; ++j) {
+                for (std::size_t d = 0; d + 1 < nd; ++d) {
+                    dst[d][pos] = index[d];
+                }
+                o[pos] = j0 + j;
+                pos += p[k + j];
+            }
+            k += run;
+            index[nd - 1] = 0;
+            for (std::size_t d = nd - 1; d-- > 0;) {
+                if (++index[d] < shape[d]) {
+                    break;
+                }
+                index[d] = 0;
+            }
+        }
+    };
+    if (parallel) {
+        parallel_for(blocks, place);
+    } else {
+        for (std::int64_t b = 0; b < blocks; ++b) {
+            place(b);
+        }
+    }
+    return out;
 }
 
 } // namespace pyst

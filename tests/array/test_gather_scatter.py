@@ -260,3 +260,21 @@ def test_long_string_reads_agree_with_threads(threads):
         pyst.set_num_threads(t)
         assert pyst.all(a == b)
         assert pyst.all(pyst.concat([a]) == b)
+
+
+@pytest.mark.parametrize("density", [0.0, 0.01, 0.5, 0.99, 1.0])
+@pytest.mark.parametrize(
+    "shape", [(1,), (7,), (65536 * 2 + 13,), (300, 501), (3, 70000), (4, 5, 6)]
+)
+def test_nonzero_against_numpy(density, shape):
+    a = np.random.default_rng(len(shape)).random(shape) < density
+    for given in (a, a.astype(np.float64) * 2.5):
+        got = pyst.nonzero(pyst.asarray(given))
+        want = np.nonzero(given)
+        assert len(got) == len(want)
+        for g, w in zip(got, want, strict=True):
+            assert np.array_equal(g.to_numpy(), w)
+    if a.ndim > 1:
+        flipped = pyst.asarray(np.ascontiguousarray(a.T)).T
+        for g, w in zip(pyst.nonzero(flipped), np.nonzero(a), strict=True):
+            assert np.array_equal(g.to_numpy(), w)
