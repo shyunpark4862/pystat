@@ -27,12 +27,14 @@ namespace {
 constexpr std::int64_t kSplitLength = std::int64_t{1} << 15;
 
 /** Groups per block of a pass of a long row: as many as `cap` (wider blocks read and write longer
- * runs of each strided line), as few as 8 (128 or more bytes, whole cache lines), and few enough
- * for about four blocks per thread. The blocks only distribute the work. */
+ * runs of each strided line) and few enough for about four blocks per thread, down to 2 (rows
+ * short enough to need narrow blocks stay in the caches, where short runs cost little: 2^15
+ * points at ten threads take 49 instead of 75 us with 8 at least). The blocks only distribute
+ * the work. */
 std::int64_t split_width(std::int64_t groups, std::int64_t cap) {
     std::int64_t want = 4 * static_cast<std::int64_t>(num_threads());
     std::int64_t w = cap;
-    while (w > 8 && (groups + w - 1) / w < want) {
+    while (w > 2 && (groups + w - 1) / w < want) {
         w /= 2;
     }
     return w;
