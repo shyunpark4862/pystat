@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: MIT
 /**
  * @file
- * Real float64 functions whose platform versions miss the accuracy contract of
- * contracts/array.toml: tan.
+ * Real functions whose platform versions miss the accuracy contract of contracts/array.toml (tan
+ * of float64) or are slower than a vectorized evaluation in float64 (sin, cos and tanh of float32).
  */
 
 #pragma once
 
+#include <bit>
 #include <cmath>
 #include <cstdint>
 
@@ -99,5 +100,124 @@ inline double tan_f64_large(double x) {
 inline double tan_f64(double x) {
     return tan_f64_is_large(x) ? tan_f64_large(x) : tan_f64_reduced(x);
 }
+
+// ---------------------------------------------------------------------------------------------
+// float32 sin, cos and tanh, evaluated in float64 and rounded once.
+//
+// The float64 value is within about 3e-9 relative of the true one, so the float32 result is
+// within 0.55 ulp. The fast paths are free of branches and of integer conversions of arguments
+// they do not handle, so that the loops vectorize them; the rare arguments are replaced
+// afterwards (loops::HasRareCases).
+
+/** pi / 2 = kF32HalfPi1 + kF32HalfPi2 + kF32HalfPi3: the first two parts have 33 bits, so that
+ * k times either is exact for k < 2^20 (computed with mpmath at 300 bits). */
+inline constexpr double kF32HalfPi1 = 0x1.921fb54400000p+0;
+inline constexpr double kF32HalfPi2 = 0x1.0b4611a600000p-34;
+inline constexpr double kF32HalfPi3 = 0x1.3198a2e037073p-69;
+
+/** Below this magnitude the float32 sine and cosine reduce their argument themselves. */
+inline constexpr double kF32TrigLimit = 0x1p19;
+
+/**
+ * sin (Odd) or cos of x for |x| < kF32TrigLimit: x - k pi / 2 by Cody and Waite's reduction
+ * (Cody and Waite, Software Manual for the Elementary Functions, 1980, chapter 8), exact in the
+ * first two steps, then the Taylor polynomials of sin and cos on [-pi / 4, pi / 4] (the sine to
+ * r^9, error below r^11 / 11!; the cosine to r^10, error below r^12 / 12!) chosen by the
+ * quadrant k mod 4.
+ */
+template <bool Sine>
+inline double trig_f32_reduced(double x) {
+    const double k = std::nearbyint(x * kTwoOverPi);
+    double r = std::fma(-k, kF32HalfPi1, x);
+    r = std::fma(-k, kF32HalfPi2, r);
+    r = std::fma(-k, kF32HalfPi3, r);
+    const double z = r * r;
+    const double s =
+        std::fma(r * z,
+                 std::fma(z, std::fma(z, std::fma(z, 1.0 / 362880.0, -1.0 / 5040.0), 1.0 / 120.0),
+                          -1.0 / 6.0),
+                 r);
+    const double c = std::fma(
+        z,
+        std::fma(z,
+                 std::fma(z,
+                          std::fma(z, std::fma(z, -1.0 / 3628800.0, 1.0 / 40320.0), -1.0 / 720.0),
+                          1.0 / 24.0),
+                 -0.5),
+        1.0);
+    // The quadrant in floating point: k - 4 floor(k / 4) is exact for these k.
+    const double q = (Sine ? k : k + 1.0) - 4.0 * std::floor((Sine ? k : k + 1.0) * 0.25);
+    const double v = (q == 1.0 || q == 3.0) ? c : s;
+    const double result = q >= 2.0 ? -v : v;
+    // A zero keeps its sign: the reduction gives +0 for -0.
+    return x == 0.0 ? (Sine ? x : 1.0) : result;
+}
+
+struct SinF32 {
+    float operator()(float v) const { return rare(v) ? slow(v) : fast(v); }
+    float fast(float v) const {
+        const double x = static_cast<double>(v);
+        // Arguments outside the reduction's range take the value of 0 here and are replaced.
+        const double a = std::fabs(x) < kF32TrigLimit ? x : 0.0;
+        return static_cast<float>(trig_f32_reduced<true>(a));
+    }
+    bool rare(float v) const { return !(std::fabs(static_cast<double>(v)) < kF32TrigLimit); }
+    float slow(float v) const { return static_cast<float>(std::sin(static_cast<double>(v))); }
+};
+
+struct CosF32 {
+    float operator()(float v) const { return rare(v) ? slow(v) : fast(v); }
+    float fast(float v) const {
+        const double x = static_cast<double>(v);
+        const double a = std::fabs(x) < kF32TrigLimit ? x : 0.0;
+        return static_cast<float>(trig_f32_reduced<false>(a));
+    }
+    bool rare(float v) const { return !(std::fabs(static_cast<double>(v)) < kF32TrigLimit); }
+    float slow(float v) const { return static_cast<float>(std::cos(static_cast<double>(v))); }
+};
+
+/** ln 2 = kLn2Hi + kLn2Lo (mpmath at 300 bits); kLn2Hi has 35 bits, so that m kLn2Hi is exact
+ * for |m| < 2^18. */
+inline constexpr double kLn2Hi = 0x1.62e42fefa0000p-1;
+inline constexpr double kLn2Lo = 0x1.cf79abc9e3b3ap-40;
+
+/** From this magnitude on, tanh rounds to 1 in float32. */
+inline constexpr double kF32TanhLimit = 9.1;
+
+/**
+ * tanh(x) for float32 arguments with |x| < kF32TanhLimit: E / (E + 2) with E = expm1(2 |x|) =
+ * 2^m expm1(t) + (2^m - 1), where t = 2 |x| - m ln 2 lies in [-ln 2 / 2, ln 2 / 2] and expm1(t)
+ * is its Taylor polynomial to t^8 (error below 3e-10 relative). Both terms of E are of one sign
+ * for m >= 1 up to a factor of 2.5, so the sum loses at most two bits.
+ */
+inline double tanh_f32_reduced(double x) {
+    const double y = 2.0 * std::fabs(x);
+    const double m = std::nearbyint(y * 0x1.71547652b82fep0);
+    const double t = std::fma(-m, kLn2Lo, std::fma(-m, kLn2Hi, y));
+    double p = 1.0 / 40320.0;
+    p = std::fma(p, t, 1.0 / 5040.0);
+    p = std::fma(p, t, 1.0 / 720.0);
+    p = std::fma(p, t, 1.0 / 120.0);
+    p = std::fma(p, t, 1.0 / 24.0);
+    p = std::fma(p, t, 1.0 / 6.0);
+    p = std::fma(p, t, 0.5);
+    const double em1 = std::fma(p * t, t, t);
+    // 2^m from its bits; m is at most 27 here.
+    const auto bits = static_cast<std::uint64_t>(static_cast<std::int64_t>(m) + 1023) << 52;
+    const double scale = std::bit_cast<double>(bits);
+    const double e = std::fma(scale, em1, scale - 1.0);
+    return std::copysign(e / (e + 2.0), x);
+}
+
+struct TanhF32 {
+    float operator()(float v) const { return rare(v) ? slow(v) : fast(v); }
+    float fast(float v) const {
+        const double x = static_cast<double>(v);
+        const double a = std::fabs(x) < kF32TanhLimit ? x : 0.0;
+        return static_cast<float>(tanh_f32_reduced(a));
+    }
+    bool rare(float v) const { return !(std::fabs(static_cast<double>(v)) < kF32TanhLimit); }
+    float slow(float v) const { return std::isnan(v) ? v : std::copysign(1.0F, v); }
+};
 
 } // namespace pyst::detail

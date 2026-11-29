@@ -209,9 +209,17 @@ const UnaryLoop* float_unary(Unary op) {
     case Unary::Cbrt:
         return &kUnaryLoop<C, C, Cbrt, kLibm>;
     case Unary::Sin:
-        return &kUnaryLoop<C, C, Sin, kLibm>;
+        if constexpr (std::is_same_v<C, float>) {
+            return &kUnaryLoop<C, C, SinF32, kLibm>;
+        } else {
+            return &kUnaryLoop<C, C, Sin, kLibm>;
+        }
     case Unary::Cos:
-        return &kUnaryLoop<C, C, Cos, kLibm>;
+        if constexpr (std::is_same_v<C, float>) {
+            return &kUnaryLoop<C, C, CosF32, kLibm>;
+        } else {
+            return &kUnaryLoop<C, C, Cos, kLibm>;
+        }
     case Unary::Tan:
         if constexpr (std::is_same_v<C, double>) {
             return &kUnaryLoop<C, C, TanF64, kLibm>;
@@ -229,7 +237,11 @@ const UnaryLoop* float_unary(Unary op) {
     case Unary::Cosh:
         return &kUnaryLoop<C, C, Cosh, kLibm>;
     case Unary::Tanh:
-        return &kUnaryLoop<C, C, Tanh, kLibm>;
+        if constexpr (std::is_same_v<C, float>) {
+            return &kUnaryLoop<C, C, TanhF32, kLibm>;
+        } else {
+            return &kUnaryLoop<C, C, Tanh, kLibm>;
+        }
     case Unary::Asinh:
         return &kUnaryLoop<C, C, Asinh, kLibm>;
     case Unary::Acosh:
