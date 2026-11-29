@@ -35,9 +35,6 @@ _NO_MESSAGE = {"nb::python_error", "la::PythonErrorPending", "PythonErrorPending
 _PREFIX = re.compile(r"^(\{\}|[A-Za-z_][\w.]*)(\(\))?: ")
 
 # Messages exempt from the format, keyed by file and the start of the template, with the reason.
-# Internal invariants are not user errors; they should become assertions, not user-facing
-# exceptions, and stay listed here until then.
-_INVARIANT = "internal invariant, not a user error; it should be an assertion"
 EXEMPT: dict[tuple[str, str], str] = {
     ("cpp/array/string_heap.cpp", "string: too many string blocks"): (
         "a capacity limit of the string heap (2^32 data blocks) that no argument changes"
