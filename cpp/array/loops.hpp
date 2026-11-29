@@ -118,6 +118,27 @@ concept HasBlock = requires(const Op op, const C* a, const C* b, R* out, std::in
     op.block(a, n, b, n, out, n);
 };
 
+/**
+ * The step dispatch of a `block`: `run.template operator()<A, B>(start, m)` for consecutive
+ * chunks [start, start + m) of the n elements, at most `chunk` long, with A and B the steps of
+ * the two operands as template arguments (at most one of a_step and b_step is 0), so that each
+ * combination compiles to its own loop.
+ */
+template <class Run>
+void for_block_steps(std::int64_t a_step, std::int64_t b_step, std::int64_t n, std::int64_t chunk,
+                     Run&& run) {
+    for (std::int64_t start = 0; start < n; start += chunk) {
+        const std::int64_t m = std::min(chunk, n - start);
+        if (a_step != 0 && b_step != 0) {
+            run.template operator()<1, 1>(start, m);
+        } else if (a_step == 0) {
+            run.template operator()<0, 1>(start, m);
+        } else {
+            run.template operator()<1, 0>(start, m);
+        }
+    }
+}
+
 template <class C, class R, class Op>
 void binary_contiguous(const C* a, const C* b, R* out, std::int64_t n) {
     const Op op{};

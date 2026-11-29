@@ -224,16 +224,7 @@ void complex_multiply_block(const std::complex<P>* a, std::int64_t a_step, const
             std::memcpy(out + start, buffer, static_cast<std::size_t>(m) * sizeof(std::complex<P>));
         }
     };
-    for (std::int64_t start = 0; start < n; start += kChunk) {
-        const std::int64_t m = std::min(kChunk, n - start);
-        if (a_step != 0 && b_step != 0) {
-            run.template operator()<1, 1>(start, m);
-        } else if (a_step == 0) {
-            run.template operator()<0, 1>(start, m);
-        } else {
-            run.template operator()<1, 0>(start, m);
-        }
-    }
+    loops::for_block_steps(a_step, b_step, n, kChunk, run);
 }
 
 struct Multiply {
@@ -316,16 +307,7 @@ void floor_division_block(const T* a, std::int64_t a_step, const T* b, std::int6
             }
         }
     };
-    for (std::int64_t start = 0; start < n; start += kChunk) {
-        const std::int64_t m = std::min(kChunk, n - start);
-        if (a_step != 0 && b_step != 0) {
-            run.template operator()<1, 1>(start, m);
-        } else if (a_step == 0) {
-            run.template operator()<0, 1>(start, m);
-        } else {
-            run.template operator()<1, 0>(start, m);
-        }
-    }
+    loops::for_block_steps(a_step, b_step, n, kChunk, run);
 }
 
 template <class T>

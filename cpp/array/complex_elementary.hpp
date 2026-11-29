@@ -12,6 +12,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <cstdint>
@@ -20,6 +21,7 @@
 
 #include <arm_neon.h>
 
+#include "array/loops.hpp"
 #include "array/real_math.hpp"
 
 namespace pyst::detail {
@@ -638,14 +640,10 @@ void complex_divide_run(const std::complex<double>* a, const std::complex<double
 inline void complex_divide_block(const std::complex<double>* a, std::int64_t a_step,
                                  const std::complex<double>* b, std::int64_t b_step,
                                  std::complex<double>* out, std::int64_t n) {
-    namespace ce = complex_elementary;
-    if (a_step != 0 && b_step != 0) {
-        ce::complex_divide_run<1, 1>(a, b, out, n);
-    } else if (a_step == 0) {
-        ce::complex_divide_run<0, 1>(a, b, out, n);
-    } else {
-        ce::complex_divide_run<1, 0>(a, b, out, n);
-    }
+    loops::for_block_steps(a_step, b_step, n, std::max<std::int64_t>(n, 1),
+                           [&]<int A, int B>(std::int64_t, std::int64_t m) {
+                               complex_elementary::complex_divide_run<A, B>(a, b, out, m);
+                           });
 }
 
 } // namespace pyst::detail
