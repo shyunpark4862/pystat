@@ -388,3 +388,30 @@ def test_large_calls_from_several_threads():
     for t in threads:
         t.join()
     assert results == [expected] * 4
+
+
+@pytest.mark.parametrize(
+    "source, dtype, text",
+    [
+        (np.array([1.5, 2.0]), "int32", "1 of 2 values had a fractional part"),
+        (np.array([1e300, 1.0]), "float32", "1 of 2 values were outside the range"),
+        (np.array([2**62 + 1]), "float64", "1 of 1 integers had more digits"),
+        (np.array([300, 1]), "uint8", "1 of 2 values were out of range and wrapped"),
+        (np.array([1 + 1j]), "float64", "1 of 1 values had a nonzero imaginary part"),
+    ],
+)
+def test_cast_warnings_name_the_kind_of_loss(source, dtype, text):
+    with pytest.warns(pyst.warnings.CastWarning, match=f"^astype: {re.escape(text)}"):
+        pyst.asarray(source).astype(dtype)
+
+
+def test_text_cast_warnings_name_the_result():
+    s = pyst.array(["x", "1"])
+    with pytest.warns(
+        pyst.warnings.CastWarning, match="could not be read as numbers and became nan"
+    ):
+        s.astype(pyst.float64)
+    with pytest.warns(pyst.warnings.CastWarning, match="and became 0$"):
+        s.astype(pyst.int64)
+    with pytest.warns(pyst.warnings.CastWarning, match="and became False$"):
+        s.astype(pyst.bool)

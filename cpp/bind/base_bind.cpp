@@ -13,6 +13,7 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/string.h>
 
+#include "array/cast.hpp"
 #include "base/dtype.hpp"
 #include "base/error.hpp"
 #include "base/thread_pool.hpp"
@@ -143,7 +144,12 @@ void emit_warnings(const char* function, const WarningFlags& flags,
         if (count == 0) {
             continue;
         }
-        const WarningText& t = text[static_cast<std::size_t>(i)];
+        WarningText t = text[static_cast<std::size_t>(i)];
+        if (i == static_cast<int>(Warning::Cast) && flags.cast_losses != 0) {
+            // The kind of loss the casts recorded names the loss more precisely.
+            auto [what, handled] = cast_warning_text(flags);
+            t = {what, handled};
+        }
         std::string message = std::string(function) + ": " + std::to_string(count) + " of " +
                               std::to_string(flags.total) + " " + (t.what ? t.what : "values") +
                               " " + (t.handled ? t.handled : "");

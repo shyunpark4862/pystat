@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cctype>
 #include <cfenv>
 #include <charconv>
@@ -643,10 +644,78 @@ void string_cast_into(const NDArray& source, const NDArray& target, WarningFlags
         total_failed += f;
     }
     flags.add(Warning::Cast, total_failed);
+    if (total_failed > 0) {
+        note_cast_loss(flags, DType::String, target.dtype());
+    }
     flags.total += target.size();
 }
 
 } // namespace
+
+std::optional<CastLoss> cast_loss(DType from, DType to) {
+    const char f = info(from).kind, t = info(to).kind;
+    const bool to_int = t == 'u' || t == 'i';
+    if (from == DType::String) {
+        return to == DType::Bool ? CastLoss::TextFalse
+               : to_int          ? CastLoss::TextZero
+               : t == 'T'        ? std::nullopt
+                                 : std::optional<CastLoss>(CastLoss::TextNan);
+    }
+    if (from == to || t == 'b' || t == 'T') {
+        return std::nullopt;
+    }
+    if (f == 'c') {
+        if (t == 'c') {
+            return CastLoss::Range;
+        }
+        // Complex to a narrower real or to an integer loses in two ways at once.
+        return t == 'f' && info(to).bits >= info(from).bits
+                   ? std::optional<CastLoss>(CastLoss::Imaginary)
+                   : std::nullopt;
+    }
+    if (f == 'f') {
+        return to_int ? CastLoss::Fraction : CastLoss::Range;
+    }
+    return to_int ? CastLoss::Wrap : CastLoss::Precision;
+}
+
+void note_cast_loss(WarningFlags& flags, CastLoss loss) {
+    flags.cast_losses |= static_cast<std::uint8_t>(1u << static_cast<unsigned>(loss));
+}
+
+void note_cast_loss(WarningFlags& flags, DType from, DType to) {
+    if (std::optional<CastLoss> loss = cast_loss(from, to)) {
+        note_cast_loss(flags, *loss);
+    }
+}
+
+std::pair<const char*, const char*> cast_warning_text(const WarningFlags& flags) {
+    if (std::popcount(flags.cast_losses) != 1) {
+        return {kCastWhat, kCastHandled};
+    }
+    switch (static_cast<CastLoss>(std::countr_zero(flags.cast_losses))) {
+    case CastLoss::Range:
+        return {"values were outside the range of the narrower dtype",
+                "and became infinite or zero"};
+    case CastLoss::Precision:
+        return {"integers had more digits than the floating-point dtype holds",
+                "and were rounded to the nearest value"};
+    case CastLoss::Fraction:
+        return {"values had a fractional part, were out of range or were not finite",
+                "and were truncated toward zero, saturated, or set to 0 for nan"};
+    case CastLoss::Wrap:
+        return {"values were out of range", "and wrapped around (two's complement)"};
+    case CastLoss::Imaginary:
+        return {"values had a nonzero imaginary part", "and it was dropped"};
+    case CastLoss::TextNan:
+        return {"texts could not be read as numbers", "and became nan"};
+    case CastLoss::TextZero:
+        return {"texts could not be read as integers in range", "and became 0"};
+    case CastLoss::TextFalse:
+        return {"texts were neither \"true\" nor \"false\"", "and became False"};
+    }
+    return {kCastWhat, kCastHandled};
+}
 
 CastLoop cast_loop(DType from, DType to) {
     return kCastTable[static_cast<std::size_t>(to)][static_cast<std::size_t>(from)];
@@ -756,8 +825,12 @@ NDArray convert_foreign(ForeignType from, const char* data, const Shape& shape,
         break;
     }
     NDArray out = NDArray::allocate(foreign_target(from), shape);
+    const std::int64_t before = flags.count(Warning::Cast);
     run_cast(kernel, out, data, itemsize, strides, strides == contiguous_strides(shape, itemsize),
              flags);
+    if (flags.count(Warning::Cast) > before) {
+        note_cast_loss(flags, CastLoss::Wrap);
+    }
     return out;
 }
 
@@ -766,9 +839,13 @@ void cast_into(const NDArray& source, const NDArray& target, WarningFlags& flags
         string_cast_into(source, target, flags);
         return;
     }
+    const std::int64_t before = flags.count(Warning::Cast);
     run_cast(cast_loop(source.dtype(), target.dtype()), target, source.data(), source.itemsize(),
              broadcast_strides(source, target.shape()),
              source.shape() == target.shape() && source.c_contiguous(), flags);
+    if (flags.count(Warning::Cast) > before) {
+        note_cast_loss(flags, source.dtype(), target.dtype());
+    }
 }
 
 NDArray cast(const NDArray& source, DType to, WarningFlags& flags) {

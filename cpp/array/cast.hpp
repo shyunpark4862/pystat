@@ -7,6 +7,10 @@
 
 #pragma once
 
+#include <cstdint>
+#include <optional>
+#include <utility>
+
 #include "array/ndarray.hpp"
 #include "base/warnings.hpp"
 
@@ -56,7 +60,37 @@ NDArray convert_foreign(ForeignType from, const char* data, const Shape& shape,
 /** Work per element of a conversion, in the units of strided_loop. */
 inline constexpr std::int64_t kCastCost = 1;
 
-/** The warning text of casts, for emit_warnings. */
+/**
+ * The kinds of information a cast loses (conventions sections 4.2 and 4.4), which name the loss
+ * in a CastWarning.
+ */
+enum class CastLoss : std::uint8_t {
+    Range,     ///< Between floating-point dtypes: a value outside the narrower range.
+    Precision, ///< Integer to floating point: an integer beyond the exactly representable ones.
+    Fraction,  ///< Real to integer: a fraction, a value out of range, nan or inf.
+    Wrap,      ///< Integer to a narrower integer: a value out of range.
+    Imaginary, ///< Complex to real: a nonzero imaginary part.
+    TextNan,   ///< Text to a real or complex dtype: unreadable text.
+    TextZero,  ///< Text to an integer dtype: unreadable or out-of-range text.
+    TextFalse, ///< Text to bool: text other than "true" and "false".
+};
+
+/** The kind of loss of a cast from `from` to `to`, if a cast between them has a single kind. */
+std::optional<CastLoss> cast_loss(DType from, DType to);
+
+/** Record in `flags` that values changed by a loss of kind `loss`. */
+void note_cast_loss(WarningFlags& flags, CastLoss loss);
+
+/** Record in `flags` that values changed by the cast from `from` to `to` (see cast_loss). */
+void note_cast_loss(WarningFlags& flags, DType from, DType to);
+
+/**
+ * The text of a CastWarning, for emit_warnings: what the affected values are and how they were
+ * handled. A single recorded kind of loss is named; several, or none, give the general text.
+ */
+std::pair<const char*, const char*> cast_warning_text(const WarningFlags& flags);
+
+/** The general text of a CastWarning, used where the kind of loss is not recorded. */
 inline constexpr const char* kCastWhat = "values could not be represented exactly";
 inline constexpr const char* kCastHandled = "and were converted by the documented casting rule";
 

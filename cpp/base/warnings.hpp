@@ -26,6 +26,9 @@ inline constexpr int kNumWarnings = 5;
 struct WarningFlags {
     std::array<std::int64_t, kNumWarnings> counts{};
     std::int64_t total = 0;
+    /** The kinds of loss behind the Cast count, one bit per CastLoss (array/cast.hpp), when
+     * the code that counted them knows the kind; the message names a single kind. */
+    std::uint8_t cast_losses = 0;
 
     /** Add `n` affected elements to class `w`. */
     void add(Warning w, std::int64_t n = 1) { counts[static_cast<std::size_t>(w)] += n; }
@@ -39,6 +42,7 @@ struct WarningFlags {
             counts[i] += other.counts[i];
         }
         total += other.total;
+        cast_losses |= other.cast_losses;
     }
 
     /** True when some class has a nonzero count. */
