@@ -38,12 +38,14 @@ public:
     NDArray() = default;
 
     /**
-     * A new C-contiguous array whose contents are unspecified.
+     * A new C-contiguous array whose contents are unspecified, or zero when `zeroed`; `written`
+     * as for Buffer::allocate.
      *
      * @throws ValueError when the shape has a negative extent, too many dimensions, or more
      *         elements than fit in memory.
      */
-    static NDArray allocate(DType dtype, const Shape& shape, bool zeroed = false);
+    static NDArray allocate(DType dtype, const Shape& shape, bool zeroed = false,
+                            bool written = false);
 
     /** A view of external memory. */
     static NDArray view_of(BufferRef buffer, std::int64_t offset, DType dtype, Shape shape,

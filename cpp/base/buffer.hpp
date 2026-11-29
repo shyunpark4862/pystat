@@ -26,7 +26,7 @@ class BufferRef;
  * goes away.
  *
  * The common buffer costs one allocation: the header and the data share one block from the
- * system allocator. Large zeroed buffers take their data from fresh pages instead, and wrapped
+ * system allocator. Large zeroed buffers take their data from cleared pages instead, and wrapped
  * memory keeps its release function in a separate allocation; both are rare.
  */
 class Buffer {
@@ -35,11 +35,13 @@ public:
      * Allocate `bytes` bytes aligned to kAlignment.
      *
      * @param bytes   Size in bytes; zero gives a valid empty buffer.
-     * @param zeroed  Whether the memory must read as zero. Large zeroed buffers take fresh pages
-     *                from the operating system, which are already cleared, so they cost no writes.
+     * @param zeroed  Whether the memory must read as zero. Large zeroed buffers take pages that
+     *                the system has already cleared, so they cost no writes.
+     * @param written Whether the caller writes into a large zeroed buffer right away, which
+     *                selects the pages that are cheaper to touch.
      * @throws MemoryError when the allocation fails.
      */
-    static BufferRef allocate(std::size_t bytes, bool zeroed);
+    static BufferRef allocate(std::size_t bytes, bool zeroed, bool written = false);
 
     /**
      * Wrap memory owned elsewhere.
@@ -52,6 +54,27 @@ public:
     static BufferRef wrap(void* data, std::size_t bytes, bool writeable,
                           std::function<void()> release);
 
+    /** The memory a wrapped buffer describes. */
+    struct Memory {
+        void* data;
+        std::size_t bytes;
+        bool writeable;
+    };
+
+    /** Called once with the storage of a buffer made by wrap_in_place when it is destroyed. */
+    using StorageRelease = void (*)(void* storage);
+
+    /**
+     * Wrap memory owned elsewhere whose description lives in the buffer itself: one allocation
+     * holds the header and `storage_bytes` bytes of storage, aligned to kAlignment. `init(storage)`
+     * fills the storage and returns the memory; `release(storage)` runs when the buffer is
+     * destroyed. When `init` throws, nothing is released and the exception propagates.
+     *
+     * @throws MemoryError when the allocation fails.
+     */
+    template <class Init>
+    static BufferRef wrap_in_place(std::size_t storage_bytes, StorageRelease release, Init&& init);
+
     Buffer(const Buffer&) = delete;
     Buffer& operator=(const Buffer&) = delete;
 
@@ -62,7 +85,16 @@ public:
 private:
     friend class BufferRef;
 
-    enum class Kind : std::uint8_t { Heap, Mapped, External };
+    enum class Kind : std::uint8_t { Heap, Mapped, Zeroed, External, InPlace };
+
+    /** A header block with room for `storage_bytes` bytes after the header. */
+    static void* header_with_storage(std::size_t storage_bytes);
+    /** Return a block of header_with_storage. */
+    static void free_header(void* block) noexcept;
+    /** The storage of a header block. */
+    static void* storage_of(void* block) noexcept;
+    /** The buffer of an initialized header block. */
+    static BufferRef adopt_in_place(void* block, const Memory& memory, StorageRelease release);
 
     Buffer(void* data, std::size_t size, bool writeable, Kind kind)
         : data_(data), size_(size), writeable_(writeable), kind_(kind) {}
@@ -86,6 +118,7 @@ private:
     bool writeable_;
     Kind kind_;
     std::function<void()>* release_ = nullptr; ///< External buffers only.
+    StorageRelease storage_release_ = nullptr; ///< In-place buffers only.
 };
 
 /**
@@ -142,5 +175,18 @@ private:
 
     Buffer* p_ = nullptr;
 };
+
+template <class Init>
+BufferRef Buffer::wrap_in_place(std::size_t storage_bytes, StorageRelease release, Init&& init) {
+    void* block = header_with_storage(storage_bytes);
+    Memory memory;
+    try {
+        memory = init(storage_of(block));
+    } catch (...) {
+        free_header(block);
+        throw;
+    }
+    return adopt_in_place(block, memory, release);
+}
 
 } // namespace pyst

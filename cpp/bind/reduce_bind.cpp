@@ -273,9 +273,13 @@ void bind_reduce(nb::module_& m) {
                                 "; pass the arrays as one list or tuple, e.g. (a, b)");
             }
             nb::sequence items = nb::borrow<nb::sequence>(arrays);
+            // Lists and tuples expose their items directly; arrays are recognized by their type
+            // before the lookup of the sparse type.
+            const Py_ssize_t count = PySequence_Fast_GET_SIZE(arrays.ptr());
+            PyObject** item = PySequence_Fast_ITEMS(arrays.ptr());
             bool any_sparse = false;
-            for (nb::handle h : items) {
-                any_sparse = any_sparse || is_sparse(h);
+            for (Py_ssize_t i = 0; i < count; ++i) {
+                any_sparse = any_sparse || (array_ptr(item[i]) == nullptr && is_sparse(item[i]));
             }
             if (any_sparse) {
                 std::vector<sparse::SparseMatrix> parts;
@@ -294,10 +298,11 @@ void bind_reduce(nb::module_& m) {
                 return nb::cast(sparse::concat(parts, static_cast<int>(ax < 0 ? ax + 2 : ax)));
             }
             std::vector<NDArray> parts;
-            for (nb::handle h : items) {
-                parts.push_back(array_arg(h, "concat"));
+            parts.reserve(static_cast<std::size_t>(count));
+            for (Py_ssize_t i = 0; i < count; ++i) {
+                parts.push_back(array_arg(item[i], "concat"));
             }
-            return nb::cast(concat(parts, index_arg(axis, "concat", "axis"), "concat"));
+            return to_python(concat(parts, index_arg(axis, "concat", "axis"), "concat"));
         },
         nb::arg("arrays"), nb::kw_only(), nb::arg("axis") = 0,
         "Join arrays along an existing axis; the dtype is the promotion of the inputs.");

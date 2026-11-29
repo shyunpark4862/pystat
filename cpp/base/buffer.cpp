@@ -7,6 +7,7 @@
 #include "base/buffer.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -24,7 +25,12 @@ namespace pyst {
 namespace {
 
 // Zeroed buffers above this size come straight from the operating system, whose pages arrive
-// cleared, so they cost no writes. Other buffers of any size come from the system allocator,
+// cleared, so they cost no writes until they are touched. A zeroed buffer that its caller is
+// about to write into comes from calloc instead, whose pages arrive cleared and five times
+// cheaper to touch (eye of 3162 x 3162 writes one element per page: 0.33 ms against 1.7 ms), at
+// a fixed cost of about 0.3 ms per 80 MB that untouched mapped pages do not have. Large calloc
+// blocks are page-aligned; one that is not aligned to kAlignment is replaced by mapped pages.
+// Other buffers of any size come from the system allocator,
 // which reuses released pages: fresh mapped pages cost a fault on first touch (an 8 MB copy takes
 // 3 times as long into them).
 constexpr std::size_t kMappedThreshold = std::size_t{1} << 20;
@@ -112,12 +118,18 @@ void release_block(void* block, std::size_t units) {
 
 } // namespace
 
-BufferRef Buffer::allocate(std::size_t bytes, bool zeroed) {
+BufferRef Buffer::allocate(std::size_t bytes, bool zeroed, bool written) {
     static_assert(sizeof(Buffer) <= kHeaderBytes);
     if (zeroed && bytes >= kMappedThreshold) {
         void* header = aligned_block(kHeaderBytes);
         if (header == nullptr) {
             fail(bytes);
+        }
+        if (void* c = written ? std::calloc(1, bytes) : nullptr) {
+            if (reinterpret_cast<std::uintptr_t>(c) % kAlignment == 0) {
+                return BufferRef(::new (header) Buffer(c, bytes, true, Kind::Zeroed));
+            }
+            std::free(c);
         }
         void* p = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
         if (p == MAP_FAILED) {
@@ -156,6 +168,28 @@ BufferRef Buffer::wrap(void* data, std::size_t bytes, bool writeable,
     return BufferRef(b);
 }
 
+void* Buffer::header_with_storage(std::size_t storage_bytes) {
+    void* block = aligned_block(kHeaderBytes + std::max<std::size_t>(storage_bytes, 1));
+    if (block == nullptr) {
+        fail(kHeaderBytes + storage_bytes);
+    }
+    return block;
+}
+
+void Buffer::free_header(void* block) noexcept {
+    std::free(block);
+}
+
+void* Buffer::storage_of(void* block) noexcept {
+    return static_cast<char*>(block) + kHeaderBytes;
+}
+
+BufferRef Buffer::adopt_in_place(void* block, const Memory& memory, StorageRelease release) {
+    auto* b = ::new (block) Buffer(memory.data, memory.bytes, memory.writeable, Kind::InPlace);
+    b->storage_release_ = release;
+    return BufferRef(b);
+}
+
 void Buffer::destroy() noexcept {
     switch (kind_) {
     case Kind::Heap: {
@@ -166,6 +200,12 @@ void Buffer::destroy() noexcept {
     }
     case Kind::Mapped:
         munmap(data_, size_);
+        break;
+    case Kind::Zeroed:
+        std::free(data_);
+        break;
+    case Kind::InPlace:
+        storage_release_(storage_of(this));
         break;
     case Kind::External: {
         std::unique_ptr<std::function<void()>> release(release_);

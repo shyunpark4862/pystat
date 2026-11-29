@@ -13,6 +13,7 @@
 #include <cstring>
 #include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <nanobind/nanobind.h>
@@ -23,6 +24,7 @@
 #include "array/format.hpp"
 #include "array/ndarray.hpp"
 #include "array/spacing.hpp"
+#include "array/string_heap.hpp"
 #include "base/error.hpp"
 #include "bind/bindings.hpp"
 #include "bind/convert.hpp"
@@ -248,11 +250,12 @@ int get_buffer(PyObject* self, Py_buffer* view, int flags) {
                                            "strided buffer or export a copy made with x.copy()");
         return -1;
     }
-    auto* geometry = new Py_ssize_t[2 * static_cast<std::size_t>(a.ndim()) + 1];
-    for (int d = 0; d < a.ndim(); ++d) {
-        geometry[d] = static_cast<Py_ssize_t>(a.shape()[static_cast<std::size_t>(d)]);
-        geometry[a.ndim() + d] = static_cast<Py_ssize_t>(a.strides()[static_cast<std::size_t>(d)]);
-    }
+    // Shape and strides point into the array, which view->obj keeps alive and whose geometry
+    // never changes: an export allocates nothing.
+    static_assert(sizeof(Py_ssize_t) == sizeof(std::int64_t));
+    auto* shape = const_cast<Py_ssize_t*>(reinterpret_cast<const Py_ssize_t*>(a.shape().data()));
+    auto* strides =
+        const_cast<Py_ssize_t*>(reinterpret_cast<const Py_ssize_t*>(a.strides().data()));
     view->buf = a.data();
     view->obj = Py_NewRef(self);
     view->len = static_cast<Py_ssize_t>(a.size() * a.itemsize());
@@ -260,15 +263,11 @@ int get_buffer(PyObject* self, Py_buffer* view, int flags) {
     view->itemsize = static_cast<Py_ssize_t>(a.itemsize());
     view->format = (flags & PyBUF_FORMAT) == PyBUF_FORMAT ? const_cast<char*>(format) : nullptr;
     view->ndim = a.ndim();
-    view->shape = (flags & PyBUF_ND) == PyBUF_ND ? geometry : nullptr;
-    view->strides = wants_strides ? geometry + a.ndim() : nullptr;
+    view->shape = (flags & PyBUF_ND) == PyBUF_ND ? shape : nullptr;
+    view->strides = wants_strides ? strides : nullptr;
     view->suboffsets = nullptr;
-    view->internal = geometry;
+    view->internal = nullptr;
     return 0;
-}
-
-void release_buffer(PyObject*, Py_buffer* view) {
-    delete[] static_cast<Py_ssize_t*>(view->internal);
 }
 
 /** The array of `self`, which CPython passes to the slots of the ndarray type. */
@@ -416,7 +415,6 @@ PyGetSetDef g_properties[] = {
 std::vector<PyType_Slot> ndarray_slots() {
     std::vector<PyType_Slot> slots = {
         {Py_bf_getbuffer, reinterpret_cast<void*>(&get_buffer)},
-        {Py_bf_releasebuffer, reinterpret_cast<void*>(&release_buffer)},
         {Py_mp_subscript, reinterpret_cast<void*>(&subscript_slot)},
         {Py_mp_ass_subscript, reinterpret_cast<void*>(&assign_subscript_slot)},
         {Py_mp_length, reinterpret_cast<void*>(&length_slot)},
@@ -537,11 +535,22 @@ NDArray convert_foreign(const Py_buffer& view, const Shape& shape, const Shape& 
 }
 
 NDArray from_buffer(nb::handle obj) {
-    auto* view = new Py_buffer;
-    if (PyObject_GetBuffer(obj.ptr(), view, PyBUF_RECORDS_RO) != 0) {
-        delete view;
-        throw nb::python_error();
-    }
+    // The Py_buffer lives in the storage of the buffer that wraps its memory: one allocation.
+    Py_buffer* view = nullptr;
+    BufferRef buffer = Buffer::wrap_in_place(
+        sizeof(Py_buffer),
+        [](void* storage) {
+            nb::gil_scoped_acquire gil;
+            PyBuffer_Release(static_cast<Py_buffer*>(storage));
+        },
+        [&](void* storage) {
+            view = static_cast<Py_buffer*>(storage);
+            if (PyObject_GetBuffer(obj.ptr(), view, PyBUF_RECORDS_RO) != 0) {
+                throw nb::python_error();
+            }
+            return Buffer::Memory{view->buf, static_cast<std::size_t>(view->len),
+                                  view->readonly == 0};
+        });
     Shape shape, strides;
     for (int d = 0; d < view->ndim; ++d) {
         shape.push_back(view->shape ? view->shape[d] : view->len / view->itemsize);
@@ -554,35 +563,19 @@ NDArray from_buffer(nb::handle obj) {
         strides = contiguous_strides(shape, view->itemsize);
     }
     if (view->ndim == 0) {
-        PyBuffer_Release(view);
-        delete view;
         throw ValueError("asarray: a zero-dimensional buffer gives no array; pystat has no "
                          "zero-dimensional arrays");
     }
     DType dtype;
     if (!exact_format(*view, dtype)) {
         WarningFlags flags;
-        NDArray out;
-        try {
-            out = convert_foreign(*view, shape, strides, flags);
-        } catch (...) {
-            PyBuffer_Release(view);
-            delete view;
-            throw;
-        }
-        PyBuffer_Release(view);
-        delete view;
+        NDArray out = convert_foreign(*view, shape, strides, flags);
+        buffer.reset();
         emit_cast_warning("asarray", flags);
         return out;
     }
-    bool writeable = view->readonly == 0;
-    std::size_t length = static_cast<std::size_t>(view->len);
-    auto buffer = Buffer::wrap(view->buf, length, writeable, [view] {
-        nb::gil_scoped_acquire gil;
-        PyBuffer_Release(view);
-        delete view;
-    });
-    return NDArray::view_of(buffer, 0, dtype, shape, strides, writeable);
+    const bool writeable = view->readonly == 0;
+    return NDArray::view_of(std::move(buffer), 0, dtype, shape, strides, writeable);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -593,20 +586,49 @@ struct Discovery {
     bool any_bool = false, any_number = false, any_float = false, any_complex = false;
     bool any_str = false;
     bool int_overflow = false;
+    /** At least the UTF-8 bytes of all strings: 4 per code point, 1 for ASCII strings. */
+    std::uint64_t text_bound = 0;
 };
+
+/** An upper bound of the UTF-8 bytes of the str `o`. */
+std::uint64_t utf8_bound(PyObject* o) {
+    auto n = static_cast<std::uint64_t>(PyUnicode_GET_LENGTH(o));
+    return PyUnicode_IS_ASCII(o) ? n : 4 * n;
+}
 
 void discover(nb::handle obj, std::size_t depth, Discovery& d) {
     PyObject* o = obj.ptr();
     if (PyList_Check(o) || PyTuple_Check(o)) {
-        std::int64_t n = static_cast<std::int64_t>(PySequence_Size(o));
+        // Lists and tuples expose their items directly; no iterator is made.
+        const Py_ssize_t size = PySequence_Fast_GET_SIZE(o);
+        PyObject** items = PySequence_Fast_ITEMS(o);
+        auto n = static_cast<std::int64_t>(size);
         if (depth == d.shape.size()) {
             d.shape.push_back(n);
         } else if (depth > d.shape.size() || d.shape[depth] != n) {
             throw ValueError("array: the nested sequences are ragged (different lengths or "
                              "depths); give sequences of equal length at each depth");
         }
-        for (nb::handle item : nb::borrow<nb::sequence>(obj)) {
-            discover(item, depth + 1, d);
+        Py_ssize_t i = 0;
+        if (d.shape.size() == depth + 1) {
+            // Exact strings and floats, the common leaves, take one test each.
+            bool str = false, real = false;
+            for (; i < size; ++i) {
+                if (PyUnicode_CheckExact(items[i])) {
+                    str = true;
+                    d.text_bound += utf8_bound(items[i]);
+                } else if (PyFloat_CheckExact(items[i])) {
+                    real = true;
+                } else {
+                    break;
+                }
+            }
+            d.any_str = d.any_str || str;
+            d.any_number = d.any_number || real;
+            d.any_float = d.any_float || real;
+        }
+        for (; i < size; ++i) {
+            discover(nb::handle(items[i]), depth + 1, d);
         }
         return;
     }
@@ -633,6 +655,7 @@ void discover(nb::handle obj, std::size_t depth, Discovery& d) {
         break;
     case PyScalar::Str:
         d.any_str = true;
+        d.text_bound += utf8_bound(o);
         break;
     case PyScalar::None:
         throw TypeError("array: elements must be Python bool, int, float, complex or str, got " +
@@ -640,11 +663,27 @@ void discover(nb::handle obj, std::size_t depth, Discovery& d) {
     }
 }
 
-void fill(nb::handle obj, char*& p, DType dtype, WarningFlags& flags, StringHeap* heap) {
+/**
+ * Write the leaves of `obj` from `p` on. Strings go through `appender` when there is one (one
+ * block, without the heap's lock per string), otherwise to `heap`.
+ */
+void fill(nb::handle obj, char*& p, DType dtype, WarningFlags& flags, StringHeap* heap,
+          StringAppender* appender) {
     PyObject* o = obj.ptr();
     if (PyList_Check(o) || PyTuple_Check(o)) {
-        for (nb::handle item : nb::borrow<nb::sequence>(obj)) {
-            fill(item, p, dtype, flags, heap);
+        const Py_ssize_t size = PySequence_Fast_GET_SIZE(o);
+        PyObject** items = PySequence_Fast_ITEMS(o);
+        Py_ssize_t i = 0;
+        if (dtype == DType::Float64) {
+            // Exact floats into float64 need no casting rule.
+            for (; i < size && PyFloat_CheckExact(items[i]); ++i) {
+                const double v = PyFloat_AS_DOUBLE(items[i]);
+                std::memcpy(p, &v, sizeof(v));
+                p += sizeof(v);
+            }
+        }
+        for (; i < size; ++i) {
+            fill(nb::handle(items[i]), p, dtype, flags, heap, appender);
         }
         return;
     }
@@ -654,12 +693,25 @@ void fill(nb::handle obj, char*& p, DType dtype, WarningFlags& flags, StringHeap
         if (text == nullptr) {
             throw nb::python_error();
         }
-        StringElement e = heap->make(std::string_view(text, static_cast<std::size_t>(size)));
+        std::string_view view(text, static_cast<std::size_t>(size));
+        StringElement e = appender != nullptr ? appender->make(0, view) : heap->make(view);
         std::memcpy(p, &e, sizeof(e));
     } else {
         store_scalar(obj, dtype, p, flags, "array");
     }
     p += info(dtype).itemsize;
+}
+
+/** fill for strings: through one appender block when all of them fit one (4 GiB). */
+void fill_strings(nb::handle obj, char*& p, WarningFlags& flags, StringHeap& heap,
+                  std::uint64_t text_bound) {
+    if (text_bound < 0xffffffffULL) {
+        StringAppender appender(heap, 1);
+        fill(obj, p, DType::String, flags, &heap, &appender);
+        appender.publish();
+    } else {
+        fill(obj, p, DType::String, flags, &heap, nullptr);
+    }
 }
 
 NDArray array_from_python(nb::handle obj, nb::handle dtype_value) {
@@ -709,7 +761,7 @@ NDArray array_from_python(nb::handle obj, nb::handle dtype_value) {
     if (d.any_str && dtype != DType::String) {
         NDArray text = NDArray::allocate(DType::String, d.shape);
         char* q = text.data();
-        fill(obj, q, DType::String, flags, text.strings().get());
+        fill_strings(obj, q, flags, *text.strings(), d.text_bound);
         out = cast(text, dtype, flags);
         emit_cast_warning("array", flags);
         return out;
@@ -718,7 +770,11 @@ NDArray array_from_python(nb::handle obj, nb::handle dtype_value) {
         throw TypeError("array: numbers become strings only through astype; create the numeric "
                         "array first and convert it with .astype(pyst.string)");
     }
-    fill(obj, p, dtype, flags, out.strings().get());
+    if (dtype == DType::String) {
+        fill_strings(obj, p, flags, *out.strings(), d.text_bound);
+    } else {
+        fill(obj, p, dtype, flags, nullptr, nullptr);
+    }
     flags.total = out.size();
     emit_cast_warning("array", flags);
     return out;
@@ -859,7 +915,8 @@ NDArray eye(nb::handle n_value, nb::handle m_value, nb::handle k_value, nb::hand
     // Offsets beyond the matrix give no ones; clamp so that i + k cannot overflow.
     std::int64_t k = std::clamp<std::int64_t>(index_arg(k_value, "eye", "k"), -n, m);
     DType dtype = dtype_value.is_none() ? DType::Float64 : dtype_arg(dtype_value, "eye", "dtype");
-    NDArray out = NDArray::allocate(dtype, {n, m}, true);
+    // The diagonal is written into the zeros at once.
+    NDArray out = NDArray::allocate(dtype, {n, m}, true, true);
     WarningFlags flags;
     NDArray one = scalar_array(nb::int_(1), dtype, flags, "eye");
     std::int64_t item = out.itemsize();

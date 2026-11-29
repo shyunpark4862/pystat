@@ -68,7 +68,7 @@ Shape contiguous_strides(const Shape& shape, std::int64_t itemsize) {
     return strides;
 }
 
-NDArray NDArray::allocate(DType dtype, const Shape& shape, bool zeroed) {
+NDArray NDArray::allocate(DType dtype, const Shape& shape, bool zeroed, bool written) {
     std::int64_t n = shape_size(shape, "array");
     std::int64_t itemsize = info(dtype).itemsize;
     if (n > std::numeric_limits<std::int64_t>::max() / itemsize) {
@@ -76,7 +76,7 @@ NDArray NDArray::allocate(DType dtype, const Shape& shape, bool zeroed) {
                          "shape");
     }
     NDArray a;
-    a.buffer_ = Buffer::allocate(static_cast<std::size_t>(n * itemsize), zeroed);
+    a.buffer_ = Buffer::allocate(static_cast<std::size_t>(n * itemsize), zeroed, written);
     a.base_ = static_cast<char*>(a.buffer_->data());
     a.dtype_ = dtype;
     a.shape_ = shape;
