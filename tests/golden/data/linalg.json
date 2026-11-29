@@ -3982,32 +3982,32 @@
    {
     "head": [
      {
-      "float": "0x1.25a9e2a73358cp-6"
+      "float": "0x1.25a9e2a733574p-6"
      },
      {
-      "float": "0x1.542304b63d693p-8"
+      "float": "0x1.542304b63d8d4p-8"
      },
      {
-      "float": "-0x1.5509da9f35a1fp-8"
+      "float": "-0x1.5509da9f359cap-8"
      },
      {
-      "float": "0x1.79e7aee6e808ep-12"
+      "float": "0x1.79e7aee6e79dbp-12"
      },
      {
-      "float": "0x1.8d255d5276e66p-7"
+      "float": "0x1.8d255d52769ffp-7"
      },
      {
-      "float": "0x1.5ae4620df7ff6p-7"
+      "float": "0x1.5ae4620df802cp-7"
      },
      {
-      "float": "-0x1.86d1cc6c5f5a6p-9"
+      "float": "-0x1.86d1cc6c5fad2p-9"
      },
      {
-      "float": "0x1.6669a1a6fb664p-8"
+      "float": "0x1.6669a1a6fb719p-8"
      }
     ],
     "ndarray": "float64",
-    "sha256": "cfee5706b9cbf407793369febaf54b67d785e1642953812010525dc9aad7562e",
+    "sha256": "142c9f9d9107237bc8d81c03905618a8c9089006efff01523ef182586944f6b1",
     "shape": [
      3000,
      5
@@ -4020,51 +4020,51 @@
     ],
     "values": [
      {
-      "float": "0x1.068560fe6340cp+2"
+      "float": "0x1.068560fe63414p+2"
      },
      {
-      "float": "0x1.bf5ae663fb442p+1"
+      "float": "0x1.bf5ae663fb448p+1"
      },
      {
-      "float": "0x1.b84939ef92ccdp+1"
+      "float": "0x1.b84939ef92cc3p+1"
      },
      {
-      "float": "0x1.b44adec68c816p+1"
+      "float": "0x1.b44adec68c82ap+1"
      },
      {
-      "float": "0x1.af3e6eb87b773p+1"
+      "float": "0x1.af3e6eb87b783p+1"
      }
     ]
    },
    {
     "head": [
      {
-      "float": "0x1.26b6b096d8194p-6"
+      "float": "0x1.26b6b096d8158p-6"
      },
      {
-      "float": "0x1.edce02eb5b93ap-6"
+      "float": "0x1.edce02eb5b926p-6"
      },
      {
-      "float": "0x1.5e7b0753656dep-6"
+      "float": "0x1.5e7b075365698p-6"
      },
      {
-      "float": "0x1.f67366967618ap-6"
+      "float": "0x1.f67366967616fp-6"
      },
      {
-      "float": "0x1.095752cb47ca9p-8"
+      "float": "0x1.095752cb47ccdp-8"
      },
      {
-      "float": "0x1.3999920e1eb40p-6"
+      "float": "0x1.3999920e1eb07p-6"
      },
      {
-      "float": "0x1.469a8013e88d2p-6"
+      "float": "0x1.469a8013e8878p-6"
      },
      {
-      "float": "0x1.772a92d113971p-7"
+      "float": "0x1.772a92d113905p-7"
      }
     ],
     "ndarray": "float64",
-    "sha256": "bfe3d861bd22825465afd6409d2c07c4b145ed12fffe2b04e1d8d4c061782615",
+    "sha256": "1042ef7edf2a26e090cea77d497fd8b4a6987d4e6b208c1b2c728949508c1d75",
     "shape": [
      5,
      1500

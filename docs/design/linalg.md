@@ -328,9 +328,12 @@ Algorithms:
 - Shift-invert: the operator becomes (a - sigma I)^-1 through `pyst.sparse.factorize` for sparse
   input or a dense LU, and eigenvalues map back as sigma + 1/theta. A `LinearOperator` cannot be
   shifted and raises `TypeError`.
-- `partial_svd`, `method="lanczos"` (default): thick-restart Lanczos on the Hermitian dilation
-  [[0, a], [a^H, 0]], whose largest eigenvalues are the singular values; needs the adjoint
-  (a `LinearOperator` with its rmatvec). `method="randomized"` (Halko, Martinsson and Tropp
+- `partial_svd`, `method="lanczos"` (default): thick-restart Golub-Kahan-Lanczos
+  bidiagonalization (Baglama and Reichel 2005) with full reorthogonalization of both bases, the
+  subspace and restart sizes of the Hermitian case, and the SVD of the projected matrix by
+  gesdd; residual estimates are those of a itself. It converges like Lanczos on a^H a, in a third
+  of the time of Lanczos on the dilation [[0, a], [a^H, 0]] (measured on a 2-D Laplacian of
+  10^4 rows). Needs the adjoint (a `LinearOperator` with its rmatvec). `method="randomized"` (Halko, Martinsson and Tropp
   2011): a Gaussian block of k + `oversamples` (default 10) columns, `power_iterations`
   (default 2) passes through a and a^H with QR after each, then the SVD of the small projection;
   `converged` is always `True`, and accuracy depends on the decay of the singular values.

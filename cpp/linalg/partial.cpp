@@ -5,9 +5,9 @@
  *
  * partial_eigh: thick-restart Lanczos (Wu and Simon 2000) with full reorthogonalization, the
  * projected matrix diagonalized by LAPACK. partial_eig: Krylov-Schur (Stewart 2001) in complex
- * arithmetic, the projected matrix in Schur form reordered by trsen. partial_svd: Lanczos on the
- * Hermitian dilation [[0, a], [a^H, 0]], whose positive eigenvalues are a's singular values with
- * the backward error of a itself, or randomized range finding (Halko, Martinsson and Tropp 2011).
+ * arithmetic, the projected matrix in Schur form reordered by trsen. partial_svd: thick-restart
+ * Golub-Kahan-Lanczos bidiagonalization (Baglama and Reichel 2005), whose residual estimates are
+ * those of a itself, or randomized range finding (Halko, Martinsson and Tropp 2011).
  * A pair counts as converged when its residual estimate is at most tol times the largest Ritz
  * value in magnitude (tol = eps of the input by default). Inner products are fixed-block sums
  * and the dense kernels run serially, so results do not depend on the thread count.
@@ -765,6 +765,161 @@ PartialResult partial_eig(const Operator& a, const PartialOptions& o) {
     return out;
 }
 
+namespace {
+
+/** The k largest singular triplets: u (rows x k) and v (cols x k) column-major, s descending. */
+template <class T>
+struct Triplets {
+    std::vector<T> u, v;
+    std::vector<double> s;
+    bool converged = false;
+};
+
+/**
+ * Thick-restart Golub-Kahan-Lanczos bidiagonalization with full reorthogonalization of both
+ * bases: a P = Q B and a^H Q = P B^H + beta p e^T, where B is upper bidiagonal apart from the
+ * restart's arrow. A restart keeps the wanted Ritz triplets and half of the rest; the residual
+ * estimate of a triplet is |beta| times the last entry of its left vector of B.
+ */
+template <class T>
+Triplets<T> bidiagonalization(const Operator& a, const PartialOptions& o) {
+    std::int64_t rows = a.rows, cols = a.cols, k = o.k;
+    std::int64_t m =
+        std::min<std::int64_t>(std::min(rows, cols), std::max<std::int64_t>(3 * k + 1, 30));
+    double tol = o.tol.value_or(default_tol(o.precision));
+    std::int64_t max_iter = o.max_iter.value_or(std::max<std::int64_t>(1000, 10 * (rows + cols)));
+    Apply<T> op(a, true);
+    Basis<T> p{cols, std::vector<T>(u(cols * (m + 1)), T{})};
+    Basis<T> q{rows, std::vector<T>(u(rows * m), T{})};
+    start_vector<T>(o, cols, p.col(0));
+    std::vector<T> B(u(m * m), T{}), h, ub, vt;
+    std::vector<double> sigma(u(m));
+    double anorm = 0, beta = 0;
+    auto breakdown = [&](double b) {
+        anorm = std::max(anorm, b);
+        return b <= 8 * std::numeric_limits<double>::epsilon() * anorm;
+    };
+    // An invariant subspace: continue with a fresh vector orthogonal to the basis.
+    std::uint64_t fresh_count = 0;
+    auto fresh_vector = [&](Basis<T>& basis, std::int64_t col, T* w) {
+        PartialOptions fresh = o;
+        fresh.v0 = NDArray();
+        fresh.draws.position += ++fresh_count;
+        start_vector<T>(fresh, basis.n, w);
+        orthogonalize(basis, col, w, h);
+        double s = std::real(h[u(col)]);
+        for (std::int64_t t = 0; t < basis.n; ++t) {
+            w[t] /= s;
+        }
+    };
+    auto scale = [](T* w, std::int64_t len, double s) {
+        for (std::int64_t t = 0; t < len; ++t) {
+            w[t] /= s;
+        }
+    };
+    std::int64_t j0 = 0, mc = m;
+    bool converged = false;
+    for (std::int64_t restart = 0; restart < max_iter; ++restart) {
+        for (std::int64_t j = j0; j < m; ++j) {
+            T* qj = q.col(j);
+            op.forward(p.col(j), qj);
+            orthogonalize(q, j, qj, h);
+            double alpha = std::real(h[u(j)]);
+            if (breakdown(alpha)) {
+                alpha = 0;
+                fresh_vector(q, j, qj);
+            } else {
+                scale(qj, rows, alpha);
+            }
+            B[u(j + j * m)] = T(alpha);
+            T* pj = p.col(j + 1);
+            op.adjoint(qj, pj);
+            orthogonalize(p, j + 1, pj, h);
+            beta = std::real(h[u(j + 1)]);
+            if (breakdown(beta)) {
+                beta = 0;
+            }
+            if (j + 1 < m) {
+                B[u(j + (j + 1) * m)] = T(beta);
+            }
+            if (beta > 0) {
+                scale(pj, cols, beta);
+            } else if (j + 1 < m) {
+                fresh_vector(p, j + 1, pj);
+            }
+        }
+        // The SVD of the projected matrix: B = ub diag(sigma) vt, sigma descending. Once Q spans
+        // all rows, a^H = (P B^H + beta p e^T) Q^H exactly, so B gains the column beta e_m and P
+        // its last vector.
+        mc = m == rows ? m + 1 : m;
+        std::vector<T> work(u(m * mc), T{});
+        std::copy(B.begin(), B.end(), work.begin());
+        if (mc > m) {
+            work[u(m - 1 + m * m)] = T(beta);
+        }
+        ub.assign(u(m * m), T{});
+        vt.assign(u(mc * mc), T{});
+        auto mm = static_cast<Int>(m), nn = static_cast<Int>(mc);
+        if (lapack::gesdd<T>('A', mm, nn, work.data(), mm, sigma.data(), ub.data(), mm, vt.data(),
+                             nn) != 0) {
+            throw LinAlgError("partial_svd: the projected SVD did not converge; check that the "
+                              "operator's products are finite");
+        }
+        std::int64_t done = 0;
+        for (std::int64_t i = 0; i < k; ++i) {
+            if (std::abs(beta * ub[u(m - 1 + i * m)]) <= tol * sigma[0] || beta == 0) {
+                ++done;
+            }
+        }
+        if (done == k || m == std::min(rows, cols)) {
+            converged = true;
+            break;
+        }
+        if (restart + 1 == max_iter) {
+            break;
+        }
+        // Thick restart: P <- [P V_keep, p_m], Q <- Q U_keep, and B <- [diag(sigma) rho].
+        std::int64_t keep = std::min<std::int64_t>(m - 1, k + (m - k) / 2);
+        Basis<T> np{cols, std::vector<T>(u(cols * (m + 1)), T{})};
+        Basis<T> nq{rows, std::vector<T>(u(rows * m), T{})};
+        {
+            std::vector<T> sel(u(m * keep));
+            for (std::int64_t i = 0; i < keep; ++i) {
+                for (std::int64_t r = 0; r < m; ++r) {
+                    sel[u(r + i * m)] = cj(vt[u(i + r * m)]);
+                }
+            }
+            rotate(p, m, sel, keep, np.col(0));
+            rotate(q, m, ub, keep, nq.col(0));
+        }
+        std::memcpy(np.col(keep), p.col(m), u(cols) * sizeof(T));
+        std::fill(B.begin(), B.end(), T{});
+        for (std::int64_t i = 0; i < keep; ++i) {
+            B[u(i + i * m)] = T(sigma[u(i)]);
+            B[u(i + keep * m)] = T(beta) * cj(ub[u(m - 1 + i * m)]);
+        }
+        p = std::move(np);
+        q = std::move(nq);
+        j0 = keep;
+    }
+    Triplets<T> out;
+    out.converged = converged;
+    out.s.assign(sigma.begin(), sigma.begin() + k);
+    out.u.assign(u(rows * k), T{});
+    out.v.assign(u(cols * k), T{});
+    std::vector<T> sel(u(mc * k));
+    for (std::int64_t i = 0; i < k; ++i) {
+        for (std::int64_t r = 0; r < mc; ++r) {
+            sel[u(r + i * mc)] = cj(vt[u(i + r * mc)]);
+        }
+    }
+    rotate(p, mc, sel, k, out.v.data());
+    rotate(q, m, ub, k, out.u.data());
+    return out;
+}
+
+} // namespace
+
 PartialResult partial_svd(const Operator& a, const PartialOptions& o, const std::string& method,
                           std::int64_t oversamples, std::int64_t power_iterations) {
     std::int64_t rows = a.rows, cols = a.cols, k = o.k;
@@ -821,139 +976,17 @@ PartialResult partial_svd(const Operator& a, const PartialOptions& o, const std:
         }
     };
     if (method == "lanczos") {
-        // The dilation [[0, a], [a^H, 0]] of size rows + cols.
-        // The dilation [[0, a], [a^H, 0]]: [x1; x2] -> [a x2; a^H x1], on the halves in place.
-        Operator dil;
-        dil.rows = dil.cols = rows + cols;
-        dil.dtype = complex ? DType::Complex128 : DType::Float64;
-        dil.has_adjoint = true;
-        dil.realize = [&a, rows, cols](DType d, bool) {
-            auto inner = std::make_shared<LinearMap>(a.realize(d, true));
-            MapFunction f = [inner, rows, d](const void* x, void* y) {
-                if (d == DType::Complex128) {
-                    const auto* xc = static_cast<const C*>(x);
-                    auto* yc = static_cast<C*>(y);
-                    inner->apply(xc + rows, yc);
-                    inner->apply_adjoint(xc, yc + rows);
-                } else {
-                    const auto* xr = static_cast<const double*>(x);
-                    auto* yr = static_cast<double*>(y);
-                    inner->apply(xr + rows, yr);
-                    inner->apply_adjoint(xr, yr + rows);
-                }
-            };
-            return LinearMap::function(rows + cols, rows + cols, d, f, f);
-        };
-        PartialOptions eo = o;
-        eo.which = "largest";
-        eo.function = "partial_svd";
-        if (o.v0.buffer()) {
-            if (o.v0.ndim() != 1 || o.v0.size() != cols) {
-                throw ValueError("partial_svd: v0 must have " + std::to_string(cols) +
-                                 " values; pass a vector with one value per column of 'a'");
-            }
-            NDArray start = NDArray::allocate(eo.v0.dtype(), {rows + cols}, true);
-            WarningFlags ignored;
-            cast_into(o.v0,
-                      start.with_geometry(start.offset() + rows * start.itemsize(), {cols},
-                                          {start.itemsize()}),
-                      ignored);
-            eo.v0 = start;
-        }
-        PartialResult e = partial_eigh(dil, eo);
-        // Columns of e.v are [u; v] / sqrt(2), ascending in w: take them in descending order.
+        bool cx = complex || (o.v0.buffer() && complex_dtype(o.v0.dtype()));
         auto run = [&]<class T>() {
-            std::vector<T> uu(u(rows * k)), vv(u(cols * k));
-            std::vector<double> s(u(k));
-            const T* ev = reinterpret_cast<const T*>(e.v.data());
-            const double* ew = reinterpret_cast<const double*>(e.w.data());
-            for (std::int64_t q = 0; q < k; ++q) {
-                std::int64_t c = k - 1 - q;
-                s[u(q)] = ew[c];
-                double nu = 0, nv = 0;
-                for (std::int64_t i = 0; i < rows; ++i) {
-                    nu += std::norm(ev[i * k + c]);
-                }
-                for (std::int64_t i = 0; i < cols; ++i) {
-                    nv += std::norm(ev[(rows + i) * k + c]);
-                }
-                nu = std::sqrt(nu);
-                nv = std::sqrt(nv);
-                for (std::int64_t i = 0; i < rows; ++i) {
-                    uu[u(i + q * rows)] = nu > 0 ? ev[i * k + c] / T(nu) : T{};
-                }
-                for (std::int64_t i = 0; i < cols; ++i) {
-                    vv[u(i + q * cols)] = nv > 0 ? ev[(rows + i) * k + c] / T(nv) : T{};
-                }
-            }
-            // For a zero singular value the dilation's eigenvectors mix [u; 0] and [0; v], so the
-            // halves need not be orthonormal: orthonormalize each set (Gram-Schmidt, twice), and
-            // complete a half that vanishes with the coordinate direction least in the span.
-            auto orthonormal = [&](std::vector<T>& x, std::int64_t len) {
-                for (std::int64_t q = 0; q < k; ++q) {
-                    T* xq = x.data() + q * len;
-                    for (int pass = 0; pass < 2; ++pass) {
-                        for (std::int64_t p = 0; p < q; ++p) {
-                            const T* xp = x.data() + p * len;
-                            T d{};
-                            for (std::int64_t i = 0; i < len; ++i) {
-                                d += cj(xp[i]) * xq[i];
-                            }
-                            for (std::int64_t i = 0; i < len; ++i) {
-                                xq[i] -= d * xp[i];
-                            }
-                        }
-                    }
-                    double r = norm(xq, len);
-                    if (r < 0.5) {
-                        // Collapsed: the coordinate vector with the smallest projection onto
-                        // the previous vectors, orthogonalized against them.
-                        std::int64_t best = 0;
-                        double least = 2;
-                        for (std::int64_t i = 0; i < len; ++i) {
-                            double w = 0;
-                            for (std::int64_t p = 0; p < q; ++p) {
-                                w += std::norm(x[u(i + p * len)]);
-                            }
-                            if (w < least) {
-                                least = w;
-                                best = i;
-                            }
-                        }
-                        std::fill(xq, xq + len, T{});
-                        xq[best] = T(1);
-                        for (int pass = 0; pass < 2; ++pass) {
-                            for (std::int64_t p = 0; p < q; ++p) {
-                                const T* xp = x.data() + p * len;
-                                T d = cj(xp[best]);
-                                if (pass == 1) {
-                                    d = T{};
-                                    for (std::int64_t i = 0; i < len; ++i) {
-                                        d += cj(xp[i]) * xq[i];
-                                    }
-                                }
-                                for (std::int64_t i = 0; i < len; ++i) {
-                                    xq[i] -= d * xp[i];
-                                }
-                            }
-                        }
-                        r = norm(xq, len);
-                    }
-                    for (std::int64_t i = 0; i < len; ++i) {
-                        xq[i] /= T(r);
-                    }
-                }
-            };
-            orthonormal(uu, rows);
-            orthonormal(vv, cols);
-            finish.template operator()<T>(uu, s, vv);
+            Triplets<T> t = bidiagonalization<T>(a, o);
+            finish.template operator()<T>(t.u, t.s, t.v);
+            out.converged = t.converged;
         };
-        if (complex) {
+        if (cx) {
             run.template operator()<C>();
         } else {
             run.template operator()<double>();
         }
-        out.converged = e.converged;
         return out;
     }
     // Randomized range finding with power iterations, re-orthonormalized by QR.
