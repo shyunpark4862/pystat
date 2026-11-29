@@ -8,6 +8,7 @@
 #include "sparse/product.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <complex>
 #include <cstddef>
 #include <cstring>
@@ -236,6 +237,80 @@ NDArray dense_times(const NDArray& x, const SparseMatrix& a) {
     return r.reversed_axes().copy();
 }
 
+namespace {
+
+/**
+ * The set bits of words[0, count) as ascending positions base + 64 k + bit, written to out, and
+ * the words cleared; returns how many. Each word is handled without branches on its contents:
+ * four positions are always written (out needs four entries of room past the result) and the
+ * rare words with more bits take a loop.
+ */
+inline std::int64_t take_bits(std::uint64_t* words, const std::int32_t* which, std::int64_t count,
+                              std::int32_t* out) {
+    std::int64_t q = 0;
+    for (std::int64_t k = 0; k < count; ++k) {
+        std::int32_t w = which == nullptr ? static_cast<std::int32_t>(k) : which[k];
+        std::uint64_t v = words[w];
+        words[w] = 0;
+        int bits = std::popcount(v);
+        std::int32_t base = w * 64;
+        for (int u = 0; u < 4; ++u) {
+            out[q + u] = base + std::countr_zero(v | (std::uint64_t{1} << 63U));
+            v &= v - 1;
+        }
+        for (int u = 4; u < bits; ++u) {
+            out[q + u] = base + std::countr_zero(v);
+            v &= v - 1;
+        }
+        q += bits;
+    }
+    return q;
+}
+
+/**
+ * The columns of one row of a product as a two-level bitmap: bit j of `low` marks column j,
+ * bit w of `high` marks word w of `low` as nonempty. Marking has no branches, and the marked
+ * columns come out in ascending order by scanning only the nonempty words.
+ */
+struct ColumnSet {
+    std::vector<std::uint64_t> low;
+    std::vector<std::uint64_t> high;
+    std::vector<std::int32_t> words; // nonempty words of low, ascending
+    std::vector<std::int32_t> columns;
+
+    void reserve(std::int64_t n) {
+        auto nl = static_cast<std::size_t>((n + 63) / 64);
+        if (low.size() < nl) {
+            low.assign(nl, 0);
+            high.assign((nl + 63) / 64, 0);
+            words.resize(nl + 4);
+        }
+    }
+
+    void mark(std::int32_t j) {
+        auto w = static_cast<std::uint32_t>(j) >> 6U;
+        low[w] |= std::uint64_t{1} << (static_cast<std::uint32_t>(j) & 63U);
+        high[w >> 6U] |= std::uint64_t{1} << (w & 63U);
+    }
+
+    /** The nonempty words of low into `words` (clearing high); returns their number. */
+    std::int64_t nonempty() {
+        return take_bits(high.data(), nullptr, static_cast<std::int64_t>(high.size()),
+                         words.data());
+    }
+
+    /** The marked columns in ascending order (into `columns`), clearing the set. */
+    std::int64_t take(std::int64_t at_most) {
+        std::int64_t nw = nonempty();
+        if (static_cast<std::int64_t>(columns.size()) < at_most + 4) {
+            columns.resize(static_cast<std::size_t>(at_most + 4));
+        }
+        return take_bits(low.data(), words.data(), nw, columns.data());
+    }
+};
+
+} // namespace
+
 SparseMatrix times_sparse(const SparseMatrix& a_in, const SparseMatrix& b_in) {
     if (a_in.cols != b_in.rows) {
         throw ValueError("__matmul__: shapes (" + std::to_string(a_in.rows) + ", " +
@@ -260,74 +335,107 @@ SparseMatrix times_sparse(const SparseMatrix& a_in, const SparseMatrix& b_in) {
     const std::int32_t* ia = a.idx();
     const std::int64_t* pb = b.ptr();
     const std::int32_t* ib = b.idx();
-    // Symbolic pass: the number of distinct columns of each result row.
-    std::vector<std::int64_t> counts(static_cast<std::size_t>(m + 1), 0);
-    std::int64_t work = 0;
+    // Rows in blocks of about kBlockElements products (the split depends on the matrices
+    // only). Each block forms its rows into its own buffers in one pass, then the blocks are
+    // copied into place; every row is computed on its own, so the bits do not depend on the
+    // split or the thread count.
+    std::vector<std::int64_t> starts{0};
+    std::vector<std::int64_t> block_work;
+    std::int64_t work = 0, here = 0;
     for (std::int64_t i = 0; i < m; ++i) {
         for (std::int64_t s = pa[i]; s < pa[i + 1]; ++s) {
-            work += pb[ia[s] + 1] - pb[ia[s]];
+            here += pb[ia[s] + 1] - pb[ia[s]];
+        }
+        here += 1;
+        if (here >= kBlockElements) {
+            starts.push_back(i + 1);
+            block_work.push_back(here);
+            work += here;
+            here = 0;
         }
     }
-    each_line(m, work, [&](std::int64_t i) {
-        // A generation number per row and thread marks the columns already counted.
-        thread_local std::vector<std::uint64_t> mark;
-        thread_local std::uint64_t generation = 0;
-        if (static_cast<std::int64_t>(mark.size()) < n) {
-            mark.assign(static_cast<std::size_t>(n), 0);
-        }
-        std::uint64_t g = ++generation;
-        std::int64_t c = 0;
-        for (std::int64_t s = pa[i]; s < pa[i + 1]; ++s) {
-            std::int64_t r = ia[s];
-            for (std::int64_t t = pb[r]; t < pb[r + 1]; ++t) {
-                auto j = static_cast<std::size_t>(ib[t]);
-                if (mark[j] != g) {
-                    mark[j] = g;
-                    ++c;
-                }
-            }
-        }
-        counts[static_cast<std::size_t>(i + 1)] = c;
-    });
-    std::partial_sum(counts.begin(), counts.end(), counts.begin());
-    SparseMatrix out = allocate(m, n, true, compute, counts.back());
-    std::copy(counts.begin(), counts.end(), reinterpret_cast<std::int64_t*>(out.indptr.data()));
+    work += here;
+    if (starts.back() != m) {
+        starts.push_back(m);
+        block_work.push_back(here);
+    }
+    auto blocks = static_cast<std::int64_t>(starts.size()) - 1;
+    std::vector<std::int64_t> counts(static_cast<std::size_t>(m + 1), 0);
+    SparseMatrix out;
     auto numeric = [&]<class C>() {
         const C* x = reinterpret_cast<const C*>(va.data());
         const C* y = reinterpret_cast<const C*>(vb.data());
-        C* o = reinterpret_cast<C*>(out.data.data());
-        auto* oi = reinterpret_cast<std::int32_t*>(out.indices.data());
-        each_line(m, work, [&](std::int64_t i) {
+        std::vector<std::vector<std::int32_t>> block_index(static_cast<std::size_t>(blocks));
+        std::vector<std::vector<C>> block_value(static_cast<std::size_t>(blocks));
+        auto form = [&](std::int64_t blk) {
+            // A dense accumulator that is zero outside the row being formed (entries are
+            // cleared as they are read out), and the row's columns as a bitmap.
             thread_local std::vector<C> acc;
-            thread_local std::vector<char> seen;
-            thread_local std::vector<std::int32_t> touched;
+            thread_local ColumnSet set;
             if (static_cast<std::int64_t>(acc.size()) < n) {
                 acc.assign(static_cast<std::size_t>(n), C{});
-                seen.assign(static_cast<std::size_t>(n), 0);
             }
-            touched.clear();
-            for (std::int64_t s = pa[i]; s < pa[i + 1]; ++s) {
-                std::int64_t r = ia[s];
-                C w = x[s];
-                for (std::int64_t t = pb[r]; t < pb[r + 1]; ++t) {
-                    auto j = static_cast<std::size_t>(ib[t]);
-                    if (!seen[j]) {
-                        seen[j] = 1;
-                        acc[j] = C{};
-                        touched.push_back(ib[t]);
+            set.reserve(n);
+            C* sum = acc.data();
+            std::vector<std::int32_t>& bi = block_index[static_cast<std::size_t>(blk)];
+            std::vector<C>& bv = block_value[static_cast<std::size_t>(blk)];
+            // A row has at most as many entries as products (the work also counts one per row).
+            bi.reserve(static_cast<std::size_t>(block_work[static_cast<std::size_t>(blk)]));
+            bv.reserve(static_cast<std::size_t>(block_work[static_cast<std::size_t>(blk)]));
+            for (std::int64_t i = starts[static_cast<std::size_t>(blk)];
+                 i < starts[static_cast<std::size_t>(blk) + 1]; ++i) {
+                std::int64_t products = 0;
+                for (std::int64_t s = pa[i]; s < pa[i + 1]; ++s) {
+                    std::int64_t r = ia[s];
+                    C w = x[s];
+                    products += pb[r + 1] - pb[r];
+                    for (std::int64_t t = pb[r]; t < pb[r + 1]; ++t) {
+                        std::int32_t j = ib[t];
+                        set.mark(j);
+                        sum[j] = madd(sum[j], w, y[t]);
                     }
-                    acc[j] = madd(acc[j], w, y[t]);
                 }
+                std::int64_t c = set.take(std::min(products, n));
+                const std::int32_t* cols = set.columns.data();
+                std::size_t q = bi.size();
+                bi.resize(q + static_cast<std::size_t>(c));
+                bv.resize(q + static_cast<std::size_t>(c));
+                for (std::int64_t k = 0; k < c; ++k) {
+                    std::int32_t j = cols[k];
+                    bi[q + static_cast<std::size_t>(k)] = j;
+                    bv[q + static_cast<std::size_t>(k)] = sum[j];
+                    sum[j] = C{};
+                }
+                counts[static_cast<std::size_t>(i + 1)] = c;
             }
-            std::sort(touched.begin(), touched.end());
-            std::int64_t q = counts[static_cast<std::size_t>(i)];
-            for (std::int32_t j : touched) {
-                oi[q] = j;
-                o[q] = acc[static_cast<std::size_t>(j)];
-                seen[static_cast<std::size_t>(j)] = 0;
-                ++q;
+        };
+        if (work < kSerialElements) {
+            for (std::int64_t blk = 0; blk < blocks; ++blk) {
+                form(blk);
             }
-        });
+        } else {
+            parallel_for(blocks, form);
+        }
+        std::partial_sum(counts.begin(), counts.end(), counts.begin());
+        out = allocate(m, n, true, compute, counts.back());
+        std::copy(counts.begin(), counts.end(), reinterpret_cast<std::int64_t*>(out.indptr.data()));
+        C* o = reinterpret_cast<C*>(out.data.data());
+        auto* oi = reinterpret_cast<std::int32_t*>(out.indices.data());
+        auto place = [&](std::int64_t blk) {
+            std::int64_t q =
+                counts[static_cast<std::size_t>(starts[static_cast<std::size_t>(blk)])];
+            const std::vector<std::int32_t>& bi = block_index[static_cast<std::size_t>(blk)];
+            const std::vector<C>& bv = block_value[static_cast<std::size_t>(blk)];
+            std::copy(bi.begin(), bi.end(), oi + q);
+            std::copy(bv.begin(), bv.end(), o + q);
+        };
+        if (work < kSerialElements) {
+            for (std::int64_t blk = 0; blk < blocks; ++blk) {
+                place(blk);
+            }
+        } else {
+            parallel_for(blocks, place);
+        }
     };
     if (compute == DType::Float64) {
         numeric.template operator()<double>();
