@@ -1031,24 +1031,14 @@ void elliptic_pi(const double* characteristic, const double* m, const double* ph
 
 void jacobi_elliptic(const double* u, const double* m, double* sn, double* cn, double* dn,
                      std::int64_t n, DomainCount& count) {
-    std::int64_t outside = 0;
-    for (std::int64_t i = 0; i < n; ++i) {
-        double a = u[i];
-        double b = m[i];
-        double s = 0;
-        double c = 0;
-        double d = 0;
-        jacobi_elliptic(a, b, s, c, d);
-        sn[i] = s;
-        cn[i] = c;
-        dn[i] = d;
-        outside += counts_outside(kDomainJacobiEllipticSn, {a, b}, s) ||
-                           counts_outside(kDomainJacobiEllipticCn, {a, b}, c) ||
-                           counts_outside(kDomainJacobiEllipticDn, {a, b}, d)
-                       ? 1
-                       : 0;
-    }
-    count.outside += outside;
+    detail::batch_multi<3, 2>(
+        std::tie(kDomainJacobiEllipticSn, kDomainJacobiEllipticCn, kDomainJacobiEllipticDn),
+        [](double a, double b) {
+            std::array<double, 3> v{};
+            jacobi_elliptic(a, b, v[0], v[1], v[2]);
+            return v;
+        },
+        {u, m}, {sn, cn, dn}, n, count);
 }
 
 } // namespace pyst::special

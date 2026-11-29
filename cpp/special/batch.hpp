@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <tuple>
+#include <utility>
 
 #include "special/domains.hpp"
 #include "special/special.hpp"
@@ -94,34 +95,66 @@ inline void batch_grouped(const Domain& domain, Group group, F f,
 }
 
 /**
- * batch for a kernel of one argument whose work runs around one call of a library function g
- * (such as std::exp): pre(x) returns the argument of g and a state, post(x, state, g(argument))
- * the result. A block of elements runs through pre first and through g and post afterwards:
- * the call clobbers most vector registers, so interleaved with pre it would reload every
- * constant of pre's polynomials for each element.
+ * batch in two passes over blocks of B elements: `plan(x...)` forms a state for every element of
+ * a block, then `finish(args, state)` turns each state into the result. The long dependency
+ * chains of the two passes overlap across the elements of a block, and a library call in finish
+ * (which clobbers most vector registers) does not reload the constants of plan's polynomials for
+ * every element. The arguments of an element are read again before its result is written, so y
+ * may alias an argument.
  */
-template <class Domain, class Pre, class G, class Post>
-inline void batch_around(const Domain& domain, Pre pre, G g, Post post, const double* x, double* y,
-                         std::int64_t n, DomainCount& count) {
-    constexpr std::int64_t kBlock = 64;
-    using State = decltype(pre(0.0).second);
-    std::array<double, kBlock> arg;
-    std::array<State, kBlock> state;
+template <std::size_t B, std::size_t N, class Domain, class Plan, class Finish>
+inline void batch_two_pass(const Domain& domain, Plan plan, Finish finish,
+                           const std::array<const double*, N>& x, double* y, std::int64_t n,
+                           DomainCount& count) {
+    constexpr auto kBlock = static_cast<std::int64_t>(B);
+    auto load = [&](std::int64_t i) {
+        std::array<double, N> a;
+        for (std::size_t k = 0; k < N; ++k) {
+            a[k] = x[k][i];
+        }
+        return a;
+    };
+    std::array<decltype(std::apply(plan, std::array<double, N>{})), B> state;
     std::int64_t outside = 0;
     for (std::int64_t start = 0; start < n; start += kBlock) {
         const std::int64_t m = std::min(kBlock, n - start);
         for (std::int64_t i = 0; i < m; ++i) {
-            auto [a, s] = pre(x[start + i]);
-            arg[static_cast<std::size_t>(i)] = a;
-            state[static_cast<std::size_t>(i)] = s;
+            state[static_cast<std::size_t>(i)] = std::apply(plan, load(start + i));
         }
         for (std::int64_t i = 0; i < m; ++i) {
-            double xi = x[start + i];
-            auto k = static_cast<std::size_t>(i);
-            double v = post(xi, state[k], g(arg[k]));
+            std::array<double, N> a = load(start + i);
+            double v = finish(a, state[static_cast<std::size_t>(i)]);
             y[start + i] = v;
-            outside += counts_outside(domain, std::array<double, 1>{xi}, v) ? 1 : 0;
+            outside += counts_outside(domain, a, v) ? 1 : 0;
         }
+    }
+    count.outside += outside;
+}
+
+/**
+ * batch for a kernel of K results: `f(x...)` returns all of them, y[k] receives result k, and an
+ * element counts once when any result k lies outside domains[k] (results beyond the domains given
+ * are not counted).
+ */
+template <std::size_t K, std::size_t N, class... Domains, class F>
+inline void batch_multi(const std::tuple<const Domains&...>& domains, F f,
+                        const std::array<const double*, N>& x, const std::array<double*, K>& y,
+                        std::int64_t n, DomainCount& count) {
+    static_assert(sizeof...(Domains) <= K);
+    std::int64_t outside = 0;
+    for (std::int64_t i = 0; i < n; ++i) {
+        std::array<double, N> a;
+        for (std::size_t k = 0; k < N; ++k) {
+            a[k] = x[k][i];
+        }
+        std::array<double, K> v = std::apply(f, a);
+        for (std::size_t k = 0; k < K; ++k) {
+            y[k][i] = v[k];
+        }
+        bool out = [&]<std::size_t... I>(std::index_sequence<I...>) {
+            return (counts_outside(std::get<I>(domains), a, v[I]) || ...);
+        }(std::index_sequence_for<Domains...>{});
+        outside += out ? 1 : 0;
     }
     count.outside += outside;
 }

@@ -1082,34 +1082,22 @@ double beta_inc_inv(double a, double b, double p, bool upper) {
 namespace {
 
 /**
- * The batched beta_inc in blocks: first the plans of a block (its arguments read before any result
- * is written, so that y may alias them), then their values.
+ * The batched beta_inc in two passes (batch_two_pass): first the plans of a block, then their
+ * values.
  */
 template <std::size_t M>
 void beta_inc_blocks(const std::array<Box<3>, M>& domain, const double* a, const double* b,
                      const double* x, double* y, std::int64_t n, bool upper, DomainCount& count) {
-    constexpr std::int64_t kBlock = 32;
-    std::array<Plan, kBlock> plans;
-    std::array<std::array<double, 3>, kBlock> args;
-    std::int64_t outside = 0;
-    for (std::int64_t start = 0; start < n; start += kBlock) {
-        std::int64_t m = std::min(kBlock, n - start);
-        for (std::int64_t i = 0; i < m; ++i) {
-            auto k = static_cast<std::size_t>(i);
-            args[k] = {a[start + i], b[start + i], x[start + i]};
-            plans[k] = plan_fast(args[k][0], args[k][1], args[k][2], upper);
-        }
-        for (std::int64_t i = 0; i < m; ++i) {
-            auto k = static_cast<std::size_t>(i);
+    detail::batch_two_pass<32, 3>(
+        domain, [upper](double p, double q, double t) { return plan_fast(p, q, t, upper); },
+        [upper](const std::array<double, 3>& args, const Plan& plan) {
             double v = 0.0;
-            if (!finish_fast(plans[k], v)) {
-                v = beta_inc_slow(args[k][0], args[k][1], args[k][2], upper);
+            if (!finish_fast(plan, v)) {
+                v = beta_inc_slow(args[0], args[1], args[2], upper);
             }
-            y[start + i] = v;
-            outside += counts_outside(domain, args[k], v) ? 1 : 0;
-        }
-    }
-    count.outside += outside;
+            return v;
+        },
+        {a, b, x}, y, n, count);
 }
 
 } // namespace

@@ -1280,15 +1280,10 @@ void log_gamma(const double* x, double* y, std::int64_t n, DomainCount& count) {
 }
 
 void log_gamma(const double* x, double* sign, double* y, std::int64_t n, DomainCount& count) {
-    std::int64_t outside = 0;
-    for (std::int64_t i = 0; i < n; ++i) {
-        double a = x[i];
-        double v = log_gamma(a);
-        sign[i] = gamma_sign(a);
-        y[i] = v;
-        outside += counts_outside(kDomainLogGamma, {a}, v) ? 1 : 0;
-    }
-    count.outside += outside;
+    detail::batch_multi<2, 1>(
+        std::tie(kDomainLogGamma),
+        [](double a) { return std::array<double, 2>{log_gamma(a), gamma_sign(a)}; }, {x}, {y, sign},
+        n, count);
 }
 
 void reciprocal_gamma(const double* x, double* y, std::int64_t n, DomainCount& count) {
@@ -1314,49 +1309,46 @@ void zeta(const double* s, const double* q, double* y, std::int64_t n, DomainCou
 
 namespace {
 
+/** The parts of a GammaRatio, when the ratio path serves an element (no member initializers, so
+ * that a block of them is not cleared before its first pass). */
+struct RatioParts {
+    bool fast;
+    DD m;
+    DD e;
+    double bound;
+};
+
 /**
- * The batched kernel of a function with a GammaRatio path, in blocks: the first pass forms the
- * ratios (or evaluates the elements they do not serve), the second their exponentials, so that
- * the long dependency chains of the two passes overlap across elements. `finish(m, e, bound, out)`
- * turns the parts into the result or returns false, and `slow` evaluates the rest.
+ * The batched kernel of a function with a GammaRatio path, in two passes (batch_two_pass): the
+ * first forms the ratios, the second their exponentials, so that the long dependency chains of
+ * the two overlap across elements. `finish(m, e, bound, out)` turns the parts into the result or
+ * returns false, and `slow` evaluates the rest.
  */
 template <std::size_t M, class Ratio, class Finish, class Slow>
 void ratio_batch(const std::array<Box<2>, M>& domain, Ratio ratio, Finish finish, Slow slow,
                  const double* x0, const double* x1, double* y, std::int64_t n,
                  DomainCount& count) {
-    constexpr std::int64_t kBlock = 64;
-    std::array<double, kBlock> a{};
-    std::array<double, kBlock> b{};
-    std::array<DD, kBlock> m{};
-    std::array<double, kBlock> bound{};
-    std::array<DD, kBlock> e{};
-    std::array<bool, kBlock> fast{};
-    std::int64_t outside = 0;
-    for (std::int64_t start = 0; start < n; start += kBlock) {
-        std::int64_t len = std::min(kBlock, n - start);
-        for (std::int64_t i = 0; i < len; ++i) {
-            auto j = static_cast<std::size_t>(i);
-            a[j] = x0[start + i];
-            b[j] = x1[start + i];
+    detail::batch_two_pass<64, 2>(
+        domain,
+        [&](double a, double b) {
             GammaRatio r;
-            fast[j] = ratio(a[j], b[j], r);
-            if (fast[j]) {
-                m[j] = r.ratio();
-                e[j] = r.exponent();
-                bound[j] = r.error_bound();
+            RatioParts p{};
+            p.fast = ratio(a, b, r);
+            if (p.fast) {
+                p.m = r.ratio();
+                p.e = r.exponent();
+                p.bound = r.error_bound();
             }
-        }
-        for (std::int64_t i = 0; i < len; ++i) {
-            auto j = static_cast<std::size_t>(i);
+            return p;
+        },
+        [&](const std::array<double, 2>& a, const RatioParts& p) {
             double v = 0;
-            if (!fast[j] || !finish(m[j], e[j], bound[j], v)) {
-                v = slow(a[j], b[j]);
+            if (!p.fast || !finish(p.m, p.e, p.bound, v)) {
+                v = slow(a[0], a[1]);
             }
-            y[start + i] = v;
-            outside += counts_outside(domain, {a[j], b[j]}, v) ? 1 : 0;
-        }
-    }
-    count.outside += outside;
+            return v;
+        },
+        {x0, x1}, y, n, count);
 }
 
 bool value_finish(DD m, DD e, [[maybe_unused]] double bound, double& out) {

@@ -82,16 +82,17 @@ double erfcx_large(double x) {
 
 // erf and erfc evaluate both of their forms and select one: with random arguments a branch on
 // |x| < 1/2 is mispredicted often enough to cost more than the short series. Their work runs
-// around one call of exp (detail::batch_around): erf_pre forms the series, erfcx and the
+// around one call of exp (detail::batch_two_pass): erf_pre forms the series, erfcx and the
 // factor 1 - l of exp(-x^2) = exp(-h) (1 - l), x^2 = h + l exactly, for b = max(|x|, 1/2).
 
-/** The series at x and the fused factor erfcx(b) (1 - l). */
+/** The argument -h of exp, the series at x and the fused factor erfcx(b) (1 - l). No member
+ * initializers: the blocks of batch_two_pass hold them uninitialized until the first pass. */
 struct ErfState {
+    double h;
     double small;
     double factor;
 };
 
-/** The argument -h of exp and the state of erf and erfc at x. */
 /** erfcx(b) (1 - l) for b >= 1/2, with b^2 = h + l exactly. */
 double large_factor(double b) {
     double l = std::fma(b, b, -(b * b));
@@ -99,9 +100,10 @@ double large_factor(double b) {
     return std::fma(-c, l, c);
 }
 
-std::pair<double, ErfState> erf_pre(double x) {
+/** The state of erf and erfc at x. */
+ErfState erf_pre(double x) {
     double b = std::fmax(std::fabs(x), 0.5);
-    return {-(b * b), {erf_small(x), large_factor(b)}};
+    return {-(b * b), erf_small(x), large_factor(b)};
 }
 
 double erf_post(double x, const ErfState& s, double e) {
@@ -123,10 +125,6 @@ double erfc_post(double x, const ErfState& s, double e) {
     return a < 0.5 ? 1.0 - s.small : large;
 }
 
-double exp_call(double x) {
-    return std::exp(x);
-}
-
 /** erf with a branch on |x| < 1/2: one value costs less this way than both forms, with the
  * same bits. */
 double erf_one(double x) {
@@ -134,7 +132,7 @@ double erf_one(double x) {
     if (a < 0.5) {
         return erf_small(x);
     }
-    return erf_post(x, {0.0, large_factor(a)}, std::exp(-a * a));
+    return erf_post(x, {0.0, 0.0, large_factor(a)}, std::exp(-a * a));
 }
 
 /** erfc the same way. */
@@ -143,19 +141,19 @@ double erfc_one(double x) {
     if (a < 0.5) {
         return 1.0 - erf_small(x);
     }
-    return erfc_post(x, {0.0, large_factor(a)}, std::exp(-a * a));
+    return erfc_post(x, {0.0, 0.0, large_factor(a)}, std::exp(-a * a));
 }
 
 } // namespace
 
 double erf(double x) {
-    auto [h, s] = erf_pre(x);
-    return erf_post(x, s, std::exp(h));
+    ErfState s = erf_pre(x);
+    return erf_post(x, s, std::exp(s.h));
 }
 
 double erfc(double x) {
-    auto [h, s] = erf_pre(x);
-    return erfc_post(x, s, std::exp(h));
+    ErfState s = erf_pre(x);
+    return erfc_post(x, s, std::exp(s.h));
 }
 
 double erfcx(double x) {
@@ -250,7 +248,12 @@ void erf(const double* x, double* y, std::int64_t n, DomainCount& count) {
         detail::batch<1>(kDomainErf, [](double a) { return erf_one(a); }, {x}, y, n, count);
         return;
     }
-    detail::batch_around(kDomainErf, erf_pre, exp_call, erf_post, x, y, n, count);
+    detail::batch_two_pass<64, 1>(
+        kDomainErf, erf_pre,
+        [](const std::array<double, 1>& a, const ErfState& s) {
+            return erf_post(a[0], s, std::exp(s.h));
+        },
+        {x}, y, n, count);
 }
 
 void erfc(const double* x, double* y, std::int64_t n, bool scaled, DomainCount& count) {
@@ -259,7 +262,12 @@ void erfc(const double* x, double* y, std::int64_t n, bool scaled, DomainCount& 
     } else if (n == 1) {
         detail::batch<1>(kDomainErfc, [](double a) { return erfc_one(a); }, {x}, y, n, count);
     } else {
-        detail::batch_around(kDomainErfc, erf_pre, exp_call, erfc_post, x, y, n, count);
+        detail::batch_two_pass<64, 1>(
+            kDomainErfc, erf_pre,
+            [](const std::array<double, 1>& a, const ErfState& s) {
+                return erfc_post(a[0], s, std::exp(s.h));
+            },
+            {x}, y, n, count);
     }
 }
 

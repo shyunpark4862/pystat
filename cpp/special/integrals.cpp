@@ -438,19 +438,14 @@ void ci(const double* x, double* y, std::int64_t n, DomainCount& count) {
 }
 
 void fresnel(const double* x, double* s, double* c, std::int64_t n, DomainCount& count) {
-    std::int64_t outside = 0;
-    for (std::int64_t i = 0; i < n; ++i) {
-        double a = x[i];
-        double u = 0;
-        double v = 0;
-        fresnel(a, u, v);
-        s[i] = u;
-        c[i] = v;
-        outside +=
-            counts_outside(kDomainFresnelS, {a}, u) || counts_outside(kDomainFresnelC, {a}, v) ? 1
-                                                                                               : 0;
-    }
-    count.outside += outside;
+    detail::batch_multi<2, 1>(
+        std::tie(kDomainFresnelS, kDomainFresnelC),
+        [](double a) {
+            std::array<double, 2> v{};
+            fresnel(a, v[0], v[1]);
+            return v;
+        },
+        {x}, {s, c}, n, count);
 }
 
 void lambert_w(const double* x, double* y, std::int64_t n, int branch, DomainCount& count) {
