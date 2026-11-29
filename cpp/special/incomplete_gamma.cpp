@@ -227,7 +227,7 @@ DD lower_sum(double a, double x, double tolerance) {
  * one division: x / (a + n) and x / (a + n + 1) from x / ((a + n) (a + n + 1)).
  */
 template <bool Decreasing>
-DD lower_sum_fast(double a, double x) {
+DD lower_sum_pairs(double a, double x) {
     double t = 1.0;
     double s = 1.0;
     double s_lo = 0.0;
@@ -249,9 +249,48 @@ DD lower_sum_fast(double a, double x) {
     return quick_two_sum(s, s_lo);
 }
 
+/**
+ * The same for x <= (a + 1) / 4, where the terms fall by at least 4 and a few suffice: four
+ * terms share one division, x^k / ((a + n) ... (a + n + k - 1)) for k = 1 .. 4 from the
+ * reciprocal of (a + n) ... (a + n + 3), and one test.
+ */
+DD lower_sum_quads(double a, double x) {
+    double x2 = x * x;
+    double x3 = x2 * x;
+    double x4 = x2 * x2;
+    double t = 1.0;
+    double s = 1.0;
+    double s_lo = 0.0;
+    auto add = [&](double term) {
+        DD u = quick_two_sum(s, term);
+        s = u.hi;
+        s_lo += u.lo;
+    };
+    for (double n = 1; n < kMaxTerms; n += 4) {
+        double d1 = a + n;
+        double d2 = a + (n + 1.0);
+        double d3 = a + (n + 2.0);
+        double d4 = a + (n + 3.0);
+        double d34 = d3 * d4;
+        double r = t / ((d1 * d2) * d34);
+        add(r * (x * d2 * d34));
+        add(r * (x2 * d34));
+        add(r * (x3 * d4));
+        t = r * x4;
+        add(t);
+        if (t <= 0x1p-58 * s) {
+            break;
+        }
+    }
+    return quick_two_sum(s, s_lo);
+}
+
 /** The sum for P alone. */
 DD lower_sum_p(double a, double x) {
-    return x < a + 1.0 ? lower_sum_fast<true>(a, x) : lower_sum_fast<false>(a, x);
+    if (x <= 0.25 * (a + 1.0)) {
+        return lower_sum_quads(a, x);
+    }
+    return x < a + 1.0 ? lower_sum_pairs<true>(a, x) : lower_sum_pairs<false>(a, x);
 }
 
 /**

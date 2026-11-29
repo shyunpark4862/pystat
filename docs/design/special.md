@@ -170,41 +170,45 @@ function. Functions are added in dependency order; each section is written when 
 
 ## 6. Incomplete gamma
 
-- The prefix `xᵃ e⁻ˣ / Γ(a + 1)` is `exp_dd(a log x − x − log Γ(a + 1))` in double-double, so its
-  relative accuracy does not depend on the size of the exponent; for a < 1000 outside the
-  residuals of the inverse it comes from `log_ext`, `lgamma_ext` and `exp_ext_dd` (about 70 bits),
-  and the series stops at that accuracy. The ratios `x / (a + n)` of the series are double-doubles
-  from one division. Wallis's recurrences, which would evaluate the fraction without divisions,
-  lose most digits here: their two solutions grow at nearly the same rate.
-- `gamma_inc(a, x)` returns P and, with `upper=True`, Q, each with its own relative accuracy. The
-  power series keeps its terms and sum in double-double (a float64 product recurrence would
-  accumulate one rounding per term) and stops on the bound `t r / (1 − r)` of its remainder,
-  `r = x / (a + n + 1)`; the continued fraction runs in double-double as well.
-  - a < 1 and x < 1/2: P by the power series; Q by Gautschi's form `u − xᵃ/Γ(1 + a) · Σₙ≥₁
-    (−1)ⁿ a xⁿ / (n! (a + n))` with `u = 1 − xᵃ/Γ(1 + a)` built from `expm1(a log x)` and
-    `1/Γ(1 + a) − 1 = a (1 − a) P(a)` (a fitted polynomial with both zeros factored out);
-  - x < a: P by the power series, Q = 1 − P (P is below about 0.63 there);
-  - x < a + 3√a + 2.5 (up to about Q = 10⁻²): P by the power series and Q = 1 − P where the
-    absolute error of P, divided by Q, stays below 2⁻⁵⁶ (2⁻⁷⁰ for the residuals of the inverse);
-    Legendre's fraction would need hundreds of steps for small x;
-  - otherwise: Q by Legendre's continued fraction (modified Lentz), P = 1 − Q.
-  The series and the fraction need about 9√a steps when x is near a; Temme's uniform expansion
-  would remove that cost for large a. The steps of the inverse use the 70-bit evaluation until the
-  residual falls below 1e-12 (such residuals step but do not move the bracket, whose sign they
-  may get wrong), then the double-double residuals described below; one of them usually confirms
-  the root.
-- `gamma_inc_inv(a, p)` solves for the smaller of P and Q (`1 − p` is exact for p ≥ 1/2), from
-  Wilson–Hilferty or the leading term of a tail, by Newton's method on `log F` against `log x`
-  inside a bracket, with Halley's correction (`h'' = h' (a − x − h')` for `h(u) = log F(eᵘ)`, so
-  it needs no evaluation). Near the root the residual is `log1p((F − t) / t)` with F in double-double
-  (the series is summed to double-double accuracy and 1 − P serves as Q), so x is limited neither
-  by the condition number (about 1/a) nor by a difference of two logarithms of size 700. Where Q
-  comes from Gautschi's form, the inverse evaluates it in double-double (`expm1` by its Taylor
-  series for small arguments, `log Γ(1 + a)` by its ζ series below a = 10⁻³): for tiny x,
-  Q ≈ a (−log x − γ) and the root amplifies its relative error by |log x|. Bisection takes the
-  geometric mean as `√u √v` where the product of the ends underflows. Roots below the smallest
-  subnormal number are 0 (the reference generator returns 0 or the smallest subnormal when both
-  ends of its bracket lie on one side of the target and the root is below it).
+- `gamma_inc(a, x)` returns P and, with `upper=True`, Q, each with its own relative accuracy, in
+  float64 arithmetic:
+  - the prefix `xᵃ e⁻ˣ / Γ(a + 1)` has a 70-bit exponent summed with exact additions of its large
+    parts: `a log_ext(x) − x` divided by Γ(1 + a) (from `1 + a (1 − a) P(a)` below 1, a fit of Γ
+    below 8) and from 8 on the Stirling form `a log(x / a) + a − x − μ(a) − ½ log(2πa)`; beyond
+    a = 1000 the double-double prefix. The product is rounded once, also below the normal range;
+  - a ≥ 20 and |x − a| ≤ 0.4a: Temme's uniform expansion (DLMF 8.12), the smaller of P and Q as
+    `e^(−aη²/2) (erfcx(|y|)/2 ± S/√(2πa))`, `y = η √(a/2)`, `S = Σ c_k(η) a⁻ᵏ` with c₀ … c₁₂
+    generated in exact rationals by `tools/approx.py` (the first omitted term is below 10⁻¹⁸),
+    η from `(μ − log1p μ)/μ²` fitted, and the larger one as 1 minus it;
+  - x ≥ max(a, 5/2), for Q from a − 1 on: Legendre's continued fraction for Q, P = 1 − Q. Forward
+    evaluation compounds the rounding of every level (about 10 ULP after 30), so a float64 pass
+    over the denominators finds the level, from `|A_n B_(n−1) − A_(n−1) B_n| = |a₁ ⋯ a_n|` against
+    the convergent `b₀ + a₁/(b₁ + a₂/b₂)`, which the value exceeds by at least 0.998, with the rest
+    bounded by `1 + √(n/x)` times the last difference; the fraction is then evaluated backward from
+    that level, which damps the rounding of each level;
+  - below: P by its power series with float64 terms, two or four sharing one division, and a
+    compensated sum (the roundings of the terms weigh little against those of the additions);
+    Q = 1 − P, from the series with its terms compensated as well and summed to 10⁻²² where Q is
+    not small (its error is then below 2⁻⁵⁶ of Q), otherwise from the fraction;
+  - a < 1 and x < 1/2: Q by Gautschi's form `u − xᵃ/Γ(1 + a) · Σₙ≥₁ (−1)ⁿ a xⁿ / (n! (a + n))`.
+- `gamma_inc_inv(a, p)` solves for the smaller of P and Q (`1 − p` is exact for p ≥ 1/2). The start
+  is the Cornish–Fisher expansion of DiDonato and Morris in the normal quantile of p (within
+  about 10⁻⁴ for |z| < √a, a ≥ 3), Wilson–Hilferty beyond, or, where the root is below 1, two
+  Newton steps on the series of P from its leading term. Each step solves the Taylor polynomial
+  of degree 4 of `h(u) = log F(eᵘ) − log t`: with `F''/F' = (a − 1)/x − 1`, `h'' = h' c`,
+  `c = a − x − h'` and `c' = −x − h''`, so every derivative follows without an evaluation. The
+  iteration ends when the next term of the polynomial and the rounding of the slope are below
+  2⁻⁵⁸ (the slope comes from float64 logarithms, or from the 70-bit prefix where only its rounding
+  stands in the way), so one evaluation usually suffices. Each evaluation states a bound of its
+  relative error; where that bound divided by the condition `x F'/F` of the root exceeds an ULP,
+  the next evaluations take P to about 2⁻⁶⁶ (the 70-bit prefix with log Γ(1 + a) computed once,
+  the compensated series), and where even that does not suffice, double-double residuals
+  (the series and the fraction in double-double, Gautschi's form with `expm1` by its Taylor series
+  and `log Γ(1 + a)` by its ζ series below a = 10⁻³). Bisection takes the geometric mean as
+  `√u √v` where the product of the ends underflows. Roots below the smallest subnormal number
+  are 0.
+- Contracts: P within 3 ULP, Q within 4 (both limited by Temme's expansion), the inverses within 1
+  and 2 ULP.
 - References: P comes from a certified series in the reference generator (flint's lower
   incomplete gamma is unreliable for large a); inverses are `arb-root` references, the float64
   nearest to the root found by bisection over float64 bit patterns.

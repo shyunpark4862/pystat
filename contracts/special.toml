@@ -784,7 +784,7 @@ function = "pystat.special.gamma_inc"
 reference = "arb"
 expression = "gamma_p(a, x)"
 inputs = ["a", "x"]
-tolerance_ulp = 1
+tolerance_ulp = 3
 
 [[gamma_inc.domain]]
 a = [1e-300, 1e7]
@@ -821,7 +821,7 @@ options = { upper = true }
 reference = "arb"
 expression = "gamma_upper(x, a, 1)"
 inputs = ["a", "x"]
-tolerance_ulp = 3
+tolerance_ulp = 4
 
 [[gamma_inc_upper.domain]]
 a = [1e-300, 1e7]
@@ -892,7 +892,7 @@ expression = "gamma_upper(x, a, 1)"
 unknown = "x"
 target = "p"
 inputs = ["a", "p"]
-tolerance_ulp = 1
+tolerance_ulp = 2
 
 [[gamma_inc_inv_upper.domain]]
 a = [1.0, 1e8]
