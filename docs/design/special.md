@@ -537,6 +537,16 @@ function. Functions are added in dependency order; each section is written when 
   remaining tail falls below 2⁻⁸ of the sum, the terms continue in plain float64 (ratios,
   products and a separate sum), two steps per tail test: their rounding errors, a few ulp per
   term, reach the result scaled by the weight of the tail. Values are carried as `m · 2ᵉ`.
+- **Budgeted float64 rest** (the series of `hyp2f1` without a terminating parameter, outside the
+  connection formula). A float64 term m places after the switch carries at most m ratio errors
+  (7 roundings and the dropped low parts of p, q, c and z) and m products, about 9m u; with the
+  remaining terms below `t ρ^i` (ρ the larger of the next ratio and |z|), the rest is switched to
+  float64 as soon as `9 t ρ (2 − ρ) / (1 − ρ)²` is below 2 u of the sum, and the series stops at
+  a tail bound of 2⁻⁵⁶. Four lanes in two vectors advance by four terms per step through products
+  of four neighbouring ratios, so each dependency chain carries one product per four terms. The
+  rest accumulates its exact bound (the distance-weighted sum of the term magnitudes and one
+  rounding per addition); where it exceeds 5 u of the result the series is evaluated again with
+  the float64 rest from 2⁻⁸ on.
 - **Domain test.** The many boxes of `hyp1f1` and `hyp2f1` are tested through a `BoxIndex`
   built at compile time: each argument falls by a branch-free binary search into a cell of its
   distinct bounds, each cell holds the mask of the boxes that contain it, and an element is

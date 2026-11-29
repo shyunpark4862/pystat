@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 
 #include <arm_neon.h>
@@ -44,7 +45,12 @@ bool is_nonpositive_integer(double v) {
 
 /** A value m 2^e with m in double-double, rounded once to double. */
 double scaled_to_double(DD m, int e) {
-    return std::ldexp(to_double(m), e);
+    double v = to_double(m);
+    if (e >= -1022 && e <= 1023) {
+        // 2^e is a normal number, so the product rounds once, as ldexp does.
+        return v * std::bit_cast<double>(static_cast<std::uint64_t>(e + 1023) << 52U);
+    }
+    return std::ldexp(v, e);
 }
 
 /** e^z = m 2^e with m within about 70 bits (exp_ext_dd of the reduced argument). */
@@ -146,6 +152,103 @@ void float64_tail(const Shifted& sp, const Shifted& sq, const Shifted& sc, float
     sl = vaddq_f64(sl, vfmaq_f64(sum, sum, vdivq_f64(tl, th)));
 }
 
+/** The float64 rest of a 2F1 series (budgeted_tail) and the bound on its rounding errors. */
+struct FloatTail {
+    float64x2_t sum;
+    double error = 0;
+};
+
+/**
+ * The rest of a non-terminating 2F1 series in float64, from the lanes k = (j, j + 1) past every
+ * sign change with the float64 ratios r_j, r_(j+1) and the terms t_j, t_(j+1) as hi + lo, until
+ * the tail bound is below `room`. Four lanes in two vectors advance by four terms per step
+ * through products of four neighbouring ratios, t_(i+4) = t_i (r_i r_(i+1))(r_(i+2) r_(i+3)),
+ * so that the two dependency chains carry one product each per four terms; the ratios are formed
+ * from the leading parts of p, q, c and z. A term m places after t_j then carries at most m
+ * ratio errors (7 roundings and the dropped low parts) and m products, and the per-lane sums one
+ * rounding per addition: `error` bounds both, absolutely. The sum of each lane's rest, scaled by
+ * the relative error lo / hi of its first term, is returned in `sum`.
+ */
+FloatTail budgeted_tail(DD p, DD q, DD c, DD z, float64x2_t k, float64x2_t rh, float64x2_t th,
+                        float64x2_t tl, double room) {
+    float64x2_t pv = vdupq_n_f64(p.hi);
+    float64x2_t qv = vdupq_n_f64(q.hi);
+    float64x2_t cv = vdupq_n_f64(c.hi);
+    float64x2_t zv = vdupq_n_f64(z.hi);
+    float64x2_t one = vdupq_n_f64(1.0);
+    float64x2_t two = vdupq_n_f64(2.0);
+    float64x2_t four = vdupq_n_f64(4.0);
+    double az = std::fabs(z.hi);
+    float64x2_t num;
+    float64x2_t den;
+    auto ratio = [&](float64x2_t kk) {
+        num = vmulq_f64(vmulq_f64(vaddq_f64(pv, kk), vaddq_f64(qv, kk)), zv);
+        den = vmulq_f64(vaddq_f64(cv, kk), vaddq_f64(kk, one));
+        return vdivq_f64(num, den);
+    };
+    auto pair = [](float64x2_t a, float64x2_t b) {
+        return vmulq_f64(a, vextq_f64(a, b, 1));
+    };
+    // With base j: a = (t_j, t_(j+1)) and b = (t_(j+2), t_(j+3)), m0 and m2 the pair products
+    // (r_i r_(i+1), r_(i+1) r_(i+2)) at i = j and j + 2, r4 the ratios at j + 4.
+    float64x2_t r2 = ratio(vaddq_f64(k, two));
+    float64x2_t r4 = ratio(vaddq_f64(k, four));
+    float64x2_t m0 = pair(rh, r2);
+    float64x2_t m2 = pair(r2, r4);
+    float64x2_t a = th;
+    float64x2_t b = vmulq_f64(th, m0);
+    float64x2_t sum = b;
+    float64x2_t magnitude = vabsq_f64(b);
+    // Distances of the terms of a and b from t_j.
+    float64x2_t da = {4.0, 5.0};
+    float64x2_t db = {2.0, 3.0};
+    float64x2_t weighted = vmulq_f64(magnitude, db);
+    db = vaddq_f64(db, four);
+    // The low parts dropped from p, q, c and z, relative to the smallest factors of the rest (at
+    // j, past every sign change).
+    double j = vgetq_lane_f64(k, 0);
+    double drops = std::fabs(p.lo) / (p.hi + j) + std::fabs(q.lo) / (q.hi + j) +
+                   std::fabs(c.lo) / (c.hi + j) + std::fabs(z.lo) / az;
+    double steps = 1;
+    for (; steps < kMaxTerms; ++steps) {
+        k = vaddq_f64(k, four);
+        float64x2_t r6 = ratio(vaddq_f64(k, two));
+        float64x2_t n6 = num;
+        float64x2_t d6 = den;
+        float64x2_t m4 = pair(r4, r6);
+        float64x2_t r8 = ratio(vaddq_f64(k, four));
+        a = vmulq_f64(a, vmulq_f64(m0, m2));
+        b = vmulq_f64(b, vmulq_f64(m2, m4));
+        sum = vaddq_f64(sum, vaddq_f64(a, b));
+        float64x2_t ma = vabsq_f64(a);
+        float64x2_t mb = vabsq_f64(b);
+        magnitude = vaddq_f64(magnitude, vaddq_f64(ma, mb));
+        weighted = vfmaq_f64(vfmaq_f64(weighted, ma, da), mb, db);
+        da = vaddq_f64(da, four);
+        db = vaddq_f64(db, four);
+        m0 = m4;
+        m2 = pair(r6, r8);
+        r4 = r8;
+        // The ratio after the newest term t_(j+7) is lane 1 of r6.
+        double at = std::fabs(vgetq_lane_f64(b, 1));
+        double n1 = std::fabs(vgetq_lane_f64(n6, 1));
+        double d1 = std::fabs(vgetq_lane_f64(d6, 1));
+        if ((at * n1 <= room * (d1 - n1) && at * az <= room * (1.0 - az)) || !(at < kInf)) {
+            break;
+        }
+    }
+    if (steps >= kMaxTerms) {
+        return {sum, kInf};
+    }
+    // Per ratio 7 roundings and the dropped low parts, and per term about one product:
+    // (8 u + drops) per distance; per lane and step two additions, and the last fused
+    // multiply-add. The factor 1.01 covers the second-order terms.
+    double u = 0x1p-53;
+    double error = 1.01 * ((8.0 * u + drops) * vaddvq_f64(weighted) +
+                           2.0 * u * (steps + 2.0) * vaddvq_f64(magnitude));
+    return {vfmaq_f64(sum, sum, vdivq_f64(tl, th)), std::isfinite(error) ? error : kInf};
+}
+
 /**
  * sum_k (p)_k (q)_k / (c)_k z^k / k! = m 2^e (without the factor (q)_k when Q is false), z exact
  * in double-double, stopped once the tail bound is below `tail` of the sum; false if it did not
@@ -156,9 +259,14 @@ void float64_tail(const Shifted& sp, const Shifted& sq, const Shifted& sc, float
  * neighbouring ratios. Once the rest of the series weighs below kFloatTail of the sum, the terms
  * continue in float64 (float64_tail). `magnitude` receives the sum of the magnitudes of the terms
  * on the scale of m, which bounds the cancellation.
+ *
+ * With `budgeted` (2F1 without a terminating p or q), the float64 rest starts as soon as its
+ * rounding errors are expected below about 2 u of the sum instead (budgeted_tail), and
+ * `float_error` receives their bound on the scale of m.
  */
 template <bool Q>
-bool lite_series(DD p, DD q, DD c, DD z, double tail, DD& m, int& e, double& magnitude) {
+bool lite_series(DD p, DD q, DD c, DD z, double tail, DD& m, int& e, double& magnitude,
+                 bool budgeted = false, double* float_error = nullptr) {
     Shifted sp = shifted(p);
     Shifted sq = shifted(q);
     Shifted sc = shifted(c);
@@ -274,7 +382,20 @@ bool lite_series(DD p, DD q, DD c, DD z, double tail, DD& m, int& e, double& mag
         if (past && below(tail * total)) {
             break;
         }
-        if (past && below(kFloatTail * total) && tail < kFloatTail) {
+        if constexpr (Q) {
+            // A float64 term m places on carries about 9 m u of rounding errors, and the rest
+            // after t_(k+3) weighs at most t rho^i (i + 1) for its i-th term: switch once
+            // 9 u t rho (2 - rho) / (1 - rho)^2 is below 2 u of the sum.
+            double rho = std::fmax(std::fabs(n1) / std::fabs(vgetq_lane_f64(dh, 1)), az);
+            if (budgeted && past && rho < 1.0 &&
+                9.0 * at * rho * (2.0 - rho) <= 2.0 * total * (1.0 - rho) * (1.0 - rho)) {
+                FloatTail rest = budgeted_tail(p, q, c, z, k, rh, th, tl, tail * total);
+                sl = vaddq_f64(sl, rest.sum);
+                *float_error = rest.error;
+                break;
+            }
+        }
+        if (past && below(kFloatTail * total) && tail < kFloatTail && !budgeted) {
             // The rest weighs below kFloatTail of the sum: float64 terms suffice.
             float64_tail<Q>(sp, sq, sc, zh, k, rh, th, tl, tail * total, sl, ab);
             break;
@@ -353,8 +474,30 @@ bool series_2f1(DD p, DD q, DD c, DD z, DD& m, int& e, double& magnitude) {
     return lite_series<true>(p, q, c, z, kSeriesTail, m, e, magnitude);
 }
 
+/** The bound on the relative error of the float64 rest of a budgeted 2F1 series (5 u). */
+constexpr double kTailBudget = 0x1.4p-51;
+
+/** The tail bound, relative to the sum, at which a budgeted 2F1 series stops. */
+constexpr double kBudgetedTail = 0x1p-56;
+
+/**
+ * 2F1(p, q; c; z) = m 2^e by the series with the budgeted float64 rest, relative error below
+ * kTailBudget + kBudgetedTail where the bound of the rest allows, else by the series with the
+ * float64 rest from kFloatTail on; false if it did not converge.
+ */
 bool series_2f1(DD p, DD q, double c, DD z, DD& m, int& e) {
     double magnitude = 0;
+    bool terminating =
+        (is_nonpositive_integer(p.hi) && p.lo == 0) || (is_nonpositive_integer(q.hi) && q.lo == 0);
+    if (!terminating) {
+        double error = 0;
+        if (!lite_series<true>(p, q, {c, 0.0}, z, kBudgetedTail, m, e, magnitude, true, &error)) {
+            return false;
+        }
+        if (error <= kTailBudget * std::fabs(m.hi)) {
+            return true;
+        }
+    }
     return series_2f1(p, q, {c, 0.0}, z, m, e, magnitude);
 }
 
