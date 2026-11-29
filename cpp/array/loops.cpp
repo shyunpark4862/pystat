@@ -22,29 +22,17 @@ constexpr std::int64_t kChunk = 512;
 /** The largest element (complex128). */
 constexpr std::int64_t kMaxItem = 16;
 
-/** Size and alignment of the elements of a dtype as the typed loops access them. */
-struct Access {
-    std::int64_t size;
-    std::int64_t alignment;
-};
-
-Access access(DType d) {
-    const std::int64_t size = info(d).itemsize;
-    // A complex number is aligned as its parts.
-    return {size, info(d).kind == 'c' ? size / 2 : size};
-}
-
 /** One operand of a run as the typed loop will read it. */
 struct Input {
     const char* p;
     std::int64_t step;
 };
 
-void dispatch(const BinaryLoop& loop, Access in, Access res, Input a, Input b, char* out,
-              std::int64_t out_step, std::int64_t n) {
-    if (classify(out, out_step, res.size, res.alignment) == Layout::Contiguous) {
-        const Layout la = classify(a.p, a.step, in.size, in.alignment);
-        const Layout lb = classify(b.p, b.step, in.size, in.alignment);
+void dispatch(const BinaryLoop& loop, std::int64_t in, std::int64_t res, Input a, Input b,
+              char* out, std::int64_t out_step, std::int64_t n) {
+    if (classify(out_step, res) == Layout::Contiguous) {
+        const Layout la = classify(a.step, in);
+        const Layout lb = classify(b.step, in);
         if (la == Layout::Contiguous && lb == Layout::Contiguous) {
             const BinaryLoop::Dense f = a.p == out   ? loop.contiguous_into_a
                                         : b.p == out ? loop.contiguous_into_b
@@ -64,10 +52,10 @@ void dispatch(const BinaryLoop& loop, Access in, Access res, Input a, Input b, c
     loop.strided(a.p, a.step, b.p, b.step, out, out_step, n);
 }
 
-void dispatch(const UnaryLoop& loop, Access in, Access res, Input x, char* out,
+void dispatch(const UnaryLoop& loop, std::int64_t in, std::int64_t res, Input x, char* out,
               std::int64_t out_step, std::int64_t n) {
-    if (classify(out, out_step, res.size, res.alignment) == Layout::Contiguous &&
-        classify(x.p, x.step, in.size, in.alignment) == Layout::Contiguous) {
+    if (classify(out_step, res) == Layout::Contiguous &&
+        classify(x.step, in) == Layout::Contiguous) {
         (x.p == out ? loop.contiguous_into : loop.contiguous)(x.p, out, n);
         return;
     }
@@ -140,8 +128,8 @@ bool single_run(const NDArray& out, std::int64_t n, std::int64_t cost) {
 } // namespace
 
 void run_binary(const BinaryLoop& loop, const NDArray& a, const NDArray& b, const NDArray& out) {
-    const Access in = access(loop.compute);
-    const Access res = access(loop.result);
+    const std::int64_t in = info(loop.compute).itemsize;
+    const std::int64_t res = info(loop.result).itemsize;
     const CastLoop cast_a = loader_cast(a.dtype(), loop.compute);
     const CastLoop cast_b = loader_cast(b.dtype(), loop.compute);
     const std::int64_t cost =
@@ -175,8 +163,8 @@ void run_binary(const BinaryLoop& loop, const NDArray& a, const NDArray& b, cons
         out.shape(), base, strides,
         [&](std::int64_t, const std::array<char*, 3>& p, const std::array<std::int64_t, 3>& s,
             std::int64_t n) {
-            Loader la(cast_a, in.size);
-            Loader lb(cast_b, in.size);
+            Loader la(cast_a, in);
+            Loader lb(cast_b, in);
             la.begin(p[1], s[1]);
             lb.begin(p[2], s[2]);
             for (std::int64_t start = 0; start < n; start += kChunk) {
@@ -189,8 +177,8 @@ void run_binary(const BinaryLoop& loop, const NDArray& a, const NDArray& b, cons
 }
 
 void run_unary(const UnaryLoop& loop, const NDArray& x, const NDArray& out) {
-    const Access in = access(loop.compute);
-    const Access res = access(loop.result);
+    const std::int64_t in = info(loop.compute).itemsize;
+    const std::int64_t res = info(loop.result).itemsize;
     const CastLoop cast_x = loader_cast(x.dtype(), loop.compute);
     const std::int64_t cost = loop.cost + (cast_x != nullptr ? kCastCost : 0);
     if (cast_x == nullptr) {
@@ -215,7 +203,7 @@ void run_unary(const UnaryLoop& loop, const NDArray& x, const NDArray& out) {
         out.shape(), base, strides,
         [&](std::int64_t, const std::array<char*, 2>& p, const std::array<std::int64_t, 2>& s,
             std::int64_t n) {
-            Loader lx(cast_x, in.size);
+            Loader lx(cast_x, in);
             lx.begin(p[1], s[1]);
             for (std::int64_t start = 0; start < n; start += kChunk) {
                 const std::int64_t m = std::min(kChunk, n - start);

@@ -50,7 +50,13 @@ public:
     static NDArray allocate(DType dtype, const Shape& shape, bool zeroed = false,
                             bool written = false, const char* function = "array");
 
-    /** A view of external memory. */
+    /**
+     * A view of the memory of `buffer`.
+     *
+     * @pre The elements are item-aligned (item_aligned), as those of every array are: importers
+     *      copy memory that is not (copy_unaligned), so loops may read any array through typed
+     *      pointers.
+     */
     static NDArray view_of(BufferRef buffer, std::int64_t offset, DType dtype, Shape shape,
                            Shape strides, bool writeable);
 
@@ -151,6 +157,29 @@ void require_writeable(const NDArray& a, const char* function, bool out = false)
  * @throws ValueError naming `function` when `out` does not qualify.
  */
 NDArray prepare_out(const Shape& shape, DType dtype, const NDArray* out, const char* function);
+
+/**
+ * True when every element at `data` with `shape` and byte `strides` starts at a multiple of
+ * `itemsize` (a power of two): the address and the stride of every axis longer than 1 are.
+ * Without elements nothing is read, which counts as aligned.
+ */
+inline bool item_aligned(const char* data, const Shape& shape, const Shape& strides,
+                         std::int64_t itemsize) {
+    auto bits = reinterpret_cast<std::uintptr_t>(data);
+    for (std::size_t d = 0; d < shape.size(); ++d) {
+        if (shape[d] == 0) {
+            return true;
+        }
+        bits |= shape[d] > 1 ? static_cast<std::uintptr_t>(strides[d]) : 0;
+    }
+    return (bits & static_cast<std::uintptr_t>(itemsize - 1)) == 0;
+}
+
+/**
+ * A new C-contiguous array of `dtype` (numeric) holding the elements at `data` with `shape` and
+ * byte `strides`, which need not be item-aligned: elements are copied as bytes.
+ */
+NDArray copy_unaligned(const char* data, DType dtype, const Shape& shape, const Shape& strides);
 
 /** Number of elements of `shape`; throws ValueError on negative extents or overflow. */
 std::int64_t shape_size(const Shape& shape, const char* function);

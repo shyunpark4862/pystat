@@ -7,6 +7,8 @@
 #include "array/ndarray.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cstdint>
 #include <cstring>
 #include <limits>
 #include <string>
@@ -18,6 +20,7 @@
 #include "array/iterate.hpp"
 #include "array/string_heap.hpp"
 #include "array/string_kernels.hpp"
+#include "base/assert.hpp"
 #include "base/error.hpp"
 #include "base/thread_pool.hpp"
 
@@ -147,8 +150,27 @@ NDArray NDArray::allocate(DType dtype, const Shape& shape, bool zeroed, bool wri
     return a;
 }
 
+NDArray copy_unaligned(const char* data, DType dtype, const Shape& shape, const Shape& strides) {
+    NDArray out = NDArray::allocate(dtype, shape);
+    const auto item = static_cast<std::size_t>(out.itemsize());
+    std::array<char*, 2> base{out.data(), const_cast<char*>(data)};
+    std::array<Shape, 2> steps{out.strides(), strides};
+    strided_loop<2>(
+        shape, base, steps,
+        [item](std::int64_t, const std::array<char*, 2>& p, const std::array<std::int64_t, 2>& s,
+               std::int64_t n) {
+            for (std::int64_t i = 0; i < n; ++i) {
+                std::memcpy(p[0] + i * s[0], p[1] + i * s[1], item);
+            }
+        },
+        1);
+    return out;
+}
+
 NDArray NDArray::view_of(BufferRef buffer, std::int64_t offset, DType dtype, Shape shape,
                          Shape strides, bool writeable) {
+    PYST_ASSERT(item_aligned(static_cast<const char*>(buffer->data()) + offset, shape, strides,
+                             info(dtype).itemsize));
     NDArray a;
     a.writeable_ = writeable && buffer->writeable();
     a.base_ = static_cast<char*>(buffer->data());

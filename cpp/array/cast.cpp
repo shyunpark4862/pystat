@@ -273,7 +273,7 @@ bool narrow_int64_chunk(std::int32_t* dst, const std::int64_t* src, std::int64_t
     return found;
 }
 
-/** Contiguous, aligned operands: a loop over typed pointers that clang vectorizes. */
+/** Contiguous operands: a loop over typed pointers that clang vectorizes. */
 template <class To, class From>
 std::int64_t cast_contiguous(To* dst, const From* src, std::int64_t n) {
     if constexpr (std::is_same_v<From, double> &&
@@ -326,16 +326,10 @@ std::int64_t cast_contiguous(To* dst, const From* src, std::int64_t n) {
     }
 }
 
-template <class T>
-bool aligned_for(const void* p) {
-    return reinterpret_cast<std::uintptr_t>(p) % alignof(T) == 0;
-}
-
 template <class To, class From>
 std::int64_t cast_kernel(char* dst, std::int64_t dst_step, const char* src, std::int64_t src_step,
                          std::int64_t n) {
-    if (dst_step == sizeof(To) && src_step == sizeof(From) && aligned_for<To>(dst) &&
-        aligned_for<From>(src)) {
+    if (dst_step == sizeof(To) && src_step == sizeof(From)) {
         return cast_contiguous(reinterpret_cast<To*>(dst), reinterpret_cast<const From*>(src), n);
     }
     std::int64_t changed = 0;

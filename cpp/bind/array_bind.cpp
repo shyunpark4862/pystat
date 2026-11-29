@@ -547,6 +547,37 @@ BufferElement buffer_element(const Py_buffer& view) {
     return e;
 }
 
+/** A copy of imported memory: converted from a foreign element type, or item-aligned. */
+[[gnu::noinline]] NDArray imported_copy(BufferRef buffer, BufferElement element, const Shape& shape,
+                                        const Shape& strides) {
+    const char* data = static_cast<const char*>(buffer->data());
+    WarningFlags flags;
+    NDArray out = maybe_without_gil(shape_size(shape, "asarray"), [&] {
+        if (element.foreign) {
+            return convert_foreign(*element.foreign, data, shape, strides, flags);
+        }
+        return copy_unaligned(data, *element.dtype, shape, strides);
+    });
+    buffer.reset();
+    emit_cast_warning("asarray", flags);
+    return out;
+}
+
+/**
+ * The array of imported memory whose element 0 starts `buffer`: a view of it, or a copy when the
+ * element type is foreign (section 4.3 of the conventions) or the memory is not item-aligned.
+ * A copy releases the buffer at once.
+ */
+NDArray adopt(BufferRef buffer, BufferElement element, const Shape& shape, const Shape& strides) {
+    const char* data = static_cast<const char*>(buffer->data());
+    if (element.foreign || !item_aligned(data, shape, strides, info(*element.dtype).itemsize))
+        [[unlikely]] {
+        return imported_copy(std::move(buffer), element, shape, strides);
+    }
+    const bool writeable = buffer->writeable();
+    return NDArray::view_of(std::move(buffer), 0, *element.dtype, shape, strides, writeable);
+}
+
 NDArray from_buffer(nb::handle obj) {
     // The Py_buffer lives in the storage of the buffer that wraps its memory: one allocation.
     Py_buffer* view = nullptr;
@@ -579,19 +610,223 @@ NDArray from_buffer(nb::handle obj) {
         throw ValueError("asarray: a zero-dimensional buffer gives no array; pystat has no "
                          "zero-dimensional arrays");
     }
-    BufferElement element = buffer_element(*view);
-    if (element.foreign) {
-        WarningFlags flags;
-        NDArray out = maybe_without_gil(shape_size(shape, "asarray"), [&] {
-            return convert_foreign(*element.foreign, static_cast<const char*>(view->buf), shape,
-                                   strides, flags);
-        });
-        buffer.reset();
-        emit_cast_warning("asarray", flags);
-        return out;
+    return adopt(std::move(buffer), buffer_element(*view), shape, strides);
+}
+
+// ---------------------------------------------------------------------------------------------
+// DLPack import
+
+// The structures of the DLPack ABI (dlpack.h, major version 1) that a producer hands over.
+struct DLDevice {
+    std::int32_t device_type;
+    std::int32_t device_id;
+};
+
+struct DLDataType {
+    std::uint8_t code;
+    std::uint8_t bits;
+    std::uint16_t lanes;
+};
+
+struct DLTensor {
+    void* data;
+    DLDevice device;
+    std::int32_t ndim;
+    DLDataType dtype;
+    std::int64_t* shape;
+    std::int64_t* strides; ///< In elements; null for C order.
+    std::uint64_t byte_offset;
+};
+
+struct DLManagedTensor {
+    DLTensor dl_tensor;
+    void* manager_ctx;
+    void (*deleter)(DLManagedTensor* self);
+};
+
+struct DLManagedTensorVersioned {
+    std::uint32_t major, minor;
+    void* manager_ctx;
+    void (*deleter)(DLManagedTensorVersioned* self);
+    std::uint64_t flags;
+    DLTensor dl_tensor;
+};
+
+constexpr std::int32_t kDLCPU = 1;
+constexpr std::uint64_t kDLReadOnly = 1;
+enum DLCode : std::uint8_t { kDLInt = 0, kDLUInt = 1, kDLFloat = 2, kDLComplex = 5, kDLBool = 6 };
+
+/** A managed tensor taken from its capsule: pystat calls its deleter exactly once. */
+struct DLPackTensor {
+    void* managed = nullptr;
+    bool versioned = false;
+
+    const DLTensor& tensor() const {
+        return versioned ? static_cast<DLManagedTensorVersioned*>(managed)->dl_tensor
+                         : static_cast<DLManagedTensor*>(managed)->dl_tensor;
     }
-    const bool writeable = view->readonly == 0;
-    return NDArray::view_of(std::move(buffer), 0, *element.dtype, shape, strides, writeable);
+
+    bool read_only() const {
+        return versioned && (static_cast<DLManagedTensorVersioned*>(managed)->flags & kDLReadOnly);
+    }
+
+    void release() const {
+        if (versioned) {
+            auto* m = static_cast<DLManagedTensorVersioned*>(managed);
+            if (m->deleter != nullptr) {
+                m->deleter(m);
+            }
+        } else {
+            auto* m = static_cast<DLManagedTensor*>(managed);
+            if (m->deleter != nullptr) {
+                m->deleter(m);
+            }
+        }
+    }
+};
+
+/** The pystat dtype, or foreign type, of a DLPack element type. */
+BufferElement dlpack_element(DLDataType t) {
+    BufferElement e;
+    const int bits = t.lanes == 1 ? t.bits : 0;
+    if (t.code == kDLBool && bits == 8) {
+        e.dtype = DType::Bool;
+    } else if (t.code == kDLUInt && bits == 8) {
+        e.dtype = DType::UInt8;
+    } else if (t.code == kDLInt && bits == 32) {
+        e.dtype = DType::Int32;
+    } else if (t.code == kDLInt && bits == 64) {
+        e.dtype = DType::Int64;
+    } else if (t.code == kDLFloat && bits == 32) {
+        e.dtype = DType::Float32;
+    } else if (t.code == kDLFloat && bits == 64) {
+        e.dtype = DType::Float64;
+    } else if (t.code == kDLComplex && bits == 64) {
+        e.dtype = DType::Complex64;
+    } else if (t.code == kDLComplex && bits == 128) {
+        e.dtype = DType::Complex128;
+    } else if (t.code == kDLInt && bits == 8) {
+        e.foreign = ForeignType::Int8;
+    } else if (t.code == kDLInt && bits == 16) {
+        e.foreign = ForeignType::Int16;
+    } else if (t.code == kDLUInt && bits == 16) {
+        e.foreign = ForeignType::UInt16;
+    } else if (t.code == kDLUInt && bits == 32) {
+        e.foreign = ForeignType::UInt32;
+    } else if (t.code == kDLUInt && bits == 64) {
+        e.foreign = ForeignType::UInt64;
+    } else if (t.code == kDLFloat && bits == 16) {
+        e.foreign = ForeignType::Float16;
+    } else {
+        throw TypeError("asarray: the DLPack element type (code " + std::to_string(t.code) + ", " +
+                        std::to_string(t.bits) + " bits, " + std::to_string(t.lanes) +
+                        " lanes) has no pystat dtype; convert the object to bool, uint8, int32, "
+                        "int64, float32, float64, complex64 or complex128 first");
+    }
+    return e;
+}
+
+/** The device type of a DLPack producer, from `__dlpack_device__()`. */
+std::int64_t dlpack_device(nb::handle obj) {
+    nb::object device = obj.attr("__dlpack_device__")();
+    if (!PyTuple_Check(device.ptr()) || PyTuple_GET_SIZE(device.ptr()) != 2 ||
+        !PyLong_Check(PyTuple_GET_ITEM(device.ptr(), 0))) {
+        throw TypeError("asarray: __dlpack_device__ of " + type_of(obj) +
+                        " did not return a (device_type, device_id) tuple; convert the object "
+                        "with its own library first");
+    }
+    const long long type = PyLong_AsLongLong(PyTuple_GET_ITEM(device.ptr(), 0));
+    if (type == -1 && PyErr_Occurred()) {
+        throw nb::python_error();
+    }
+    return type;
+}
+
+/** The managed tensor of `obj.__dlpack__()`, versioned when the producer offers it. */
+DLPackTensor take_dlpack(nb::handle obj) {
+    nb::object capsule;
+    try {
+        capsule = obj.attr("__dlpack__")("max_version"_a = nb::make_tuple(1, 0));
+    } catch (nb::python_error& e) {
+        // A producer older than DLPack 1.0 takes no max_version and offers the legacy capsule.
+        if (!e.matches(PyExc_TypeError)) {
+            throw;
+        }
+        capsule = obj.attr("__dlpack__")();
+    }
+    // A consumed capsule is renamed, so that its destructor leaves the tensor to the consumer.
+    DLPackTensor t;
+    PyObject* c = capsule.ptr();
+    if (PyCapsule_IsValid(c, "dltensor_versioned")) {
+        t.managed = PyCapsule_GetPointer(c, "dltensor_versioned");
+        t.versioned = true;
+        PyCapsule_SetName(c, "used_dltensor_versioned");
+    } else if (PyCapsule_IsValid(c, "dltensor")) {
+        t.managed = PyCapsule_GetPointer(c, "dltensor");
+        PyCapsule_SetName(c, "used_dltensor");
+    } else {
+        throw TypeError("asarray: __dlpack__ of " + type_of(obj) +
+                        " returned no unused DLPack capsule; pass the array object itself");
+    }
+    return t;
+}
+
+// Out of line, so that the buffer path of asarray, the common one, stays as short as without it.
+[[gnu::noinline]] NDArray from_dlpack(nb::handle obj) {
+    const std::int64_t device = dlpack_device(obj);
+    if (device != kDLCPU) {
+        throw ValueError("asarray: the DLPack object is on device type " + std::to_string(device) +
+                         ", and pystat reads CPU memory only; copy it to the CPU with its own "
+                         "library first");
+    }
+    const DLPackTensor t = take_dlpack(obj);
+    BufferRef buffer;
+    try {
+        // The buffer owns the tensor from here on: the deleter runs when the last view goes.
+        buffer = Buffer::wrap_in_place(
+            sizeof(DLPackTensor),
+            [](void* storage) {
+                nb::gil_scoped_acquire gil;
+                static_cast<DLPackTensor*>(storage)->release();
+            },
+            [&](void* storage) {
+                ::new (storage) DLPackTensor(t);
+                const DLTensor& d = t.tensor();
+                return Buffer::Memory{static_cast<char*>(d.data) + d.byte_offset, 0,
+                                      !t.read_only()};
+            });
+    } catch (...) {
+        t.release();
+        throw;
+    }
+    if (t.versioned && static_cast<DLManagedTensorVersioned*>(t.managed)->major != 1) {
+        throw TypeError("asarray: the DLPack object uses DLPack version " +
+                        std::to_string(static_cast<DLManagedTensorVersioned*>(t.managed)->major) +
+                        ", and pystat reads version 1; convert the object with its own library "
+                        "first");
+    }
+    const DLTensor& d = t.tensor();
+    if (d.device.device_type != kDLCPU) {
+        throw ValueError("asarray: the DLPack tensor is on device type " +
+                         std::to_string(d.device.device_type) +
+                         ", and pystat reads CPU memory only; copy it to the CPU with its own "
+                         "library first");
+    }
+    if (d.ndim <= 0) {
+        throw ValueError("asarray: a zero-dimensional DLPack tensor gives no array; pystat has "
+                         "no zero-dimensional arrays");
+    }
+    BufferElement element = dlpack_element(d.dtype);
+    Shape shape(d.shape, d.shape + d.ndim);
+    shape_size(shape, "asarray");
+    const std::int64_t item = d.dtype.bits / 8;
+    Shape strides = contiguous_strides(shape, item);
+    if (d.strides != nullptr) {
+        for (std::size_t k = 0; k < shape.size(); ++k) {
+            strides[k] = d.strides[k] * item;
+        }
+    }
+    return adopt(std::move(buffer), element, shape, strides);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -803,9 +1038,11 @@ NDArray asarray(nb::handle obj, nb::handle dtype_value) {
         a = *given;
     } else if (PyObject_CheckBuffer(obj.ptr())) {
         a = from_buffer(obj);
+    } else if (nb::hasattr(obj, "__dlpack__")) {
+        a = from_dlpack(obj);
     } else {
-        // TODO: DLPack import follows with the interoperability tests.
-        throw TypeError("asarray: expected an object with the buffer protocol, got " +
+        throw TypeError("asarray: expected an object with the buffer protocol or __dlpack__, "
+                        "got " +
                         type_of(obj) + "; use pyst.array for lists and tuples");
     }
     if (dtype_value.is_none()) {
@@ -1110,8 +1347,9 @@ void bind_array(nb::module_& m) {
         "Return a new array from nested lists or tuples of Python numbers, or a copy of an "
         "array; `dtype` converts by the casting rules.");
     def(m, "asarray", &asarray, nb::arg("obj"), nb::kw_only(), nb::arg("dtype") = nb::none(),
-        "Return an array that shares the memory of an object with the buffer protocol, copying "
-        "only when a dtype conversion is needed.");
+        "Return an array that shares the memory of an object with the buffer protocol or "
+        "DLPack, copying only when a dtype conversion is needed or the memory is not aligned to "
+        "the item size.");
     def(
         m, "zeros",
         [](nb::handle shape, nb::handle dtype_value) {

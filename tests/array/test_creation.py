@@ -88,6 +88,178 @@ def test_read_only_buffers_stay_read_only():
         b[0] = 1.0
 
 
+def unaligned(dtype, shape):
+    """A NumPy array of distinct values whose memory starts one byte off its item alignment."""
+    count = math.prod(shape)
+    item = np.dtype(dtype).itemsize
+    raw = bytearray(count * item + 1)
+    a = np.frombuffer(raw, dtype=dtype, offset=1, count=count).reshape(shape)
+    a[...] = np.arange(count).reshape(shape) % 7 - 3
+    assert not a.flags.aligned
+    return a
+
+
+@pytest.mark.parametrize("dtype", ["int32", "int64", "float32", "float64", "complex128"])
+def test_asarray_copies_unaligned_buffers(dtype):
+    # Every array is item-aligned: memory that is not is copied, and the kernels that read
+    # elements through typed pointers then work on the copy (also under ASan and UBSan).
+    a = unaligned(dtype, (6, 5))
+    b = pyst.asarray(a)
+    assert b.dtype.name == dtype and b.shape == (6, 5)
+    assert not np.shares_memory(b.to_numpy(), a)
+    assert np.array_equal(b.to_numpy(), a)
+    a[0, 0] = 99
+    assert b[0, 0] == -3
+    assert pyst.sum(b) == a.sum() - 99 - 3
+    if dtype != "complex128":
+        assert np.array_equal(pyst.sort(b, axis=0).to_numpy(), np.sort(b.to_numpy(), axis=0))
+    assert np.array_equal((b @ b.T).to_numpy(), b.to_numpy() @ b.to_numpy().T)
+    mask = np.arange(30).reshape(6, 5) % 3 == 0
+    got = pyst.where(pyst.asarray(mask), b, b + 1).to_numpy()
+    assert np.array_equal(got, np.where(mask, b.to_numpy(), b.to_numpy() + 1))
+    assert np.array_equal((b + b).to_numpy(), 2 * b.to_numpy())
+
+
+def test_asarray_copies_buffers_with_unaligned_strides():
+    # A field of a packed record: aligned start, strides of 12 bytes for 8-byte elements.
+    records = np.zeros(5, dtype=[("a", "i4"), ("b", "f8")])
+    records["b"] = np.arange(5.0)
+    b = pyst.asarray(records["b"])
+    assert values(b) == [0.0, 1.0, 2.0, 3.0, 4.0]
+    records["b"][0] = 7.0
+    assert b[0] == 0.0
+    assert pyst.sum(b) == 10.0
+
+
+def test_asarray_of_unaligned_memoryview():
+    view = memoryview(bytearray(41))[1:].cast("d")
+    b = pyst.asarray(view)
+    assert b.shape == (5,) and values(b) == [0.0] * 5
+    assert b.to_numpy().ctypes.data % 8 == 0
+
+
+def test_aligned_buffers_are_not_copied():
+    a = np.arange(12.0).reshape(3, 4)[1:, ::2]
+    assert np.shares_memory(pyst.asarray(a).to_numpy(), a)
+
+
+class DLPackOnly:
+    """A producer with DLPack only (no buffer protocol), handing on NumPy's capsules."""
+
+    def __init__(self, array, device=(1, 0), legacy=False):
+        self.array = array
+        self.device = device
+        self.legacy = legacy
+
+    def __dlpack__(self, **options):
+        if self.legacy:
+            if options:
+                raise TypeError("__dlpack__() takes no keyword arguments")
+            return self.array.__dlpack__()
+        return self.array.__dlpack__(**options)
+
+    def __dlpack_device__(self):
+        return self.device
+
+
+DLPACK_DTYPES = [
+    ("bool", pyst.bool),
+    ("uint8", pyst.uint8),
+    ("int32", pyst.int32),
+    ("int64", pyst.int64),
+    ("float32", pyst.float32),
+    ("float64", pyst.float64),
+    ("complex64", pyst.complex64),
+    ("complex128", pyst.complex128),
+    ("int8", pyst.int32),
+    ("int16", pyst.int32),
+    ("uint16", pyst.int32),
+    ("uint32", pyst.int64),
+    ("uint64", pyst.int64),
+    ("float16", pyst.float32),
+]
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("name, expected", DLPACK_DTYPES)
+def test_asarray_dlpack_dtypes(name, expected, legacy):
+    a = (np.arange(12) % 5).astype(name).reshape(3, 4)
+    b = pyst.asarray(DLPackOnly(a, legacy=legacy))
+    assert b.dtype is expected and b.shape == (3, 4)
+    assert np.array_equal(b.to_numpy(), a.astype(b.to_numpy().dtype))
+    if name == expected.name:
+        assert np.shares_memory(b.to_numpy(), a)
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_asarray_dlpack_strided_views(legacy):
+    base = np.arange(60.0).reshape(6, 10)
+    for view in (base[::2, 1::3], base[::-1, ::-2], base.T, base[:, 4:5]):
+        b = pyst.asarray(DLPackOnly(view, legacy=legacy))
+        assert np.array_equal(b.to_numpy(), view)
+        assert np.shares_memory(b.to_numpy(), base)
+    b = pyst.asarray(DLPackOnly(base[1:, ::3], legacy=legacy))
+    base[1, 0] = -5.0
+    assert b[0, 0] == -5.0
+    b[0, 1] = 8.0
+    assert base[1, 3] == 8.0
+
+
+def test_asarray_dlpack_read_only():
+    a = np.arange(4.0)
+    a.flags.writeable = False
+    b = pyst.asarray(DLPackOnly(a))
+    assert values(b) == [0.0, 1.0, 2.0, 3.0]
+    with pytest.raises(ValueError, match="read-only"):
+        b[0] = 1.0
+    with pytest.raises(ValueError, match="read-only"):
+        pyst.asarray(DLPackOnly(a[::2]))[:] = 0.0
+
+
+def test_asarray_dlpack_empty_and_unaligned():
+    for shape in [(0,), (3, 0), (0, 4)]:
+        b = pyst.asarray(DLPackOnly(np.zeros(shape, dtype=np.int32)))
+        assert b.shape == shape and b.dtype is pyst.int32
+    a = unaligned("float64", (4, 3))
+    b = pyst.asarray(DLPackOnly(a))
+    assert np.array_equal(b.to_numpy(), a) and not np.shares_memory(b.to_numpy(), a)
+    assert pyst.sum(b, axis=0).shape == (3,)
+
+
+def test_asarray_dlpack_keeps_the_producer_alive():
+    import gc
+    import weakref
+
+    a = np.arange(1000.0)
+    ref = weakref.ref(a)
+    b = pyst.asarray(DLPackOnly(a))
+    del a
+    gc.collect()
+    assert ref() is not None and b[999] == 999.0
+    view = b[10:20]
+    del b
+    gc.collect()
+    assert ref() is not None and view[0] == 10.0
+    del view
+    gc.collect()
+    assert ref() is None
+
+
+def test_asarray_dlpack_errors():
+    with pytest.raises(ValueError, match="device type 2.*CPU memory only"):
+        pyst.asarray(DLPackOnly(np.arange(3.0), device=(2, 0)))
+    with pytest.raises(ValueError, match="zero-dimensional"):
+        pyst.asarray(DLPackOnly(np.array(1.0)))
+    capsule = np.arange(3.0).__dlpack__()
+    reused = DLPackOnly(None)
+    reused.__dlpack__ = lambda **options: capsule
+    assert values(pyst.asarray(reused)) == [0.0, 1.0, 2.0]
+    with pytest.raises(TypeError, match="no unused DLPack capsule"):
+        pyst.asarray(reused)
+    with pytest.raises(TypeError, match="buffer protocol or __dlpack__"):
+        pyst.asarray(object())
+
+
 def test_zeros_full_eye():
     assert values(pyst.zeros(3)) == [0.0, 0.0, 0.0]
     assert pyst.zeros((2, 0)).shape == (2, 0)

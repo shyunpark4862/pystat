@@ -111,22 +111,20 @@ constexpr BlockPlan plan_blocks(std::int64_t rows, std::int64_t n, std::int64_t 
 
 /** Kinds of inner runs an operand can present to a typed loop. */
 enum class Layout : std::uint8_t {
-    Contiguous, ///< Unit stride and aligned: a typed pointer walks it.
+    Contiguous, ///< Unit stride: a typed pointer walks it.
     Scalar,     ///< Stride 0: one element repeated (broadcast).
     Strided,    ///< Anything else: elements are read through byte steps.
 };
 
-/** The layout of a run that starts at `p` and advances `step` bytes per element. */
-inline Layout classify(const char* p, std::int64_t step, std::int64_t itemsize,
-                       std::int64_t alignment) {
+/**
+ * The layout of a run that advances `step` bytes per element of `itemsize` bytes. Every array is
+ * item-aligned (NDArray::view_of), so a unit stride is all a typed pointer needs.
+ */
+inline Layout classify(std::int64_t step, std::int64_t itemsize) {
     if (step == 0) {
         return Layout::Scalar;
     }
-    if (step == itemsize &&
-        reinterpret_cast<std::uintptr_t>(p) % static_cast<std::uintptr_t>(alignment) == 0) {
-        return Layout::Contiguous;
-    }
-    return Layout::Strided;
+    return step == itemsize ? Layout::Contiguous : Layout::Strided;
 }
 
 /**

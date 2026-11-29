@@ -29,7 +29,7 @@ namespace pyst {
  * type-erased pointers so that they fit a dispatch table. Every pointer computes the same
  * function of each element pair; only the access pattern differs.
  *
- * The dense loops take `a`, `b` and `out` as typed pointers of contiguous, aligned runs, or as one
+ * The dense loops take `a`, `b` and `out` as typed pointers of contiguous runs, or as one
  * element (read unaligned) for a scalar operand. Loops named "into" are for an output that is the
  * very same elements as one input: clang vectorizes them without the runtime overlap check that
  * would send an in-place call of the general loop to its scalar version. For other outputs clang

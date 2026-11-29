@@ -57,8 +57,19 @@ so each one names the measurement that confirms it in step 6 of the layer cycle.
   `StringAppender`: block b of the loop writes into its own storage, which becomes a reserved heap
   block in block order, so the heap's bytes and the elements' `{buffer, offset}` are the same for
   any thread count. Loops below the serial threshold append directly on the calling thread.
+- Every array is item-aligned: its first element and the strides of its axes longer than 1 are
+  multiples of its item size. Buffers are 64-byte aligned and views step by whole elements, so
+  this holds by construction; `asarray` copies imported memory that is not aligned. Typed loops
+  therefore read every array through typed pointers, and the iterator never checks addresses.
 - Interoperability: the buffer protocol in both directions (numeric dtypes), DLPack import and
   export, `to_numpy`; `__array_ufunc__ = None` so that other libraries' operators refuse to mix.
+- `asarray` takes the buffer protocol first and DLPack (`__dlpack__`) otherwise. DLPack import
+  accepts the CPU device only (others are a `ValueError`), asks for a versioned capsule
+  (`max_version=(1, 0)`) and falls back to the legacy one for producers without it; the versioned
+  read-only flag makes a read-only array, element strides become byte strides, and the managed
+  tensor lives in the buffer's own storage, whose release calls the producer's deleter, so the
+  producer stays alive while any view does. Foreign element types (conventions section 4.3) and
+  unaligned memory are copied, and the imported memory is released at once.
 
 ## 3. dtype dispatch
 
@@ -76,8 +87,8 @@ so each one names the measurement that confirms it in step 6 of the layer cycle.
 - One n-dimensional iterator for all element-wise work: it broadcasts (zero strides), coalesces
   adjacent dimensions that are contiguous together, and exposes an inner loop over the longest
   contiguous run.
-- The iterator classifies every operand of each inner run as contiguous (unit stride, aligned),
-  scalar (stride 0, broadcast) or strided, and calls a typed loop
+- The iterator classifies every operand of each inner run as contiguous (unit stride; arrays are
+  item-aligned, section 2), scalar (stride 0, broadcast) or strided, and calls a typed loop
   `void(const A* a, const B* b, R* out, int64 n)` for that case: both inputs contiguous, one
   scalar, an output that is the very same elements as an input (in place), or byte steps for
   anything else. The typed loops are plain counted loops that clang auto-vectorizes (NEON, 128
