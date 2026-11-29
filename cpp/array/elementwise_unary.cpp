@@ -144,7 +144,6 @@ PYST_CMATH_FUNCTOR(Atan, atan);
 PYST_CMATH_FUNCTOR(Sinh, sinh);
 PYST_CMATH_FUNCTOR(Cosh, cosh);
 PYST_CMATH_FUNCTOR(Tan, tan);
-PYST_CMATH_FUNCTOR(Tanh, tanh);
 PYST_CMATH_FUNCTOR(Asinh, asinh);
 PYST_CMATH_FUNCTOR(Acosh, acosh);
 PYST_CMATH_FUNCTOR(Atanh, atanh);
@@ -240,7 +239,7 @@ const UnaryLoop* float_unary(Unary op) {
         if constexpr (std::is_same_v<C, float>) {
             return &kUnaryLoop<C, C, TanhF32, kLibm>;
         } else {
-            return &kUnaryLoop<C, C, Tanh, kLibm>;
+            return &kUnaryLoop<C, C, TanhF64, kLibm>;
         }
     case Unary::Asinh:
         return &kUnaryLoop<C, C, Asinh, kLibm>;

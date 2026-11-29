@@ -2,7 +2,8 @@
 /**
  * @file
  * Real functions whose platform versions miss the accuracy contract of contracts/array.toml (tan
- * of float64) or are slower than a vectorized evaluation in float64 (sin, cos and tanh of float32).
+ * of float64) or are slower than a vectorized evaluation in float64 (sin, cos and tanh of float32,
+ * tanh of float64).
  */
 
 #pragma once
@@ -218,6 +219,57 @@ struct TanhF32 {
     }
     bool rare(float v) const { return !(std::fabs(static_cast<double>(v)) < kF32TanhLimit); }
     float slow(float v) const { return std::isnan(v) ? v : std::copysign(1.0F, v); }
+};
+
+// ---------------------------------------------------------------------------------------------
+// float64 tanh, free of branches for the vectorized loops.
+
+/** From this magnitude on, tanh(x) is +-1 in float64 (1 - tanh x < 2^-54 from 19.07 on). */
+inline constexpr double kF64TanhLimit = 20.0;
+
+/** 1 / ln 2 rounded to float64. */
+inline constexpr double kInvLn2 = 0x1.71547652b82fep0;
+
+/**
+ * tanh(x) for float64 |x| < kF64TanhLimit: E / (E + 2) with E = expm1(2 |x|) (positive, so the
+ * quotient cancels nothing).
+ *
+ * y = 2 |x| = m ln 2 + r with m = round(y / ln 2) and |r| <= ln 2 / 2: y - m kLn2Hi is exact (m
+ * kLn2Hi has at most 41 bits), and m kLn2Lo is subtracted with one rounding. expm1(r) = r + r^2
+ * P(r) with P from tools/approx.py (kExpm1Tail), and E = 2^m expm1(r) + (2^m - 1) by one fma
+ * (2^m - 1 is exact for m <= 53 and within 2^-58 relative beyond). The quotient E / Dh, Dh = E + 2,
+ * is corrected once by its residual (fma), with the rounding error Dl of Dh from an error-free sum,
+ * so that the division and E + 2 add no error. What remains are the roundings of r, expm1(r) and
+ * E: within 1 ulp over the sweeps of contracts/array.toml.
+ */
+inline double tanh_f64_reduced(double x) {
+    const double a = std::fabs(x);
+    const double y = a + a;
+    const double m = std::nearbyint(y * kInvLn2);
+    const double r = std::fma(-m, kLn2Lo, std::fma(-m, kLn2Hi, y));
+    const auto& piece = kExpm1Tail.pieces[0];
+    const double s = std::fma(r, piece.scale, -piece.mid * piece.scale);
+    const double h = r * Polynomial<12>{0.0, 1.0, piece.c}(s);
+    const double em = std::fma(r, h, r);
+    const auto bits = static_cast<std::uint64_t>(static_cast<std::int64_t>(m) + 1023) << 52;
+    const double scale = std::bit_cast<double>(bits);
+    const double e = std::fma(scale, em, scale - 1.0);
+    const double dh = e + 2.0;
+    const double dl = (std::fmax(e, 2.0) - dh) + std::fmin(e, 2.0);
+    const double inverse = 1.0 / dh;
+    const double q0 = e * inverse;
+    const double residual = std::fma(-q0, dl, std::fma(-q0, dh, e));
+    return std::copysign(std::fma(residual, inverse, q0), x);
+}
+
+struct TanhF64 {
+    double operator()(double v) const { return rare(v) ? slow(v) : fast(v); }
+    double fast(double v) const {
+        // Arguments outside the kernel's range take the value of 0 here and are replaced.
+        return tanh_f64_reduced(std::fabs(v) < kF64TanhLimit ? v : 0.0);
+    }
+    bool rare(double v) const { return !(std::fabs(v) < kF64TanhLimit); }
+    double slow(double v) const { return std::isnan(v) ? v : std::copysign(1.0, v); }
 };
 
 } // namespace pyst::detail

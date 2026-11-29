@@ -7,3 +7,11 @@ inline constexpr Piecewise<1, 17> kTanTail{
         {0.31, 3.2258064516129035, {0x1.85bb852c49e78p-2, 0x1.bac3e4af617f3p-5, 0x1.fc73136325c1fp-8, 0x1.2435f5cd68d59p-10, 0x1.4fe6f8f844226p-13, 0x1.822137fa919ddp-16, 0x1.bbde419842cd1p-19, 0x1.fe3d87df90ab4p-22, 0x1.2544c4254d480p-24, 0x1.511f06e1102cap-27, 0x1.838806ea838fcp-30, 0x1.bd824d3a9beb0p-33, 0x1.0010317ff764dp-35, 0x1.25554c01aa444p-38, 0x1.5132178ef6eb8p-41, 0x1.a8e706bc334a1p-44, 0x1.e8704af462dfdp-47}},
     }},
 };
+
+// expm1_tail: hypgeom_1f1(x, 1, 3) / 2 with x = t; degree 11, relative error 4.94e-20 (2.60e-17 with float64 coefficients).
+inline constexpr Piecewise<1, 12> kExpm1Tail{
+    {-0.35, 0.36},
+    {{
+        {0.0050000000000000044, 2.8169014084507045, {0x1.006d5d03a1692p-1, 0x1.e5e829b324440p-5, 0x1.592a9848da6d2p-8, 0x1.883d5cea31946p-12, 0x1.73689c9a36af2p-16, 0x1.2d6ce60e034ccp-20, 0x1.ac155effd2ff2p-25, 0x1.0e32c0a778ed6p-29, 0x1.32f8f0dd9a373p-34, 0x1.3d0b01bde0895p-39, 0x1.2cc7286a5377ep-44, 0x1.06c67ab455604p-49}},
+    }},
+};
