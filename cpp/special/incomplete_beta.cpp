@@ -338,16 +338,16 @@ DD prefix_from(const BetaPart& part, double a, double b, DD x, DD y, double d, b
 
 /**
  * sum_(j >= 1) (1 - b)_j x^j / (j! (a + j)), the power series of DiDonato and Morris's BPSER:
- * I_x(a, b) = x^a / (a B(a, b)) (1 + a times it).
+ * I_x(a, b) = x^a / (a B(a, b)) (1 + a times it), up to a term below `tolerance` of the sum.
  */
-double power_series(double a, double b, double x) {
+double power_series(double a, double b, double x, double tolerance) {
     double c = 1.0;
     double s = 0.0;
     for (double j = 1; j < 400; ++j) {
         c *= (j - b) * x / j;
         double t = c / (a + j);
         s += t;
-        if (std::fabs(t) <= 0x1p-56 * std::fabs(s)) {
+        if (std::fabs(t) <= tolerance * std::fabs(s)) {
             break;
         }
     }
@@ -368,11 +368,13 @@ constexpr int kFractionStepsShort = 64;
  * The continued fraction of DiDonato and Morris's BFRAC in float64, I_x(a, b) = x^a y^b / B(a, b)
  * times it, for lambda = a y - b x >= 0, where its terms are positive: r = 1 / (beta_0 +
  * alpha_1 / (beta_1 + alpha_2 / (beta_2 + ...))). The forward recurrence of the convergents
- * (rescaled every fourth step) finds the number of steps; the value is then evaluated backward
+ * (rescaled every fourth step) finds the number of steps, where a step changes the value by
+ * less than `tolerance`; the value is then evaluated backward
  * from one step further, where each rounding is damped by the steps above it (about 2 ULP,
  * against up to 6 for the forward value). Returns 0 when it has not converged after `limit` steps.
  */
-double fraction_f64(double a, double b, double x, double y, double lambda, int limit) {
+double fraction_f64(double a, double b, double x, double y, double lambda, int limit,
+                    double tolerance) {
     // Written before being read: no initialization.
     std::array<double, kFractionSteps + 2> alpha;
     std::array<double, kFractionSteps + 2> beta_;
@@ -413,7 +415,7 @@ double fraction_f64(double a, double b, double x, double y, double lambda, int l
         if ((k & 1) == 0) {
             double r0 = r;
             r = a2 / b2;
-            if (std::fabs(r - r0) <= 0x1p-55 * r) {
+            if (std::fabs(r - r0) <= tolerance * r) {
                 steps = k;
                 break;
             }
@@ -453,6 +455,11 @@ double fraction_f64(double a, double b, double x, double y, double lambda, int l
     return u / std::fma(beta0, u, alpha[1] * v);
 }
 
+/** The stopping tolerance of full evaluations; cheap ones (the inverse far from the root) stop at
+ * kCheapTolerance. */
+constexpr double kFullTolerance = 0x1p-55;
+constexpr double kCheapTolerance = 0x1p-36;
+
 /** How plan_fast leaves an element to finish_fast. */
 enum class Method : unsigned char { kSeries, kFraction, kZero, kSlow };
 
@@ -471,6 +478,10 @@ struct Plan {
     Method method;
     bool complement;
     int limit;
+    /** The relative size of the last term or step of the series and the fraction. */
+    double tolerance = kFullTolerance;
+    /** log B(a, b) for a float64 prefix (about 1e-13 relative), or nan for the 70-bit one. */
+    double log_beta = kNan;
 };
 
 /**
@@ -479,12 +490,14 @@ struct Plan {
  */
 void plan_side(const BetaPart& part, Plan& p) {
     double xf = to_double(p.x);
-    if (p.b * xf <= 0.7 && xf <= 0.2) {
-        p.method = Method::kSeries;
-        p.prefix = prefix_from(part, p.a, p.b, p.x, p.y, p.a, false);
+    bool series = p.b * xf <= 0.7 && xf <= 0.2;
+    p.method = series ? Method::kSeries : Method::kFraction;
+    if (std::isnan(p.log_beta)) {
+        p.prefix = prefix_from(part, p.a, p.b, p.x, p.y, series ? p.a : 1.0, !series);
     } else {
-        p.method = Method::kFraction;
-        p.prefix = prefix_from(part, p.a, p.b, p.x, p.y, 1.0, true);
+        double l = p.a * (std::log(p.x.hi) + p.x.lo / p.x.hi) - p.log_beta;
+        l += series ? -std::log(p.a) : p.b * (std::log(p.y.hi) + p.y.lo / p.y.hi);
+        p.prefix = {l > -700.0 ? std::exp(l) : 0.0, 0.0};
     }
     if (!(p.prefix.hi > 0)) {
         p.method = Method::kZero;
@@ -504,13 +517,13 @@ bool finish_side(const Plan& p, DD& t, double& error) {
         return true;
     }
     if (p.method == Method::kSeries) {
-        DD as = two_prod(p.a, power_series(p.a, p.b, to_double(p.x)));
+        DD as = two_prod(p.a, power_series(p.a, p.b, to_double(p.x), p.tolerance));
         t = p.prefix * (DD{1.0, 0.0} + as);
         error = p.prefix.hi * (std::fabs(as.hi) * 0x1p-51 + 0x1p-62);
         return true;
     }
     int limit = p.lambda >= 0 ? p.limit : kFractionStepsShort;
-    double r = fraction_f64(p.a, p.b, to_double(p.x), to_double(p.y), p.lambda, limit);
+    double r = fraction_f64(p.a, p.b, to_double(p.x), to_double(p.y), p.lambda, limit, p.tolerance);
     t = p.prefix * r;
     error = t.hi * 0x1p-52;
     return r > 0;
@@ -526,8 +539,13 @@ bool complement_accurate(DD t, double error) {
  * [kFastLow, kFastHigh]; anything else is left to the double-double path. The side with
  * lambda >= 0 (x at most the mean) is evaluated.
  */
-Plan plan_with(const BetaPart& part, double a, double b, double x, bool upper, int limit) {
+Plan plan_with(const BetaPart& part, double a, double b, double x, bool upper, int limit,
+               double log_beta = kNan) {
     Plan p{a, b, {x, 0.0}, two_sum(1.0, -x), 0.0, {0.0, 0.0}, Method::kSlow, upper, limit};
+    if (!std::isnan(log_beta)) {
+        p.tolerance = kCheapTolerance;
+        p.log_beta = log_beta;
+    }
     p.lambda = to_double(two_prod(a, p.y.hi) - two_prod(b, x) + a * p.y.lo);
     if (p.lambda < 0) {
         std::swap(p.a, p.b);
@@ -565,7 +583,12 @@ bool finish_dd(const Plan& p, const BetaPart* part, DD& out) {
     if (p.method == Method::kSlow) {
         return false;
     }
-    Plan q{p.b, p.a, p.y, p.x, -p.lambda, {0.0, 0.0}, Method::kSlow, !p.complement, p.limit};
+    // The other side: the same options, the parameters and arguments exchanged.
+    Plan q = p;
+    std::swap(q.a, q.b);
+    std::swap(q.x, q.y);
+    q.lambda = -p.lambda;
+    q.complement = !p.complement;
     DD t{0.0, 0.0};
     double error = 0.0;
     if (finish_side(p, t, error)) {
@@ -763,6 +786,9 @@ double beta_inc_inv_slow(double a, double b, double p, bool upper) {
 /** Halley steps below this size (in log u) end the inverse without another evaluation. */
 constexpr double kStepLimit = 1e-6;
 
+/** Predicted next steps above this size leave the next evaluation cheap. */
+constexpr double kCheapStep = 1e-5;
+
 /**
  * The inverse in float64 where the float64 evaluation applies (false elsewhere): the same Halley
  * iteration on h(s) = log F(e^s) - log t as the double-double inverse, with F from finish_dd. Its
@@ -781,9 +807,12 @@ bool inverse_fast(double a, double b, double p, bool upper, double& out) {
     double beta_ = complement ? a : b;
     BetaPart part = beta_part(alpha, beta_);
     double log_b = -(part.log.hi + part.log.lo) - std::log(part.num.hi / part.den.hi);
-    auto evaluate = [&](double u, bool flipped, DD& f) {
-        Plan q = flipped ? plan_with(part, beta_, alpha, u, true, kFractionSteps)
-                         : plan_with(part, alpha, beta_, u, false, kFractionSteps);
+    // A cheap evaluation (float64 prefix, residual within about 1e-10) serves the first step,
+    // which starts far from the root; the steps that end the iteration use full ones.
+    auto evaluate = [&](double u, bool flipped, DD& f, bool cheap) {
+        double l = cheap ? log_b : kNan;
+        Plan q = flipped ? plan_with(part, beta_, alpha, u, true, kFractionSteps, l)
+                         : plan_with(part, alpha, beta_, u, false, kFractionSteps, l);
         return finish_dd(q, &part, f);
     };
     // The start, as for the double-double inverse, also decides the orientation: the unknown is
@@ -823,9 +852,10 @@ bool inverse_fast(double a, double b, double p, bool upper, double& out) {
     double low = 0;
     double high = 0.5;
     bool done = false;
+    bool cheap = true;
     for (int iteration = 0; iteration < 100; ++iteration) {
         DD f_dd{0.0, 0.0};
-        if (!evaluate(u, flip, f_dd)) {
+        if (!evaluate(u, flip, f_dd, cheap)) {
             return false;
         }
         double f = to_double(f_dd);
@@ -837,6 +867,11 @@ bool inverse_fast(double a, double b, double p, bool upper, double& out) {
         double ratio = f / t;
         double g = ratio > 0.5 && ratio < 2.0 ? std::log1p(to_double((f_dd - t) / t))
                                               : std::log(f) - std::log(t);
+        if (cheap && std::fabs(g) < 1e-9) {
+            // Too close to the root for the sign of a cheap residual.
+            cheap = false;
+            continue;
+        }
         if ((g > 0) != flip) {
             high = u;
         } else {
@@ -855,12 +890,18 @@ bool inverse_fast(double a, double b, double p, bool upper, double& out) {
         }
         double d = slope / f;
         double step = g / d;
-        double halley = 1.0 - 0.5 * step * (first - (other - 1.0) * u / (1.0 - u) - d);
+        double curvature = first - (other - 1.0) * u / (1.0 - u) - d;
+        double halley = 1.0 - 0.5 * step * curvature;
         if (halley > 0.5 && halley < 2.0) {
             step /= halley;
         }
+        // The next step is about step^3 (curvature / 2)^2; while it is not yet small enough to
+        // end the iteration, the next evaluation may be cheap.
+        double scale = std::fmax(1.0, 0.25 * curvature * curvature);
+        bool was_cheap = cheap;
+        cheap = std::fabs(step * step * step) * scale > kCheapStep;
         double next = u * std::exp(-step);
-        if (std::fabs(step) <= kStepLimit) {
+        if (std::fabs(step) <= kStepLimit && !was_cheap) {
             // Halley's step leaves an error of the order of step^3.
             u = next;
             done = true;
@@ -870,7 +911,7 @@ bool inverse_fast(double a, double b, double p, bool upper, double& out) {
             if (next >= high && high == 0.5 && !checked) {
                 checked = true;
                 DD half{0.0, 0.0};
-                if (!evaluate(0.5, flip, half)) {
+                if (!evaluate(0.5, flip, half, false)) {
                     return false;
                 }
                 if ((half.hi < t) != flip) {
