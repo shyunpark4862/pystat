@@ -53,6 +53,25 @@ std::int64_t shape_size(const Shape& shape, const char* function) {
     return n;
 }
 
+std::pair<const char*, const char*> byte_range(const NDArray& a) {
+    const char* lo = a.data();
+    const char* hi = a.data() + a.itemsize();
+    for (std::size_t d = 0; d < a.shape().size(); ++d) {
+        if (a.shape()[d] == 0) {
+            return {a.data(), a.data()};
+        }
+        std::int64_t span = a.strides()[d] * (a.shape()[d] - 1);
+        (span < 0 ? lo : hi) += span;
+    }
+    return {lo, hi};
+}
+
+bool may_share_memory(const NDArray& a, const NDArray& b) {
+    auto [alo, ahi] = byte_range(a);
+    auto [blo, bhi] = byte_range(b);
+    return alo != ahi && blo != bhi && alo < bhi && blo < ahi;
+}
+
 Shape contiguous_strides(const Shape& shape, std::int64_t itemsize) {
     Shape strides(shape.size());
     // An empty array addresses no element, so its strides need not reach past the first one;

@@ -1037,24 +1037,11 @@ void bind_shape(nb::module_& m) {
         "shares_memory",
         [](nb::handle a, nb::handle b) {
             NDArray x = array_arg(a, "shares_memory", "a"), y = array_arg(b, "shares_memory", "b");
-            if (x.buffer() != y.buffer() || x.size() == 0 || y.size() == 0) {
-                return false;
-            }
-            auto extent = [](const NDArray& v) {
-                std::int64_t lo = v.offset(), hi = v.offset();
-                for (int d = 0; d < v.ndim(); ++d) {
-                    std::int64_t span = (v.shape()[static_cast<std::size_t>(d)] - 1) *
-                                        v.strides()[static_cast<std::size_t>(d)];
-                    (span < 0 ? lo : hi) += span;
-                }
-                return std::pair{lo, hi + v.itemsize()};
-            };
-            auto [xl, xh] = extent(x);
-            auto [yl, yh] = extent(y);
-            return xl < yh && yl < xh;
+            return may_share_memory(x, y);
         },
         nb::arg("a"), nb::arg("b"),
-        "True when the byte ranges of two arrays in the same buffer overlap.");
+        "True when the bytes the elements of two arrays occupy overlap, whichever objects own "
+        "the memory.");
 
     m.def(
         "result_dtype",

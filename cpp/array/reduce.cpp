@@ -221,27 +221,6 @@ bool has_nan(const NDArray& x) {
     }
 }
 
-/** Byte range [lo, hi) covered by the elements of a. */
-std::pair<const char*, const char*> byte_range(const NDArray& a) {
-    const char* lo = a.data();
-    const char* hi = a.data() + a.itemsize();
-    for (std::size_t d = 0; d < a.shape().size(); ++d) {
-        if (a.shape()[d] == 0) {
-            return {a.data(), a.data()};
-        }
-        std::int64_t span = a.strides()[d] * (a.shape()[d] - 1);
-        (span < 0 ? lo : hi) += span;
-    }
-    return {lo, hi};
-}
-
-/** True when the elements of a and b may share bytes. */
-bool may_overlap(const NDArray& a, const NDArray& b) {
-    auto [alo, ahi] = byte_range(a);
-    auto [blo, bhi] = byte_range(b);
-    return alo != ahi && blo != bhi && alo < bhi && blo < ahi;
-}
-
 // Policies of the sum-like reductions (reduce_engine.hpp describes the interface).
 
 /** Sum or product of T in accumulator A; nan contributes the identity under omit. */
@@ -1202,8 +1181,8 @@ NDArray reduce(Reduce op, const NDArray& x_in, const ReduceOptions& o, const std
     // Results go straight into out unless out shares memory with an input, or an error found
     // during the reduction must leave out untouched.
     bool may_fail = o.nan != NanPolicy::Propagate || (moments && o.weights != nullptr);
-    bool direct = o.out != nullptr && !may_fail && !may_overlap(target, x) &&
-                  (o.weights == nullptr || !may_overlap(target, weights));
+    bool direct = o.out != nullptr && !may_fail && !may_share_memory(target, x) &&
+                  (o.weights == nullptr || !may_share_memory(target, weights));
     NDArray result = direct ? target : NDArray::allocate(rd, job.kept);
     job.target = target_of(result, reduced, o.keepdims && direct);
     Outcome outcome;

@@ -72,28 +72,12 @@ std::string undefined_hint(DType d, bool binary) {
                     " and " + std::string(info(b).name) + hint);
 }
 
-/** Byte range [lo, hi) that a view touches. */
-std::pair<const char*, const char*> byte_range(const NDArray& a) {
-    const char* lo = a.data();
-    const char* hi = a.data() + a.itemsize();
-    for (std::size_t d = 0; d < a.shape().size(); ++d) {
-        if (a.shape()[d] == 0) {
-            return {a.data(), a.data()};
-        }
-        std::int64_t span = a.strides()[d] * (a.shape()[d] - 1);
-        (span < 0 ? lo : hi) += span;
-    }
-    return {lo, hi};
-}
-
 /**
  * True when writing `out` element by element could change elements of `in` not yet read: the
  * byte ranges intersect and `in` (broadcast to the result shape) is not the very same view.
  */
 bool unsafe_overlap(const NDArray& out, const NDArray& in) {
-    auto [olo, ohi] = byte_range(out);
-    auto [ilo, ihi] = byte_range(in);
-    if (olo == ohi || ilo == ihi || ohi <= ilo || ihi <= olo) {
+    if (!may_share_memory(out, in)) {
         return false;
     }
     return !(in.data() == out.data() && in.itemsize() == out.itemsize() &&

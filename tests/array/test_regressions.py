@@ -174,3 +174,21 @@ def test_angle_of_integers_and_inplace_warnings():
         u += 300
     assert len(w) == 1 and "1 of 1 values" in str(w[0].message)
     assert u.to_numpy().tolist() == [44, 45, 46, 47]
+
+
+def test_overlap_is_found_across_imports_of_one_buffer():
+    # Two imports of one NumPy array are different buffers over the same memory.
+    n = np.arange(6.0)
+    a, b = pyst.asarray(n), pyst.asarray(n)
+    assert pyst.shares_memory(a, b)
+    a[::-1] = b
+    assert n.tolist() == [5.0, 4.0, 3.0, 2.0, 1.0, 0.0]
+    n = np.arange(6.0)
+    a, b = pyst.asarray(n), pyst.asarray(n)
+    a[pyst.arange(5, -1, step=-1)] = b
+    assert n.tolist() == [5.0, 4.0, 3.0, 2.0, 1.0, 0.0]
+    n = np.arange(6.0)
+    a, b = pyst.asarray(n), pyst.asarray(n)
+    pyst.cumsum(b[::-1], out=a)
+    assert n.tolist() == [5.0, 9.0, 12.0, 14.0, 15.0, 15.0]
+    assert not pyst.shares_memory(pyst.asarray(n[:3]), pyst.asarray(n[3:]))

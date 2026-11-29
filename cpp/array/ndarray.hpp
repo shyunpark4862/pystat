@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <utility>
 #include <vector>
 
 #include "base/buffer.hpp"
@@ -123,6 +124,16 @@ private:
     bool writeable_ = true;
     std::shared_ptr<StringHeap> strings_;
 };
+
+/** The bytes [first, second) that the elements of `a` occupy; an empty range for no elements. */
+std::pair<const char*, const char*> byte_range(const NDArray& a);
+
+/**
+ * True when the elements of `a` and `b` may share bytes: their byte ranges intersect. Arrays
+ * over the same memory count whatever objects own it (two imports of one external buffer), and
+ * interleaved views whose ranges intersect count although no element is shared.
+ */
+bool may_share_memory(const NDArray& a, const NDArray& b);
 
 /** Number of elements of `shape`; throws ValueError on negative extents or overflow. */
 std::int64_t shape_size(const Shape& shape, const char* function);

@@ -186,7 +186,7 @@ void assign(const NDArray& target, nb::handle value) {
         }
         // A source that shares memory with the target is copied first, so overlapping views
         // (x[1:] = x[:-1]) assign the original values.
-        if (source.buffer() == target.buffer()) {
+        if (may_share_memory(source, target)) {
             source = source.copy();
         }
         if (source.dtype() == target.dtype()) {

@@ -319,7 +319,7 @@ void scatter(const NDArray& a, nb::handle key, nb::handle value) {
         selected = shape_size(result, "assignment");
         bool same_heap = a.dtype() != DType::String || v.strings() == a.strings();
         if (v.dtype() == a.dtype() && same_heap && v.shape() == result && v.c_contiguous() &&
-            v.buffer() != a.buffer()) {
+            !may_share_memory(v, a)) {
             source = v;
         } else if (v.size() == 1) {
             source = NDArray::allocate(a.dtype(), v.shape());
