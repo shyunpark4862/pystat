@@ -916,8 +916,11 @@ void bind_array(nb::module_& m) {
         .def(
             "to_numpy",
             [](nb::handle self) {
-                nb::module_ numpy = nb::module_::import_("numpy");
-                return numpy.attr("asarray")(self);
+                // numpy.asarray is looked up once and kept for the life of the process; a later
+                // import of the module returns the same object.
+                static PyObject* asarray =
+                    nb::object(nb::module_::import_("numpy").attr("asarray")).release().ptr();
+                return nb::handle(asarray)(self);
             },
             "Return a NumPy array that shares this array's memory (NumPy must be installed).")
         .def("__repr__", &format_array)
