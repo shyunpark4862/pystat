@@ -240,3 +240,24 @@ def test_creation_errors_name_the_function():
         pyst.full((2, -3), 1.0)
     with pytest.raises(ValueError, match="^zeros: "):
         pyst.zeros((2**40, 2**40))
+
+
+def test_number_options_reject_bool_and_other_objects():
+    class Half:
+        def __float__(self):
+            return 0.5
+
+    x = pyst.zeros((2,))
+    for value in (True, Half(), "1"):
+        with pytest.raises(TypeError, match="^linspace: "):
+            pyst.linspace(value, 1.0, 3)
+        with pytest.raises(TypeError, match="^linspace: "):
+            pyst.linspace(0.0, value, 3)
+        with pytest.raises(TypeError, match="^isclose: "):
+            pyst.isclose(x, x, rtol=value)
+        with pytest.raises(TypeError, match="^allclose: "):
+            pyst.allclose(x, x, atol=value)
+    with pytest.raises(ValueError, match="^isclose: "):
+        pyst.isclose(x, x, rtol=math.nan)
+    assert pyst.linspace(0, 2, 3).to_numpy().tolist() == [0.0, 1.0, 2.0]
+    assert pyst.allclose(x, x + 1e-12, atol=1e-9)

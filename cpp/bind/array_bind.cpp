@@ -932,7 +932,8 @@ NDArray arange(nb::handle start, nb::handle stop, nb::handle step, nb::handle dt
                                              static_cast<U>(i) * static_cast<U>(s));
         }
     } else {
-        double a = nb::cast<double>(start), b = nb::cast<double>(stop), s = nb::cast<double>(step);
+        double a = float_arg(start, "arange", "start"), b = float_arg(stop, "arange", "stop"),
+               s = float_arg(step, "arange", "step");
         if (s == 0.0) {
             throw ValueError("arange: step must not be zero; pass a nonzero step, for example "
                              "step=0.5");
@@ -961,8 +962,10 @@ NDArray arange(nb::handle start, nb::handle stop, nb::handle step, nb::handle dt
     return converted;
 }
 
-NDArray linspace(double start, double stop, nb::handle num_value, bool endpoint,
+NDArray linspace(nb::handle start_value, nb::handle stop_value, nb::handle num_value, bool endpoint,
                  nb::handle dtype_value) {
+    double start = float_arg(start_value, "linspace", "start");
+    double stop = float_arg(stop_value, "linspace", "stop");
     std::int64_t num = index_arg(num_value, "linspace", "count");
     if (num < 0) {
         throw ValueError("linspace: count must be non-negative, got " + std::to_string(num) +

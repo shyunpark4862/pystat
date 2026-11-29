@@ -1701,8 +1701,10 @@ void bind_sort(nb::module_& m) {
         const char* name = all ? "allclose" : "isclose";
         m.def(
             name,
-            [all, name](nb::handle a, nb::handle b, double rtol, double atol,
+            [all, name](nb::handle a, nb::handle b, nb::handle rtol_value, nb::handle atol_value,
                         nb::handle equal_nan) -> nb::object {
+                double rtol = float_arg(rtol_value, name, "rtol");
+                double atol = float_arg(atol_value, name, "atol");
                 bool scalar_a = false, scalar_b = false;
                 NDArray x = elementwise_arg(a, name, "a", scalar_a);
                 NDArray y = elementwise_arg(b, name, "b", scalar_b);
@@ -1710,7 +1712,7 @@ void bind_sort(nb::module_& m) {
                     throw ValueError("allclose: a and b need the same shape; compare "
                                      "broadcast shapes element-wise with isclose");
                 }
-                if (rtol < 0 || atol < 0) {
+                if (!(rtol >= 0) || !(atol >= 0)) {
                     throw ValueError(std::string(name) +
                                      ": rtol and atol must be non-negative; pass "
                                      "tolerances of 0 or more");
@@ -1758,8 +1760,8 @@ void bind_sort(nb::module_& m) {
                 }
                 return elementwise_result(out, scalar_a && scalar_b);
             },
-            nb::arg("a"), nb::arg("b"), nb::kw_only(), nb::arg("rtol") = 1e-9,
-            nb::arg("atol") = 0.0, nb::arg("equal_nan") = false,
+            nb::arg("a"), nb::arg("b"), nb::kw_only(), nb::arg("rtol") = nb::float_(1e-9),
+            nb::arg("atol") = nb::float_(0.0), nb::arg("equal_nan") = false,
             all ? "True when every pair satisfies the isclose test; the shapes must be equal."
                 : "True where |a - b| <= max(rtol * max(|a|, |b|), atol), a test symmetric in a "
                   "and b; nan is close to nan only with equal_nan=True.");
