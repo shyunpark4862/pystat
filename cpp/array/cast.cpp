@@ -196,6 +196,9 @@ std::int64_t cast_float64_to_int(To* dst, const double* src, std::int64_t n) {
  * where a cheaper test finds some. */
 constexpr std::int64_t kNarrowChunk = 16384;
 
+/** Below this many elements the float64 to float32 cast counts its lossy elements directly. */
+constexpr std::int64_t kNarrowDirect = 256;
+
 /**
  * float64 to float32 over one chunk; true when the conversion overflowed or underflowed.
  *
@@ -275,6 +278,14 @@ std::int64_t cast_contiguous(To* dst, const From* src, std::int64_t n) {
         // chunk is the number of zero or infinite results minus the number of zero or infinite
         // inputs, counted only where some result is zero or infinite.
         std::int64_t changed = 0;
+        if (n < kNarrowDirect) {
+            // Short runs count directly: writing the FPSR costs more than the count.
+            for (std::int64_t i = 0; i < n; ++i) {
+                dst[i] = static_cast<float>(src[i]);
+                changed += (zero_or_infinite(dst[i]) ? 1 : 0) - (zero_or_infinite(src[i]) ? 1 : 0);
+            }
+            return changed;
+        }
         for (std::int64_t start = 0; start < n; start += kNarrowChunk) {
             const std::int64_t m = std::min(kNarrowChunk, n - start);
             if (narrow_float64_chunk(dst + start, src + start, m)) {
@@ -641,6 +652,15 @@ void cast_into(const NDArray& source, const NDArray& target, WarningFlags& flags
         return;
     }
     CastLoop kernel = cast_loop(source.dtype(), target.dtype());
+    const std::int64_t n = target.size();
+    if (n > 0 && n <= block_elements(kCastCost) && source.shape() == target.shape() &&
+        source.c_contiguous() && target.c_contiguous()) {
+        // The one run strided_loop would make, without building the iteration.
+        flags.add(Warning::Cast,
+                  kernel(target.data(), target.itemsize(), source.data(), source.itemsize(), n));
+        flags.total += n;
+        return;
+    }
     std::vector<std::int64_t> changed(
         static_cast<std::size_t>(loop_blocks_upper_bound(target.shape(), kCastCost)), 0);
     std::array<char*, 2> base{target.data(), source.data()};
