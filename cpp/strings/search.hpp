@@ -36,6 +36,7 @@ public:
           last_(m_ > 0 ? static_cast<std::uint8_t>(p_[m_ - 1]) : 0) {}
 
     std::size_t size() const { return m_; }
+    std::uint8_t first() const { return first_; }
 
     /** First position at or after `from` where the pattern starts in `n` bytes at `s`. */
     std::size_t find(const char* s, std::size_t n, std::size_t from = 0) const {
@@ -94,6 +95,44 @@ public:
                 static_cast<std::uint8_t>(s[i + m_ - 1]) == last_ &&
                 std::memcmp(s + i + 1, p_ + 1, inner) == 0) {
                 return i;
+            }
+        }
+        return kNotFound;
+    }
+
+    /**
+     * find() for the `n` <= 12 bytes of an inline element at `s`, which has 12 readable bytes:
+     * all 12 are tested in two words at once, candidates past the end are masked off.
+     */
+    std::size_t find_inline(const char* s, std::size_t n, std::size_t from = 0) const {
+        if (m_ < 2 || from > n || n - from < m_) {
+            return find(s, n, from);
+        }
+        std::uint64_t lo = load64(s);
+        std::uint32_t hi32;
+        std::memcpy(&hi32, s + 8, 4);
+        unsigned __int128 d = lo | (static_cast<unsigned __int128>(hi32) << 64);
+        unsigned __int128 shifted = d >> (8 * (m_ - 1));
+        std::uint64_t f = broadcast_byte(first_), l = broadcast_byte(last_);
+        std::uint64_t z0 = (lo ^ f) | (static_cast<std::uint64_t>(shifted) ^ l);
+        std::uint64_t z1 = (static_cast<std::uint64_t>(d >> 64) ^ f) |
+                           (static_cast<std::uint64_t>(shifted >> 64) ^ l);
+        // Candidates start in [from, n - m].
+        std::size_t last = n - m_;
+        std::uint64_t c0 = zero_bytes(z0) & first_bytes_mask(std::min<std::size_t>(last + 1, 8)) &
+                           ~first_bytes_mask(std::min<std::size_t>(from, 8));
+        std::uint64_t c1 = last >= 8 ? zero_bytes(z1) & first_bytes_mask(last - 7) &
+                                           ~first_bytes_mask(from > 8 ? from - 8 : 0)
+                                     : 0;
+        std::size_t inner = m_ - 2;
+        for (std::size_t base = 0; base < 16; base += 8) {
+            std::uint64_t c = base == 0 ? c0 : c1;
+            while (c != 0) {
+                std::size_t i = base + static_cast<std::size_t>(std::countr_zero(c)) / 8;
+                if (std::memcmp(s + i + 1, p_ + 1, inner) == 0) {
+                    return i;
+                }
+                c &= c - 1;
             }
         }
         return kNotFound;

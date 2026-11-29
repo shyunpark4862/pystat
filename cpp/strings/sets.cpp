@@ -89,27 +89,30 @@ NDArray isin(const NDArray& x, const NDArray& values) {
     NDArray out = NDArray::allocate(DType::Bool, x.shape());
     bool* o = reinterpret_cast<bool*>(out.data());
     std::size_t mask = table.size() - 1;
-    for_blocks(c.size(), kValueBlock, [&](std::int64_t, std::int64_t begin, std::int64_t end) {
-        for (std::int64_t i = begin; i < end; ++i) {
-            const StringElement& e = xe[i];
-            bool possible = e.length < 64 ? ((short_lengths >> e.length) & 1) != 0 : any_long;
-            bool found = false;
-            if (possible) {
-                std::uint64_t h = hash_element(e, xh);
-                for (std::size_t s = h & mask;; s = (s + 1) & mask) {
-                    const Slot& slot = table[s];
-                    if (slot.id == kEmpty) {
-                        break;
-                    }
-                    if (slot.hash == h && same_string(e, xh, ve[firsts[slot.id]], vh)) {
-                        found = true;
-                        break;
+    for_blocks(
+        c.size(), kValueBlock,
+        [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+            for (std::int64_t i = begin; i < end; ++i) {
+                const StringElement& e = xe[i];
+                bool possible = e.length < 64 ? ((short_lengths >> e.length) & 1) != 0 : any_long;
+                bool found = false;
+                if (possible) {
+                    std::uint64_t h = hash_element(e, xh);
+                    for (std::size_t s = h & mask;; s = (s + 1) & mask) {
+                        const Slot& slot = table[s];
+                        if (slot.id == kEmpty) {
+                            break;
+                        }
+                        if (slot.hash == h && same_string(e, xh, ve[firsts[slot.id]], vh)) {
+                            found = true;
+                            break;
+                        }
                     }
                 }
+                o[i] = found;
             }
-            o[i] = found;
-        }
-    });
+        },
+        kSerialCheap);
     return out;
 }
 

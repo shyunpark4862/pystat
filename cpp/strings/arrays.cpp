@@ -166,22 +166,25 @@ void ordered(const Column& a, const Column& b, bool* o, std::int64_t begin, std:
 
 /** o[i] = a[i] op b[i] over blocks of the columns, for an ordering `op`. */
 void ordered_blocks(Binary op, const Column& a, const Column& b, bool* o, std::int64_t n) {
-    for_blocks(n, kValueBlock, [&](std::int64_t, std::int64_t begin, std::int64_t end) {
-        switch (op) {
-        case Binary::Less:
-            ordered<Binary::Less>(a, b, o, begin, end);
-            break;
-        case Binary::LessEqual:
-            ordered<Binary::LessEqual>(a, b, o, begin, end);
-            break;
-        case Binary::Greater:
-            ordered<Binary::Greater>(a, b, o, begin, end);
-            break;
-        default:
-            ordered<Binary::GreaterEqual>(a, b, o, begin, end);
-            break;
-        }
-    });
+    for_blocks(
+        n, kValueBlock,
+        [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+            switch (op) {
+            case Binary::Less:
+                ordered<Binary::Less>(a, b, o, begin, end);
+                break;
+            case Binary::LessEqual:
+                ordered<Binary::LessEqual>(a, b, o, begin, end);
+                break;
+            case Binary::Greater:
+                ordered<Binary::Greater>(a, b, o, begin, end);
+                break;
+            default:
+                ordered<Binary::GreaterEqual>(a, b, o, begin, end);
+                break;
+            }
+        },
+        kSerialCheap);
 }
 
 /** Equality of every element of `x` with the string of `s`, written to `o` (inverted when set). */
@@ -192,37 +195,40 @@ void equal_to_scalar(const Column& x, const StringElement& s, const StringHeap* 
     std::uint64_t sh = head_of(s), st = tail_of(s);
     bool inline_scalar = s.length <= kInlineBytes;
     std::string_view sv = string_of(s, hs);
-    for_blocks(x.size(), kValueBlock, [&](std::int64_t, std::int64_t begin, std::int64_t end) {
-        std::int64_t i = begin;
-        if (inline_scalar) {
-            // Equal strings of at most 12 bytes have equal elements: compare both halves of
-            // eight elements at a time.
-            uint64x2_t vh = vdupq_n_u64(sh), vt = vdupq_n_u64(st);
-            uint8x8_t flip = vdup_n_u8(invert ? 1 : 0);
-            for (; i + 8 <= end; i += 8) {
-                const auto* q = reinterpret_cast<const std::uint64_t*>(e + i);
-                uint64x2_t m[4];
-                for (int k = 0; k < 4; ++k) {
-                    uint64x2x2_t v = vld2q_u64(q + 4 * k);
-                    m[k] = vandq_u64(vceqq_u64(v.val[0], vh), vceqq_u64(v.val[1], vt));
+    for_blocks(
+        x.size(), kValueBlock,
+        [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+            std::int64_t i = begin;
+            if (inline_scalar) {
+                // Equal strings of at most 12 bytes have equal elements: compare both halves of
+                // eight elements at a time.
+                uint64x2_t vh = vdupq_n_u64(sh), vt = vdupq_n_u64(st);
+                uint8x8_t flip = vdup_n_u8(invert ? 1 : 0);
+                for (; i + 8 <= end; i += 8) {
+                    const auto* q = reinterpret_cast<const std::uint64_t*>(e + i);
+                    uint64x2_t m[4];
+                    for (int k = 0; k < 4; ++k) {
+                        uint64x2x2_t v = vld2q_u64(q + 4 * k);
+                        m[k] = vandq_u64(vceqq_u64(v.val[0], vh), vceqq_u64(v.val[1], vt));
+                    }
+                    uint32x4_t lo = vcombine_u32(vmovn_u64(m[0]), vmovn_u64(m[1]));
+                    uint32x4_t hi = vcombine_u32(vmovn_u64(m[2]), vmovn_u64(m[3]));
+                    uint8x8_t bytes = vmovn_u16(vcombine_u16(vmovn_u32(lo), vmovn_u32(hi)));
+                    vst1_u8(reinterpret_cast<std::uint8_t*>(o + i),
+                            veor_u8(vand_u8(bytes, vdup_n_u8(1)), flip));
                 }
-                uint32x4_t lo = vcombine_u32(vmovn_u64(m[0]), vmovn_u64(m[1]));
-                uint32x4_t hi = vcombine_u32(vmovn_u64(m[2]), vmovn_u64(m[3]));
-                uint8x8_t bytes = vmovn_u16(vcombine_u16(vmovn_u32(lo), vmovn_u32(hi)));
-                vst1_u8(reinterpret_cast<std::uint8_t*>(o + i),
-                        veor_u8(vand_u8(bytes, vdup_n_u8(1)), flip));
+                for (; i < end; ++i) {
+                    o[i] = (head_of(e[i]) == sh && tail_of(e[i]) == st) != invert;
+                }
+                return;
             }
             for (; i < end; ++i) {
-                o[i] = (head_of(e[i]) == sh && tail_of(e[i]) == st) != invert;
+                bool eq = head_of(e[i]) == sh &&
+                          std::memcmp(hx->view(e[i]).data() + 4, sv.data() + 4, sv.size() - 4) == 0;
+                o[i] = eq != invert;
             }
-            return;
-        }
-        for (; i < end; ++i) {
-            bool eq = head_of(e[i]) == sh &&
-                      std::memcmp(hx->view(e[i]).data() + 4, sv.data() + 4, sv.size() - 4) == 0;
-            o[i] = eq != invert;
-        }
-    });
+        },
+        kSerialCheap);
 }
 
 } // namespace
@@ -261,11 +267,14 @@ void compare(Binary op, const NDArray& a, const NDArray& b, const NDArray& r) {
         }
     } else if (op == Binary::Equal || op == Binary::NotEqual) {
         bool invert = op == Binary::NotEqual;
-        for_blocks(n, kValueBlock, [&](std::int64_t, std::int64_t begin, std::int64_t end) {
-            for (std::int64_t i = begin; i < end; ++i) {
-                o[i] = same_string(ca[i], ca.heap(), cb[i], cb.heap()) != invert;
-            }
-        });
+        for_blocks(
+            n, kValueBlock,
+            [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+                for (std::int64_t i = begin; i < end; ++i) {
+                    o[i] = same_string(ca[i], ca.heap(), cb[i], cb.heap()) != invert;
+                }
+            },
+            kSerialCheap);
     } else {
         ordered_blocks(op, ca, cb, o, n);
     }

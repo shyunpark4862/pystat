@@ -83,14 +83,17 @@ inline StringElement keep_substring(StringAppender& app, std::int64_t b, const S
 
 /** Values of type T from `f(i)`, in blocks. */
 template <class T, class F>
-NDArray values_of(const Shape& shape, DType dtype, F&& f) {
+NDArray values_of(const Shape& shape, DType dtype, F&& f, std::int64_t serial = kSerialValues) {
     NDArray out = NDArray::allocate(dtype, shape);
     auto* o = reinterpret_cast<T*>(out.data());
-    for_blocks(out.size(), kValueBlock, [&](std::int64_t, std::int64_t begin, std::int64_t end) {
-        for (std::int64_t i = begin; i < end; ++i) {
-            o[i] = f(i);
-        }
-    });
+    for_blocks(
+        out.size(), kValueBlock,
+        [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+            for (std::int64_t i = begin; i < end; ++i) {
+                o[i] = f(i);
+            }
+        },
+        serial);
     return out;
 }
 
@@ -197,7 +200,7 @@ inline StringElement result_or_same(StringAppender& app, std::int64_t b, const S
 
 template <CaseMap Map>
 StringElement map_case_element(StringAppender& app, std::int64_t b, const StringElement& e,
-                               const StringHeap* heap, bool adopted) {
+                               const Column& col, bool adopted) {
     constexpr bool kUpper = Map == CaseMap::Upper;
     if (e.length <= kInlineBytes) {
         uint8x16_t v = vld1q_u8(reinterpret_cast<const std::uint8_t*>(&e));
@@ -215,7 +218,7 @@ StringElement map_case_element(StringAppender& app, std::int64_t b, const String
             return out;
         }
     }
-    std::string_view s = string_of(e, heap);
+    std::string_view s = col.view_of(e);
     if (is_ascii(s.data(), s.size())) {
         char* w = app.scratch(b, s.size());
         bool changed = ascii_case_bytes<kUpper>(s.data(), s.size(), w);
@@ -253,9 +256,8 @@ NDArray change_case_impl(const NDArray& x) {
     Column col(x);
     NDArray out = new_strings(x.shape());
     const StringHeap* adopt = adoptable(col);
-    const StringHeap* heap = col.heap();
     fill_strings(out, adopt, [&](StringAppender& app, std::int64_t b, std::int64_t i) {
-        return map_case_element<Map>(app, b, col[i], heap, adopt != nullptr);
+        return map_case_element<Map>(app, b, col[i], col, adopt != nullptr);
     });
     return out;
 }
@@ -315,15 +317,32 @@ inline std::size_t byte_of(const char* s, std::size_t n, std::size_t k) {
 NDArray length(const NDArray& x, bool bytes) {
     Column col(x);
     const StringElement* e = col.elements();
-    const StringHeap* heap = col.heap();
     if (bytes) {
-        return values_of<std::int64_t>(x.shape(), DType::Int64, [e](std::int64_t i) {
-            return static_cast<std::int64_t>(e[i].length);
-        });
+        return values_of<std::int64_t>(
+            x.shape(), DType::Int64,
+            [e](std::int64_t i) { return static_cast<std::int64_t>(e[i].length); }, kSerialCheap);
     }
-    return values_of<std::int64_t>(x.shape(), DType::Int64, [e, heap](std::int64_t i) {
-        return static_cast<std::int64_t>(element_code_points(e[i], heap));
+    NDArray out = NDArray::allocate(DType::Int64, x.shape());
+    auto* o = reinterpret_cast<std::int64_t*>(out.data());
+    for_blocks(out.size(), kValueBlock, [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+        // Every element as if inline, without branches, noting the long ones; then the long
+        // ones from the heap. Mixed lengths would otherwise mispredict a branch per element.
+        std::uint32_t longs[kValueBlock];
+        std::size_t k = 0;
+        for (std::int64_t i = begin; i < end; ++i) {
+            std::uint64_t lo, hi;
+            inline_words(e[i], lo, hi);
+            o[i] = static_cast<std::int64_t>(e[i].length) - continuation_count(lo) -
+                   continuation_count(hi);
+            longs[k] = static_cast<std::uint32_t>(i - begin);
+            k += e[i].length > kInlineBytes ? 1 : 0;
+        }
+        for (std::size_t j = 0; j < k; ++j) {
+            std::int64_t i = begin + longs[j];
+            o[i] = static_cast<std::int64_t>(count_code_points(col.bytes(e[i]), e[i].length));
+        }
     });
+    return out;
 }
 
 NDArray change_case(const NDArray& x, CaseMap map) {
@@ -342,12 +361,11 @@ NDArray normalize(const NDArray& x, int options) {
     Column col(x);
     NDArray out = new_strings(x.shape());
     const StringHeap* adopt = adoptable(col);
-    const StringHeap* heap = col.heap();
     fill_strings(out, adopt, [&](StringAppender& app, std::int64_t b, std::int64_t i) {
         const StringElement& e = col[i];
-        std::string_view s = string_of(e, heap);
+        std::string_view s = col.view_of(e);
         // Every normalization form leaves ASCII text as it is.
-        if (element_is_ascii(e, heap)) {
+        if (element_is_ascii(e, s.data())) {
             return keep_substring(app, b, e, s.data(), s.data(), s.size(), adopt != nullptr);
         }
         std::string_view r = utf8proc_apply(s, options);
@@ -362,11 +380,10 @@ NDArray strip(const NDArray& x, const std::optional<std::string>& chars, bool le
     Column col(x);
     NDArray out = new_strings(x.shape());
     const StringHeap* adopt = adoptable(col);
-    const StringHeap* heap = col.heap();
     StripSet set(chars);
     fill_strings(out, adopt, [&](StringAppender& app, std::int64_t b, std::int64_t i) {
         const StringElement& e = col[i];
-        const char* s = bytes_of(e, heap);
+        const char* s = col.bytes(e);
         const char* lo = s;
         const char* hi = s + e.length;
         while (left && lo < hi) {
@@ -410,11 +427,10 @@ NDArray pad(const NDArray& x, std::int64_t width, Side side, std::string_view un
     Column col(x);
     NDArray out = new_strings(x.shape());
     const StringHeap* adopt = adoptable(col);
-    const StringHeap* heap = col.heap();
     fill_strings(out, adopt, [&](StringAppender& app, std::int64_t b, std::int64_t i) {
         const StringElement& e = col[i];
-        const char* s = bytes_of(e, heap);
-        auto n = static_cast<std::int64_t>(element_code_points(e, heap));
+        const char* s = col.bytes(e);
+        auto n = static_cast<std::int64_t>(element_code_points(e, s));
         if (n >= width) {
             return keep_substring(app, b, e, s, s, e.length, adopt != nullptr);
         }
@@ -452,16 +468,23 @@ NDArray slice(const NDArray& x, std::optional<std::int64_t> start,
     Column col(x);
     NDArray out = new_strings(x.shape());
     const StringHeap* adopt = adoptable(col);
-    const StringHeap* heap = col.heap();
     bool negative = (start && *start < 0) || (stop && *stop < 0);
     fill_strings(out, adopt, [&](StringAppender& app, std::int64_t b, std::int64_t i) {
         const StringElement& e = col[i];
-        const char* s = bytes_of(e, heap);
+        const char* s = col.bytes(e);
         std::size_t len = e.length;
-        bool ascii = element_is_ascii(e, heap);
+        // With non-negative positions the bytes up to `stop` decide; otherwise the whole string.
+        std::size_t scanned =
+            negative || !stop ? len : std::min(len, static_cast<std::size_t>(*stop));
+        // A string has at least 8 readable bytes at s: 12 inline, more than 12 on the heap.
+        bool ascii = scanned == len ? element_is_ascii(e, s)
+                     : scanned <= 8 ? (low_bytes(load64(s), scanned) & kHighBits) == 0
+                                    : is_ascii(s, scanned);
         std::int64_t n = 0;
-        if (ascii) {
+        if (ascii && scanned == len) {
             n = static_cast<std::int64_t>(len);
+        } else if (ascii) {
+            n = std::numeric_limits<std::int64_t>::max();
         } else if (negative) {
             n = static_cast<std::int64_t>(count_code_points(s, len));
         } else {
@@ -477,8 +500,10 @@ NDArray slice(const NDArray& x, std::optional<std::int64_t> start,
         }
         std::size_t a = 0, z = len;
         if (ascii) {
-            a = static_cast<std::size_t>(lo);
-            z = std::min(len, static_cast<std::size_t>(hi));
+            a = std::min(len, static_cast<std::size_t>(lo));
+            z = hi == std::numeric_limits<std::int64_t>::max()
+                    ? len
+                    : std::min(len, static_cast<std::size_t>(hi));
         } else {
             a = byte_of(s, len, static_cast<std::size_t>(lo));
             z = hi == std::numeric_limits<std::int64_t>::max()
@@ -490,13 +515,21 @@ NDArray slice(const NDArray& x, std::optional<std::int64_t> start,
     return out;
 }
 
+namespace {
+
+/** f.find() in the string of element `e`, whose bytes start at `s`. */
+inline std::size_t find_in(const Finder& f, const StringElement& e, const char* s,
+                           std::size_t from = 0) {
+    return e.length <= kInlineBytes ? f.find_inline(s, e.length, from) : f.find(s, e.length, from);
+}
+
+} // namespace
+
 NDArray search(const std::vector<NDArray>& args, Search kind, const char* name) {
     Shape shape;
     std::vector<Column> cols = broadcast_columns(args, shape, name);
     const Column& text = cols[0];
     const Column& pattern = cols[1];
-    const StringHeap* th = text.heap();
-    const StringHeap* ph = pattern.heap();
     // One pattern for every element is prepared once.
     std::optional<Finder> fixed;
     std::string_view fixed_text;
@@ -505,7 +538,7 @@ NDArray search(const std::vector<NDArray>& args, Search kind, const char* name) 
         fixed.emplace(fixed_text);
     }
     auto pattern_at = [&](std::int64_t i) {
-        return fixed ? fixed_text : string_of(pattern[i], ph);
+        return fixed ? fixed_text : pattern.view_of(pattern[i]);
     };
     switch (kind) {
     case Search::StartsWith: {
@@ -515,47 +548,75 @@ NDArray search(const std::vector<NDArray>& args, Search kind, const char* name) 
             std::uint32_t want = 0;
             std::memcpy(&want, fixed_text.data(), m);
             std::uint32_t mask = m == 4 ? 0xFFFFFFFFu : (std::uint32_t{1} << (8 * m)) - 1;
-            return values_of<bool>(shape, DType::Bool, [&](std::int64_t i) {
+            return values_of<bool>(
+                shape, DType::Bool,
+                [&](std::int64_t i) {
+                    const StringElement& e = text[i];
+                    std::uint32_t head;
+                    std::memcpy(&head, e.prefix, 4);
+                    return e.length >= m && (head & mask) == want;
+                },
+                kSerialCheap);
+        }
+        return values_of<bool>(shape, DType::Bool, [&](std::int64_t i) {
+            std::string_view p = pattern_at(i);
+            const StringElement& e = text[i];
+            return e.length >= p.size() && std::memcmp(text.bytes(e), p.data(), p.size()) == 0;
+        });
+    }
+    case Search::EndsWith:
+        if (fixed && fixed_text.size() <= 8) {
+            // The last bytes as one word: from the 16 bytes of an inline element, or from the
+            // word that ends a heap string (which has more than 8 bytes).
+            std::size_t m = fixed_text.size();
+            std::uint64_t want = 0;
+            std::memcpy(&want, fixed_text.data(), m);
+            return values_of<bool>(shape, DType::Bool, [&, m, want](std::int64_t i) {
                 const StringElement& e = text[i];
-                std::uint32_t head;
-                std::memcpy(&head, e.prefix, 4);
-                return e.length >= m && (head & mask) == want;
+                if (e.length < m || m == 0) {
+                    return m == 0;
+                }
+                std::uint64_t last;
+                if (e.length <= kInlineBytes) {
+                    unsigned __int128 v;
+                    std::memcpy(&v, &e, sizeof(v));
+                    last = static_cast<std::uint64_t>(v >> (8 * (4 + e.length - m)));
+                } else {
+                    last = load64(text.bytes(e) + e.length - 8) >> (8 * (8 - m));
+                }
+                return low_bytes(last, m) == want;
             });
         }
         return values_of<bool>(shape, DType::Bool, [&](std::int64_t i) {
             std::string_view p = pattern_at(i);
             const StringElement& e = text[i];
-            return e.length >= p.size() && std::memcmp(bytes_of(e, th), p.data(), p.size()) == 0;
-        });
-    }
-    case Search::EndsWith:
-        return values_of<bool>(shape, DType::Bool, [&](std::int64_t i) {
-            std::string_view p = pattern_at(i);
-            const StringElement& e = text[i];
             return e.length >= p.size() &&
-                   std::memcmp(bytes_of(e, th) + e.length - p.size(), p.data(), p.size()) == 0;
+                   std::memcmp(text.bytes(e) + e.length - p.size(), p.data(), p.size()) == 0;
         });
     case Search::Contains:
         return values_of<bool>(shape, DType::Bool, [&](std::int64_t i) {
             const StringElement& e = text[i];
-            const char* s = bytes_of(e, th);
+            const char* s = text.bytes(e);
             if (fixed) {
-                return fixed->find(s, e.length) != kNotFound;
+                return find_in(*fixed, e, s) != kNotFound;
             }
-            return Finder(pattern_at(i)).find(s, e.length) != kNotFound;
+            return find_in(Finder(pattern_at(i)), e, s) != kNotFound;
         });
     case Search::Count:
         return values_of<std::int64_t>(shape, DType::Int64, [&](std::int64_t i) {
             const StringElement& e = text[i];
-            const char* s = bytes_of(e, th);
+            const char* s = text.bytes(e);
             auto run = [&](const Finder& f) {
                 if (f.size() == 0) {
                     // The empty pattern occurs before every code point and at the end.
                     return static_cast<std::int64_t>(count_code_points(s, e.length)) + 1;
                 }
+                if (f.size() == 1) {
+                    return static_cast<std::int64_t>(count_byte(s, e.length, f.first()));
+                }
                 std::int64_t c = 0;
-                for (std::size_t at = f.find(s, e.length); at != kNotFound;
-                     at = f.find(s, e.length, at + f.size())) {
+                for (std::size_t at = find_in(f, e, s); at != kNotFound;
+                     at = find_in(f, e, s, at + f.size())) {
                     ++c;
                 }
                 return c;
@@ -569,9 +630,9 @@ NDArray search(const std::vector<NDArray>& args, Search kind, const char* name) 
     bool last = kind == Search::FindLast;
     return values_of<std::int64_t>(shape, DType::Int64, [&](std::int64_t i) {
         const StringElement& e = text[i];
-        const char* s = bytes_of(e, th);
+        const char* s = text.bytes(e);
         auto run = [&](const Finder& f) {
-            std::size_t at = last ? f.rfind(s, e.length) : f.find(s, e.length);
+            std::size_t at = last ? f.rfind(s, e.length) : find_in(f, e, s);
             return at == kNotFound ? std::int64_t{-1}
                                    : static_cast<std::int64_t>(count_code_points(s, at));
         };
@@ -586,14 +647,13 @@ NDArray replace(const std::vector<NDArray>& args, std::int64_t limit) {
     NDArray out = new_strings(shape);
     // Unchanged strings refer to the text's bytes when the text is not broadcast.
     const StringHeap* adopt = text.broadcast() ? nullptr : adoptable(text);
-    const StringHeap* th = text.heap();
     std::optional<Finder> fixed;
     if (cols[1].broadcast() && shape_size(shape, "replace") > 0) {
         fixed.emplace(cols[1].view(0));
     }
     fill_strings(out, adopt, [&](StringAppender& app, std::int64_t b, std::int64_t i) {
         const StringElement& e = text[i];
-        const char* s = bytes_of(e, th);
+        const char* s = text.bytes(e);
         std::string_view old = cols[1].view(i);
         std::string_view repl = cols[2].view(i);
         Finder local(old);
@@ -641,7 +701,7 @@ NDArray concat(const std::vector<NDArray>& args, std::string_view separator) {
             total += c[i].length;
         }
         total += sep * (cols.size() - 1);
-        char* w = app.scratch(b, total);
+        char* w = app.scratch(b, total + kCopySlack);
         char* p = w;
         for (std::size_t k = 0; k < cols.size(); ++k) {
             if (k > 0) {
@@ -649,7 +709,7 @@ NDArray concat(const std::vector<NDArray>& args, std::string_view separator) {
                 p += sep;
             }
             const StringElement& e = cols[k][i];
-            std::memcpy(p, bytes_of(e, cols[k].heap()), e.length);
+            copy_string(p, e, cols[k].heap());
             p += e.length;
         }
         return app.commit(b, total);
@@ -667,6 +727,21 @@ template <class Part>
 std::int64_t split_one(const char* s, std::size_t n, const std::optional<Finder>& sep,
                        std::int64_t limit, Part&& part) {
     std::int64_t parts = 0;
+    if (sep && sep->size() == 1) {
+        // One byte: scan words for it.
+        std::size_t at = 0;
+        for_each_byte(s, n, sep->first(), [&](std::size_t hit) {
+            if (limit >= 0 && parts >= limit) {
+                return false;
+            }
+            part(at, hit);
+            ++parts;
+            at = hit + 1;
+            return true;
+        });
+        part(at, n);
+        return parts + 1;
+    }
     if (sep) {
         std::size_t at = 0;
         std::int64_t splits = 0;
@@ -750,7 +825,7 @@ std::pair<NDArray, NDArray> split(const NDArray& x, const std::optional<std::str
         for (std::int64_t i = begin; i < end; ++i) {
             const StringElement& e = col[i];
             off[i + 1] =
-                split_one(bytes_of(e, heap), e.length, sep, limit, [](std::size_t, std::size_t) {});
+                split_one(col.bytes(e), e.length, sep, limit, [](std::size_t, std::size_t) {});
         }
     });
     for (std::int64_t i = 0; i < n; ++i) {
@@ -767,7 +842,7 @@ std::pair<NDArray, NDArray> split(const NDArray& x, const std::optional<std::str
     for_blocks(n, kStringBlock, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
         for (std::int64_t i = begin; i < end; ++i) {
             const StringElement& e = col[i];
-            const char* s = bytes_of(e, heap);
+            const char* s = col.bytes(e);
             StringElement* w = o + off[i];
             split_one(s, e.length, sep, limit, [&](std::size_t a, std::size_t z) {
                 *w++ = keep_substring(app, b, e, s, s + a, z - a, adopt != nullptr);
@@ -800,7 +875,7 @@ NDArray join(const NDArray& values, const NDArray& offsets, std::string_view sep
         if (o[i + 1] > o[i]) {
             total += sep * static_cast<std::size_t>(o[i + 1] - o[i] - 1);
         }
-        char* w = app.scratch(b, total);
+        char* w = app.scratch(b, total + kCopySlack);
         char* p = w;
         for (std::int64_t k = o[i]; k < o[i + 1]; ++k) {
             if (k > o[i]) {
@@ -808,7 +883,7 @@ NDArray join(const NDArray& values, const NDArray& offsets, std::string_view sep
                 p += sep;
             }
             const StringElement& e = col[k];
-            std::memcpy(p, bytes_of(e, heap), e.length);
+            copy_string(p, e, heap);
             p += e.length;
         }
         return app.commit(b, total);

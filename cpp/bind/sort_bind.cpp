@@ -31,6 +31,7 @@
 #include "bind/bindings.hpp"
 #include "bind/convert.hpp"
 #include "strings/arrays.hpp"
+#include "strings/column.hpp"
 
 namespace pyst::bind {
 
@@ -1126,14 +1127,21 @@ void bind_sort(nb::module_& m) {
             for (const NDArray& c : columns) {
                 if (c.dtype() == DType::String) {
                     const auto* e = reinterpret_cast<const StringElement*>(c.data());
-                    for (std::int64_t i = 0; i < n; ++i) {
-                        // FNV-1a over the UTF-8 bytes, then the common mixing step.
-                        std::uint64_t h = 0xcbf29ce484222325ULL;
-                        for (char ch : string_of(e[i], c.strings().get())) {
-                            h = (h ^ static_cast<unsigned char>(ch)) * 0x100000001b3ULL;
-                        }
-                        o[i] = mix(o[i] ^ h);
-                    }
+                    const StringHeap* heap = c.strings().get();
+                    maybe_without_gil(n, [&] {
+                        strings::for_blocks(
+                            n, strings::kValueBlock,
+                            [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+                                for (std::int64_t i = begin; i < end; ++i) {
+                                    // FNV-1a over the UTF-8 bytes, then the common mixing step.
+                                    std::uint64_t h = 0xcbf29ce484222325ULL;
+                                    for (char ch : string_of(e[i], heap)) {
+                                        h = (h ^ static_cast<unsigned char>(ch)) * 0x100000001b3ULL;
+                                    }
+                                    o[i] = mix(o[i] ^ h);
+                                }
+                            });
+                    });
                     continue;
                 }
                 visit(c.dtype(), [&]<class T>() {

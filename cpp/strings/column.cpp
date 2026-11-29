@@ -13,6 +13,14 @@ Column::Column(const NDArray& a) {
     e_ = reinterpret_cast<const StringElement*>(hold_.data());
     heap_ = hold_.strings().get();
     n_ = hold_.size();
+    // Small columns read the heap's directory directly instead.
+    if (n_ >= 64) {
+        std::vector<std::string_view> blocks = heap_->contents();
+        blocks_.reserve(blocks.size());
+        for (std::string_view b : blocks) {
+            blocks_.push_back(b.data());
+        }
+    }
 }
 
 NDArray new_strings(const Shape& shape) {

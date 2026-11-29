@@ -40,6 +40,81 @@ inline int continuation_count(std::uint64_t w) {
     return std::popcount(w & ~(w << 1) & kHighBits);
 }
 
+/** Byte `c` in every byte of a word. */
+inline std::uint64_t broadcast_byte(std::uint8_t c) {
+    return 0x0101010101010101ULL * c;
+}
+
+/** The high bit of exactly the bytes of `w` that are zero. */
+inline std::uint64_t zero_bytes(std::uint64_t w) {
+    constexpr std::uint64_t kLow7 = 0x7F7F7F7F7F7F7F7FULL;
+    return ~(((w & kLow7) + kLow7) | w | kLow7);
+}
+
+/** The high bits of bytes 0 to k - 1 of a word (k from 0 to 8). */
+inline std::uint64_t first_bytes_mask(std::size_t k) {
+    return low_bytes(kHighBits, k);
+}
+
+/**
+ * Call `f(position)` for every byte equal to `c` among `n` bytes at `s`, in increasing order,
+ * until `f` returns false.
+ */
+template <class F>
+void for_each_byte(const char* s, std::size_t n, std::uint8_t c, F&& f) {
+    std::uint64_t pattern = broadcast_byte(c);
+    auto scan = [&](std::uint64_t matches, std::size_t base) {
+        while (matches != 0) {
+            if (!f(base + static_cast<std::size_t>(std::countr_zero(matches)) / 8)) {
+                return false;
+            }
+            matches &= matches - 1;
+        }
+        return true;
+    };
+    std::size_t i = 0;
+    for (; i + 8 <= n; i += 8) {
+        if (!scan(zero_bytes(load64(s + i) ^ pattern), i)) {
+            return;
+        }
+    }
+    std::size_t r = n - i;
+    if (r == 0) {
+        return;
+    }
+    if (n >= 8) {
+        // The last word overlaps bytes already scanned; they are its low bytes.
+        std::uint64_t w = load64(s + n - 8) >> (8 * (8 - r));
+        scan(zero_bytes(w ^ pattern) & first_bytes_mask(r), i);
+        return;
+    }
+    for (; i < n; ++i) {
+        if (static_cast<std::uint8_t>(s[i]) == c && !f(i)) {
+            return;
+        }
+    }
+}
+
+/** Number of bytes equal to `c` among `n` bytes at `s`. */
+inline std::size_t count_byte(const char* s, std::size_t n, std::uint8_t c) {
+    std::uint64_t pattern = broadcast_byte(c);
+    std::size_t count = 0, i = 0;
+    for (; i + 8 <= n; i += 8) {
+        count += static_cast<std::size_t>(std::popcount(zero_bytes(load64(s + i) ^ pattern)));
+    }
+    std::size_t r = n - i;
+    if (r > 0 && n >= 8) {
+        std::uint64_t w = load64(s + n - 8) >> (8 * (8 - r));
+        count +=
+            static_cast<std::size_t>(std::popcount(zero_bytes(w ^ pattern) & first_bytes_mask(r)));
+    } else {
+        for (; i < n; ++i) {
+            count += static_cast<std::uint8_t>(s[i]) == c ? 1 : 0;
+        }
+    }
+    return count;
+}
+
 /** The 12 bytes of an inline element as two words, with the bytes past its length cleared. */
 inline void inline_words(const StringElement& e, std::uint64_t& lo, std::uint64_t& hi) {
     const char* p = reinterpret_cast<const char*>(&e) + 4;
@@ -77,14 +152,14 @@ inline bool is_ascii(const char* p, std::size_t n) {
     return (acc & kHighBits) == 0;
 }
 
-/** Whether the string of element `e` is all ASCII. */
-inline bool element_is_ascii(const StringElement& e, const StringHeap* heap) {
+/** Whether the string of element `e`, whose bytes start at `s`, is all ASCII. */
+inline bool element_is_ascii(const StringElement& e, const char* s) {
     if (e.length <= kInlineBytes) {
         std::uint64_t lo, hi;
         inline_words(e, lo, hi);
         return ((lo | hi) & kHighBits) == 0;
     }
-    return is_ascii(string_of(e, heap).data(), e.length);
+    return is_ascii(s, e.length);
 }
 
 /** Number of code points in `n` bytes of UTF-8 at `p`. */
@@ -115,14 +190,14 @@ inline std::size_t count_code_points(const char* p, std::size_t n) {
     return n - c;
 }
 
-/** Number of code points of the string of element `e`. */
-inline std::size_t element_code_points(const StringElement& e, const StringHeap* heap) {
+/** Number of code points of the string of element `e`, whose bytes start at `s`. */
+inline std::size_t element_code_points(const StringElement& e, const char* s) {
     if (e.length <= kInlineBytes) {
         std::uint64_t lo, hi;
         inline_words(e, lo, hi);
         return e.length - static_cast<std::size_t>(continuation_count(lo) + continuation_count(hi));
     }
-    return count_code_points(string_of(e, heap).data(), e.length);
+    return count_code_points(s, e.length);
 }
 
 /** Length in bytes of the UTF-8 sequence that starts with `lead`. */
