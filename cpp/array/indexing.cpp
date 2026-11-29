@@ -458,8 +458,22 @@ bool mark_loop(const std::int64_t* idx, std::int64_t first, std::int64_t last, s
 template <class T>
 void compact_loop(char* out, const char* src, std::int64_t stride, const unsigned char* m,
                   std::int64_t n, std::int64_t pos, std::int64_t end) {
-    for (std::int64_t i = 0; i < n && pos < end; ++i, src += stride) {
-        store<T>(out + pos * static_cast<std::int64_t>(sizeof(T)), load<T>(src));
+    constexpr auto kItem = static_cast<std::int64_t>(sizeof(T));
+    std::int64_t i = 0;
+    // Four elements per iteration while four stores cannot pass the end: the loop's speed then
+    // does not hang on where its few instructions fall in the code.
+    for (; i + 4 <= n && pos + 4 <= end; i += 4, src += 4 * stride) {
+        store<T>(out + pos * kItem, load<T>(src));
+        pos += m[i] != 0;
+        store<T>(out + pos * kItem, load<T>(src + stride));
+        pos += m[i + 1] != 0;
+        store<T>(out + pos * kItem, load<T>(src + 2 * stride));
+        pos += m[i + 2] != 0;
+        store<T>(out + pos * kItem, load<T>(src + 3 * stride));
+        pos += m[i + 3] != 0;
+    }
+    for (; i < n && pos < end; ++i, src += stride) {
+        store<T>(out + pos * kItem, load<T>(src));
         pos += m[i] != 0;
     }
 }
