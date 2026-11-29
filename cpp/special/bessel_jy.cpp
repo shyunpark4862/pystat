@@ -331,31 +331,35 @@ void bessel_jy_positive(double nu, double x, double& j, double& y) {
     y = y_upward(mu, n, x, y_mu, y_mu1);
 }
 
-/** The even and odd coefficients of a Hankel expansion with their alternating signs. */
-struct HankelParts {
-    std::array<double, 11> p;
-    std::array<double, 11> q;
-};
-
-constexpr HankelParts hankel_parts(const std::array<double, 22>& a) {
-    HankelParts h{};
-    for (std::size_t j = 0; j < 11; ++j) {
-        double sign = j % 2 == 0 ? 1.0 : -1.0;
-        h.p[j] = sign * a[2 * j];
-        h.q[j] = sign * a[2 * j + 1];
+/**
+ * sin(x - m pi/4) and cos(x - m pi/4) for 5 <= x < 2^18 pi with an absolute error of about one
+ * ulp of 1, enough where the result is measured against the modulus: Cody and Waite's reduction
+ * to h = x - (2k + m) pi/4 with pi/4 in the three parts of sincos_shifted (the first short enough
+ * that 2k + m times it is exact, so x minus that product is exact too), the later parts applied by
+ * one fused multiply-add each, and its polynomials; the quadrant of k. Larger x take
+ * sincos_shifted.
+ */
+inline void sincos_modulus(double x, int m, double& s, double& c) {
+    constexpr double kFourOverPi = 0x1.45f306dc9c883p0;
+    constexpr double kPio4a = 0x1.921fb544p-1;
+    constexpr double kPio4b = kPiDd.hi * 0.25 - kPio4a;
+    constexpr double kPio4c = kPiDd.lo * 0.25;
+    if (!(x < 0x1.921fb54442d18p19)) {
+        detail::sincos_shifted(x, m, s, c);
+        return;
     }
-    return h;
-}
-
-constexpr HankelParts kHankel0 = hankel_parts(kBesselHankel0);
-constexpr HankelParts kHankel1 = hankel_parts(kBesselHankel1);
-
-double horner(const std::array<double, 11>& c, double u) {
-    double v = c[10];
-    for (std::size_t k = 10; k-- > 0;) {
-        v = std::fma(v, u, c[k]);
-    }
-    return v;
+    auto shift = static_cast<double>(m);
+    double k = std::nearbyint((x * kFourOverPi - shift) * 0.5);
+    double j = 2.0 * k + shift;
+    double h = std::fma(-j, kPio4c, std::fma(-j, kPio4b, x - j * kPio4a));
+    double h2 = h * h;
+    double sr = std::fma(h * h2, kSinTail.pieces[0].estrin(h2), h);
+    double cr = std::fma(h2, kCosTail.pieces[0].estrin(h2), 1.0);
+    auto q = static_cast<std::int64_t>(k) & 3;
+    double s0 = (q & 1) != 0 ? cr : sr;
+    double c0 = (q & 1) != 0 ? sr : cr;
+    s = (q & 2) != 0 ? -s0 : s0;
+    c = ((q + 1) & 2) != 0 ? -c0 : c0;
 }
 
 /**
@@ -364,9 +368,16 @@ double horner(const std::array<double, 11>& c, double u) {
  * plus the rounding of its small part); x^n (x - j) P(x) up to 5, with the first zero j and the
  * factor in double-double so that it keeps its relative accuracy next to the zero; beyond, the
  * modulus and phase parts P and Q of J = sqrt(2 / (pi x)) (P cos chi - Q sin chi),
- * chi = x - (2n + 1) pi / 4, fitted up to 25 and from Hankel's expansion with 22 terms above.
- * The shift of chi is part of the argument reduction of sincos_shifted, so it never rounds.
+ * chi = x - (2n + 1) pi / 4, fitted in t = 1 / x on five pieces of width 1/25 that share the
+ * piece of t, without a branch on x. The shift of chi is part of the argument reduction
+ * (sincos_modulus), so it never rounds.
  */
+// The modulus and phase fits share five pieces of width 1/25 on [0, 1/5].
+static_assert(kBesselJ0P.breaks == kBesselJ0Q.breaks && kBesselJ0P.breaks == kBesselJ1P.breaks &&
+              kBesselJ0P.breaks == kBesselJ1Q.breaks);
+static_assert(kBesselJ0P.breaks.size() == 6 && kBesselJ0P.breaks[0] == 0.0 &&
+              kBesselJ0P.breaks[5] == 0.2);
+
 double bessel_j01(int n, double x) {
     if (x < 0.125) {
         double q = x * x;
@@ -398,21 +409,15 @@ double bessel_j01(int n, double x) {
         return to_double(factor * f);
     }
     double t = 1.0 / x;
-    double p = 0;
-    double q = 0;
-    if (x <= 25.0) {
-        p = n == 0 ? detail::piecewise(kBesselJ0P, t) : detail::piecewise(kBesselJ1P, t);
-        q = t * (n == 0 ? detail::piecewise(kBesselJ0Q, t) : detail::piecewise(kBesselJ1Q, t));
-    } else {
-        const HankelParts& h = n == 0 ? kHankel0 : kHankel1;
-        double u = t * t;
-        p = horner(h.p, u);
-        q = t * horner(h.q, u);
-    }
+    // The piece of t in (0, 1/5]: a neighbour where t * 25 rounds across a break, whose
+    // polynomial holds there as well.
+    auto k = static_cast<std::size_t>(std::fmin(t * 25.0, 4.0));
+    double p = n == 0 ? kBesselJ0P.pieces[k](t) : kBesselJ1P.pieces[k](t);
+    double q = t * (n == 0 ? kBesselJ0Q.pieces[k](t) : kBesselJ1Q.pieces[k](t));
     // chi = x - (2n + 1) pi / 4, reduced together with x.
     double sin_chi = 0;
     double cos_chi = 0;
-    detail::sincos_shifted(x, 2 * n + 1, sin_chi, cos_chi);
+    sincos_modulus(x, 2 * n + 1, sin_chi, cos_chi);
     return std::sqrt(2.0 * kInvPiDd.hi * t) * std::fma(p, cos_chi, -q * sin_chi);
 }
 

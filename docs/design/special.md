@@ -481,9 +481,11 @@ function. Functions are added in dependency order; each section is written when 
 - `bessel_j` of order 0 and ±1 has a float64 kernel: the Maclaurin series below 1/8;
   `xⁿ (x − j_n,1) P(x)` up to 5 with the first zero and the factor in double-double; above,
   `J = √(2/(πx)) (P cos χ − Q sin χ)`, `χ = x − (2n + 1)π/4`, with the modulus and phase parts P
-  and Q fitted in 1/x on [0, 1/5] (five pieces, chosen from a grid without a branch; the fits are
-  generated at 1000 bits, since the expressions of P and Q cancel at large x), and `cos χ`,
-  `sin χ` from `sincos_shifted`. Measured against the modulus its error is at most 3 ULP.
+  and Q fitted in 1/x on [0, 1/5] (five pieces of width 1/25 that P and Q share, chosen without
+  a branch; the fits are generated at 1000 bits, since the expressions of P and Q cancel at
+  large x), and `cos χ`, `sin χ` from Cody and Waite's reduction with the three parts of π/4
+  applied by fused multiply-adds and the polynomials of `sincos_shifted`: an absolute error of
+  about one ulp of 1, enough against the modulus. Measured against the modulus its error is at most 3 ULP.
 
 - x ≥ max(25, ν²): Hankel's asymptotic expansions P and Q. The phase `x − νπ/2 − π/4` is never
   formed: `cos x` and `sin x` are combined with `cospi(ν/2)` and `sinpi(ν/2)`, whose argument is

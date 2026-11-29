@@ -411,43 +411,36 @@ f = "bessel_j(x, 1) / (x * (x - arb('3.83170597020751231561443588630816076656454
 breaks = [0.125, 0.75, 1.25, 1.75, 2.25, 2.75, 3.25, 3.75, 4.25, 5.0]
 tolerance = 1e-18
 
-# Modulus and phase parts of J_n and Y_n (n = 0, 1) for 5 <= x <= 25, as functions of t = 1/x:
+# Modulus and phase parts of J_n and Y_n (n = 0, 1) for x >= 5, as functions of t = 1/x:
 # J_n = sqrt(2 / (pi x)) (P cos chi - Q sin chi), Y_n = sqrt(2 / (pi x)) (P sin chi + Q cos chi)
 # with chi = x - (2n + 1) pi / 4; the entries are P and Q / t. Both are smooth and free of zeros.
 [bessel_j0_p]
 f = "sqrt(pi * x / 2) * (bessel_j(x, 0) * cos(x - pi / 4) + bessel_y(x, 0) * sin(x - pi / 4))"
 x = "1 / t"
-breaks = [0.04, 0.08, 0.12, 0.16, 0.2]
+breaks = [0.0, 0.04, 0.08, 0.12, 0.16, 0.2]
 tolerance = 1e-18
+precision = 1000
 
 [bessel_j0_q]
 f = "x * sqrt(pi * x / 2) * (bessel_y(x, 0) * cos(x - pi / 4) - bessel_j(x, 0) * sin(x - pi / 4))"
 x = "1 / t"
-breaks = [0.04, 0.08, 0.12, 0.16, 0.2]
+breaks = [0.0, 0.04, 0.08, 0.12, 0.16, 0.2]
 tolerance = 1e-18
+precision = 1000
 
 [bessel_j1_p]
 f = "sqrt(pi * x / 2) * (bessel_j(x, 1) * cos(x - 3 * pi / 4) + bessel_y(x, 1) * sin(x - 3 * pi / 4))"
 x = "1 / t"
-breaks = [0.04, 0.08, 0.12, 0.16, 0.2]
+breaks = [0.0, 0.04, 0.08, 0.12, 0.16, 0.2]
 tolerance = 1e-18
+precision = 1000
 
 [bessel_j1_q]
 f = "x * sqrt(pi * x / 2) * (bessel_y(x, 1) * cos(x - 3 * pi / 4) - bessel_j(x, 1) * sin(x - 3 * pi / 4))"
 x = "1 / t"
-breaks = [0.04, 0.08, 0.12, 0.16, 0.2]
+breaks = [0.0, 0.04, 0.08, 0.12, 0.16, 0.2]
 tolerance = 1e-18
-
-# Coefficients a_k = prod_(i <= k) (4 n^2 - (2i - 1)^2) / (k! 8^k) of Hankel's expansions for
-# n = 0, 1: P = sum (-1)^j a_2j t^2j, Q = sum (-1)^j a_(2j+1) t^(2j+1). For x > 25, 22 terms leave
-# a remainder below 1e-18.
-[bessel_hankel0]
-values = "cos(pi * k) * gamma(k + 0.5) ** 2 / (pi * gamma(k + 1) * 2 ** k)"
-k = [0, 21]
-
-[bessel_hankel1]
-values = "-cos(pi * k) * gamma(k - 0.5) * gamma(k + 1.5) / (pi * gamma(k + 1) * 2 ** k)"
-k = [0, 21]
+precision = 1000
 
 # Temme's Gamma_1(mu) = (1/Gamma(1 - mu) - 1/Gamma(1 + mu)) / (2 mu) and
 # Gamma_2(mu) = (1/Gamma(1 - mu) + 1/Gamma(1 + mu)) / 2 for |mu| <= 1/2.

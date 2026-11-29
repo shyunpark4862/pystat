@@ -11,6 +11,8 @@ SPECS. Each entry approximates a function f on consecutive intervals of a variab
     breaks   interval end points in t; each interval gets one polynomial
     tolerance  largest relative error of the polynomial before its coefficients are rounded to
              float64 (the rounded error is reported in the output)
+    precision  working precision in bits of the ball arithmetic (default PRECISION), for
+             expressions that cancel more than it allows
 
 On an interval [a, b] the polynomial is in s = (t - mid) * scale with mid = (a + b) / 2 and
 scale = 2 / (b - a), so that s lies in [-1, 1]. It is the Chebyshev interpolant at the smallest
@@ -137,6 +139,15 @@ def _fit(entry: dict, a: float, b: float, degree: int) -> tuple[list[float], flo
 
 
 def _generate(name: str, entry: dict) -> tuple[str, int, float]:
+    previous = flint.ctx.prec
+    flint.ctx.prec = int(entry.get("precision", PRECISION))
+    try:
+        return _generate_fit(name, entry)
+    finally:
+        flint.ctx.prec = previous
+
+
+def _generate_fit(name: str, entry: dict) -> tuple[str, int, float]:
     breaks = [float(v) for v in entry["breaks"]]
     tolerance = float(entry["tolerance"])
     for degree in range(1, MAX_DEGREE + 1):
