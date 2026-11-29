@@ -269,7 +269,7 @@ double euler_maclaurin_zeta(double s, double q) {
     for (; q + k < target; ++k) {
         DD a = two_sum(q, k);
         // pow of the rounded base, corrected to first order for the rounding.
-        double t = std::pow(a.hi, -s) * (1.0 - s * a.lo / a.hi);
+        double t = detail::exp_ext(detail::log_ext(a.hi) * (-s)) * (1.0 - s * a.lo / a.hi);
         double u = sum + t;
         carry += std::fabs(sum) >= std::fabs(t) ? (sum - u) + t : (t - u) + sum;
         sum = u;
@@ -279,7 +279,7 @@ double euler_maclaurin_zeta(double s, double q) {
     }
     DD a = two_sum(q, k);
     // The two leading tail terms a^(1 - s) / (s - 1) + a^-s / 2 in double-double.
-    DD power = exp_dd(log_dd(a) * (-s));
+    DD power = detail::exp_ext_dd(log_ext(a) * (-s));
     double as = to_double(power);
     DD lead = (power * a) / (s - 1.0) + power * 0.5;
     double tail = 0;
@@ -554,7 +554,15 @@ double zeta(double s, double q) {
     if (s < 0) {
         return zeta_reflected(s);
     }
-    return euler_maclaurin_zeta(s, 1.0);
+    // Above 1.5, 1 plus zeta(s) - 1 from its fits; beyond 64, 1 + 2^-s + 3^-s, whose next term
+    // 4^-s is below 2^-128 of the result.
+    if (s <= 4.0) {
+        return 1.0 + detail::piecewise(kZetaMinusOne, s);
+    }
+    if (s <= 64.0) {
+        return 1.0 + std::exp2(-s) * detail::piecewise(kZetaScaled, s);
+    }
+    return 1.0 + std::exp2(-s) * (1.0 + std::exp2(-s * 0.5849625007211562));
 }
 
 double pochhammer(double x, double m) {

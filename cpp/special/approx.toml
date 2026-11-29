@@ -193,6 +193,18 @@ f = "(x - 1) * zeta(x)"
 breaks = [-1.0, -0.5, 0.0, 0.5, 1.0, 1.5]
 tolerance = 1e-18
 
+# zeta(s) - 1 for 1.5 <= s <= 4, and (zeta(s) - 1) 2^s for 4 <= s <= 64, so that the Riemann
+# zeta function above 1.5 is 1 plus a value with its own relative accuracy.
+[zeta_minus_one]
+f = "zeta(x) - 1"
+breaks = [1.5, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0, 3.5, 4.0]
+tolerance = 1e-18
+
+[zeta_scaled]
+f = "(zeta(x) - 1) * 2 ** x"
+breaks = [4.0, 5.0, 6.0, 8.0, 10.0, 12.0, 16.0, 20.0, 24.0, 32.0, 48.0, 64.0]
+tolerance = 1e-18
+
 # --- incomplete gamma ---------------------------------------------------------------------------
 
 # 1 / Gamma(1 + a) - 1 = a (1 - a) P(a) for 0 <= a <= 1 (the small-a formula of Q); both zeros
