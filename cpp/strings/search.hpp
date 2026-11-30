@@ -165,6 +165,27 @@ public:
             std::size_t at = find(s, n);
             return at == kNotFound ? kNotFound : count_code_points(s, at);
         }
+        if (n >= m_ + 63) {
+            // The first 64 positions at once, as bit masks of the candidates and of the
+            // continuation bytes before them; then the search goes on from 64.
+            std::uint64_t candidates = 0;
+            std::uint64_t cont = 0;
+            masks64(s, candidates, cont);
+            while (candidates != 0) {
+                auto k = static_cast<std::size_t>(std::countr_zero(candidates));
+                if (middle_equal(s + k + 1, m_ - 2)) {
+                    std::uint64_t below = cont & ((std::uint64_t{1} << k) - 1);
+                    return k - static_cast<std::size_t>(std::popcount(below));
+                }
+                candidates &= candidates - 1;
+            }
+            std::size_t at = find(s, n, 64, false);
+            if (at == kNotFound) {
+                return kNotFound;
+            }
+            return 64 - static_cast<std::size_t>(std::popcount(cont)) +
+                   count_code_points(s + 64, at - 64);
+        }
         uint8x16_t f = vdupq_n_u8(first_), l = vdupq_n_u8(last_);
         int8x16_t floor = vdupq_n_s8(-64);
         // Minus the continuation bytes before i, per lane.
@@ -304,6 +325,32 @@ public:
     }
 
 private:
+    /** For the first 64 positions of a text of at least m + 63 bytes at `s`: bit j of
+     * `candidates` for a candidate at j (first and last byte matching), bit j of `cont` for a
+     * continuation byte at j. */
+    void masks64(const char* s, std::uint64_t& candidates, std::uint64_t& cont) const {
+        static constexpr std::uint8_t kBits[16] = {1, 2, 4, 8, 16, 32, 64, 128,
+                                                   1, 2, 4, 8, 16, 32, 64, 128};
+        uint8x16_t bits = vld1q_u8(kBits);
+        uint8x16_t f = vdupq_n_u8(first_), l = vdupq_n_u8(last_);
+        int8x16_t floor = vdupq_n_s8(-64);
+        uint8x16_t c[4];
+        uint8x16_t k[4];
+        for (std::size_t q = 0; q < 4; ++q) {
+            uint8x16_t a = vld1q_u8(reinterpret_cast<const std::uint8_t*>(s + 16 * q));
+            uint8x16_t b = vld1q_u8(reinterpret_cast<const std::uint8_t*>(s + 16 * q + m_ - 1));
+            c[q] = vandq_u8(vandq_u8(vceqq_u8(a, f), vceqq_u8(b, l)), bits);
+            k[q] = vandq_u8(vcltq_s8(vreinterpretq_s8_u8(a), floor), bits);
+        }
+        // Pairwise sums gather the bits of each group of eight bytes into one byte.
+        auto gather = [](const uint8x16_t* v) {
+            uint8x16_t p = vpaddq_u8(vpaddq_u8(v[0], v[1]), vpaddq_u8(v[2], v[3]));
+            return vgetq_lane_u64(vreinterpretq_u64_u8(vpaddq_u8(p, p)), 0);
+        };
+        candidates = gather(c);
+        cont = gather(k);
+    }
+
     /** Whether the `inner` bytes at `s` are the pattern's bytes between its first and last: the
      * patterns of two or three bytes without a call. */
     bool middle_equal(const char* s, std::size_t inner) const {
