@@ -12,7 +12,7 @@ from benchkit import Case, own, threads
 import pystat as pyst
 
 R = pyst.random
-SIZES = [10, 10**3, 10**5, 10**7]
+SIZES = [10, 10**3, 10**4, 10**5, 10**6, 10**7]
 SFC64 = "NumPy's fastest bit generator (SFC64) behind the Generator interface"
 PCG64 = "NumPy's default generator (PCG64), the one most code uses"
 REASONS = {"numpy_sfc64": SFC64, "numpy_pcg64": PCG64}
@@ -87,31 +87,26 @@ def _sampling_cases():
             "permutation",
             lambda d, g: lambda: R.permutation(d["x"], rng=g),
             lambda d, g: lambda: g.permutation(d["x_numpy"]),
-            sizes=[10, 10**3, 10**5, 10**6],
         ),
         _sampling_case(
             "permutation of columns",
             lambda d, g: lambda: R.permutation(d["m"], rng=g),
             lambda d, g: lambda: d["m_numpy"][:, g.permutation(d["m_numpy"].shape[1])],
-            sizes=[10, 10**3, 10**5, 10**6],
         ),
         _sampling_case(
             "permutation of columns independent",
             lambda d, g: lambda: R.permutation(d["m"], independent=True, rng=g),
             lambda d, g: lambda: g.permuted(d["m_numpy"], axis=-1),
-            sizes=[10, 10**3, 10**5, 10**6],
         ),
         _sampling_case(
             "choice with replacement",
             lambda d, g: lambda: R.choice(d["x"], shape=d["n"], rng=g),
             lambda d, g: lambda: g.choice(d["x_numpy"], d["n"]),
-            sizes=[10, 10**3, 10**5, 10**6],
         ),
         _sampling_case(
             "choice without replacement half",
             lambda d, g: lambda: R.choice(d["x"], shape=d["n"] // 2, replace=False, rng=g),
             lambda d, g: lambda: g.choice(d["x_numpy"], d["n"] // 2, replace=False),
-            sizes=[10, 10**3, 10**5, 10**6],
         ),
         _sampling_case(
             "choice without replacement 1 percent",
@@ -119,13 +114,32 @@ def _sampling_cases():
                 lambda: R.choice(d["x"], shape=max(1, d["n"] // 100), replace=False, rng=g)
             ),
             lambda d, g: lambda: g.choice(d["x_numpy"], max(1, d["n"] // 100), replace=False),
-            sizes=[10**3, 10**5, 10**6],
+            sizes=SIZES[1:],
         ),
         _sampling_case(
             "choice weighted",
             lambda d, g: lambda: R.choice(d["x"], shape=d["n"], p=d["p"], rng=g),
             lambda d, g: lambda: g.choice(d["x_numpy"], d["n"], p=d["p_numpy"]),
-            sizes=[10, 10**3, 10**5, 10**6],
+        ),
+        # 1 percent of the items: at 10**5 items, 1000 drawn.
+        _sampling_case(
+            "choice weighted without replacement 1 percent",
+            lambda d, g: (
+                lambda: R.choice(
+                    d["x"], shape=max(1, d["n"] // 100), replace=False, p=d["p"], rng=g
+                )
+            ),
+            lambda d, g: (
+                lambda: g.choice(d["x_numpy"], max(1, d["n"] // 100), replace=False, p=d["p_numpy"])
+            ),
+            sizes=SIZES[1:],
+        ),
+        # The size is the number of generators spawned.
+        _sampling_case(
+            "spawn",
+            lambda d, g: lambda: R.spawn(d["n"], rng=g),
+            lambda d, g: lambda: g.spawn(d["n"]),
+            sizes=[1, 10, 100, 1000],
         ),
     ]
 
@@ -134,13 +148,30 @@ DIMENSIONS = 8
 QMC_SIZES = [16, 1024, 2**16, 2**20]
 
 
-def _qmc_case(name, ours, theirs, sizes=QMC_SIZES):
+SOBOL_SCRAMBLED = (
+    QMC + "; scipy scrambles with a linear matrix scramble and a digital shift, pystat with a"
+    " nested (Owen-type) hash scramble, more work per point; the points differ"
+)
+SAME_ALGORITHM = QMC + "; unscrambled, both sides compute the same points"
+HALTON = (
+    QMC + ", with its workers matched to the condition; both scramble with random digit"
+    " permutations, drawn from different generators"
+)
+# scipy's discrepancy starts its threads on every call: below 1000 points one worker is faster,
+# from 1000 points on the matched count is. The comparator uses whichever is faster at each size.
+DISCREPANCY = (
+    QMC + ", with workers=1 below 1000 points and matched to the condition from 1000 up; it"
+    " returns the squared discrepancy, so its scalar square root is taken"
+)
+
+
+def _qmc_case(name, ours, theirs, reason=QMC, sizes=QMC_SIZES):
     return Case(
         name=name,
         sizes=sizes,
         setup=lambda n: n,
         impls={"pystat": ours, "scipy": theirs},
-        reasons={"scipy": QMC},
+        reasons={"scipy": reason},
     )
 
 
@@ -149,33 +180,43 @@ def _qmc_cases():
 
     def points(n):
         x = np.random.default_rng(7).uniform(0.0, 1.0, (n, 4))
-        return x, own(x)
+        return x, own(x), threads() if n >= 1000 else 1
 
     return [
         _qmc_case(
             "sobol",
             lambda n: lambda: R.sobol(n, DIMENSIONS, rng=R.Generator(1)),
-            lambda n: lambda: qmc.Sobol(DIMENSIONS, seed=1).random(n),
+            lambda n: lambda: qmc.Sobol(DIMENSIONS, rng=1).random(n),
+            SOBOL_SCRAMBLED,
+        ),
+        _qmc_case(
+            "sobol unscrambled",
+            lambda n: lambda: R.sobol(n, DIMENSIONS, scramble=False),
+            lambda n: lambda: qmc.Sobol(DIMENSIONS, scramble=False).random(n),
+            SAME_ALGORITHM,
         ),
         _qmc_case(
             "halton",
             lambda n: lambda: R.halton(n, DIMENSIONS, rng=R.Generator(1)),
-            lambda n: lambda: qmc.Halton(DIMENSIONS, seed=1).random(n),
+            lambda n: lambda: qmc.Halton(DIMENSIONS, rng=1).random(n, workers=threads()),
+            HALTON,
         ),
         _qmc_case(
             "latin_hypercube",
             lambda n: lambda: R.latin_hypercube(n, DIMENSIONS, rng=R.Generator(1)),
-            lambda n: lambda: qmc.LatinHypercube(DIMENSIONS, seed=1).random(n),
+            lambda n: lambda: qmc.LatinHypercube(DIMENSIONS, rng=1).random(n),
         ),
         Case(
             name="discrepancy centered",
-            sizes=[10, 100, 1000, 4000],
+            sizes=[10, 100, 1000, 4000, 16000],
             setup=points,
             impls={
                 "pystat": lambda d: lambda: R.discrepancy(d[1]),
-                "scipy": lambda d: lambda: qmc.discrepancy(d[0], method="CD", workers=threads()),
+                "scipy": lambda d: (
+                    lambda: np.sqrt(qmc.discrepancy(d[0], method="CD", workers=d[2]))
+                ),
             },
-            reasons={"scipy": QMC + ", with its workers matched to the condition"},
+            reasons={"scipy": DISCREPANCY},
         ),
     ]
 
