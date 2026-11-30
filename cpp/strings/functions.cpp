@@ -768,6 +768,28 @@ inline std::size_t find_in(const Finder& f, const StringElement& e, const char* 
     return e.length <= kInlineBytes ? f.find_inline(s, e.length, from) : f.find(s, e.length, from);
 }
 
+/** The first 16 bytes of the string of element `e` (at `s`) when it has at most 16; lanes past
+ * its end are unspecified. */
+inline uint8x16_t first16(const StringElement& e, const char* s) {
+    std::size_t n = e.length;
+    if (n <= kInlineBytes) {
+        return vextq_u8(vld1q_u8(reinterpret_cast<const std::uint8_t*>(&e)), vdupq_n_u8(0), 4);
+    }
+    // 13 to 16 bytes: two words inside the string.
+    std::uint64_t w1 = load64(s + n - 8) >> (8 * (16 - n));
+    return vcombine_u8(vcreate_u8(load64(s)), vcreate_u8(w1));
+}
+
+/** The code point index (`code_points`) or byte index of the first match of f in the string of
+ * element `e`, whose bytes start at `s`, or kNotFound. */
+inline std::size_t first_match(const Finder& f, const StringElement& e, const char* s,
+                               bool code_points) {
+    if (e.length <= 16) {
+        return f.find16(first16(e, s), s, e.length, code_points);
+    }
+    return code_points ? f.find_code_point(s, e.length) : f.find(s, e.length);
+}
+
 /** Fill `target` with the search `kind` of pattern `cols[1]` in text `cols[0]`. */
 void search_into(const std::vector<Column>& cols, Search kind, const NDArray& target) {
     const Column& text = cols[0];
@@ -840,9 +862,9 @@ void search_into(const std::vector<Column>& cols, Search kind, const NDArray& ta
             const StringElement& e = text[i];
             const char* s = text.bytes(e);
             if (fixed) {
-                return find_in(*fixed, e, s) != kNotFound;
+                return first_match(*fixed, e, s, false) != kNotFound;
             }
-            return find_in(Finder(pattern_at(i)), e, s) != kNotFound;
+            return first_match(Finder(pattern_at(i)), e, s, false) != kNotFound;
         });
     case Search::Count:
         return values_of<std::int64_t>(target, [&](std::int64_t i) {
@@ -874,6 +896,10 @@ void search_into(const std::vector<Column>& cols, Search kind, const NDArray& ta
         const StringElement& e = text[i];
         const char* s = text.bytes(e);
         auto run = [&](const Finder& f) {
+            if (!last) {
+                std::size_t k = first_match(f, e, s, true);
+                return k == kNotFound ? std::int64_t{-1} : static_cast<std::int64_t>(k);
+            }
             std::size_t at = last ? f.rfind(s, e.length) : find_in(f, e, s);
             return at == kNotFound ? std::int64_t{-1}
                                    : static_cast<std::int64_t>(count_code_points(s, at));

@@ -38,8 +38,9 @@ public:
     std::size_t size() const { return m_; }
     std::uint8_t first() const { return first_; }
 
-    /** First position at or after `from` where the pattern starts in `n` bytes at `s`. */
-    std::size_t find(const char* s, std::size_t n, std::size_t from = 0) const {
+    /** First position at or after `from` where the pattern starts in `n` bytes at `s`; `early`
+     * tests the first 64 positions in blocks of 16 (a caller that has done so passes false). */
+    std::size_t find(const char* s, std::size_t n, std::size_t from = 0, bool early = true) const {
         if (from > n || n - from < m_) {
             return kNotFound;
         }
@@ -55,16 +56,18 @@ public:
         std::size_t inner = m_ - 2;
         if (n >= m_ + 15) {
             uint8x16_t f = vdupq_n_u8(first_), l = vdupq_n_u8(last_);
-            auto block16 = [&](std::size_t at) {
+            auto block16 = [&](std::size_t at, std::size_t skip = 0) {
                 uint8x16_t a = vld1q_u8(reinterpret_cast<const std::uint8_t*>(s + at));
                 uint8x16_t b = vld1q_u8(reinterpret_cast<const std::uint8_t*>(s + at + m_ - 1));
                 uint8x16_t eq = vandq_u8(vceqq_u8(a, f), vceqq_u8(b, l));
-                // Four bits per position.
+                // Four bits per position, without the first `skip`.
                 std::uint64_t bits =
-                    vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(eq), 4)), 0);
+                    vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(eq), 4)),
+                                  0) &
+                    (~std::uint64_t{0} << (4 * skip));
                 while (bits != 0) {
                     std::size_t k = static_cast<std::size_t>(std::countr_zero(bits)) / 4;
-                    if (std::memcmp(s + at + k + 1, p_ + 1, inner) == 0) {
+                    if (middle_equal(s + at + k + 1, inner)) {
                         return at + k;
                     }
                     bits &= ~(std::uint64_t{0xF} << (4 * k));
@@ -74,28 +77,54 @@ public:
             // The first 64 positions in blocks of 16, where a frequent pattern is found; then 64
             // positions at a time up to the first block with a candidate, one test of four
             // vectors per block. The blocks of 16 below take over from there.
-            for (std::size_t q = 0; q < 4 && i + m_ + 15 <= n; ++q, i += 16) {
+            for (std::size_t q = 0; early && q < 4 && i + m_ + 15 <= n; ++q, i += 16) {
                 if (std::size_t hit = block16(i); hit != kNotFound) {
                     return hit;
                 }
             }
-            for (; i + m_ + 63 <= n; i += 64) {
+            // Whether a candidate starts in the 128 positions from `at`, from position `from` on.
+            auto any128 = [&](std::size_t at, std::size_t from) {
+                static constexpr std::int8_t kLanes[16] = {0, 1, 2,  3,  4,  5,  6,  7,
+                                                           8, 9, 10, 11, 12, 13, 14, 15};
+                int8x16_t lanes = vld1q_s8(kLanes);
                 uint8x16_t any = vdupq_n_u8(0);
-                for (std::size_t q = 0; q < 64; q += 16) {
-                    uint8x16_t a = vld1q_u8(reinterpret_cast<const std::uint8_t*>(s + i + q));
+                for (std::size_t q = 0; q < 128; q += 16) {
+                    uint8x16_t a = vld1q_u8(reinterpret_cast<const std::uint8_t*>(s + at + q));
                     uint8x16_t b =
-                        vld1q_u8(reinterpret_cast<const std::uint8_t*>(s + i + q + m_ - 1));
-                    any = vorrq_u8(any, vandq_u8(vceqq_u8(a, f), vceqq_u8(b, l)));
+                        vld1q_u8(reinterpret_cast<const std::uint8_t*>(s + at + q + m_ - 1));
+                    uint8x16_t c = vandq_u8(vceqq_u8(a, f), vceqq_u8(b, l));
+                    if (from > at) {
+                        auto skip = static_cast<std::int8_t>(
+                            std::min<std::size_t>(from - at > q ? from - at - q : 0, 16));
+                        c = vandq_u8(c, vcgeq_s8(lanes, vdupq_n_s8(skip)));
+                    }
+                    any = vorrq_u8(any, c);
                 }
-                if (vmaxvq_u32(vreinterpretq_u32_u8(any)) != 0) {
+                return vmaxvq_u32(vreinterpretq_u32_u8(any)) != 0;
+            };
+            bool seen = false;
+            for (; i + m_ + 127 <= n; i += 128) {
+                if (any128(i, i)) {
+                    seen = true;
                     break;
                 }
+            }
+            // The rest at once from the last 128 positions, when the text has them: the blocks
+            // of 16 below run only after a candidate.
+            if (!seen && n >= m_ + 127 && i + m_ <= n && !any128(n - m_ - 127, i)) {
+                return kNotFound;
             }
             for (; i + m_ + 15 <= n; i += 16) {
                 if (std::size_t hit = block16(i); hit != kNotFound) {
                     return hit;
                 }
             }
+            // The last positions: one block of the last 16, without those already tested.
+            if (i + m_ <= n) {
+                std::size_t j = n - m_ - 15;
+                return block16(j, i - j);
+            }
+            return kNotFound;
         }
         if (i + m_ + 7 <= n) {
             std::uint64_t f = 0x0101010101010101ULL * first_;
@@ -109,7 +138,7 @@ public:
                     std::size_t k = static_cast<std::size_t>(std::countr_zero(t)) / 8;
                     if (static_cast<std::uint8_t>(s[i + k]) == first_ &&
                         static_cast<std::uint8_t>(s[i + k + m_ - 1]) == last_ &&
-                        std::memcmp(s + i + k + 1, p_ + 1, inner) == 0) {
+                        middle_equal(s + i + k + 1, inner)) {
                         return i + k;
                     }
                     t &= t - 1;
@@ -119,9 +148,113 @@ public:
         for (; i + m_ <= n; ++i) {
             if (static_cast<std::uint8_t>(s[i]) == first_ &&
                 static_cast<std::uint8_t>(s[i + m_ - 1]) == last_ &&
-                std::memcmp(s + i + 1, p_ + 1, inner) == 0) {
+                middle_equal(s + i + 1, inner)) {
                 return i;
             }
+        }
+        return kNotFound;
+    }
+
+    /**
+     * The code point index of find(s, n), or kNotFound: in the first 64 positions of a text of
+     * at least m + 15 bytes the code points before a match are counted from the blocks the
+     * search reads, later ones by counting the bytes before the match.
+     */
+    std::size_t find_code_point(const char* s, std::size_t n) const {
+        if (m_ < 2 || n < m_ + 15) {
+            std::size_t at = find(s, n);
+            return at == kNotFound ? kNotFound : count_code_points(s, at);
+        }
+        uint8x16_t f = vdupq_n_u8(first_), l = vdupq_n_u8(last_);
+        int8x16_t floor = vdupq_n_s8(-64);
+        // Minus the continuation bytes before i, per lane.
+        int8x16_t cont = vdupq_n_s8(0);
+        std::size_t inner = m_ - 2;
+        // The block of 16 positions from `at`, without the first `skip`: the code point index of
+        // a match, or kNotFound.
+        auto block = [&](std::size_t at, std::size_t skip) {
+            uint8x16_t a = vld1q_u8(reinterpret_cast<const std::uint8_t*>(s + at));
+            uint8x16_t b = vld1q_u8(reinterpret_cast<const std::uint8_t*>(s + at + m_ - 1));
+            uint8x16_t eq = vandq_u8(vceqq_u8(a, f), vceqq_u8(b, l));
+            std::uint64_t keep = ~std::uint64_t{0} << (4 * skip);
+            std::uint64_t bits =
+                vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(eq), 4)), 0) &
+                keep;
+            while (bits != 0) {
+                int nib = std::countr_zero(bits);
+                std::size_t k = static_cast<std::size_t>(nib) / 4;
+                if (middle_equal(s + at + k + 1, inner)) {
+                    uint8x16_t c = vcltq_s8(vreinterpretq_s8_u8(a), floor);
+                    std::uint64_t below =
+                        vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(c), 4)),
+                                      0) &
+                        keep & ((std::uint64_t{1} << (nib & ~3)) - 1);
+                    std::size_t before = static_cast<std::size_t>(-vaddlvq_s8(cont)) +
+                                         static_cast<std::size_t>(std::popcount(below)) / 4;
+                    return at + k - before;
+                }
+                bits &= ~(std::uint64_t{0xF} << (4 * k));
+            }
+            cont = vaddq_s8(cont, vcltq_s8(vreinterpretq_s8_u8(a), floor));
+            return kNotFound;
+        };
+        std::size_t i = 0;
+        for (std::size_t q = 0; q < 4 && i + m_ + 15 <= n; ++q, i += 16) {
+            if (std::size_t k = block(i, 0); k != kNotFound) {
+                return k;
+            }
+        }
+        if (i + m_ + 15 > n) {
+            // The last positions: one block of the last 16, without those already tested.
+            if (i + m_ > n) {
+                return kNotFound;
+            }
+            std::size_t j = n - m_ - 15;
+            return block(j, i - j);
+        }
+        std::size_t at = find(s, n, i, false);
+        if (at == kNotFound) {
+            return kNotFound;
+        }
+        return i - static_cast<std::size_t>(-vaddlvq_s8(cont)) + count_code_points(s + i, at - i);
+    }
+
+    /**
+     * find() in a text of `n` <= 16 bytes at `s`, given as the vector `v` of its bytes (lanes
+     * from n on are ignored): every position at once, without a loop over the bytes. With
+     * `code_points` the result is the code point index of the match.
+     */
+    std::size_t find16(uint8x16_t v, const char* s, std::size_t n, bool code_points) const {
+        if (m_ < 2 || n < m_) {
+            std::size_t at = find(s, n);
+            return at == kNotFound || !code_points ? at : count_code_points(s, at);
+        }
+        static constexpr std::uint8_t kLanes[16] = {0, 1, 2,  3,  4,  5,  6,  7,
+                                                    8, 9, 10, 11, 12, 13, 14, 15};
+        uint8x16_t lanes = vld1q_u8(kLanes);
+        // Byte j + m - 1 in lane j (zero past the vector).
+        uint8x16_t ahead =
+            vqtbl1q_u8(v, vaddq_u8(lanes, vdupq_n_u8(static_cast<std::uint8_t>(m_ - 1))));
+        uint8x16_t eq =
+            vandq_u8(vceqq_u8(v, vdupq_n_u8(first_)), vceqq_u8(ahead, vdupq_n_u8(last_)));
+        eq = vandq_u8(eq, vcleq_u8(lanes, vdupq_n_u8(static_cast<std::uint8_t>(n - m_))));
+        std::uint64_t bits =
+            vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(eq), 4)), 0);
+        std::size_t inner = m_ - 2;
+        while (bits != 0) {
+            int nib = std::countr_zero(bits);
+            std::size_t k = static_cast<std::size_t>(nib) / 4;
+            if (middle_equal(s + k + 1, inner)) {
+                if (!code_points) {
+                    return k;
+                }
+                uint8x16_t c = vcltq_s8(vreinterpretq_s8_u8(v), vdupq_n_s8(-64));
+                std::uint64_t below =
+                    vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(c), 4)), 0) &
+                    ((std::uint64_t{1} << (nib & ~3)) - 1);
+                return k - static_cast<std::size_t>(std::popcount(below)) / 4;
+            }
+            bits &= ~(std::uint64_t{0xF} << (4 * k));
         }
         return kNotFound;
     }
@@ -155,7 +288,7 @@ public:
             std::uint64_t c = base == 0 ? c0 : c1;
             while (c != 0) {
                 std::size_t i = base + static_cast<std::size_t>(std::countr_zero(c)) / 8;
-                if (std::memcmp(s + i + 1, p_ + 1, inner) == 0) {
+                if (middle_equal(s + i + 1, inner)) {
                     return i;
                 }
                 c &= c - 1;
@@ -171,6 +304,15 @@ public:
     }
 
 private:
+    /** Whether the `inner` bytes at `s` are the pattern's bytes between its first and last: the
+     * patterns of two or three bytes without a call. */
+    bool middle_equal(const char* s, std::size_t inner) const {
+        if (inner <= 1) {
+            return inner == 0 || s[0] == p_[1];
+        }
+        return std::memcmp(s, p_ + 1, inner) == 0;
+    }
+
     const char* p_;
     std::size_t m_;
     std::uint8_t first_, last_;

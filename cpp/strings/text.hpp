@@ -172,13 +172,31 @@ inline std::size_t count_code_points(const char* p, std::size_t n) {
         return n - c;
     }
     std::size_t i = 0, c = 0;
-    if (n >= 64) {
-        uint8x16_t top = vdupq_n_u8(0xC0), cont = vdupq_n_u8(0x80);
+    if (n >= 16) {
+        // Continuation bytes are those below -64 as signed bytes; each block adds -1 per one.
+        int8x16_t floor = vdupq_n_s8(-64);
+        auto block = [&](std::size_t at) {
+            int8x16_t v = vld1q_s8(reinterpret_cast<const std::int8_t*>(p + at));
+            return vreinterpretq_s8_u8(vcltq_s8(v, floor));
+        };
+        int8x16_t sum = vdupq_n_s8(0);
         for (; i + 16 <= n; i += 16) {
-            uint8x16_t v = vld1q_u8(reinterpret_cast<const std::uint8_t*>(p + i));
-            uint8x16_t m = vceqq_u8(vandq_u8(v, top), cont);
-            c += vaddvq_u8(vshrq_n_u8(m, 7));
+            sum = vaddq_s8(sum, block(i));
+            if ((i & 0x7F0) == 0x7F0) {
+                // Lanes hold at most 127 counts before they are folded.
+                c += static_cast<std::size_t>(-vaddlvq_s8(sum));
+                sum = vdupq_n_s8(0);
+            }
         }
+        if (i < n) {
+            // The last 16 bytes, without the lanes counted already.
+            static constexpr std::int8_t kLanes[16] = {0, 1, 2,  3,  4,  5,  6,  7,
+                                                       8, 9, 10, 11, 12, 13, 14, 15};
+            auto skip = static_cast<std::int8_t>(16 - (n - i));
+            int8x16_t keep = vreinterpretq_s8_u8(vcgeq_s8(vld1q_s8(kLanes), vdupq_n_s8(skip)));
+            sum = vaddq_s8(sum, vandq_s8(block(n - 16), keep));
+        }
+        return n - (c + static_cast<std::size_t>(-vaddlvq_s8(sum)));
     }
     for (; i + 8 <= n; i += 8) {
         c += static_cast<std::size_t>(continuation_count(load64(p + i)));
