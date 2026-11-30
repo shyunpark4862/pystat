@@ -28,8 +28,8 @@ int quantile_method(std::string_view method, const char* function);
  * extent 1 in place of each reduced axis when `keepdims`). With `weights` (definition 1 only, of
  * x's shape) the quantile is the smallest value whose cumulative weight reaches p times the total.
  * A row with nan gives nan under NanPolicy::Propagate; nan is skipped under Omit, and an empty
- * row gives nan. With `out` the result is written into it (any memory, also an input's) and out
- * is returned; out is left untouched when an error is raised.
+ * row gives nan. With `out` the result is also written into it (any memory, also an input's);
+ * out is left untouched when an error is raised.
  *
  * @pre `x` is real, every p is in [0, 1], and `weights` fits as described.
  * @throws ValueError naming `function` when the reduced axes are empty, when a row holds nan

@@ -113,8 +113,14 @@ NDArray prepare_out(const Shape& shape, DType dtype, const NDArray* out, const c
 }
 
 NDArray contiguous_out(const Shape& shape, DType dtype, const NDArray* out, const char* function) {
+    if (out == nullptr) {
+        return NDArray::allocate(dtype, shape);
+    }
     NDArray target = prepare_out(shape, dtype, out, function);
-    return target.c_contiguous() ? target : NDArray::allocate(dtype, shape);
+    if (target.c_contiguous()) {
+        return target;
+    }
+    return NDArray::allocate(dtype, shape);
 }
 
 NDArray deliver(const NDArray& result, NDArray target) {

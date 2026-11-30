@@ -312,7 +312,10 @@ NDArray quantile(const NDArray& x, std::span<const double> ps, const Shape& q_sh
                 results[static_cast<std::size_t>(row) * nq + k];
         }
     }
-    return out == nullptr ? target : deliver(target, *out);
+    if (out != nullptr) {
+        deliver(target, *out);
+    }
+    return target;
 }
 
 } // namespace pyst

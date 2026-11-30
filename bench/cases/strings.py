@@ -73,6 +73,12 @@ def _function_cases():
             lambda s: lambda: s.str.len_chars(),
         ),
         _case(
+            "length out",
+            lambda x: (lambda o: lambda: S.length(x, out=o))(pyst.zeros((x.size,), dtype="int64")),
+            lambda a: lambda: pc.utf8_length(a),
+            lambda s: lambda: s.str.len_chars(),
+        ),
+        _case(
             "length bytes",
             lambda x: lambda: S.length(x, unit="bytes"),
             lambda a: lambda: pc.binary_length(a),

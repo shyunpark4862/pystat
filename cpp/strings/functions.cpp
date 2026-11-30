@@ -88,9 +88,11 @@ void values_of(const NDArray& target, F&& f, std::int64_t serial = kSerialElemen
         serial);
 }
 
-/** The result of a kernel that filled `target`, from contiguous_out(..., out, ...). */
-NDArray delivered(const NDArray& target, const NDArray* out) {
-    return out == nullptr ? target : deliver(target, *out);
+/** Copy `target`, filled by a kernel, into `out` when out is given and target is not out. */
+void deliver_to(const NDArray& target, const NDArray* out) {
+    if (out != nullptr) {
+        deliver(target, *out);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -350,7 +352,8 @@ NDArray length(const NDArray& x, bool bytes, const NDArray* out) {
         values_of<std::int64_t>(
             target, [e](std::int64_t i) { return static_cast<std::int64_t>(e[i].length); },
             kSerialCheap);
-        return delivered(target, out);
+        deliver_to(target, out);
+        return target;
     }
     auto* o = reinterpret_cast<std::int64_t*>(target.data());
     parallel_blocks(
@@ -372,7 +375,8 @@ NDArray length(const NDArray& x, bool bytes, const NDArray* out) {
                 o[i] = static_cast<std::int64_t>(count_code_points(col.bytes(e[i]), e[i].length));
             }
         });
-    return delivered(target, out);
+    deliver_to(target, out);
+    return target;
 }
 
 NDArray change_case(const NDArray& x, CaseMap map) {
@@ -676,7 +680,8 @@ NDArray search(const std::vector<NDArray>& args, Search kind, const NDArray* out
     bool counts = kind == Search::Count || kind == Search::Find || kind == Search::FindLast;
     NDArray target = contiguous_out(shape, counts ? DType::Int64 : DType::Bool, out, name);
     search_into(cols, kind, target);
-    return delivered(target, out);
+    deliver_to(target, out);
+    return target;
 }
 
 NDArray replace(const std::vector<NDArray>& args, std::int64_t limit) {
