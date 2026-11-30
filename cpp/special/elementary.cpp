@@ -4,13 +4,17 @@
  * Numerically stable helpers and integer functions (docs/design/special.md section 3).
  */
 
+#include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <numbers>
 #include <utility>
 
 #include "special/batch.hpp"
+#include "special/kernels.hpp"
 #include "special/special.hpp"
 
 namespace pyst::special {
@@ -22,6 +26,38 @@ std::uint64_t magnitude(std::int64_t a) {
     return a < 0 ? 0 - u : u;
 }
 
+/** Operands up to this bit width take the binary steps in a loop of fixed length. */
+constexpr int kFixedGcdWidth = 16;
+
+/** The smaller operands whose gcd with every smaller value is read from kSmallGcd. */
+constexpr std::uint64_t kSmallGcdLimit = 64;
+
+/** gcd(u, v) for 0 < v < u <= kSmallGcdLimit (Euclid's algorithm at compile time). */
+constexpr auto kSmallGcd = [] {
+    std::array<std::array<std::uint8_t, kSmallGcdLimit>, kSmallGcdLimit + 1> table{};
+    for (std::uint64_t u = 1; u <= kSmallGcdLimit; ++u) {
+        for (std::uint64_t v = 1; v < u; ++v) {
+            std::uint64_t a = u;
+            std::uint64_t b = v;
+            while (b != 0) {
+                std::uint64_t r = a % b;
+                a = b;
+                b = r;
+            }
+            table[u][v] = static_cast<std::uint8_t>(a);
+        }
+    }
+    return table;
+}();
+
+/**
+ * gcd(u, v) by one Euclidean step and Stein's binary algorithm. The binary steps shed about one
+ * bit of the larger value each, so a small operand against a large one (a scalar such as 12)
+ * would take dozens; after v mod u (u the smaller) they take at most bit_width(u) steps. A small
+ * u reads the result from a table; up to kFixedGcdWidth bits the steps run that many times
+ * without a data-dependent exit (a step on v = 0 leaves both unchanged), so that a fixed small
+ * operand costs no mispredicted branch.
+ */
 std::uint64_t binary_gcd(std::uint64_t u, std::uint64_t v) {
     if (u == 0) {
         return v;
@@ -29,8 +65,31 @@ std::uint64_t binary_gcd(std::uint64_t u, std::uint64_t v) {
     if (v == 0) {
         return u;
     }
+    if (u > v) {
+        std::swap(u, v);
+    }
+    v %= u;
+    if (v == 0) {
+        return u;
+    }
+    if (u <= kSmallGcdLimit) {
+        return kSmallGcd[u][v];
+    }
     int shift = std::countr_zero(u | v);
+    int steps = std::bit_width(u);
     u >>= std::countr_zero(u);
+    if (steps <= kFixedGcdWidth) {
+        for (int i = 0; i < steps; ++i) {
+            // countr_zero(0) = 64; the mask keeps the shift defined, and v = 0 stays 0.
+            std::uint64_t t = v >> (static_cast<unsigned>(std::countr_zero(v)) & 63U);
+            std::uint64_t lo = std::min(u, t);
+            std::uint64_t hi = std::max(u, t);
+            bool live = v != 0;
+            u = live ? lo : u;
+            v = live ? hi - lo : 0;
+        }
+        return u << shift;
+    }
     do {
         v >>= std::countr_zero(v);
         if (u > v) {
@@ -43,11 +102,42 @@ std::uint64_t binary_gcd(std::uint64_t u, std::uint64_t v) {
 
 } // namespace
 
-double logistic(double x) {
-    // 1 / (1 + e^-x) for x >= 0 and e^x / (1 + e^x) below, with one exponential and no branch.
+namespace {
+
+/** |x| up to which logistic_fast holds (exp_inline's range). */
+constexpr double kLogisticFast = 708.0;
+
+/**
+ * 1 / (1 + e) for x >= 0 and e / (1 + e) below, e = exp(-|x|), with one exponential and no
+ * branch, for |x| <= kLogisticFast: exp_inline inlines into the loop, which a library call would
+ * not.
+ */
+[[gnu::always_inline]] inline double logistic_fast(double x) {
+    double e = detail::exp_inline(std::fmax(-std::fabs(x), -kLogisticFast));
+    return (x >= 0 ? 1.0 : e) / (1.0 + e);
+}
+
+/** The same form with the library's exponential, for |x| > kLogisticFast and nan; out of line, to
+ * keep the loop short. */
+[[gnu::noinline]] double logistic_rest(double x) {
     double e = std::exp(-std::fabs(x));
     return (x >= 0 ? 1.0 : e) / (1.0 + e);
 }
+
+} // namespace
+
+double logistic(double x) {
+    return std::fabs(x) <= kLogisticFast ? logistic_fast(x) : logistic_rest(x);
+}
+
+namespace {
+
+/** logistic, inlined into its loop. */
+[[gnu::always_inline]] inline double logistic_value(double x) {
+    return std::fabs(x) <= kLogisticFast ? logistic_fast(x) : logistic_rest(x);
+}
+
+} // namespace
 
 double logit(double p) {
     // The ratio r = p / (1 - p) = r_hi (1 + d) with 1 - p exact as a pair (fast two-sum, since
@@ -124,7 +214,7 @@ std::int64_t lcm(std::int64_t a, std::int64_t b) {
 }
 
 void logistic(const double* x, double* y, std::int64_t n, DomainCount& count) {
-    detail::batch<1>(kDomainLogistic, [](double a) { return logistic(a); }, {x}, y, n, count);
+    detail::batch<1>(kDomainLogistic, [](double a) { return logistic_value(a); }, {x}, y, n, count);
 }
 
 void logit(const double* p, double* y, std::int64_t n, DomainCount& count) {
