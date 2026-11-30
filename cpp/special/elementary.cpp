@@ -108,6 +108,36 @@ std::uint64_t binary_gcd(std::uint64_t u, std::uint64_t v) {
     return u << shift;
 }
 
+/** Pairs whose gcds kGcdLanes evaluates together. */
+constexpr std::size_t kGcdLanes = 8;
+
+/**
+ * gcd of the magnitudes of kGcdLanes pairs at once by Euclid's algorithm: the hardware division of
+ * this machine finishes early on small quotients, so a step costs a few cycles, and the steps of
+ * the independent pairs overlap. A pair that has finished (b = 0) divides a by a | 1, a quotient
+ * the divider finishes at once, and keeps b = 0, so the loop has no branch but its exit, which is
+ * shared by the pairs.
+ */
+std::array<std::uint64_t, kGcdLanes> gcd_lanes(std::array<std::uint64_t, kGcdLanes> a,
+                                               std::array<std::uint64_t, kGcdLanes> b) {
+    auto any = [&] {
+        std::uint64_t live = 0;
+        for (std::uint64_t v : b) {
+            live |= v;
+        }
+        return live != 0;
+    };
+    while (any()) {
+        for (std::size_t k = 0; k < kGcdLanes; ++k) {
+            std::uint64_t d = b[k] != 0 ? b[k] : (a[k] | 1U);
+            std::uint64_t t = b[k] != 0 ? a[k] % d : 0;
+            a[k] = b[k] != 0 ? b[k] : a[k];
+            b[k] = t;
+        }
+    }
+    return a;
+}
+
 } // namespace
 
 namespace {
@@ -256,13 +286,44 @@ void x_log1p_y(const double* x, const double* y, double* r, std::int64_t n, Doma
 }
 
 void gcd(const std::int64_t* a, const std::int64_t* b, std::int64_t* r, std::int64_t n) {
-    for (std::int64_t i = 0; i < n; ++i) {
+    std::int64_t i = 0;
+    constexpr auto kLanes = static_cast<std::int64_t>(kGcdLanes);
+    for (; i + kLanes <= n; i += kLanes) {
+        std::array<std::uint64_t, kGcdLanes> u{};
+        std::array<std::uint64_t, kGcdLanes> v{};
+        for (std::size_t k = 0; k < kGcdLanes; ++k) {
+            u[k] = magnitude(a[i + static_cast<std::int64_t>(k)]);
+            v[k] = magnitude(b[i + static_cast<std::int64_t>(k)]);
+        }
+        std::array<std::uint64_t, kGcdLanes> g = gcd_lanes(u, v);
+        for (std::size_t k = 0; k < kGcdLanes; ++k) {
+            r[i + static_cast<std::int64_t>(k)] = static_cast<std::int64_t>(g[k]);
+        }
+    }
+    for (; i < n; ++i) {
         r[i] = gcd(a[i], b[i]);
     }
 }
 
 void lcm(const std::int64_t* a, const std::int64_t* b, std::int64_t* r, std::int64_t n) {
-    for (std::int64_t i = 0; i < n; ++i) {
+    std::int64_t i = 0;
+    constexpr auto kLanes = static_cast<std::int64_t>(kGcdLanes);
+    for (; i + kLanes <= n; i += kLanes) {
+        std::array<std::uint64_t, kGcdLanes> u{};
+        std::array<std::uint64_t, kGcdLanes> v{};
+        for (std::size_t k = 0; k < kGcdLanes; ++k) {
+            u[k] = magnitude(a[i + static_cast<std::int64_t>(k)]);
+            v[k] = magnitude(b[i + static_cast<std::int64_t>(k)]);
+        }
+        std::array<std::uint64_t, kGcdLanes> g = gcd_lanes(u, v);
+        for (std::size_t k = 0; k < kGcdLanes; ++k) {
+            // lcm is 0 when either operand is 0 (the gcd is then the other one, or 0).
+            bool zero = u[k] == 0 || v[k] == 0;
+            r[i + static_cast<std::int64_t>(k)] =
+                zero ? 0 : static_cast<std::int64_t>(u[k] / g[k] * v[k]);
+        }
+    }
+    for (; i < n; ++i) {
         r[i] = lcm(a[i], b[i]);
     }
 }

@@ -498,6 +498,17 @@ void evaluate(const IntegerBatch& kernel, const NDArray& a, const NDArray& b,
     };
     auto body = [&](std::int64_t, const std::array<char*, 3>& p,
                     const std::array<std::int64_t, 3>& step, std::int64_t n) {
+        // Contiguous int64 runs go to the kernel in place, others through the buffers.
+        auto in_place = [&](std::size_t i) {
+            return dtypes[i] == DType::Int64 &&
+                   step[i] == static_cast<std::int64_t>(sizeof(std::int64_t));
+        };
+        if (in_place(0) && in_place(1) && in_place(2)) {
+            kernel(reinterpret_cast<const std::int64_t*>(p[0]),
+                   reinterpret_cast<const std::int64_t*>(p[1]),
+                   reinterpret_cast<std::int64_t*>(p[2]), n);
+            return;
+        }
         std::array<std::array<std::int64_t, kChunk>, 3> v;
         for (std::int64_t start = 0; start < n; start += kChunk) {
             std::int64_t m = std::min(kChunk, n - start);
