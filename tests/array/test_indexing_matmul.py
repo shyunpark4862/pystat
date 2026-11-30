@@ -139,3 +139,27 @@ def test_einsum_forms(dtype, subscripts, shapes):
         assert got.dtype.name == (
             dtype if dtype in ("float32", "float64", "complex128") else "int64"
         )
+
+
+@pytest.mark.parametrize(
+    "m, n, k",
+    [
+        (16, 2, 128),
+        (64, 64, 64),
+        (65, 33, 7),
+        (3, 300, 200),
+        (256, 256, 256),
+        (200, 2, 31),
+        (1, 64, 64),
+        (64, 1, 64),
+    ],
+)
+def test_transposed_left_matrix_gives_the_bits_of_a_copy(m, n, k):
+    # A transposed float64 left operand goes to BLAS with the transpose flag; the bits must be
+    # those of the product of its contiguous copy.
+    g = np.random.default_rng(m * n * k)
+    at = pyst.asarray(g.uniform(-2.0, 2.0, (k, m)))
+    b = pyst.asarray(g.uniform(-2.0, 2.0, (k, n)))
+    a = pyst.transpose(at, axis=(1, 0))
+    copied = pyst.asarray(a.to_numpy().copy())
+    assert (a @ b).to_numpy().tobytes() == (copied @ b).to_numpy().tobytes()

@@ -430,6 +430,28 @@ NDArray matmul(const NDArray& a_in, const NDArray& b_in) {
         products(compute, a_in, b_in, out, 1, m, n, k);
         return out;
     }
+    if (a_in.ndim() == 2 && b_in.ndim() == 2 && compute == DType::Float64 &&
+        a_in.dtype() == compute && b_in.dtype() == compute && b_in.c_contiguous()) {
+        // A float64 left matrix that is the transpose of a contiguous one goes to BLAS as it lies,
+        // with the transpose flag, instead of being copied. Accelerate gives the same bits either
+        // way when B has at least two columns (tests/array/test_indexing_matmul.py checks this);
+        // with one column it takes a different kernel, so such products keep the copy.
+        const std::int64_t m = a_in.shape()[0], k = a_in.shape()[1];
+        const std::int64_t k2 = b_in.shape()[0], n = b_in.shape()[1];
+        const std::int64_t item = a_in.itemsize();
+        if (k != k2) {
+            inner_mismatch(k, k2);
+        }
+        if (n >= 2 && m >= 1 && k >= 1 && m * n * k >= kBlasWork && a_in.strides()[0] == item &&
+            a_in.strides()[1] == m * item) {
+            NDArray out = NDArray::allocate(compute, {m, n});
+            cblas_dgemm(CblasRowMajor, CblasTrans, CblasNoTrans, m, n, k, 1.0,
+                        reinterpret_cast<const double*>(a_in.data()), m,
+                        reinterpret_cast<const double*>(b_in.data()), n, 0.0,
+                        reinterpret_cast<double*>(out.data()), n);
+            return out;
+        }
+    }
     bool vector_a = a_in.ndim() == 1, vector_b = b_in.ndim() == 1;
     NDArray a = vector_a ? a_in.reshaped({1, a_in.shape()[0]}) : a_in;
     NDArray b = vector_b ? b_in.reshaped({b_in.shape()[0], 1}) : b_in;
