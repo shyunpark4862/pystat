@@ -49,10 +49,11 @@ void partition_order(DType dtype, const void* data, std::int64_t n, std::int64_t
 void partition_values(DType dtype, const void* data, std::int64_t n, std::int64_t k, void* out);
 
 /**
- * The values of the given 0-based ranks, sorted and distinct, among `n` float64 values without
- * nan, in the order of their keys (-0.0 before 0.0), by radix selection.
+ * The values of the given 0-based ranks, sorted and distinct, among `n` float64 values, in the
+ * order of their keys (-0.0 before 0.0), by sampled selection in parallel blocks. Returns false,
+ * with `out` unspecified, when a value is nan.
  */
-void order_statistics(const double* data, std::int64_t n, const std::int64_t* ranks,
+bool order_statistics(const double* data, std::int64_t n, const std::int64_t* ranks,
                       std::int64_t count, double* out);
 
 /** Distinct values of an array, in the order the function that finds them states. */

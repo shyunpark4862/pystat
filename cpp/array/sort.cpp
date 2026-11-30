@@ -52,7 +52,7 @@ using Key = std::conditional_t<sizeof(T) == 1, std::uint8_t,
 
 /** The order-preserving bijection of values onto keys. */
 template <class T>
-Key<T> encode(T v) {
+constexpr Key<T> encode(T v) {
     using K = Key<T>;
     if constexpr (std::is_same_v<T, bool> || std::is_same_v<T, std::uint8_t>) {
         return static_cast<K>(v);
@@ -832,104 +832,225 @@ void partition_typed(const T* data, std::int64_t n, std::int64_t k, Store&& stor
     }
 }
 
-/**
- * The keys of the sorted ranks `ranks[0..count)` among the m keys `c`, from byte d down: one
- * count of the byte, one pass that moves the keys of every bucket holding a rank into a buffer of
- * its own, and the same for each such bucket on the next byte. A bucket holding every key is
- * passed on without a copy.
- */
+/** Below this many keys, ranks are selected among a copy of all of them. */
+constexpr std::int64_t kSelectDirect = 4096;
+
+/** Keys of the sample that brackets the ranks of a large selection. */
+constexpr std::int64_t kSelectSample = 4096;
+
+/** Keys read from an array, the one reader type of the nested selections. */
 template <class K>
-void select_many(const K* c, std::int64_t m, int d, const std::int64_t* ranks, std::int64_t count,
-                 K* out) {
-    if (count == 0) {
-        return;
-    }
-    if (m <= 64 || d < 0) {
-        std::vector<K> sorted(c, c + m);
-        std::sort(sorted.begin(), sorted.end());
-        for (std::int64_t q = 0; q < count; ++q) {
-            out[q] = sorted[static_cast<std::size_t>(ranks[q])];
-        }
-        return;
-    }
-    std::array<std::int64_t, 256> h{};
-    for (std::int64_t i = 0; i < m; ++i) {
-        ++h[digit(c[i], d)];
-    }
-    std::array<std::int64_t, 257> start{};
-    for (std::size_t b = 0; b < 256; ++b) {
-        start[b + 1] = start[b] + h[b];
-    }
-    // The ranks of each bucket: [first[b], first[b + 1]) of `ranks`.
-    std::array<std::int64_t, 257> first{};
-    {
-        std::int64_t q = 0;
-        for (std::size_t b = 0; b < 256; ++b) {
-            first[b] = q;
-            while (q < count && ranks[q] < start[b + 1]) {
-                ++q;
-            }
-        }
-        first[256] = q;
-    }
-    for (std::size_t b = 0; b < 256; ++b) {
-        if (first[b + 1] > first[b] && h[b] == m) {
-            select_many(c, m, d - 1, ranks, count, out);
-            return;
-        }
-    }
-    std::array<std::vector<K>, 256> parts;
-    std::array<bool, 256> needed{};
-    for (std::size_t b = 0; b < 256; ++b) {
-        needed[b] = first[b + 1] > first[b];
-        if (needed[b]) {
-            parts[b].reserve(static_cast<std::size_t>(h[b]));
-        }
-    }
-    for (std::int64_t i = 0; i < m; ++i) {
-        const std::uint32_t b = digit(c[i], d);
-        if (needed[b]) {
-            parts[b].push_back(c[i]);
-        }
-    }
-    for (std::size_t b = 0; b < 256; ++b) {
-        if (!needed[b]) {
-            continue;
-        }
-        std::vector<std::int64_t> local;
-        for (std::int64_t q = first[b]; q < first[b + 1]; ++q) {
-            local.push_back(ranks[q] - start[b]);
-        }
-        select_many(parts[b].data(), h[b], d - 1, local.data(),
-                    static_cast<std::int64_t>(local.size()), out + first[b]);
-        std::vector<K>().swap(parts[b]);
+struct KeysAt {
+    const K* keys;
+    K operator()(std::int64_t i) const { return keys[i]; }
+};
+
+/** The keys of the sorted, distinct ranks `ranks[0..count)` among the n keys `k`, reordered. */
+template <class K>
+void select_direct(K* k, std::int64_t n, const std::int64_t* ranks, std::int64_t count, K* out) {
+    std::int64_t from = 0;
+    for (std::int64_t q = 0; q < count; ++q) {
+        std::nth_element(k + from, k + ranks[q], k + n);
+        out[q] = k[ranks[q]];
+        from = ranks[q] + 1;
     }
 }
 
-/** Order statistics of n real values: the value of each requested rank, by radix selection. */
+/**
+ * The keys of the sorted, distinct ranks `ranks[0..count)` among n keys key_at(i) (Floyd and
+ * Rivest, "Expected time bounds for selection", CACM 18, 1975). A sorted sample of keys at fixed
+ * positions brackets each rank between two of its keys, a few standard deviations of the sample
+ * rank apart; overlapping brackets merge. One pass over parallel fixed blocks counts the keys
+ * below each bracket and gathers those inside it, and the selection continues among the gathered
+ * keys. When a rank falls outside its bracket, or a block gathers far more than expected, every
+ * key takes part instead. The gathered keys are the same for any thread count, and so is the
+ * result, which depends on the keys alone.
+ *
+ * With Nan, a key of a nan (beyond the keys of the infinities) stops the selection: the return
+ * value is false and `out` is unspecified.
+ */
+template <class K, bool Nan, class KeyAt>
+bool select_ranks(KeyAt key_at, std::int64_t n, const std::int64_t* ranks, std::int64_t count,
+                  K* out) {
+    constexpr K kAboveInf = encode(std::numeric_limits<double>::infinity());
+    constexpr K kBelowInf = encode(-std::numeric_limits<double>::infinity());
+    auto all = [&] {
+        auto work = std::make_unique_for_overwrite<K[]>(static_cast<std::size_t>(n));
+        bool nan = false;
+        for (std::int64_t i = 0; i < n; ++i) {
+            const K x = key_at(i);
+            if constexpr (Nan) {
+                nan |= x > kAboveInf || x < kBelowInf;
+            }
+            work[static_cast<std::size_t>(i)] = x;
+        }
+        if (nan) {
+            return false;
+        }
+        select_direct(work.get(), n, ranks, count, out);
+        return true;
+    };
+    if (n <= kSelectDirect) {
+        return all();
+    }
+    const std::int64_t s = std::min<std::int64_t>(
+        kSelectSample, static_cast<std::int64_t>(std::cbrt(static_cast<double>(n)) *
+                                                 std::cbrt(static_cast<double>(n))));
+    std::vector<K> sample(static_cast<std::size_t>(s));
+    for (std::int64_t i = 0; i < s; ++i) {
+        sample[static_cast<std::size_t>(i)] = key_at(i * n / s + n / (2 * s));
+    }
+    std::sort(sample.begin(), sample.end());
+    if constexpr (Nan) {
+        if (sample.back() > kAboveInf || sample.front() < kBelowInf) {
+            return false;
+        }
+    }
+    // Brackets as ranges of sample positions, merged where they overlap.
+    struct Bracket {
+        std::int64_t lo, hi;     // sample positions
+        std::int64_t first, end; // its ranks: [first, end) of `ranks`
+    };
+    const auto margin = static_cast<std::int64_t>(3.0 * std::sqrt(static_cast<double>(s))) + 1;
+    std::vector<Bracket> brackets;
+    for (std::int64_t q = 0; q < count; ++q) {
+        const auto rs = static_cast<std::int64_t>(static_cast<double>(ranks[q]) *
+                                                  static_cast<double>(s) / static_cast<double>(n));
+        const std::int64_t lo = std::max<std::int64_t>(0, rs - margin);
+        const std::int64_t hi = std::min<std::int64_t>(s - 1, rs + margin);
+        if (!brackets.empty() && lo <= brackets.back().hi) {
+            brackets.back().hi = hi;
+            brackets.back().end = q + 1;
+        } else {
+            brackets.push_back({lo, hi, q, q + 1});
+        }
+    }
+    const auto nb = brackets.size();
+    if (nb > 4) {
+        return all();
+    }
+    std::array<K, 4> low{}, high{};
+    std::array<std::int64_t, 4> cap{};
+    const std::int64_t per = kBlockElements;
+    const std::int64_t blocks = (n + per - 1) / per;
+    std::array<std::int64_t, 5> offset{};
+    for (std::size_t b = 0; b < nb; ++b) {
+        low[b] = sample[static_cast<std::size_t>(brackets[b].lo)];
+        high[b] = sample[static_cast<std::size_t>(brackets[b].hi)];
+        // Twice the expected share of a block, and room for one store beyond it.
+        const std::int64_t width = brackets[b].hi - brackets[b].lo + 1;
+        cap[b] = 2 * per * width / s + 256;
+        offset[b + 1] = offset[b] + blocks * (cap[b] + 1);
+    }
+    auto gathered = std::make_unique_for_overwrite<K[]>(static_cast<std::size_t>(offset[nb]));
+    // Per block and bracket: keys below, keys gathered.
+    std::vector<std::array<std::int64_t, 8>> tally(static_cast<std::size_t>(blocks));
+    std::vector<char> nan_in(static_cast<std::size_t>(blocks), 0);
+    parallel_blocks(n, per, [&](std::int64_t blk, std::int64_t begin, std::int64_t end) {
+        std::array<std::int64_t, 4> below{}, m{};
+        std::array<K*, 4> buf{};
+        for (std::size_t b = 0; b < nb; ++b) {
+            buf[b] = gathered.get() + offset[b] + blk * (cap[b] + 1);
+        }
+        bool nan = false;
+        auto pass = [&]<std::size_t B>() {
+            for (std::int64_t i = begin; i < end; ++i) {
+                const K x = key_at(i);
+                if constexpr (Nan) {
+                    nan |= (x > kAboveInf) | (x < kBelowInf);
+                }
+                for (std::size_t b = 0; b < B; ++b) {
+                    below[b] += x < low[b];
+                    buf[b][std::min(m[b], cap[b])] = x;
+                    m[b] += static_cast<std::int64_t>(x >= low[b]) &
+                            static_cast<std::int64_t>(x <= high[b]);
+                }
+            }
+        };
+        switch (nb) {
+        case 1:
+            pass.template operator()<1>();
+            break;
+        case 2:
+            pass.template operator()<2>();
+            break;
+        case 3:
+            pass.template operator()<3>();
+            break;
+        default:
+            pass.template operator()<4>();
+            break;
+        }
+        auto& t = tally[static_cast<std::size_t>(blk)];
+        for (std::size_t b = 0; b < nb; ++b) {
+            t[2 * b] = below[b];
+            t[2 * b + 1] = m[b];
+        }
+        nan_in[static_cast<std::size_t>(blk)] = nan ? 1 : 0;
+    });
+    if constexpr (Nan) {
+        if (std::find(nan_in.begin(), nan_in.end(), 1) != nan_in.end()) {
+            return false;
+        }
+    }
+    for (std::size_t b = 0; b < nb; ++b) {
+        std::int64_t below = 0, m = 0;
+        for (const auto& t : tally) {
+            if (t[2 * b + 1] > cap[b]) {
+                return all();
+            }
+            below += t[2 * b];
+            m += t[2 * b + 1];
+        }
+        const Bracket& br = brackets[b];
+        if (ranks[br.first] < below || ranks[br.end - 1] >= below + m) {
+            return all();
+        }
+        // The gathered keys in block order, then the selection among them.
+        std::vector<std::int64_t> at(static_cast<std::size_t>(blocks) + 1, 0);
+        for (std::int64_t blk = 0; blk < blocks; ++blk) {
+            at[static_cast<std::size_t>(blk) + 1] =
+                at[static_cast<std::size_t>(blk)] + tally[static_cast<std::size_t>(blk)][2 * b + 1];
+        }
+        auto inside = std::make_unique_for_overwrite<K[]>(static_cast<std::size_t>(m));
+        parallel_blocks(
+            blocks, 1,
+            [&](std::int64_t blk, std::int64_t, std::int64_t) {
+                const auto i = static_cast<std::size_t>(blk);
+                std::copy_n(gathered.get() + offset[b] + blk * (cap[b] + 1), at[i + 1] - at[i],
+                            inside.get() + at[i]);
+            },
+            m < kSerialElements ? blocks + 1 : 0);
+        std::vector<std::int64_t> local;
+        for (std::int64_t q = br.first; q < br.end; ++q) {
+            local.push_back(ranks[q] - below);
+        }
+        if (2 * m > n) {
+            // Many equal keys: the bracket did not narrow the search, so another would not.
+            select_direct(inside.get(), m, local.data(), static_cast<std::int64_t>(local.size()),
+                          out + br.first);
+        } else {
+            select_ranks<K, false>(KeysAt<K>{inside.get()}, m, local.data(),
+                                   static_cast<std::int64_t>(local.size()), out + br.first);
+        }
+    }
+    return true;
+}
+
+/** Order statistics of n real values: the value of each requested rank; false on a nan. */
 template <class T>
-void order_statistics_typed(const T* data, std::int64_t n, const std::int64_t* ranks,
+bool order_statistics_typed(const T* data, std::int64_t n, const std::int64_t* ranks,
                             std::int64_t count, T* out) {
     using K = Key<T>;
-    std::vector<K> keys(static_cast<std::size_t>(n));
-    K low = std::numeric_limits<K>::max(), high = 0;
-    for (std::int64_t i = 0; i < n; ++i) {
-        const K k = encode(data[i]);
-        keys[static_cast<std::size_t>(i)] = k;
-        low = std::min(low, k);
-        high = std::max(high, k);
-    }
     std::vector<K> found(static_cast<std::size_t>(count));
-    // Bytes above the highest bit in which the keys differ are the same in every key.
-    const int top =
-        low == high
-            ? 0
-            : (static_cast<int>(8 * sizeof(K)) - 1 - std::countl_zero(static_cast<K>(low ^ high))) /
-                  8;
-    select_many(keys.data(), n, top, ranks, count, found.data());
+    if (!select_ranks<K, true>([data](std::int64_t i) { return encode(data[i]); }, n, ranks, count,
+                               found.data())) {
+        return false;
+    }
     for (std::int64_t q = 0; q < count; ++q) {
         out[q] = decode<T>(found[static_cast<std::size_t>(q)]);
     }
+    return true;
 }
 
 } // namespace
@@ -991,9 +1112,9 @@ void partition_values(DType dtype, const void* data, std::int64_t n, std::int64_
     });
 }
 
-void order_statistics(const double* data, std::int64_t n, const std::int64_t* ranks,
+bool order_statistics(const double* data, std::int64_t n, const std::int64_t* ranks,
                       std::int64_t count, double* out) {
-    order_statistics_typed(data, n, ranks, count, out);
+    return order_statistics_typed(data, n, ranks, count, out);
 }
 
 } // namespace pyst

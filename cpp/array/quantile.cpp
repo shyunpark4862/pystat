@@ -10,7 +10,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <functional>
 #include <limits>
 #include <string>
 #include <utility>
@@ -153,12 +152,9 @@ double sample_quantile(const Order& order, std::int64_t n, double p, int type) {
     return r + (((t - (r - v)) + (lo - v)) + e);
 }
 
-/** The quantiles ps of the m values `s` without nan (reordered) by definition `type`. */
-void unweighted_quantiles(std::vector<double>& s, std::span<const double> ps, int type,
-                          double* out) {
-    const auto m = static_cast<std::int64_t>(s.size());
-    // The order statistics every quantile reads: a first evaluation records their ranks, which
-    // do not depend on the values.
+/** The sorted, distinct ranks of the order statistics the quantiles ps of m values read. */
+std::vector<std::int64_t> quantile_ranks(std::int64_t m, std::span<const double> ps, int type) {
+    // A first evaluation records the ranks, which do not depend on the values.
     std::vector<std::int64_t> ranks;
     for (double p : ps) {
         sample_quantile(
@@ -170,23 +166,53 @@ void unweighted_quantiles(std::vector<double>& s, std::span<const double> ps, in
     }
     std::sort(ranks.begin(), ranks.end());
     ranks.erase(std::unique(ranks.begin(), ranks.end()), ranks.end());
-    std::function<double(std::int64_t)> order;
-    std::vector<double> stats;
-    if (m < 64 || static_cast<std::int64_t>(ranks.size()) > 32) {
-        // Few values or many ranks: one sort serves them all.
-        sort_values(DType::Float64, s.data(), m, false);
-        order = [&](std::int64_t i) {
-            return s[static_cast<std::size_t>(i)];
-        };
-    } else {
-        stats.resize(ranks.size());
-        order_statistics(s.data(), m, ranks.data(), static_cast<std::int64_t>(ranks.size()),
-                         stats.data());
-        order = [&](std::int64_t i) {
-            auto at = std::lower_bound(ranks.begin(), ranks.end(), i);
-            return stats[static_cast<std::size_t>(at - ranks.begin())];
-        };
+    return ranks;
+}
+
+/** Rows shorter than this are sorted; most ranks above which one sort serves them all. */
+constexpr std::int64_t kSortRow = 64;
+constexpr std::size_t kMostRanks = 32;
+
+/**
+ * The quantiles ps of the m values `x` by definition `type`, selected without a copy of the
+ * values; false, writing nothing, when a value is nan or the definition reads many ranks.
+ */
+bool selected_quantiles(const double* x, std::int64_t m, std::span<const double> ps, int type,
+                        double* out) {
+    if (m < kSortRow) {
+        return false;
     }
+    const std::vector<std::int64_t> ranks = quantile_ranks(m, ps, type);
+    if (ranks.size() > kMostRanks) {
+        return false;
+    }
+    std::vector<double> stats(ranks.size());
+    if (!order_statistics(x, m, ranks.data(), static_cast<std::int64_t>(ranks.size()),
+                          stats.data())) {
+        return false;
+    }
+    auto order = [&](std::int64_t i) {
+        auto at = std::lower_bound(ranks.begin(), ranks.end(), i);
+        return stats[static_cast<std::size_t>(at - ranks.begin())];
+    };
+    for (std::size_t k = 0; k < ps.size(); ++k) {
+        out[k] = sample_quantile(order, m, ps[k], type);
+    }
+    return true;
+}
+
+/** The quantiles ps of the m values `s` without nan (reordered) by definition `type`. */
+void unweighted_quantiles(std::vector<double>& s, std::span<const double> ps, int type,
+                          double* out) {
+    const auto m = static_cast<std::int64_t>(s.size());
+    if (selected_quantiles(s.data(), m, ps, type, out)) {
+        return;
+    }
+    // Few values or many ranks: one sort serves them all.
+    sort_values(DType::Float64, s.data(), m, false);
+    auto order = [&](std::int64_t i) {
+        return s[static_cast<std::size_t>(i)];
+    };
     for (std::size_t k = 0; k < ps.size(); ++k) {
         out[k] = sample_quantile(order, m, ps[k], type);
     }
@@ -247,7 +273,11 @@ NDArray quantile(const NDArray& x, std::span<const double> ps, const Shape& q_sh
     shape.insert(shape.end(), tail.begin(), tail.end());
     NDArray target = contiguous_out(shape, DType::Float64, out, function);
     WarningFlags ignored;
-    NDArray moved = cast(x.transposed(order), DType::Float64, ignored);
+    // Rows are read in place when x is already float64 in their order.
+    NDArray moved = x.transposed(order);
+    if (moved.dtype() != DType::Float64 || !moved.c_contiguous()) {
+        moved = cast(moved, DType::Float64, ignored);
+    }
     std::int64_t rows = shape_size(kept, function);
     std::int64_t cols = rows == 0 ? 0 : moved.size() / std::max<std::int64_t>(rows, 1);
     if (rows > 0 && cols == 0) {
@@ -266,6 +296,9 @@ NDArray quantile(const NDArray& x, std::span<const double> ps, const Shape& q_sh
     for_rows(rows, cols, [&](std::int64_t row) {
         double* r = results.data() + static_cast<std::size_t>(row) * nq;
         const double* q = p + row * cols;
+        if (wp == nullptr && selected_quantiles(q, cols, ps, type, r)) {
+            return;
+        }
         // The values without nan, with their weights when there are weights.
         std::vector<double> s;
         std::vector<std::pair<double, double>> v;
@@ -303,8 +336,8 @@ NDArray quantile(const NDArray& x, std::span<const double> ps, const Shape& q_sh
             }
         }
     });
-    // The values of x and the weights were copied to float64 rows above, so writing into an
-    // out that overlaps them is safe.
+    // Every row was read before this point, so writing into an out that overlaps x or the
+    // weights is safe.
     auto* o = reinterpret_cast<double*>(target.data());
     for (std::size_t k = 0; k < nq; ++k) {
         for (std::int64_t row = 0; row < rows; ++row) {
