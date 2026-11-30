@@ -168,6 +168,29 @@ struct SumPolicy {
         return static_cast<A>(v);
     }
     P line(const Ptrs<1>& p, const Steps<1>& s, std::int64_t, std::int64_t n) const {
+        if constexpr (std::is_integral_v<T> && std::is_same_v<A, std::int64_t> && !Product) {
+            // Wrapping integer addition is associative, so any grouping gives the same sum: a
+            // plain loop with eight running sums, which vectorizes.
+            if (s[0] == static_cast<std::int64_t>(sizeof(T))) {
+                const T* q = reinterpret_cast<const T*>(p[0]);
+                std::array<std::uint64_t, 8> acc{};
+                std::int64_t i = 0;
+                for (; i + 8 <= n; i += 8) {
+                    for (std::size_t k = 0; k < 8; ++k) {
+                        acc[k] += static_cast<std::uint64_t>(
+                            static_cast<std::int64_t>(q[i + static_cast<std::int64_t>(k)]));
+                    }
+                }
+                std::uint64_t total = 0;
+                for (std::uint64_t a : acc) {
+                    total += a;
+                }
+                for (; i < n; ++i) {
+                    total += static_cast<std::uint64_t>(static_cast<std::int64_t>(q[i]));
+                }
+                return static_cast<A>(total);
+            }
+        }
         return with_loader<T>(p[0], s[0], [&](auto at) {
             return pairwise<P>(
                 0, n, identity(), [&](std::int64_t i) { return leaf(at(i)); },
