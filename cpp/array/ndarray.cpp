@@ -559,9 +559,14 @@ void copy_items(const NDArray& source, const NDArray& target) {
     if (copy_transposed<W>(coalesce<2>(target.shape(), strides), base[0], base[1])) {
         return;
     }
-    strided_loop<2>(target.shape(), base, strides,
-                    [](std::int64_t, std::array<char*, 2> p, std::array<std::int64_t, 2> s,
-                       std::int64_t n) { copy_run<W>(p[0], s[0], p[1], s[1], n); });
+    // A cost of one addition per element: copies too short to repay waking the pool stay on
+    // the calling thread.
+    strided_loop<2>(
+        target.shape(), base, strides,
+        [](std::int64_t, std::array<char*, 2> p, std::array<std::int64_t, 2> s, std::int64_t n) {
+            copy_run<W>(p[0], s[0], p[1], s[1], n);
+        },
+        1);
 }
 
 } // namespace
