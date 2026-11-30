@@ -50,6 +50,12 @@ inline constexpr std::int64_t kAhead = 8;
 /** Rows of a tile up to this many bytes are fetched ahead in software. */
 inline constexpr std::int64_t kPrefetchSpan = 2048;
 
+/**
+ * Elements below which a reduction runs on the calling thread. A reduction reads each element
+ * once with an add or a compare, so it takes some 10^5 elements to outweigh waking the pool.
+ */
+inline constexpr std::int64_t kSerialReduce = std::int64_t{1} << 17;
+
 /** A list of axes; short lists stay inside the object. */
 using AxisList = SmallVector<int, kInlineDims>;
 
@@ -355,7 +361,7 @@ void run_pass(const Source<Policy::kOperands>& src, int axis, const Policy& poli
         const std::int64_t tasks = lines * chunks;
         const std::int64_t per_task = std::max<std::int64_t>(1, spans[0][1]);
         const std::int64_t per_block =
-            total < kSerialElements ? tasks : std::max<std::int64_t>(1, kBlockElements / per_task);
+            total < kSerialReduce ? tasks : std::max<std::int64_t>(1, kBlockElements / per_task);
         std::vector<P> partial(chunks > 1 ? static_cast<std::size_t>(tasks) : 0);
         parallel_for((tasks + per_block - 1) / per_block, [&](std::int64_t b) {
             std::int64_t last = std::min(tasks, (b + 1) * per_block);
@@ -411,10 +417,10 @@ void run_pass(const Source<Policy::kOperands>& src, int axis, const Policy& poli
     // Wide tiles read each row of the input in long runs, which the hardware prefetches; a tree
     // keeps a partial row per level and takes narrower tiles than a fold. Tiles narrow only when
     // there would be too few tasks for the threads.
-    const std::int64_t tile_bytes = Policy::kTree ? 8192 : 32768;
+    const std::int64_t tile_bytes = Policy::kTree ? 32768 : 32768;
     std::int64_t tile =
         std::max<std::int64_t>(16, tile_bytes / static_cast<std::int64_t>(sizeof(P)));
-    if (total >= kSerialElements && num_threads() > 1) {
+    if (total >= kSerialReduce && num_threads() > 1) {
         std::int64_t want = independent_blocks(4);
         while (tile > 16 && n_outer * ((n_lanes + tile - 1) / tile) * chunks < want) {
             tile /= 2;
@@ -425,7 +431,7 @@ void run_pass(const Source<Policy::kOperands>& src, int axis, const Policy& poli
     const std::int64_t tasks = n_outer * tiles * chunks;
     const std::int64_t per_task = tile * spans[0][1];
     const std::int64_t per_block =
-        total < kSerialElements ? tasks : std::max<std::int64_t>(1, kBlockElements / per_task);
+        total < kSerialReduce ? tasks : std::max<std::int64_t>(1, kBlockElements / per_task);
     // Index over `others` of the first lane of outer position o.
     Shape outer_extent, outer_index_step;
     {
@@ -470,10 +476,11 @@ void run_pass(const Source<Policy::kOperands>& src, int axis, const Policy& poli
                 advance<K>(advance<K>(locate<K>(src, outer, o), lane_step, first), step, lo);
             P* dst = chunks > 1 ? partial.data() + t * tile : result;
             // The rows of a tile are far apart in memory; fetching a few rows ahead keeps short
-            // runs streaming (long runs the hardware prefetches by itself).
+            // runs streaming (long runs, and rows that follow each other without a gap, the
+            // hardware prefetches by itself, and fetching them again only costs).
             const std::int64_t span = lane_step[0] * nl;
             auto row = [&](std::int64_t i, P* d, bool init) {
-                if (span > 0 && span <= kPrefetchSpan && i + kAhead < len) {
+                if (span > 0 && span <= kPrefetchSpan && span != step[0] && i + kAhead < len) {
                     const char* q = p[0] + (i + kAhead) * step[0];
                     for (std::int64_t b = 0; b < span; b += 64) {
                         __builtin_prefetch(q + b);

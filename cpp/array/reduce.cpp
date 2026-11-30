@@ -538,20 +538,19 @@ struct ValuePolicy {
             std::int64_t l = 0;
             if constexpr (std::is_same_v<T, double>) {
                 // The same select per lane with NEON masks: v replaces b when b is not nan and v
-                // is nan or strictly better.
+                // is nan or strictly better, that is when v is not at most (Max) or at least
+                // (Min) b, a comparison that nan fails.
                 for (; l + 2 <= nl; l += 2) {
                     const float64x2_t v = vld1q_f64(q + l), b = vld1q_f64(d + l);
-                    const uint64x2_t better = Max ? vcgtq_f64(v, b) : vcltq_f64(v, b);
-                    const uint64x2_t take =
-                        vandq_u64(vceqq_f64(b, b), vornq_u64(better, vceqq_f64(v, v)));
+                    const uint64x2_t kept = Max ? vcleq_f64(v, b) : vcgeq_f64(v, b);
+                    const uint64x2_t take = vbicq_u64(vceqq_f64(b, b), kept);
                     vst1q_f64(d + l, vbslq_f64(take, v, b));
                 }
             } else if constexpr (std::is_same_v<T, float>) {
                 for (; l + 4 <= nl; l += 4) {
                     const float32x4_t v = vld1q_f32(q + l), b = vld1q_f32(d + l);
-                    const uint32x4_t better = Max ? vcgtq_f32(v, b) : vcltq_f32(v, b);
-                    const uint32x4_t take =
-                        vandq_u32(vceqq_f32(b, b), vornq_u32(better, vceqq_f32(v, v)));
+                    const uint32x4_t kept = Max ? vcleq_f32(v, b) : vcgeq_f32(v, b);
+                    const uint32x4_t take = vbicq_u32(vceqq_f32(b, b), kept);
                     vst1q_f32(d + l, vbslq_f32(take, v, b));
                 }
             }
