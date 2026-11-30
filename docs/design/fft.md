@@ -19,7 +19,10 @@ transforms and the algorithm of each kernel.
 - **Axes.** The transform runs over the axes in the order given, one axis at a time, on a
   C-contiguous array of the computation dtype (the input itself when it already is one, else one
   cast copy); nothing is transposed. Along the last axis each row is transformed in place of its
-  memory. Along any other axis the lines of one outer block that follow each other in memory are
+  memory, except complex rows of at most 32 values, eight or more of them: those go through
+  blocks of interleaved lines like the other axes (one call per row costs more than the
+  transform), in buffers of 4 kB (16 rows of 16 values: 10 against 18 ms for 2¹⁹ rows with
+  32), gathered and scattered one row at a time. Along any other axis the lines of one outer block that follow each other in memory are
   taken up to 32 at a time: a plan executes such a block as interleaved columns, value j of
   column b at j·inner + b, so its first Stockham stage reads the array and its last writes the
   result directly, with one or two interleaved buffers in between (section 2). Padding, the real

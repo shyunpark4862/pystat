@@ -275,6 +275,18 @@ def test_transposed_rows_give_the_bits_of_contiguous_rows(rng):
                 assert np.array_equal(f(t, norm="ortho").to_numpy(), f(c, norm="ortho").to_numpy())
 
 
+def test_short_rows_in_blocks_give_the_bits_of_one_row(rng):
+    # Many short rows are transformed as blocks of interleaved lines, a single row alone.
+    for n in (2, 5, 16, 31, 32):
+        z = rng.standard_normal((37, n)) + 1j * rng.standard_normal((37, n))
+        for data in (z, z.astype(np.complex64)):
+            for f in (F.fft, F.ifft):
+                rows = f(pyst.asarray(data), norm="ortho").to_numpy()
+                for r in (0, 17, 36):
+                    one = f(pyst.asarray(data[r : r + 1]), norm="ortho").to_numpy()
+                    assert np.array_equal(rows[r : r + 1], one)
+
+
 def test_trailing_unit_axes(rng):
     z = rng.standard_normal((3, 16, 1)) + 1j * rng.standard_normal((3, 16, 1))
     x = z.real.copy()

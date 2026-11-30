@@ -149,9 +149,11 @@ struct LineBlock {
  */
 inline std::int64_t line_width(const Lines& g, std::int64_t n, std::int64_t bytes) {
     constexpr std::int64_t kMaxLines = 32;
-    constexpr std::int64_t kBufferBytes = std::int64_t{1} << 21;
-    std::int64_t w = std::clamp<std::int64_t>(kBufferBytes / (std::max<std::int64_t>(n, 1) * bytes),
-                                              4, kMaxLines);
+    // Short whole rows (inner = 1) run fastest in buffers of a few kilobytes (16 rows of 16
+    // complex values: 10 against 18 ms for 2^19 rows with 32).
+    std::int64_t buffer = g.inner == 1 ? std::int64_t{1} << 12 : std::int64_t{1} << 21;
+    std::int64_t w =
+        std::clamp<std::int64_t>(buffer / (std::max<std::int64_t>(n, 1) * bytes), 4, kMaxLines);
     return g.inner == 1 ? w : std::min(w, g.inner);
 }
 
@@ -197,16 +199,20 @@ void gather(const E* src, const Lines& g, std::int64_t have, const LineBlock& b,
     std::int64_t step = LineBlock::step(g, have);
     std::int64_t w = b.width;
     std::int64_t keep = std::min(rows, have);
-    for (std::int64_t j = 0; j < keep; ++j) {
-        E* row = buf + (reverse ? rows - 1 - j : j) * w;
-        const E* from = base + j * g.inner;
-        if (step == 1) {
+    if (step != 1) {
+        // Whole rows: each is read in order, one stream at a time.
+        for (std::int64_t l = 0; l < w; ++l) {
+            const E* line = base + l * step;
+            for (std::int64_t j = 0; j < keep; ++j) {
+                buf[(reverse ? rows - 1 - j : j) * w + l] = line[j];
+            }
+        }
+    } else {
+        for (std::int64_t j = 0; j < keep; ++j) {
+            E* row = buf + (reverse ? rows - 1 - j : j) * w;
+            const E* from = base + j * g.inner;
             for (std::int64_t l = 0; l < w; ++l) {
                 row[l] = from[l];
-            }
-        } else {
-            for (std::int64_t l = 0; l < w; ++l) {
-                row[l] = from[l * step];
             }
         }
     }
@@ -223,17 +229,21 @@ void scatter(const E* buf, E* dst, const Lines& g, std::int64_t rows, const Line
     E* base = dst + b.start(g, rows);
     std::int64_t step = LineBlock::step(g, rows);
     std::int64_t w = b.width;
+    if (step != 1) {
+        // Whole rows: each is written in order, one stream at a time.
+        for (std::int64_t l = 0; l < w; ++l) {
+            E* line = base + l * step;
+            for (std::int64_t k = 0; k < rows; ++k) {
+                line[k] = value(k, buf[k * w + l]);
+            }
+        }
+        return;
+    }
     for (std::int64_t k = 0; k < rows; ++k) {
         const E* row = buf + k * w;
         E* to = base + k * g.inner;
-        if (step == 1) {
-            for (std::int64_t l = 0; l < w; ++l) {
-                to[l] = value(k, row[l]);
-            }
-        } else {
-            for (std::int64_t l = 0; l < w; ++l) {
-                to[l * step] = value(k, row[l]);
-            }
+        for (std::int64_t l = 0; l < w; ++l) {
+            to[l] = value(k, row[l]);
         }
     }
 }

@@ -103,6 +103,10 @@ namespace {
 
 using namespace detail;
 
+// Rows of at most this many values, eight or more of them, are transformed as blocks of
+// interleaved lines (gathered into a buffer) rather than one call per row.
+constexpr std::int64_t kShortRow = 32;
+
 /** Transform the rows of `src` (contiguous (..., n), complex of precision T) into `dst`, which
  * may be the same array, scaled by `factor`. */
 template <class T>
@@ -249,7 +253,7 @@ NDArray complex_axes(const NDArray& x_in, const AxesSpec& spec, Norm norm, bool 
         bool in_place =
             (owned || src.data() != x.data()) && src.shape()[static_cast<std::size_t>(axis)] == n;
         NDArray dst = in_place ? src : NDArray::allocate(out, with_length(x, axis, n));
-        if (axis != x.ndim() - 1) {
+        if (axis != x.ndim() - 1 || (n <= kShortRow && src.size() >= 8 * n)) {
             if (out == DType::Complex64) {
                 complex_lines<float>(src, axis, dst, n, inverse, factor);
             } else {
