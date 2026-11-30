@@ -715,6 +715,7 @@ bench/baselines/special.json): every function is faster at one thread, 1.03 (`er
 9 (`ei`), and 2.2 to 27 at ten threads; most of the elementary helpers, error and gamma
 functions lie between 1.05 and 2 at one thread. `hyp2f1` is the exception at one thread, 0.73
 (2.4 at ten threads): its series keeps extended-precision terms for the 4-ULP contract, which
-the owner accepted (docs/status/bench-L0.md). A scalar `erf` is 1.6 times faster than scipy's
-and level with the standard library's `math.erf` (0.9, the shared floor of process section
-5.4).
+the owner accepted (docs/status/bench-L0.md). A scalar `erf` is 1.7 times faster than scipy's
+and level with the standard library's `math.erf` (0.97 to 1.03, above the 0.9 of the shared
+floor of process section 5.4). The float32 kernels of their own run 1.4 (`logistic`) to 5
+(`softplus`) times faster than scipy's float32 loops from 1e3 elements on at one thread.

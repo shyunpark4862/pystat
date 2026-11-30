@@ -56,10 +56,12 @@ constexpr double kExpShortMin = -120.0;
  * its series to s^13 (remainder below 2e-12).
  */
 [[gnu::always_inline]] inline double log_short(double u) {
-    constexpr std::int64_t kSqrtHalfBits = 0x3fe6a09e667f3bcd;
-    auto bits = std::bit_cast<std::int64_t>(u);
-    std::int64_t k = (bits - kSqrtHalfBits) >> 52;
-    double m = std::bit_cast<double>(bits - (k << 52));
+    // Unsigned bit arithmetic, which wraps instead of overflowing for arguments outside the
+    // range (whose results the callers discard).
+    constexpr std::uint64_t kSqrtHalfBits = 0x3fe6a09e667f3bcd;
+    auto bits = std::bit_cast<std::uint64_t>(u);
+    std::int64_t k = static_cast<std::int64_t>(bits - kSqrtHalfBits) >> 52;
+    double m = std::bit_cast<double>(bits - (static_cast<std::uint64_t>(k) << 52U));
     double s = (m - 1.0) / (m + 1.0);
     double s2 = s * s;
     double p = 2.0 / 13.0;
@@ -79,16 +81,19 @@ constexpr double kExpShortMin = -120.0;
     return log_short(u) + (e - (u - 1.0)) / u;
 }
 
-/** e^-|x| for logistic and softplus; a nan stays nan. */
+/** e^-|x| for logistic and softplus, from kExpShortMin on. */
 [[gnu::always_inline]] inline double exp_minus_abs(double x) {
+    // A nan takes kExpShortMin too, so that exp_short never converts a nan to an integer; the
+    // callers return the nan itself.
     double t = -std::fabs(x);
-    return exp_short(t < kExpShortMin ? kExpShortMin : t);
+    return exp_short(t >= kExpShortMin ? t : kExpShortMin);
 }
 
 [[gnu::always_inline]] inline float logistic_float(float x) {
     auto xd = static_cast<double>(x);
     double e = exp_minus_abs(xd);
-    return static_cast<float>((xd >= 0 ? 1.0 : e) / (1.0 + e));
+    double v = (xd >= 0 ? 1.0 : e) / (1.0 + e);
+    return static_cast<float>(xd == xd ? v : xd);
 }
 
 /** log(p / (1 - p)): 1 - p is exact for float32 p, and log_short keeps the relative accuracy of
@@ -104,7 +109,8 @@ constexpr double kExpShortMin = -120.0;
 [[gnu::always_inline]] inline float softplus_float(float x) {
     auto xd = static_cast<double>(x);
     double l = log1p_short(exp_minus_abs(xd));
-    return static_cast<float>((xd > 0 ? xd : 0.0) + l);
+    double v = (xd > 0 ? xd : 0.0) + l;
+    return static_cast<float>(xd == xd ? v : xd);
 }
 
 constexpr double kHalfLogTwoPi = 0x1.d67f1c864beb5p-1;
