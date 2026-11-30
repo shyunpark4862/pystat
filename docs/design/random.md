@@ -66,7 +66,11 @@ another element. Element `i`'s value therefore depends on the key, the position,
   draw, its high part (`high64(w · n)`) picks the column and its low part decides between the
   column and its alias.
 - Weighted choice without replacement: Efraimidis–Spirakis keys `E_j / p_j` with `E_j` a standard
-  exponential from word 0; the `k` smallest keys win, in key order.
+  exponential from word 0; the `k` smallest keys win, in key order. From 2048 items with
+  `8 k <= n`, only the items that can beat a threshold get a logarithm: with `a = 1 − u`,
+  `a <= −log u <= a / u` bounds every key, a threshold from the bounds of a sample of items is
+  accepted once at least `k` items are certainly below it, and the items whose lower bound is
+  below it are ordered. The result is that of ordering all keys.
 
 ## 5. Internal samplers
 

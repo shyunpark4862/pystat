@@ -257,6 +257,24 @@ def test_weighted_choice_without_replacement_has_the_right_first_draw():
     assert np.allclose(freq, [0.6, 0.3, 0.1], atol=0.015)
 
 
+def test_weighted_choice_without_replacement_is_a_prefix_of_the_key_order():
+    # Short draws order only the items that pass a filter, long ones (more than an eighth of the
+    # items) all of them: both give prefixes of the same order of the keys.
+    rng = np.random.default_rng(9)
+    for n, weights in (
+        (5000, rng.uniform(0, 1, 5000)),
+        (20_000, rng.pareto(0.5, 20_000)),
+        (20_000, np.where(rng.uniform(0, 1, 20_000) < 0.7, 0.0, rng.uniform(0, 1, 20_000))),
+        (40_000, np.sort(rng.uniform(0, 1, 40_000))),
+    ):
+        p = pyst.asarray(weights / weights.sum()).copy()
+        positive = int((weights > 0).sum())
+        full = R.choice(pyst.arange(0, n), shape=positive // 2, replace=False, p=p, rng=g())
+        for k in (1, 7, n // 100, n // 20):
+            short = R.choice(pyst.arange(0, n), shape=k, replace=False, p=p, rng=g())
+            assert short.to_numpy().tolist() == full.to_numpy()[:k].tolist()
+
+
 def test_choice_of_rows():
     a = pyst.array([[1, 2], [3, 4], [5, 6]])
     rows = np.asarray(R.choice(a, shape=(4, 2), rng=g()))

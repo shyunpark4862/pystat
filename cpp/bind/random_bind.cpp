@@ -9,6 +9,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <optional>
 #include <string>
 #include <type_traits>
@@ -345,26 +346,30 @@ std::vector<double> probabilities(nb::handle p, std::int64_t n, const char* name
                          ",)");
     }
     // Integers widen to float64 (conventions section 2); the probabilities they can hold, 0 and
-    // 1, and every float32 value convert exactly.
+    // 1, and every float32 value convert exactly. Contiguous float64 is read in place.
     WarningFlags widening;
-    NDArray c = cast(a, DType::Float64, widening);
+    NDArray c =
+        a.dtype() == DType::Float64 && a.c_contiguous() ? a : cast(a, DType::Float64, widening);
     const auto* values = reinterpret_cast<const double*>(c.data());
-    std::vector<double> q(values, values + n);
-    for (double value : q) {
-        if (!(value >= 0) || !std::isfinite(value)) {
-            throw ValueError(std::string(name) +
-                             ": 'p' must hold finite non-negative probabilities; replace "
-                             "negative, nan and inf entries before the call");
-        }
+    // One test for all entries, without a branch per entry.
+    bool valid = true;
+    for (std::int64_t i = 0; i < n; ++i) {
+        valid &= values[i] >= 0 && values[i] <= std::numeric_limits<double>::max();
+    }
+    if (!valid) {
+        throw ValueError(std::string(name) +
+                         ": 'p' must hold finite non-negative probabilities; replace "
+                         "negative, nan and inf entries before the call");
     }
     // Compensated, so that the tolerance check does not depend on rounding of the sum.
-    double sum = random::compensated_sum(q.data(), q.size());
+    double sum = random::compensated_sum(values, static_cast<std::size_t>(n));
     if (!(std::fabs(sum - 1.0) <= kProbabilityTolerance)) {
         throw ValueError(std::string(name) + ": 'p' must sum to 1, got " + std::to_string(sum) +
                          "; divide the weights by their sum");
     }
-    for (double& v : q) {
-        v /= sum;
+    std::vector<double> q(static_cast<std::size_t>(n));
+    for (std::int64_t i = 0; i < n; ++i) {
+        q[static_cast<std::size_t>(i)] = values[i] / sum;
     }
     return q;
 }

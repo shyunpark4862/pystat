@@ -411,19 +411,119 @@ void random_order_prefix(const Draws& d, std::int64_t n, std::int64_t k, std::in
     }
 }
 
-void weighted_order_prefix(const Draws& d, const double* p, std::int64_t n, std::int64_t k,
-                           std::int64_t* out) {
-    std::vector<std::pair<double, std::int64_t>> v(static_cast<std::size_t>(n));
-    each_element(d, 0, n, [&](std::int64_t j, std::uint64_t w) {
-        double e = -std::log(unit_double_open_low(w));
-        v[static_cast<std::size_t>(j)] = {
-            p[j] > 0 ? e / p[j] : std::numeric_limits<double>::infinity(), j};
-    });
+namespace {
+
+/** The key E / p of an item with weight p whose word 0 is w (E = -log u, u in (0, 1]). */
+inline double weighted_key(double p, std::uint64_t w) {
+    double e = -std::log(unit_double_open_low(w));
+    return p > 0 ? e / p : std::numeric_limits<double>::infinity();
+}
+
+/** The first k of the keyed items v in the order of (key, index), into out. */
+void key_prefix(std::vector<std::pair<double, std::int64_t>>& v, std::int64_t k,
+                std::int64_t* out) {
     std::nth_element(v.begin(), v.begin() + k, v.end());
     std::sort(v.begin(), v.begin() + k);
     for (std::int64_t j = 0; j < k; ++j) {
         out[j] = v[static_cast<std::size_t>(j)].second;
     }
+}
+
+/** Weighted orders of at least this many items, of at most 1/kFilterRatio of them, filter. */
+constexpr std::int64_t kFilterItems = 2048;
+constexpr std::int64_t kFilterRatio = 8;
+
+/** Most items of the sample that sets the filter's threshold (at least 512, or n / 32). */
+constexpr std::int64_t kSampleKeys = std::int64_t{1} << 16;
+
+} // namespace
+
+void weighted_order_prefix(const Draws& d, const double* p, std::int64_t n, std::int64_t k,
+                           std::int64_t* out) {
+    if (n < kFilterItems || k * kFilterRatio > n) {
+        std::vector<std::pair<double, std::int64_t>> v(static_cast<std::size_t>(n));
+        each_element(d, 0, n, [&](std::int64_t j, std::uint64_t w) {
+            v[static_cast<std::size_t>(j)] = {weighted_key(p[j], w), j};
+        });
+        key_prefix(v, k, out);
+        return;
+    }
+    // Only the items whose key can be at most a threshold T get a logarithm. With a = 1 - u
+    // (exact), a <= -log u <= a / u bounds every key: an item whose key K is at most T has
+    // a <= T p, and an item with a <= T p u has K <= T. Both tests take margins of 2^-45 against
+    // the rounding of the products and of the key, so that the first never misses an item and
+    // the second never counts one wrongly. When at least k items pass the second test, the k
+    // smallest keys are at most T and all of them, with every key tied with the k-th, pass the
+    // first: ordering the items that pass it gives the same prefix as ordering all of them.
+    constexpr double kUp = 1 + 0x1.0p-45;
+    constexpr double kDown = 1 - 0x1.0p-45;
+    // T from the upper bounds a / (u p) of the keys of a sample of whole Philox blocks spread
+    // over the items: a rank above the expected one by three standard deviations, doubled until
+    // enough items pass. Any T gives the same result; this one makes few items pass the first
+    // test.
+    std::int64_t target = std::min(kSampleKeys, std::max<std::int64_t>(512, n / 32));
+    std::int64_t step = std::max<std::int64_t>(4, 4 * n / target / 4 * 4);
+    std::vector<double> sample;
+    for (std::int64_t j0 = 0; j0 + 4 <= n; j0 += step) {
+        Block b = d.block(0, static_cast<std::uint64_t>(j0) >> 2U);
+        for (std::int64_t l = 0; l < 4; ++l) {
+            if (p[j0 + l] > 0) {
+                double u = unit_double_open_low(b[static_cast<std::size_t>(l)]);
+                sample.push_back((1 - u) / (u * p[j0 + l]));
+            }
+        }
+    }
+    auto m = static_cast<std::int64_t>(sample.size());
+    double expected = static_cast<double>(k) * static_cast<double>(m) / static_cast<double>(n);
+    auto rank = static_cast<std::int64_t>(std::ceil(expected + 3 * std::sqrt(expected) + 3));
+    std::int64_t blocks = (n + kBlockElements - 1) / kBlockElements;
+    std::vector<std::vector<std::pair<std::int64_t, std::uint64_t>>> found(
+        static_cast<std::size_t>(blocks));
+    std::vector<std::int64_t> sure(static_cast<std::size_t>(blocks));
+    for (;; rank *= 2) {
+        double t = std::numeric_limits<double>::infinity();
+        if (rank <= m) {
+            std::nth_element(sample.begin(), sample.begin() + (rank - 1), sample.end());
+            t = sample[static_cast<std::size_t>(rank - 1)];
+        }
+        parallel_blocks(n, kBlockElements,
+                        [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
+                            auto& list = found[static_cast<std::size_t>(b)];
+                            list.clear();
+                            std::int64_t count = 0;
+                            std::array<std::uint64_t, kWordChunk> words{};
+                            for (std::int64_t s = begin; s < end; s += kWordChunk) {
+                                std::int64_t len = std::min(kWordChunk, end - s);
+                                d.fill_first(static_cast<std::uint64_t>(s), len, words.data());
+                                for (std::int64_t i = 0; i < len; ++i) {
+                                    std::uint64_t w = words[static_cast<std::size_t>(i)];
+                                    double u = unit_double_open_low(w);
+                                    double a = 1 - u;
+                                    double tp = t * p[s + i];
+                                    bool positive = p[s + i] > 0;
+                                    count += positive && a <= tp * u * kDown ? 1 : 0;
+                                    if (positive && a <= tp * kUp) {
+                                        list.emplace_back(s + i, w);
+                                    }
+                                }
+                            }
+                            sure[static_cast<std::size_t>(b)] = count;
+                        });
+        std::int64_t passed = 0;
+        for (std::int64_t c : sure) {
+            passed += c;
+        }
+        if (passed >= k) {
+            break;
+        }
+    }
+    std::vector<std::pair<double, std::int64_t>> v;
+    for (const auto& list : found) {
+        for (auto [j, w] : list) {
+            v.emplace_back(weighted_key(p[j], w), j);
+        }
+    }
+    key_prefix(v, k, out);
 }
 
 AliasTable alias_table(const double* p, std::int64_t n) {
