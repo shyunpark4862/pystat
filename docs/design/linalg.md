@@ -63,8 +63,10 @@ lands.
   inaccurate`. A warning is never false; a matrix on which the probes underestimate `‖A⁻¹‖₁` by
   more than the factor 100 can go unreported. `inv` uses the exact `‖a‖₁ ‖a⁻¹‖₁` from the
   computed inverse.
-- **Right-hand sides** are padded with zero columns to at least 8: Accelerate's triangular solves
-  take a path about three times faster from 8 columns on.
+- **Right-hand sides** are padded with zero columns to at least 8 where Accelerate's solves take
+  their faster path from 8 columns on: always for float64 (about three times faster at n = 1000),
+  from order 512 for float32 and complex128, never for complex64 (there 8 columns cost more than
+  3: 2.5 times as much for complex128 at n = 64).
 - **Results.** Multi-part results are named tuples whose classes live in
   `pyst.linalg.results`; the C++ functions call those classes. Permutations are `int64` index
   arrays. A result of shape `()` is a Python scalar.
@@ -84,7 +86,9 @@ lands.
   with partial pivoting
   (`getrf`, `getrs`); `"symmetric"` and `"hermitian"` are Bunch–Kaufman (`sytrf`/`hetrf`; for real
   input both are `sytrf`); `"positive_definite"` is Cholesky (`potrf`); `"lower"` and `"upper"`
-  are triangular solves (`trtrs`), with `unit_diagonal=True` taking the diagonal as ones;
+  are triangular solves (`trtrs`; one float64 right-hand side by pystat's substitution, which
+  reads the triangle once for the solve, the probes, the norm and the finiteness check, four rows
+  at a time with NEON), with `unit_diagonal=True` taking the diagonal as ones;
   `unit_diagonal` applies to the triangular structures only (options of one mode).
   Structured matrices read the lower triangle only (symmetric, Hermitian, positive definite) or
   the named triangle. `transpose=True` solves with `aᵀ`, or `aᴴ` for complex input.
@@ -105,7 +109,10 @@ lands.
   `0 .. M-1`.
 - `cholesky(a, *, output="lower", pivoting=False)`: `potrf` on the lower triangle (real matrices
   up to order 8 by an unblocked row-by-row factorization, without the per-matrix LAPACK call,
-  three times faster on batches of 4 x 4); `output`
+  three times faster on batches of 4 x 4; orders 9 to 16 right-looking in a local column-major
+  copy, as potf2, 3.3 times faster than a LAPACK call each on batches of 16 x 16; larger ones
+  factored in place in the output, an F-order matrix first moved there by the tiled transpose);
+  `output`
   chooses the returned factor, lower (`a = c cᴴ`) or upper (`a = cᴴ c`), and the other triangle
   of the result is zero. `pivoting=True` is `pstrf` for positive semidefinite input and returns
   `CholeskyPivoted(c, permutation, rank)` with `a[permutation][:, permutation] = c @ cᴴ`
@@ -134,7 +141,10 @@ lands.
 - `eig(a, *, b=None, structure="general", vectors, index_range, value_range)`: `structure`
   `"symmetric"` (real input) or `"hermitian"` reads the lower triangle (`"symmetric"` with complex
   input, a complex symmetric matrix, is a `TypeError`); the whole spectrum is divide and conquer (`syevd`/`heevd`, whose vectors
-  stay orthogonal where `syevr` loses up to 50 n ε on clustered eigenvalues; real matrices up to
+  stay orthogonal where `syevr` loses up to 50 n ε on clustered eigenvalues; complex matrices
+  with vectors from order 32 run heevd's three steps with the tridiagonal one real: `hetrd`,
+  `stevd` on the real tridiagonal matrix, `unmtr` on its real vectors, 3.3 times faster than
+  Accelerate's `heevd` at 1024; real matrices up to
   order 6 (5 for the values alone) by cyclic Jacobi rotations, which has smaller residuals and
   orthogonality errors than `syevd` there and avoids its per-matrix overhead: 2.2 times faster on
   batches of 4 x 4, slower than `syevd` from order 7), a subset is
@@ -152,7 +162,9 @@ lands.
   `"hermitian"` (`syevd`); `pinv`
   forms `vh_rᴴ diag(1/s_r) u_rᴴ` with one `gemm`.
 - `matrix_norm(a, *, ord, keepdims, out)`: `"fro"` (as `vector_norm` of the matrix), `"nuc"` and 2
-  from singular values, 1 and inf as the largest column and row sums. `cond(a, *, ord=2,
+  from singular values, 1 and inf as the largest column sum (rows added in order) and row sum
+  (each row by the blocked kernel of `vector_norm`), the lines of one large matrix in parallel
+  panels; nan propagates. `cond(a, *, ord=2,
   estimate=None)`: 2 from singular values (rectangular allowed), 1, inf and `"fro"` exactly from
   the inverse, `ord=1, estimate=True` the LAPACK 1-norm estimate after LU (`estimate` applies to
   ord 1 only); a singular matrix gives inf. An `ord` outside the set, of any type, is a
@@ -161,7 +173,8 @@ lands.
   ones (moved last and made contiguous). Sums of squares use Accelerate's dot products for
   float64 and complex128 and pystat's blocks of `kBlockElements` with eight double accumulators
   otherwise (combined in block order); when a plain sum over- or underflows the norm is
-  recomputed scaled by the largest magnitude.
+  recomputed scaled by the largest magnitude. The largest magnitude (`ord=inf`) of float64 and
+  float32 values is four NEON maxima, whose order does not matter.
 
 ## 4. Builders, powers, LDL, Cholesky updates, banded and Toeplitz systems
 
@@ -182,7 +195,11 @@ lands.
   result): for each column the rotation (update) or
   hyperbolic rotation (downdate) `a' = c a ± s̄ x`, `x' = c x − s a` with
   `c = L[k, k]/r`, `s = x[k]/r`, `r = √(L[k, k]² ± |x[k]|²)`; a downdate that leaves the matrix
-  not positive definite raises `LinAlgError`.
+  not positive definite raises `LinAlgError`. A lower factor runs in column panels of 64: the
+  rotations of a panel come from its diagonal block, then each row below applies them to its
+  contiguous stretch of the panel (rows split over threads for one factor); an upper factor
+  sweeps its rows, which are the columns of L. Every entry sees the operations of the column
+  sweep in the same order.
 - `solve_banded(ab, b, *, lower_bandwidth, upper_bandwidth=None, structure="general")`: LAPACK
   band storage `ab[upper_bandwidth + i − j, j] = a[i, j]`; `structure="positive_definite"` reads
   the lower band `ab[i − j, j]`, and `upper_bandwidth` applies to the general structure only
@@ -190,8 +207,17 @@ lands.
   matrices are solved by pystat in two passes, factor and forward elimination of all columns
   together, then back substitution, with gttrf's pivoting (and pttrf's L D Lᴴ for the positive
   definite case): LAPACK's tridiagonal factorization takes about 5 ns per row, as long as a whole
-  solve should. The probes of section 1 ride along; near the threshold LAPACK's factors and
-  estimators (`gtcon`, `ptcon`, `gbcon`, `pbcon`) decide.
+  solve should. One vectorized pass over the band checks it, gives its 1-norm and its column
+  dominance margin g = min |a[j, j]| − Σ|a[i, j]|; when g ≥ 200 ε ‖A‖₁, Varah's bound
+  ‖A⁻¹‖₁ ≤ 1/g proves the reciprocal condition number far above the threshold and the probes
+  are left out. Otherwise the probes of section 1 ride along; near the threshold LAPACK's factors
+  and estimators (`gtcon`, `ptcon`, `gbcon`, `pbcon`) decide. The positive definite pivots come
+  from the leading minors, p(i+1) = a[i, i] p(i) − |a[i, i−1]|² p(i−1) and d(i) = p(i+1)/p(i),
+  rescaled by powers of two: one fused multiply-add per row in the chain of dependent operations
+  instead of a division, twice as fast; the rounding errors propagate as in the pivot recurrence,
+  which takes over when a minor leaves the normal range or a pivot is not positive. The general
+  factorization interchanges rows by selects, not branches (partial pivoting swaps at an
+  unpredictable half of the rows), and one right-hand side stays in registers.
 - `solve_toeplitz(c, r, b)`: Levinson–Trench recursion with forward and backward vectors in
   O(n²) per right-hand side. A leading minor that is exactly singular raises `LinAlgError`; the
   ratio `|1 − ε_f ε_g|` of consecutive pivots below epsilon gives a `ConditioningWarning` naming
@@ -370,7 +396,8 @@ Algorithms:
   of the time of Lanczos on the dilation [[0, a], [a^H, 0]] (measured on a 2-D Laplacian of
   10^4 rows). Needs the adjoint (a `LinearOperator` with its rmatvec). `method="randomized"` (Halko, Martinsson and Tropp
   2011): a Gaussian block of k + `oversamples` (default 10) columns, `power_iterations`
-  (default 2) passes through a and a^H with QR after each, then the SVD of the small projection;
+  (default 2) passes through a and a^H with QR after each (a dense matrix multiplies the whole
+  block by one gemm per pass), then the SVD of the small projection;
   `converged` is always `True`, and accuracy depends on the decay of the singular values.
   `oversamples` and `power_iterations` apply to the randomized method only, `v0`, `rtol` and
   `max_iter` to Lanczos only; each is `None` by default and a `ValueError` where it does not

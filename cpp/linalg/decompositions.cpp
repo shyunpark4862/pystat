@@ -761,9 +761,13 @@ template <class T>
 double largest_line_sum(const T* p, std::int64_t m, std::int64_t n, bool columns, bool parallel) {
     std::int64_t lines = columns ? n : m;
     std::vector<double> sums(static_cast<std::size_t>(lines), 0);
-    // About kBlockElements elements per panel.
-    std::int64_t per = std::max<std::int64_t>(
-        columns ? 64 : 1, kBlockElements / std::max<std::int64_t>(1, columns ? m : n));
+    // Column panels: one per thread, at least 64 columns, so that each row is read in long
+    // stretches (a panel walks every row). Row panels: about kBlockElements elements each. Lines
+    // are independent, so the split does not change a bit.
+    std::int64_t per =
+        columns ? std::max<std::int64_t>(64, parallel ? (lines + num_threads() - 1) / num_threads()
+                                                      : lines)
+                : std::max<std::int64_t>(1, kBlockElements / std::max<std::int64_t>(1, n));
     std::int64_t panels = (lines + per - 1) / per;
     auto panel = [&](std::int64_t b) {
         std::int64_t lo = b * per;
@@ -842,13 +846,16 @@ void qr(const NDArray& a_in, QrMode mode, bool pivoting, NDArray& q, NDArray& r,
                 } else if (pivoting) {
                     std::iota(jpvt.begin(), jpvt.end(), 1);
                 }
+                // r: the first k rows of w (column-major) by the tiled transpose, then the zeros
+                // below the diagonal and in the rows from k on.
                 T* ro = reinterpret_cast<T*>(r.data()) + t * rq * n;
-                for (std::int64_t i = 0; i < rq; ++i) {
-                    for (std::int64_t j = 0; j < n; ++j) {
-                        ro[i * n + j] =
-                            i <= j && i < k ? w[static_cast<std::size_t>(i + j * m)] : T(0);
-                    }
+                if (k > 0) {
+                    transpose_copy(w.data(), n, k, m, ro, n);
                 }
+                for (std::int64_t i = 0; i < rq; ++i) {
+                    std::fill(ro + i * n, ro + i * n + std::min(i, n), T(0));
+                }
+                std::fill(ro + k * n, ro + rq * n, T(0));
                 if (pivoting) {
                     auto* p = reinterpret_cast<std::int64_t*>(perm.data()) + t * n;
                     for (std::int64_t j = 0; j < n; ++j) {
@@ -858,7 +865,15 @@ void qr(const NDArray& a_in, QrMode mode, bool pivoting, NDArray& q, NDArray& r,
                 if (mode == QrMode::R) {
                     continue;
                 }
-                // Q from the reflectors in the first k columns: m x rq, column-major.
+                // Q from the reflectors in the first k columns: m x rq, column-major. With
+                // rq = k they are formed in place in w, whose first k columns hold them.
+                if (rq == k) {
+                    if (m > 0 && rq > 0) {
+                        lapack::orgqr<T>(m, rq, k, w.data(), m, tau.data());
+                    }
+                    store(w, m, t, m, rq, q);
+                    continue;
+                }
                 qbuf.assign(static_cast<std::size_t>(m * rq), T(0));
                 for (std::int64_t j = 0; j < k; ++j) {
                     std::copy(w.begin() + j * m, w.begin() + (j + 1) * m, qbuf.begin() + j * m);
