@@ -210,6 +210,12 @@ void x_log1p_y(const double* x, const double* y, double* r, std::int64_t n, Doma
 void gcd(const std::int64_t* a, const std::int64_t* b, std::int64_t* r, std::int64_t n);
 void lcm(const std::int64_t* a, const std::int64_t* b, std::int64_t* r, std::int64_t n);
 
+// The float32 kernels of the functions that have them (docs/design/special.md section 1): float32
+// inputs and outputs, within the float32 tolerances of contracts/special.toml.
+void logistic(const float* x, float* y, std::int64_t n, DomainCount& count);
+void logit(const float* p, float* y, std::int64_t n, DomainCount& count);
+void softplus(const float* x, float* y, std::int64_t n, DomainCount& count);
+
 void erf(const double* x, double* y, std::int64_t n, DomainCount& count);
 
 /** erfc(x), or exp(x^2) erfc(x) when `scaled`. */

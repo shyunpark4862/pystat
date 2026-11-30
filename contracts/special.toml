@@ -26,6 +26,7 @@ reference = "arb"
 expression = "1 / (1 + exp(-x))"
 inputs = ["x"]
 tolerance_ulp = 2
+tolerance_ulp_float32 = 1
 
 [[logistic.domain]]
 x = [-708.39, 700.0]
@@ -41,6 +42,7 @@ reference = "arb"
 expression = "1 + 0 * x"
 inputs = ["x"]
 tolerance_ulp = 1
+tolerance_ulp_float32 = 1
 
 [[logistic_large.domain]]
 x = [700.0, 1.7976931348623157e308]
@@ -54,6 +56,7 @@ reference = "arb"
 expression = "log(x / (1 - x))"
 inputs = ["x"]
 tolerance_ulp = 1
+tolerance_ulp_float32 = 1
 
 [[logit.domain]]
 x = [5e-324, 0.5]
@@ -73,6 +76,7 @@ reference = "arb"
 expression = "log(1 + exp(x))"
 inputs = ["x"]
 tolerance_ulp = 1
+tolerance_ulp_float32 = 1
 
 [[softplus.domain]]
 x = [-708.39, 700.0]
@@ -88,6 +92,7 @@ reference = "arb"
 expression = "x"
 inputs = ["x"]
 tolerance_ulp = 1
+tolerance_ulp_float32 = 1
 
 [[softplus_large.domain]]
 x = [700.0, 1.7976931348623157e308]

@@ -17,8 +17,14 @@ function. Functions are added in dependency order; each section is written when 
   numbers), which promote and cast like the arithmetic operators (conventions section 3): a
   Python int takes the array's dtype weakly and wraps with a `CastWarning` when it does not fit,
   two `bool` operands give `int64`, and the result has the dtype `a + b` would have.
-- **Evaluation.** Kernels are written for `float64`. A `float32` result is the `float64` value
-  rounded once (owner rule C), so it is within 0.5 float32 ULP plus the `float64` error.
+- **Evaluation.** Kernels are written for `float64`. By default a `float32` result is the
+  `float64` value rounded once, so it is within 0.5 float32 ULP plus the `float64` error. A
+  function may instead have `float32` kernels of its own (section 3): float32 elements in and
+  out, approximations of float32 accuracy in `float64` arithmetic, and no branches, table lookups
+  or calls, so that their loops vectorize with the domain count fused in (its bounds rounded
+  inward to float32). The driver takes them when every argument and result is `float32`; their
+  contract entries carry `tolerance_ulp_float32`, the largest error measured in float32 ULP,
+  rounded up, at most 2.
 - **Kernels.** Every function has batched C++ kernels in `cpp/special/special.hpp`, the API for
   upper layers: the same name and argument order as the Python function, contiguous `float64`
   inputs and outputs, the element count, the options, and a `DomainCount` for AccuracyWarning.
@@ -32,8 +38,8 @@ function. Functions are added in dependency order; each section is written when 
   element and returns a Python float (a named tuple for several results), without creating
   arrays.
 - **Arrays.** The drivers of `cpp/special/driver.hpp` evaluate a batched kernel over the broadcast
-  shape in the deterministic blocks of `strided_loop`. Runs of contiguous `float64` go to the
-  kernel directly; other dtypes, strides and broadcast arguments are converted on load into
+  shape in the deterministic blocks of `strided_loop`. Runs of contiguous `float64` (`float32`
+  for a float32 kernel) go to the kernel directly; other dtypes, strides and broadcast arguments are converted on load into
   buffers of 256 elements (foundation section 3), and `float32` results are stored rounded once,
   so no full temporary is built. An argument that overlaps a result other than element for
   element is copied first. The bindings release the GIL above 2¹⁴ elements
@@ -121,6 +127,12 @@ function. Functions are added in dependency order; each section is written when 
 | `x_log_y(x, y)`, `x_log1p_y(x, y)` | `0` when x = 0 and y is not `nan`, otherwise `x · log(y)` and `x · log1p(y)` |
 | `gcd(a, b)`, `lcm(a, b)` | Integers and `bool`, cast like the operators (section 1). Stein's binary steps on the absolute values; where they are 4 or more bits apart, or the smaller u is at most 64, one Euclidean step first (the larger modulo u), then a table for u ≤ 64 and a loop of fixed length `bit_width(u)` up to 16 bits; `lcm = |a / gcd · b|`, `0` when either is 0. Results wrap like integer arithmetic (conventions section 3), so `gcd(INT64_MIN, 0)` is `INT64_MIN` |
 
+- **float32 kernels.** `logistic`, `logit` and `softplus` have their own, within 1 float32 ULP:
+  `exp_short` (e^t by t = k log 2 + r and Taylor's series to r^8, 2^k from its exponent bits) and
+  `log_short` (u = 2^k m with m in [sqrt(1/2), sqrt(2)) from the bits of u, and
+  log m = 2 atanh((m − 1) / (m + 1)) to the 13th power), both with relative errors below 1e-9;
+  `logit` takes the logarithm of the ratio p / (1 − p), whose denominator is exact for float32 p,
+  and `softplus` adds the rounding of 1 + e to `log_short(1 + e)` to first order.
 - Contracts: `log_add_exp` and `log_sub_exp` are guaranteed on the whole plane; where the result
   crosses zero the error is divided by the condition number (process section 5.2).
 
@@ -143,7 +155,10 @@ function. Functions are added in dependency order; each section is written when 
   `erf_inv(1 − q)` with `1 − q = y + e` split exactly and `e` applied to first order through the
   derivative `√π/2 · exp(x²)`. `0` and `2` give `±inf`; outside [0, 2] `nan`.
 - `erfc(x)` for x ≥ 0.5 fuses the factor `1 − l` into `erfcx(x) · (1 − l)` with one fused
-  multiply-add.
+  multiply-add. `exp(−h)` is `exp_inline` (`exp_inline_times` for erfc, whose tail reaches the
+  subnormal range and is scaled in two halves so that it rounds once), which inlines and overlaps
+  the fit of erfcx; erf evaluates that fit by Estrin's scheme. Arrays evaluate both forms in one
+  loop and select; a single value branches on |x| < 1/2, with the same bits.
 
 ## 5. Gamma family
 

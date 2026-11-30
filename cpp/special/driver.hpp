@@ -26,6 +26,13 @@ namespace pyst::special {
 using RealBatch = std::function<void(const double* const* x, double* const* y, std::int64_t n,
                                      DomainCount& count)>;
 
+/**
+ * A batched float32 kernel over contiguous runs, as RealBatch: for functions whose float32 values
+ * are computed by kernels of their own (docs/design/special.md section 1).
+ */
+using Real32Batch =
+    std::function<void(const float* const* x, float* const* y, std::int64_t n, DomainCount& count)>;
+
 /** A batched complex kernel of one argument. */
 using ComplexBatch =
     std::function<void(const Complex* z, Complex* w, std::int64_t n, DomainCount& count)>;
@@ -56,6 +63,14 @@ inline constexpr std::size_t kMaxResults = 3;
  */
 WarningFlags evaluate(const RealBatch& kernel, std::span<const NDArray* const> args,
                       std::span<const NDArray> results, std::int64_t cost);
+
+/**
+ * The same with a float32 kernel: when `kernel32` is not empty and every argument and result is
+ * float32, the elements go to it in their own dtype; otherwise to `kernel`.
+ */
+WarningFlags evaluate(const RealBatch& kernel, const Real32Batch& kernel32,
+                      std::span<const NDArray* const> args, std::span<const NDArray> results,
+                      std::int64_t cost);
 
 /**
  * The same for a complex kernel: `z` is complex64 or complex128 (converted to complex128 on load)

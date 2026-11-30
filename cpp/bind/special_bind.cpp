@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <cstddef>
 #include <cstring>
 #include <initializer_list>
 #include <memory>
@@ -17,6 +18,7 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -176,12 +178,13 @@ nb::object as_result(std::array<NDArray, K>& r, nb::handle out, Result which = R
  * (docs/design/special.md section 1): Python numbers give Python floats, arrays give arrays of the
  * promoted float dtype. `f(x, y, n, count)` evaluates n elements of contiguous float64 runs;
  * `cost` is its typical work per element in units of one addition (sp::evaluate). K > 1 results
- * come as the named tuple `which`.
+ * come as the named tuple `which`. `f32`, when given, is the float32 kernel of the same function,
+ * for calls whose arguments and results are all float32.
  */
-template <std::size_t N, std::size_t K, class F>
+template <std::size_t N, std::size_t K, class F, class G = std::nullptr_t>
 nb::object real_call(const char* name, const std::array<nb::handle, N>& args,
                      const std::array<const char*, N>& params, nb::handle out, std::int64_t cost,
-                     F f, Result which = Result::None) {
+                     F f, Result which = Result::None, G f32 = nullptr) {
     bool any_array = false;
     DType promoted = DType::Bool;
     std::array<const NDArray*, N> arrays{};
@@ -259,7 +262,12 @@ nb::object real_call(const char* name, const std::array<nb::handle, N>& args,
     }
     std::array<NDArray, K> r = result_arrays<K>(out, result, *shape, name);
     sp::RealBatch kernel = f;
-    flags.merge(maybe_without_gil(r[0].size(), [&] { return sp::evaluate(kernel, ops, r, cost); }));
+    sp::Real32Batch kernel32;
+    if constexpr (!std::is_same_v<G, std::nullptr_t>) {
+        kernel32 = f32;
+    }
+    flags.merge(maybe_without_gil(r[0].size(),
+                                  [&] { return sp::evaluate(kernel, kernel32, ops, r, cost); }));
     emit_warnings(name, flags, special_warning_text());
     return as_result<K>(r, out, which);
 }
@@ -448,6 +456,22 @@ void bind_special(nb::module_& parent) {
         };                                                                                         \
         def(m, #fn, f, nb::arg(p), nb::kw_only(), out, doc);                                       \
     }
+    // The same for a function with a float32 kernel of its own.
+#define PYST_UNARY_FLOAT32(fn, p, cost, doc)                                                       \
+    {                                                                                              \
+        static constexpr auto f = +[](nb::handle x, nb::handle o) {                                \
+            return real_call<1, 1>(                                                                \
+                #fn, {x}, {p}, o, cost,                                                            \
+                [](const double* const* a, double* const* y, std::int64_t n, DomainCount& c) {     \
+                    sp::fn(a[0], y[0], n, c);                                                      \
+                },                                                                                 \
+                Result::None,                                                                      \
+                [](const float* const* a, float* const* y, std::int64_t n, DomainCount& c) {       \
+                    sp::fn(a[0], y[0], n, c);                                                      \
+                });                                                                                \
+        };                                                                                         \
+        def(m, #fn, f, nb::arg(p), nb::kw_only(), out, doc);                                       \
+    }
 #define PYST_BINARY(fn, p, q, cost, doc)                                                           \
     {                                                                                              \
         static constexpr auto f = +[](nb::handle x, nb::handle y, nb::handle o) {                  \
@@ -467,9 +491,9 @@ void bind_special(nb::module_& parent) {
         def(m, #fn, f, nb::arg(p), nb::arg(q), nb::arg(s), nb::kw_only(), out, doc);               \
     }
 
-    PYST_UNARY(logistic, "x", 30, "Return the logistic function 1 / (1 + exp(-x)).");
-    PYST_UNARY(logit, "p", 45, "Return the log-odds log(p / (1 - p)); nan outside [0, 1].");
-    PYST_UNARY(softplus, "x", 50, "Return log(1 + exp(x)) without overflow.");
+    PYST_UNARY_FLOAT32(logistic, "x", 30, "Return the logistic function 1 / (1 + exp(-x)).");
+    PYST_UNARY_FLOAT32(logit, "p", 45, "Return the log-odds log(p / (1 - p)); nan outside [0, 1].");
+    PYST_UNARY_FLOAT32(softplus, "x", 50, "Return log(1 + exp(x)) without overflow.");
     PYST_BINARY(log_add_exp, "x", "y", 40, "Return log(exp(x) + exp(y)).");
     PYST_BINARY(log_sub_exp, "x", "y", 40, "Return log(exp(x) - exp(y)); nan where x < y.");
     PYST_BINARY(x_log_y, "x", "y", 15, "Return x * log(y), with 0 where x is 0.");
@@ -812,6 +836,7 @@ void bind_special(nb::module_& parent) {
         "either is 0; arguments promote and cast like the arithmetic operators and results wrap "
         "like integer arithmetic.");
 #undef PYST_UNARY
+#undef PYST_UNARY_FLOAT32
 #undef PYST_BINARY
 #undef PYST_TERNARY
 }

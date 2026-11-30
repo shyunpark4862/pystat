@@ -42,6 +42,33 @@ inline void batch(const Domain& domain, F f, const std::array<const double*, N>&
 }
 
 /**
+ * batch for a float32 kernel of one argument: y[i] = f(x[i]) with the count of the elements
+ * outside `Domain` fused in, f and the count free of branches and calls so that the loop
+ * vectorizes. The results of a block go
+ * through a buffer of its own, which no argument aliases, so y may alias x.
+ */
+template <const auto& Domain, class F>
+inline void batch_float(F f, const float* x, float* y, std::int64_t n, DomainCount& count) {
+    static constexpr auto& domain = kFloatDomain<Domain>;
+    constexpr std::int64_t kBlock = 256;
+    std::array<float, kBlock> v;
+    std::int64_t outside = 0;
+    for (std::int64_t start = 0; start < n; start += kBlock) {
+        const std::int64_t m = std::min(kBlock, n - start);
+        const float* xs = x + start;
+        int block_outside = 0;
+        for (std::int64_t i = 0; i < m; ++i) {
+            float r = f(xs[i]);
+            v[static_cast<std::size_t>(i)] = r;
+            block_outside += counts_outside_float(domain, xs[i], r);
+        }
+        outside += block_outside;
+        std::copy_n(v.data(), m, y + start);
+    }
+    count.outside += outside;
+}
+
+/**
  * batch for a kernel whose branches depend on the argument: `group(x...)`, cheap and free of
  * branches, returns the branch of an element (0 to G - 1), the elements are sorted by it, and f
  * runs over each group in a loop of its own. The branches inside f are then predicted, and

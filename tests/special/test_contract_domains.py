@@ -41,17 +41,23 @@ def _output_index(table):
     return output if isinstance(output, int) else None
 
 
+def _measured(entry):
+    """True for an entry with a domain of its own: not a float32 variant, which shares the domain
+    of its entry."""
+    return entry.table.get("reference") in REFERENCE_KINDS and not refs.is_narrow(entry.table)
+
+
 def _groups():
     """Per call: the boxes of the domain of each result (one domain per output index)."""
     groups = {}
     for e in ENTRIES:
-        if e.table.get("reference") not in REFERENCE_KINDS:
+        if not _measured(e):
             continue
         key = _key(e.table)
         domains = groups.setdefault(key, {})
         domains.setdefault(_output_index(e.table), {}).setdefault(_base(e.name), [])
     for e in ENTRIES:
-        if e.table.get("reference") not in REFERENCE_KINDS:
+        if not _measured(e):
             continue
         base = _base(e.name)
         boxes = [[d[i] for i in e.table["inputs"]] for d in e.table["domain"]]
@@ -235,16 +241,36 @@ def _same(a, b):
     return np.array_equal(np.asarray(a), np.asarray(b), equal_nan=True)
 
 
+def _float32_tolerance(key):
+    """The float32 tolerance of the call's float32 kernel, or None where float32 results are the
+    float64 results rounded once."""
+    for e in ENTRIES:
+        if refs.is_narrow(e.table) and _key(e.table) == key:
+            return float(e.table["tolerance_ulp"])
+    return None
+
+
 @pytest.mark.parametrize("key", REAL_KEYS, ids=REAL_IDS)
-def test_float32_is_the_float64_result_rounded_once(key):
+def test_float32_is_the_float64_result_rounded_once_or_its_own_kernel(key):
     f = _function(key)
     single = [pyst.array(c).astype(pyst.float32) for c in _points(key)]
     with pyst.warnings.ignore(AccuracyWarning):
         narrow = _results(f(*single))
         wide = _results(f(*(a.astype(pyst.float64) for a in single)))
+    tolerance = _float32_tolerance(key)
     for r, w in zip(narrow, wide, strict=True):
         assert r.dtype == pyst.float32
-        assert _same(r, np.asarray(w).astype(np.float32))
+        rounded = np.asarray(w).astype(np.float32)
+        if tolerance is None:
+            assert _same(r, rounded)
+        else:
+            # Within the kernel's tolerance of the exact value, so within one more float32 ULP
+            # of the float64 result rounded once.
+            got = np.asarray(r)
+            finite = np.isfinite(rounded)
+            assert _same(got[~finite], rounded[~finite])
+            gap = np.abs(got[finite].astype(np.float64) - rounded[finite].astype(np.float64))
+            assert np.all(gap <= (tolerance + 1) * np.spacing(np.abs(rounded[finite])))
 
 
 @pytest.mark.parametrize("key", REAL_KEYS, ids=REAL_IDS)

@@ -1008,6 +1008,14 @@
     "count": 1000,
     "key": "53542dd3d5490bcd"
   },
+  "logistic_float32": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 999,
+    "key": "8ce77484d17daaac"
+  },
   "logistic_large": {
     "columns": [
       "x",
@@ -1016,6 +1024,14 @@
     "count": 200,
     "key": "43a107eacd299ba8"
   },
+  "logistic_large_float32": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 200,
+    "key": "4bb00a2f08ab3fef"
+  },
   "logit": {
     "columns": [
       "x",
@@ -1023,6 +1039,14 @@
     ],
     "count": 2000,
     "key": "0f18919ca96704a7"
+  },
+  "logit_float32": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 1998,
+    "key": "8f55b7eff454bf64"
   },
   "owens_t": {
     "columns": [
@@ -1102,6 +1126,14 @@
     "count": 1000,
     "key": "85c45dfbfeb163fc"
   },
+  "softplus_float32": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 999,
+    "key": "2329700aef33525e"
+  },
   "softplus_large": {
     "columns": [
       "x",
@@ -1109,6 +1141,14 @@
     ],
     "count": 200,
     "key": "0511308ddf32603d"
+  },
+  "softplus_large_float32": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 200,
+    "key": "4c916c5cc3ee6461"
   },
   "x_log1p_y": {
     "columns": [

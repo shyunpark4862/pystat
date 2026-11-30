@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -109,11 +110,20 @@ void store(char* p, T v) {
     std::memcpy(p, &v, sizeof(T));
 }
 
-/** Convert n elements of dtype d, `step` bytes apart, to float64. */
-void load_real(const char* p, std::int64_t step, DType d, double* out, std::int64_t n) {
+/** Convert n elements of dtype d, `step` bytes apart, to R (float64, or float32 for float32
+ * elements). */
+template <class R>
+void load_real(const char* p, std::int64_t step, DType d, R* out, std::int64_t n) {
     auto convert = [&]<class T>(T) {
+        if (step == static_cast<std::int64_t>(sizeof(T))) {
+            // A loop of constant stride, which vectorizes.
+            for (std::int64_t i = 0; i < n; ++i) {
+                out[i] = static_cast<R>(load<T>(p + i * static_cast<std::int64_t>(sizeof(T))));
+            }
+            return;
+        }
         for (std::int64_t i = 0; i < n; ++i) {
-            out[i] = static_cast<double>(load<T>(p + i * step));
+            out[i] = static_cast<R>(load<T>(p + i * step));
         }
     };
     switch (d) {
@@ -138,16 +148,26 @@ void load_real(const char* p, std::int64_t step, DType d, double* out, std::int6
     }
 }
 
-/** Store n float64 values into elements of dtype d (float64 or float32), `step` bytes apart. */
-void store_real(char* p, std::int64_t step, DType d, const double* v, std::int64_t n) {
+/** Store n values into elements of dtype d (float64 or float32), `step` bytes apart, rounded once
+ * where d is narrower. */
+template <class R>
+void store_real(char* p, std::int64_t step, DType d, const R* v, std::int64_t n) {
+    auto put = [&]<class T>(T) {
+        if (step == static_cast<std::int64_t>(sizeof(T))) {
+            // A loop of constant stride, which vectorizes.
+            for (std::int64_t i = 0; i < n; ++i) {
+                store(p + i * static_cast<std::int64_t>(sizeof(T)), static_cast<T>(v[i]));
+            }
+            return;
+        }
+        for (std::int64_t i = 0; i < n; ++i) {
+            store(p + i * step, static_cast<T>(v[i]));
+        }
+    };
     if (d == DType::Float32) {
-        for (std::int64_t i = 0; i < n; ++i) {
-            store(p + i * step, static_cast<float>(v[i]));
-        }
+        put(float{});
     } else {
-        for (std::int64_t i = 0; i < n; ++i) {
-            store(p + i * step, v[i]);
-        }
+        put(double{});
     }
 }
 
@@ -185,12 +205,17 @@ NDArray without_overlap(const NDArray& arg, std::span<const NDArray> results) {
     return arg;
 }
 
+/** The dtype of the elements of a kernel of R. */
+template <class R>
+constexpr DType kKernelDType = std::is_same_v<R, float> ? DType::Float32 : DType::Float64;
+
 /**
- * True when a run of elements of dtype `d`, `step` bytes apart, can be handed to a kernel as a
- * double array: float64 without gaps. Every array is item-aligned, so the address needs no check.
+ * True when a run of elements of dtype `d`, `step` bytes apart, can be handed to a kernel of R as
+ * an array: R's dtype without gaps. Every array is item-aligned, so the address needs no check.
  */
+template <class R>
 bool direct(std::int64_t step, DType d) {
-    return d == DType::Float64 && step == static_cast<std::int64_t>(sizeof(double));
+    return d == kKernelDType<R> && step == static_cast<std::int64_t>(sizeof(R));
 }
 
 std::int64_t sum(const SmallVector<std::int64_t, 8>& counts) {
@@ -207,8 +232,8 @@ std::int64_t sum(const SmallVector<std::int64_t, 8>& counts) {
  * dtypes pass through the conversion buffers, and none of the geometry of the general loop is
  * built. Returns false, having evaluated nothing, when the operands do not qualify.
  */
-template <std::size_t N, std::size_t K>
-bool evaluate_flat(const RealBatch& kernel, std::span<const NDArray* const> args,
+template <class R, std::size_t N, std::size_t K, class Kernel>
+bool evaluate_flat(const Kernel& kernel, std::span<const NDArray* const> args,
                    std::span<const NDArray> results, std::int64_t cost, std::int64_t& outside) {
     const std::int64_t n = results[0].size();
     if (!serial(n, cost)) {
@@ -218,11 +243,11 @@ bool evaluate_flat(const RealBatch& kernel, std::span<const NDArray* const> args
     // or one element repeated (kRepeated).
     enum Kind { kInPlace, kConverted, kRepeated };
     std::array<Kind, N> kind{};
-    std::array<std::array<double, kChunk>, N> xs;
+    std::array<std::array<R, kChunk>, N> xs;
     for (std::size_t i = 0; i < N; ++i) {
         const NDArray& a = *args[i];
         if (a.size() == 1 && n > 1) {
-            double v = 0;
+            R v = 0;
             load_real(a.data(), 0, a.dtype(), &v, 1);
             std::fill_n(xs[i].data(), std::min(kChunk, n), v);
             kind[i] = kRepeated;
@@ -240,24 +265,24 @@ bool evaluate_flat(const RealBatch& kernel, std::span<const NDArray* const> args
                 return false;
             }
         }
-        kind[i] = direct(a.itemsize(), a.dtype()) ? kInPlace : kConverted;
+        kind[i] = direct<R>(a.itemsize(), a.dtype()) ? kInPlace : kConverted;
     }
     for (const NDArray& r : results) {
         if (!r.c_contiguous()) {
             return false;
         }
     }
-    std::array<std::array<double, kChunk>, K> ys;
+    std::array<std::array<R, kChunk>, K> ys;
     DomainCount count;
     for (std::int64_t start = 0; start < n; start += kChunk) {
         const std::int64_t m = std::min(kChunk, n - start);
-        std::array<const double*, N> x{};
-        std::array<double*, K> y{};
+        std::array<const R*, N> x{};
+        std::array<R*, K> y{};
         for (std::size_t i = 0; i < N; ++i) {
             const NDArray& a = *args[i];
             const std::int64_t step = a.itemsize();
             if (kind[i] == kInPlace) {
-                x[i] = reinterpret_cast<const double*>(a.data() + start * step);
+                x[i] = reinterpret_cast<const R*>(a.data() + start * step);
                 continue;
             }
             if (kind[i] == kConverted) {
@@ -268,7 +293,7 @@ bool evaluate_flat(const RealBatch& kernel, std::span<const NDArray* const> args
         for (std::size_t k = 0; k < K; ++k) {
             const NDArray& r = results[k];
             char* q = r.data() + start * r.itemsize();
-            y[k] = direct(r.itemsize(), r.dtype()) ? reinterpret_cast<double*>(q) : ys[k].data();
+            y[k] = direct<R>(r.itemsize(), r.dtype()) ? reinterpret_cast<R*>(q) : ys[k].data();
         }
         kernel(x.data(), y.data(), m, count);
         for (std::size_t k = 0; k < K; ++k) {
@@ -283,13 +308,13 @@ bool evaluate_flat(const RealBatch& kernel, std::span<const NDArray* const> args
     return true;
 }
 
-template <std::size_t N, std::size_t K>
-WarningFlags evaluate_real(const RealBatch& kernel, std::span<const NDArray* const> args_in,
-                           std::span<const NDArray> results, std::int64_t cost) {
+template <class R, std::size_t N, std::size_t K, class Kernel>
+WarningFlags evaluate_typed(const Kernel& kernel, std::span<const NDArray* const> args_in,
+                            std::span<const NDArray> results, std::int64_t cost) {
     WarningFlags flags;
     flags.total = results[0].size();
     std::int64_t flat_outside = 0;
-    if (evaluate_flat<N, K>(kernel, args_in, results, cost, flat_outside)) {
+    if (evaluate_flat<R, N, K>(kernel, args_in, results, cost, flat_outside)) {
         flags.add(Warning::Accuracy, flat_outside);
         return flags;
     }
@@ -316,17 +341,17 @@ WarningFlags evaluate_real(const RealBatch& kernel, std::span<const NDArray* con
     element_loop<kOperands>(shape, base, strides, cost,
                             [&](std::int64_t block, const std::array<char*, N + K>& p,
                                 const std::array<std::int64_t, N + K>& step, std::int64_t n) {
-                                std::array<std::array<double, kChunk>, N> xs;
-                                std::array<std::array<double, kChunk>, K> ys;
+                                std::array<std::array<R, kChunk>, N> xs;
+                                std::array<std::array<R, kChunk>, K> ys;
                                 DomainCount count;
                                 for (std::int64_t start = 0; start < n; start += kChunk) {
                                     std::int64_t m = std::min(kChunk, n - start);
-                                    std::array<const double*, N> x{};
-                                    std::array<double*, K> y{};
+                                    std::array<const R*, N> x{};
+                                    std::array<R*, K> y{};
                                     for (std::size_t i = 0; i < N; ++i) {
                                         const char* q = p[i] + start * step[i];
-                                        if (direct(step[i], dtypes[i])) {
-                                            x[i] = reinterpret_cast<const double*>(q);
+                                        if (direct<R>(step[i], dtypes[i])) {
+                                            x[i] = reinterpret_cast<const R*>(q);
                                         } else {
                                             load_real(q, step[i], dtypes[i], xs[i].data(), m);
                                             x[i] = xs[i].data();
@@ -334,8 +359,8 @@ WarningFlags evaluate_real(const RealBatch& kernel, std::span<const NDArray* con
                                     }
                                     for (std::size_t k = 0; k < K; ++k) {
                                         char* q = p[N + k] + start * step[N + k];
-                                        y[k] = direct(step[N + k], dtypes[N + k])
-                                                   ? reinterpret_cast<double*>(q)
+                                        y[k] = direct<R>(step[N + k], dtypes[N + k])
+                                                   ? reinterpret_cast<R*>(q)
                                                    : ys[k].data();
                                     }
                                     kernel(x.data(), y.data(), m, count);
@@ -352,33 +377,63 @@ WarningFlags evaluate_real(const RealBatch& kernel, std::span<const NDArray* con
     return flags;
 }
 
+/**
+ * evaluate_typed with the float32 kernel when there is one and every argument and result is
+ * float32, with the float64 kernel otherwise.
+ */
+template <std::size_t N, std::size_t K>
+WarningFlags evaluate_real(const RealBatch& kernel, const Real32Batch& kernel32,
+                           std::span<const NDArray* const> args, std::span<const NDArray> results,
+                           std::int64_t cost) {
+    if (kernel32) {
+        bool narrow = true;
+        for (const NDArray* a : args) {
+            narrow = narrow && a->dtype() == DType::Float32;
+        }
+        for (const NDArray& r : results) {
+            narrow = narrow && r.dtype() == DType::Float32;
+        }
+        if (narrow) {
+            return evaluate_typed<float, N, K>(kernel32, args, results, cost);
+        }
+    }
+    return evaluate_typed<double, N, K>(kernel, args, results, cost);
+}
+
 template <std::size_t N>
-WarningFlags evaluate_arguments(const RealBatch& kernel, std::span<const NDArray* const> args,
+WarningFlags evaluate_arguments(const RealBatch& kernel, const Real32Batch& kernel32,
+                                std::span<const NDArray* const> args,
                                 std::span<const NDArray> results, std::int64_t cost) {
     switch (results.size()) {
     case 1:
-        return evaluate_real<N, 1>(kernel, args, results, cost);
+        return evaluate_real<N, 1>(kernel, kernel32, args, results, cost);
     case 2:
-        return evaluate_real<N, 2>(kernel, args, results, cost);
+        return evaluate_real<N, 2>(kernel, kernel32, args, results, cost);
     default:
-        return evaluate_real<N, 3>(kernel, args, results, cost);
+        return evaluate_real<N, 3>(kernel, kernel32, args, results, cost);
     }
 }
 
 } // namespace
 
-WarningFlags evaluate(const RealBatch& kernel, std::span<const NDArray* const> args,
-                      std::span<const NDArray> results, std::int64_t cost) {
+WarningFlags evaluate(const RealBatch& kernel, const Real32Batch& kernel32,
+                      std::span<const NDArray* const> args, std::span<const NDArray> results,
+                      std::int64_t cost) {
     switch (args.size()) {
     case 1:
-        return evaluate_arguments<1>(kernel, args, results, cost);
+        return evaluate_arguments<1>(kernel, kernel32, args, results, cost);
     case 2:
-        return evaluate_arguments<2>(kernel, args, results, cost);
+        return evaluate_arguments<2>(kernel, kernel32, args, results, cost);
     case 3:
-        return evaluate_arguments<3>(kernel, args, results, cost);
+        return evaluate_arguments<3>(kernel, kernel32, args, results, cost);
     default:
-        return evaluate_arguments<4>(kernel, args, results, cost);
+        return evaluate_arguments<4>(kernel, kernel32, args, results, cost);
     }
+}
+
+WarningFlags evaluate(const RealBatch& kernel, std::span<const NDArray* const> args,
+                      std::span<const NDArray> results, std::int64_t cost) {
+    return evaluate(kernel, Real32Batch{}, args, results, cost);
 }
 
 WarningFlags evaluate(const ComplexBatch& kernel, const NDArray& z, const NDArray& result,
