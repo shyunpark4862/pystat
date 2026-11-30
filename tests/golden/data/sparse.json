@@ -856,32 +856,32 @@
  "cholesky float32": {
   "head": [
    {
-    "float": "0x1.dbcd860000000p-1"
+    "float": "0x1.dbcd920000000p-1"
    },
    {
-    "float": "0x1.50b6300000000p-1"
+    "float": "0x1.50b6380000000p-1"
    },
    {
-    "float": "0x1.0836120000000p+0"
+    "float": "0x1.0836160000000p+0"
    },
    {
-    "float": "0x1.8a0dde0000000p+0"
+    "float": "0x1.8a0dea0000000p+0"
    },
    {
-    "float": "0x1.4623e40000000p+0"
+    "float": "0x1.4623ec0000000p+0"
    },
    {
-    "float": "0x1.a04e180000000p+0"
+    "float": "0x1.a04e1e0000000p+0"
    },
    {
-    "float": "0x1.1f42740000000p+1"
+    "float": "0x1.1f427a0000000p+1"
    },
    {
-    "float": "0x1.b20f540000000p+0"
+    "float": "0x1.b20f600000000p+0"
    }
   ],
   "ndarray": "float32",
-  "sha256": "eb785c2b2708e1e2a4e0399f6fc1a39f5144ca890aff6cb218f55d3ed82f9fdb",
+  "sha256": "631dc457f955be5d8a83acab717111459793b5657ec01cebfd4d7753cbc5fa6e",
   "shape": [
    14400,
    3
@@ -900,32 +900,32 @@
  "cholesky natural": {
   "head": [
    {
-    "float": "0x1.dbcdd2de49df9p-1"
+    "float": "0x1.dbcdd2de49e3ep-1"
    },
    {
-    "float": "0x1.50b6777d39229p-1"
+    "float": "0x1.50b6777d3926bp-1"
    },
    {
-    "float": "0x1.083636636348ep+0"
+    "float": "0x1.08363663634b0p+0"
    },
    {
-    "float": "0x1.8a0e2c325d316p+0"
+    "float": "0x1.8a0e2c325d35ap+0"
    },
    {
-    "float": "0x1.46242f3dddfc1p+0"
+    "float": "0x1.46242f3dde003p+0"
    },
    {
-    "float": "0x1.a04e6151322e4p+0"
+    "float": "0x1.a04e615132327p+0"
    },
    {
-    "float": "0x1.1f42ad9ebd332p+1"
+    "float": "0x1.1f42ad9ebd363p+1"
    },
    {
-    "float": "0x1.b20fc6c2901ddp+0"
+    "float": "0x1.b20fc6c29023dp+0"
    }
   ],
   "ndarray": "float64",
-  "sha256": "ef792d7664bbc52078ed1e0530939609b7d18eeeb78e59412618cc544f9db5a9",
+  "sha256": "9eb2b85d622766d88570cadd225e7a13ce478777c3b7d34f87f38a3ac56c34f7",
   "shape": [
    14400,
    3
@@ -934,32 +934,32 @@
  "cholesky solve": {
   "head": [
    {
-    "float": "0x1.dbcdd2de49e2cp-1"
+    "float": "0x1.dbcdd2de49e2ep-1"
    },
    {
-    "float": "0x1.50b6777d3925bp-1"
+    "float": "0x1.50b6777d3925dp-1"
    },
    {
-    "float": "0x1.08363663634a9p+0"
+    "float": "0x1.08363663634aap+0"
    },
    {
-    "float": "0x1.8a0e2c325d349p+0"
+    "float": "0x1.8a0e2c325d34ap+0"
    },
    {
-    "float": "0x1.46242f3dddff3p+0"
+    "float": "0x1.46242f3dddff5p+0"
    },
    {
-    "float": "0x1.a04e61513231ap+0"
+    "float": "0x1.a04e61513231bp+0"
    },
    {
     "float": "0x1.1f42ad9ebd355p+1"
    },
    {
-    "float": "0x1.b20fc6c290222p+0"
+    "float": "0x1.b20fc6c290225p+0"
    }
   ],
   "ndarray": "float64",
-  "sha256": "89cfe4a76e7e21cb2b4e28f220a4bef89f359f0f56d342c0796be9f1f6e1e0cc",
+  "sha256": "d76d2a971b5c6f496c414da84bd6758b9c348e5c316820ea2c915c468d5ecb91",
   "shape": [
    14400,
    3
@@ -968,32 +968,32 @@
  "cholesky solve transpose": {
   "head": [
    {
-    "float": "0x1.dbcdd2de49e2dp-1"
+    "float": "0x1.dbcdd2de49e2ep-1"
    },
    {
-    "float": "0x1.8a0e2c325d349p+0"
+    "float": "0x1.8a0e2c325d34ap+0"
    },
    {
     "float": "0x1.1f42ad9ebd355p+1"
    },
    {
-    "float": "0x1.51d5dfad985f3p+1"
+    "float": "0x1.51d5dfad985f2p+1"
    },
    {
-    "float": "0x1.86e266f4f6ec0p+1"
+    "float": "0x1.86e266f4f6ebep+1"
    },
    {
-    "float": "0x1.a934d2e51278dp+1"
+    "float": "0x1.a934d2e51278ap+1"
    },
    {
-    "float": "0x1.ae5be0184d5d5p+1"
+    "float": "0x1.ae5be0184d5d9p+1"
    },
    {
-    "float": "0x1.c320440604984p+1"
+    "float": "0x1.c320440604987p+1"
    }
   ],
   "ndarray": "float64",
-  "sha256": "76b783201b934b5e4d823e20ad256cf29723dd1ca3db27cb48250676d40a4bb5",
+  "sha256": "8566f4f44f1841913fd3db2569d364ca97d1fdfa172c24d94cef6ac33e2e4360",
   "shape": [
    14400
   ]
@@ -2781,39 +2781,39 @@
     "float": "-0x1.0000000000000p+0"
    },
    {
-    "float": "0x1.aed0dae52abf3p+10"
+    "float": "0x1.aed0dae52abe7p+10"
    }
   ]
  },
  "ldlt refactorize": {
   "head": [
    {
-    "float": "-0x1.ca8698ba74161p+1"
+    "float": "-0x1.ca8698ba6cfd8p+1"
    },
    {
-    "float": "0x1.c775e20b9eab5p+2"
+    "float": "0x1.c775e20ba002cp+2"
    },
    {
-    "float": "-0x1.58d12b3366b60p+1"
+    "float": "-0x1.58d12b336911bp+1"
    },
    {
-    "float": "-0x1.ee80e5cd5a80ap+1"
+    "float": "-0x1.ee80e5cd5dee0p+1"
    },
    {
-    "float": "-0x1.34feb3ce6e8d4p+3"
+    "float": "-0x1.34feb3ce6f088p+3"
    },
    {
-    "float": "0x1.8ce4f8a588fe4p+3"
+    "float": "0x1.8ce4f8a58a592p+3"
    },
    {
-    "float": "0x1.586b5d16ea29ep+2"
+    "float": "0x1.586b5d16ed826p+2"
    },
    {
-    "float": "0x1.54da25d21ae2ep+3"
+    "float": "0x1.54da25d21c8b9p+3"
    }
   ],
   "ndarray": "float64",
-  "sha256": "d6878ae9c1cacb45b043d3d72ad4fe60132080cedbb5b66b1289972ce96ebda7",
+  "sha256": "15aa1392c175ae27a7463f29488bf358b0de037ce3637e67711aedeece8df438",
   "shape": [
    14400,
    3
@@ -2822,32 +2822,32 @@
  "ldlt solve": {
   "head": [
    {
-    "float": "-0x1.57e4f28bd1f21p+3"
+    "float": "-0x1.57e4f28bd4553p+3"
    },
    {
-    "float": "0x1.55986988b708bp+4"
+    "float": "0x1.55986988b7cdap+4"
    },
    {
-    "float": "-0x1.029ce0668de6ep+3"
+    "float": "-0x1.029ce0668cb4ap+3"
    },
    {
-    "float": "-0x1.72e0ac5a05cffp+3"
+    "float": "-0x1.72e0ac5a075adp+3"
    },
    {
-    "float": "-0x1.cf7e0db5a6ee7p+4"
+    "float": "-0x1.cf7e0db5a7839p+4"
    },
    {
-    "float": "0x1.29abba7c27bcbp+5"
+    "float": "0x1.29abba7c2841ap+5"
    },
    {
-    "float": "0x1.025085d131570p+4"
+    "float": "0x1.025085d130666p+4"
    },
    {
-    "float": "0x1.ff4738bb29795p+4"
+    "float": "0x1.ff4738bb28a00p+4"
    }
   ],
   "ndarray": "float64",
-  "sha256": "3d65e24399caec1d6fe9cdaebbeadcd1de7f07ad284b1e98e193742643db619e",
+  "sha256": "aed53beea980f69f164644a13ebb9da379ccea28c30f0598f3946596247dc9a1",
   "shape": [
    14400,
    3
@@ -2932,7 +2932,7 @@
    }
   ],
   "ndarray": "float64",
-  "sha256": "e35669ca02bb3ae4b7cb9ed7cf2f55de924ec058e5f0c7479ab31db896765fe4",
+  "sha256": "8cd9df7522bc3a43c4dd291eb42a2ee375611f02b9b2e72aa29eec7e3d4f8733",
   "shape": [
    14400,
    3
@@ -3078,7 +3078,7 @@
    }
   ],
   "ndarray": "float64",
-  "sha256": "e35669ca02bb3ae4b7cb9ed7cf2f55de924ec058e5f0c7479ab31db896765fe4",
+  "sha256": "8cd9df7522bc3a43c4dd291eb42a2ee375611f02b9b2e72aa29eec7e3d4f8733",
   "shape": [
    14400,
    3
@@ -3122,7 +3122,7 @@
    }
   ],
   "ndarray": "float64",
-  "sha256": "e35669ca02bb3ae4b7cb9ed7cf2f55de924ec058e5f0c7479ab31db896765fe4",
+  "sha256": "8cd9df7522bc3a43c4dd291eb42a2ee375611f02b9b2e72aa29eec7e3d4f8733",
   "shape": [
    14400,
    3
@@ -3156,7 +3156,7 @@
    }
   ],
   "ndarray": "float64",
-  "sha256": "72adf9c93e51fc3e5dc4bb856f6eb78bfbd7115a08cf92f170b4de1a8d79d81b",
+  "sha256": "5c1613cb5a9e3276392d9254c49db95ff3ff15b970bd39b45fce61d993abe4a1",
   "shape": [
    14400,
    3
@@ -4076,32 +4076,32 @@
  "refactorize": {
   "head": [
    {
-    "float": "0x1.dbcdd2de49e41p-2"
+    "float": "0x1.dbcdd2de49e52p-2"
    },
    {
-    "float": "0x1.50b6777d39270p-2"
+    "float": "0x1.50b6777d3927dp-2"
    },
    {
-    "float": "0x1.08363663634b4p-1"
+    "float": "0x1.08363663634bcp-1"
    },
    {
-    "float": "0x1.8a0e2c325d35cp-1"
+    "float": "0x1.8a0e2c325d36bp-1"
    },
    {
-    "float": "0x1.46242f3dde006p-1"
+    "float": "0x1.46242f3dde013p-1"
    },
    {
-    "float": "0x1.a04e61513232dp-1"
+    "float": "0x1.a04e61513233cp-1"
    },
    {
-    "float": "0x1.1f42ad9ebd365p+0"
+    "float": "0x1.1f42ad9ebd370p+0"
    },
    {
-    "float": "0x1.b20fc6c290241p-1"
+    "float": "0x1.b20fc6c290255p-1"
    }
   ],
   "ndarray": "float64",
-  "sha256": "7ab533ee1533468007672aac6b37f495b7d367417759be2252fcec460dd1e8ae",
+  "sha256": "26877df257643df6b211dc971765cd6b385d42a0108762cf830243396704728a",
   "shape": [
    14400,
    3

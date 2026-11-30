@@ -180,9 +180,9 @@ Sections are written when their group lands.
   `solve` raise `LinAlgError` when a stored value is nan or inf (conventions section 7);
   `logdet` turns only an exactly singular matrix into (0, -inf).
 - **Symbolic analysis** (shared by Cholesky and LDLᵀ): the pattern of P(A + Aᵀ)Pᵀ, its
-  elimination tree and postorder, column counts, and fundamental supernodes (relaxed by merging
-  small children into parents while the added zeros stay below a fixed share), so that the
-  numeric phase works on dense column blocks.
+  elimination tree and postorder, column counts, and fundamental supernodes, each merged into its
+  parent when it is the parent's last child by the relaxed amalgamation rule that QR uses below,
+  so that the numeric phase works on dense column blocks.
 - **Cholesky** is a supernodal left-looking factorization: each supernode gathers the updates of
   its descendants into a dense block (Accelerate dgemm/zherk), factors its diagonal block
   (potrf) and solves its off-diagonal rows (trsm), in postorder, serially, so the result is

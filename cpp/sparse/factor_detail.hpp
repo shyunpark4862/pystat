@@ -42,6 +42,22 @@ void check_finite(const NDArray& values, const char* function);
  * post[k] is the k-th node. */
 std::vector<std::int32_t> postorder(const std::vector<std::int64_t>& parent);
 
+/** Relaxed amalgamation (CHOLMOD's defaults): a supernode merges into its parent when the merged
+ * one has at most kRelaxCols[i] columns and explicit zeros below the share kRelaxZeros[i] of its
+ * entries, for some i, or zeros below the last share at any width. */
+inline constexpr std::int64_t kRelaxCols[3] = {4, 16, 48};
+inline constexpr double kRelaxZeros[3] = {0.8, 0.1, 0.05};
+
+/**
+ * The boundaries `super` (first column of each supernode, then n) of the fundamental supernodes
+ * of a postordered elimination tree `parent` with column counts `count` (entries of each column
+ * of the factor, its diagonal included), each supernode merged into its parent by the relaxed
+ * amalgamation rule when it is the parent's last child.
+ */
+std::vector<std::int64_t> relaxed_supernodes(const std::vector<std::int64_t>& super,
+                                             const std::vector<std::int64_t>& parent,
+                                             const std::vector<std::int64_t>& count);
+
 /** The multifrontal LDL^H factorization of out.symbolic's matrix `a` into out's arrays. */
 void ldlt_numeric(Factor& out, const SparseMatrix& a, const char* function);
 

@@ -41,7 +41,7 @@ constexpr double kThreshold = 0.01;
 
 /** Fronts with at most this many pivots are solved on the rows of y in place; larger ones on a
  * gathered dense block. */
-constexpr std::int64_t kInPlace = 1;
+constexpr std::int64_t kInPlace = 4;
 
 template <class T>
 struct Contribution {

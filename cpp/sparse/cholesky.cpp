@@ -61,6 +61,63 @@ std::vector<std::int32_t> postorder(const std::vector<std::int64_t>& parent) {
     return post;
 }
 
+std::vector<std::int64_t> relaxed_supernodes(const std::vector<std::int64_t>& super,
+                                             const std::vector<std::int64_t>& parent,
+                                             const std::vector<std::int64_t>& count) {
+    auto n = static_cast<std::int64_t>(parent.size());
+    auto ns = static_cast<std::int64_t>(super.size()) - 1;
+    if (ns < 2) {
+        return super;
+    }
+    std::vector<std::int64_t> of_col(u(n));
+    for (std::int64_t s = 0; s < ns; ++s) {
+        for (std::int64_t j = super[u(s)]; j < super[u(s + 1)]; ++j) {
+            of_col[u(j)] = s;
+        }
+    }
+    // Groups of merged supernodes are ranges that grow downwards from their top, which holds
+    // their columns, the width of their first column and their explicit zeros.
+    std::vector<std::int64_t> group(u(ns)), cols(u(ns)), width(u(ns));
+    std::vector<double> zeros(u(ns), 0.0);
+    for (std::int64_t s = 0; s < ns; ++s) {
+        group[u(s)] = s;
+        cols[u(s)] = super[u(s + 1)] - super[u(s)];
+        width[u(s)] = count[u(super[u(s)])];
+    }
+    for (std::int64_t s = ns - 2; s >= 0; --s) {
+        std::int64_t pc = parent[u(super[u(s + 1)] - 1)];
+        if (pc == -1 || of_col[u(pc)] != s + 1) {
+            continue; // not the last child of its parent
+        }
+        std::int64_t g = group[u(s + 1)];
+        auto nc = static_cast<double>(cols[u(s)] + cols[u(g)]);
+        std::int64_t w = cols[u(s)] + width[u(g)];
+        double z =
+            zeros[u(g)] + static_cast<double>(cols[u(s)]) * static_cast<double>(w - width[u(s)]);
+        double total = nc * static_cast<double>(w) - nc * (nc - 1) / 2;
+        double share = z / total;
+        bool merge = nc <= static_cast<double>(kRelaxCols[0]) || share < kRelaxZeros[2];
+        for (int i = 1; i < 3; ++i) {
+            merge =
+                merge || (nc <= static_cast<double>(kRelaxCols[i]) && share < kRelaxZeros[i - 1]);
+        }
+        if (merge) {
+            group[u(s)] = g;
+            cols[u(g)] += cols[u(s)];
+            width[u(g)] = w;
+            zeros[u(g)] = z;
+        }
+    }
+    std::vector<std::int64_t> merged;
+    for (std::int64_t s = 0; s < ns; ++s) {
+        if (s == 0 || group[u(s)] != group[u(s - 1)]) {
+            merged.push_back(super[u(s)]);
+        }
+    }
+    merged.push_back(n);
+    return merged;
+}
+
 } // namespace detail
 
 namespace {
@@ -250,6 +307,7 @@ std::shared_ptr<Symbolic> analyse(const SparseMatrix& a, const std::string& orde
     if (n > 0) {
         s->super.push_back(n); // a 0 x 0 matrix has no supernode
     }
+    s->super = relaxed_supernodes(s->super, par, count);
     std::int64_t ns = s->supernodes();
     s->col_super.resize(u(n));
     for (std::int64_t k = 0; k < ns; ++k) {

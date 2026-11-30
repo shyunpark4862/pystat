@@ -75,12 +75,6 @@ constexpr std::int64_t kBlocked = 4096;
  * subtree that one thread factors as a task. */
 constexpr std::int64_t kTaskWork = std::int64_t{1} << 22;
 
-/** Relaxed amalgamation (CHOLMOD's defaults): a supernode merges into its parent when the merged
- * one has at most kRelaxCols[i] columns and explicit zeros below the share kRelaxZeros[i] of its
- * rows of R, for some i, or zeros below the last share at any width. */
-constexpr std::int64_t kRelaxCols[3] = {4, 16, 48};
-constexpr double kRelaxZeros[3] = {0.8, 0.1, 0.05};
-
 template <class T>
 const T* data_of(const NDArray& a) {
     return reinterpret_cast<const T*>(a.data());
@@ -215,53 +209,8 @@ void find_fronts(Analysis& an, const std::vector<std::int64_t>& parent) {
     if (n > 0) {
         super.push_back(n);
     }
-    auto ns = static_cast<std::int64_t>(super.size()) - 1;
+    an.front = relaxed_supernodes(super, parent, count);
     std::vector<std::int64_t> of_col(u(n));
-    for (std::int64_t s = 0; s < ns; ++s) {
-        for (std::int64_t j = super[u(s)]; j < super[u(s + 1)]; ++j) {
-            of_col[u(j)] = s;
-        }
-    }
-    // Groups of merged supernodes are ranges that grow downwards from their top, which holds
-    // their columns, the width of their first row of R and their explicit zeros.
-    std::vector<std::int64_t> group(u(ns)), cols(u(ns)), width(u(ns));
-    std::vector<double> zeros(u(ns), 0.0);
-    for (std::int64_t s = 0; s < ns; ++s) {
-        group[u(s)] = s;
-        cols[u(s)] = super[u(s + 1)] - super[u(s)];
-        width[u(s)] = count[u(super[u(s)])];
-    }
-    for (std::int64_t s = ns - 2; s >= 0; --s) {
-        std::int64_t pc = parent[u(super[u(s + 1)] - 1)];
-        if (pc == -1 || of_col[u(pc)] != s + 1) {
-            continue; // not the last child of its parent
-        }
-        std::int64_t g = group[u(s + 1)];
-        auto nc = static_cast<double>(cols[u(s)] + cols[u(g)]);
-        std::int64_t w = cols[u(s)] + width[u(g)];
-        double z =
-            zeros[u(g)] + static_cast<double>(cols[u(s)]) * static_cast<double>(w - width[u(s)]);
-        double total = nc * static_cast<double>(w) - nc * (nc - 1) / 2;
-        double share = z / total;
-        bool merge = nc <= static_cast<double>(kRelaxCols[0]) || share < kRelaxZeros[2];
-        for (int i = 1; i < 3; ++i) {
-            merge =
-                merge || (nc <= static_cast<double>(kRelaxCols[i]) && share < kRelaxZeros[i - 1]);
-        }
-        if (merge) {
-            group[u(s)] = g;
-            cols[u(g)] += cols[u(s)];
-            width[u(g)] = w;
-            zeros[u(g)] = z;
-        }
-    }
-    an.front.clear();
-    for (std::int64_t s = 0; s < ns; ++s) {
-        if (s == 0 || group[u(s)] != group[u(s - 1)]) {
-            an.front.push_back(super[u(s)]);
-        }
-    }
-    an.front.push_back(n);
     auto nf = static_cast<std::int64_t>(an.front.size()) - 1;
     for (std::int64_t f = 0; f < nf; ++f) {
         for (std::int64_t j = an.front[u(f)]; j < an.front[u(f + 1)]; ++j) {
