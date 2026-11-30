@@ -890,33 +890,44 @@ NDArray matrix_power(const NDArray& a_in, std::int64_t power, Conditioning& cond
     }
     visit_float(d, [&]<class T>() {
         for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
-            // Two buffers for the squares and one for the products, besides the output.
-            auto scratch = workspace<T, kTridiagonalSlot>(3 * n * n);
-            T* squares[2] = {scratch, scratch + n * n};
-            T* spare = scratch + 2 * n * n;
+            // Three buffers for the squares (one may hold the product so far) and two for the
+            // products, besides the output.
+            auto scratch = workspace<T, kTridiagonalSlot>(5 * n * n);
+            T* squares[3] = {scratch, scratch + n * n, scratch + 2 * n * n};
+            T* products[2] = {scratch + 3 * n * n, scratch + 4 * n * n};
             for (std::int64_t t = lo; t < hi; ++t) {
-                // Repeated squaring: a^e from the binary digits of e, low to high. The product
-                // so far lives in the output or in `spare`, the current square in the input or
-                // in one of `squares`.
+                // Repeated squaring: a^e from the binary digits of e, low to high. The current
+                // square lives in the input or in `squares`, the product so far in the input,
+                // `squares` or `products`; the last product (or the last square, for a power of
+                // two) is written into the output, so that no result is copied.
                 T* o = at<T>(out) + t * n * n;
                 const T* square = at<T>(base) + t * n * n;
-                T* result = nullptr;
-                int next = 0;
+                const T* result = nullptr;
+                int next_product = 0;
                 for (std::uint64_t k = e; k > 0; k >>= 1) {
                     if ((k & 1) != 0) {
                         if (result == nullptr) {
-                            std::copy(square, square + n * n, o);
-                            result = o;
+                            result = square;
                         } else {
-                            T* to = result == o ? spare : o;
+                            T* to = k == 1 ? o : products[next_product];
+                            next_product ^= 1;
                             gemm_plain<T>(n, result, square, to);
                             result = to;
                         }
                     }
                     if (k > 1) {
-                        gemm_plain<T>(n, square, square, squares[next]);
-                        square = squares[next];
-                        next ^= 1;
+                        bool last = k == 2 && result == nullptr;
+                        T* to = o;
+                        if (!last) {
+                            // A square buffer that holds neither the square nor the product.
+                            int free = 0;
+                            while (squares[free] == square || squares[free] == result) {
+                                ++free;
+                            }
+                            to = squares[free];
+                        }
+                        gemm_plain<T>(n, square, square, to);
+                        square = to;
                     }
                 }
                 if (result == nullptr) {
