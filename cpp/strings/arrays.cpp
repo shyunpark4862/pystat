@@ -257,11 +257,45 @@ void compare(Binary op, const NDArray& a, const NDArray& b, const NDArray& r) {
         }
     } else if (op == Binary::Equal || op == Binary::NotEqual) {
         bool invert = op == Binary::NotEqual;
+        const StringElement* ea = ca.elements();
+        const StringElement* eb = cb.elements();
         parallel_blocks(
             n, kValueBlock,
             [&](std::int64_t, std::int64_t begin, std::int64_t end) {
-                for (std::int64_t i = begin; i < end; ++i) {
-                    o[i] = same_string(ca[i], ca.heap(), cb[i], cb.heap()) != invert;
+                std::int64_t i = begin;
+                // Eight pairs at a time: equal heads (length and first four bytes) and equal
+                // tails decide inline strings; a pair of long strings with equal heads, which is
+                // rare, is compared on its own.
+                uint8x8_t flip = vdup_n_u8(invert ? 1 : 0);
+                uint64x2_t short_length = vdupq_n_u64(kInlineBytes);
+                uint64x2_t length_mask = vdupq_n_u64(0xffffffffULL);
+                for (; i + 8 <= end; i += 8) {
+                    const auto* qa = reinterpret_cast<const std::uint64_t*>(ea + i);
+                    const auto* qb = reinterpret_cast<const std::uint64_t*>(eb + i);
+                    uint64x2_t same[4], slow = vdupq_n_u64(0);
+                    for (int k = 0; k < 4; ++k) {
+                        uint64x2x2_t va = vld2q_u64(qa + 4 * k);
+                        uint64x2x2_t vb = vld2q_u64(qb + 4 * k);
+                        uint64x2_t head = vceqq_u64(va.val[0], vb.val[0]);
+                        uint64x2_t longer =
+                            vcgtq_u64(vandq_u64(va.val[0], length_mask), short_length);
+                        same[k] = vandq_u64(head, vceqq_u64(va.val[1], vb.val[1]));
+                        slow = vorrq_u64(slow, vandq_u64(head, longer));
+                    }
+                    if (vmaxvq_u32(vreinterpretq_u32_u64(slow)) != 0) {
+                        for (std::int64_t j = i; j < i + 8; ++j) {
+                            o[j] = same_string(ea[j], ca.heap(), eb[j], cb.heap()) != invert;
+                        }
+                        continue;
+                    }
+                    uint32x4_t lo = vcombine_u32(vmovn_u64(same[0]), vmovn_u64(same[1]));
+                    uint32x4_t hi = vcombine_u32(vmovn_u64(same[2]), vmovn_u64(same[3]));
+                    uint8x8_t bytes = vmovn_u16(vcombine_u16(vmovn_u32(lo), vmovn_u32(hi)));
+                    vst1_u8(reinterpret_cast<std::uint8_t*>(o + i),
+                            veor_u8(vand_u8(bytes, vdup_n_u8(1)), flip));
+                }
+                for (; i < end; ++i) {
+                    o[i] = same_string(ea[i], ca.heap(), eb[i], cb.heap()) != invert;
                 }
             },
             kSerialCheap);

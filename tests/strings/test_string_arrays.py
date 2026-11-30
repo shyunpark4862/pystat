@@ -150,6 +150,15 @@ def test_comparisons_of_many_strings():
         assert values(scalar <= x) == [scalar <= t for t in items]
     assert values(x == y) == [p == q for p, q in zip(items, others, strict=True)]
     assert values(x > y) == [p > q for p, q in zip(items, others, strict=True)]
+    # Pairs with equal heads (length and first four bytes), short and long, every third equal.
+    rng = np.random.default_rng(3)
+    parts = ["a", "abcd", "abcdefghijkl", "abcdefghijklm", "abcdXfghijklm", "é", "한국어텍스트"]
+    a = ["".join(parts[i] for i in row) for row in rng.integers(0, len(parts), (5001, 2)).tolist()]
+    b = ["".join(parts[i] for i in row) for row in rng.integers(0, len(parts), (5001, 2)).tolist()]
+    b[::3] = a[::3]
+    assert values(pyst.array(a) == pyst.array(b)) == [p == q for p, q in zip(a, b, strict=True)]
+    assert values(pyst.array(a) != pyst.array(b)) == [p != q for p, q in zip(a, b, strict=True)]
+    assert values(pyst.strings.length(pyst.array(a))) == [len(t) for t in a]
     assert values(x[::-1] >= y[::2].reshape((2, -1))[0].reshape(-1)[:1]) == [
         t >= others[0] for t in items[::-1]
     ]
