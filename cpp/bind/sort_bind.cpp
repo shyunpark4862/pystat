@@ -210,14 +210,14 @@ nb::object close(bool all, nb::handle a, nb::handle b, nb::handle rtol_value, nb
                          ": rtol and atol must be non-negative; pass tolerances of 0 or more");
     }
     bool nan_equal = bool_arg(equal_nan, name, "equal_nan");
-    bool every = true;
-    const NDArray* o = out_arg(out, name);
-    NDArray r = maybe_without_gil(std::max(x.size(), y.size()), [&] {
-        return isclose(x, y, rtol, atol, nan_equal, o, name, every);
-    });
+    const std::int64_t work = std::max(x.size(), y.size());
     if (all) {
-        return nb::bool_(every);
+        return nb::bool_(
+            maybe_without_gil(work, [&] { return allclose(x, y, rtol, atol, nan_equal, name); }));
     }
+    const NDArray* o = out_arg(out, name);
+    NDArray r =
+        maybe_without_gil(work, [&] { return isclose(x, y, rtol, atol, nan_equal, o, name); });
     return o != nullptr ? nb::borrow(out) : elementwise_result(r, scalar_a && scalar_b);
 }
 

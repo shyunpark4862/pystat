@@ -151,6 +151,58 @@ def test_isclose_is_symmetric():
         pyst.allclose(pyst.zeros(2), pyst.zeros(3))
 
 
+def _close(p, q, rtol, atol, equal_nan):
+    if math.isnan(p) or math.isnan(q):
+        return equal_nan and math.isnan(p) and math.isnan(q)
+    if p == q:
+        return True
+    diff = abs(p - q)
+    return math.isfinite(diff) and diff <= max(rtol * max(abs(p), abs(q)), atol)
+
+
+@pytest.mark.parametrize("rtol, atol", [(1e-9, 0.0), (1e-5, 1e-8), (0.0, 0.0), (math.inf, 0.0)])
+@pytest.mark.parametrize("equal_nan", [False, True])
+def test_isclose_lanes_match_the_definition(rtol, atol, equal_nan):
+    special = [0.0, -0.0, 1.0, -1.0, math.inf, -math.inf, math.nan, 5e-324, 1e308, 1e-8, 2e-8]
+    g = np.random.default_rng(4)
+    # 37 pairs: whole vectors of 16 and a tail, so both the vector loop and the scalar tail run.
+    a = g.choice(special, 37)
+    b = g.choice(special, 37)
+    b[::4] = a[::4] * (1 + 1e-9)
+    expect = [_close(p, q, rtol, atol, equal_nan) for p, q in zip(a, b, strict=True)]
+    x, y = pyst.asarray(a), pyst.asarray(b)
+    got = pyst.isclose(x, y, rtol=rtol, atol=atol, equal_nan=equal_nan)
+    assert values(got) == expect
+    assert pyst.allclose(x, y, rtol=rtol, atol=atol, equal_nan=equal_nan) == all(expect)
+    # One operand broadcast, and strided operands and output.
+    for s in special:
+        row = [_close(p, s, rtol, atol, equal_nan) for p in a]
+        assert values(pyst.isclose(x, s, rtol=rtol, atol=atol, equal_nan=equal_nan)) == row
+    out = pyst.zeros((74,), dtype=pyst.bool)
+    pyst.isclose(
+        pyst.asarray(np.repeat(a, 2))[::2],
+        y,
+        rtol=rtol,
+        atol=atol,
+        equal_nan=equal_nan,
+        out=out[::2],
+    )
+    assert values(out)[::2] == expect and not any(values(out)[1::2])
+
+
+def test_allclose_stops_at_a_difference_and_isclose_out_overlaps():
+    a = pyst.zeros((300_000,))
+    b = pyst.asarray(np.r_[np.zeros(299_999), 1.0])
+    assert pyst.allclose(a, a) and not pyst.allclose(a, b) and not pyst.allclose(b, a)
+    # An out that shares memory with an operand gets the flags of the operands before writing.
+    raw = np.zeros(16)
+    raw[:2] = [1.0, 2.0]
+    whole = pyst.asarray(raw)
+    flags = pyst.asarray(raw.view(np.bool_))[:16]
+    pyst.isclose(whole[:16], pyst.asarray(np.r_[1.0, 3.0, np.zeros(14)]), out=flags)
+    assert values(flags) == [True, False] + [True] * 14
+
+
 SORT_DTYPES = ["bool", "uint8", "int32", "int64", "float32", "float64"]
 
 

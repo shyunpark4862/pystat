@@ -10,9 +10,11 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <complex>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -506,57 +508,9 @@ const BinaryLoop* float64_binary_loop(Binary op) {
     return loop != nullptr && loop->result == result ? loop : nullptr;
 }
 
-NDArray isclose(const NDArray& a, const NDArray& b, double rtol, double atol, bool equal_nan,
-                const NDArray* out, const char* function, bool& every) {
-    auto joint = promote(a.dtype(), b.dtype());
-    if (!joint) {
-        throw TypeError(std::string(function) +
-                        ": strings and numbers cannot be compared; convert one with astype so "
-                        "that both hold strings or both numbers");
-    }
-    const DType c = is_complex_dtype(*joint) ? DType::Complex128 : DType::Float64;
-    WarningFlags ignored;
-    Shape shape = broadcast_shapes(a.shape(), b.shape(), function);
-    // The operands are converted into buffers of their own before anything is written, so an out
-    // that overlaps them is safe.
-    NDArray xb = NDArray::allocate(c, shape), yb = NDArray::allocate(c, shape);
-    cast_into(a, xb, ignored);
-    cast_into(b, yb, ignored);
-    NDArray target = prepare_out(shape, DType::Bool, out, function);
-    NDArray r = target.c_contiguous() ? target : NDArray::allocate(DType::Bool, shape);
-    bool* o = reinterpret_cast<bool*>(r.data());
-    every = true;
-    auto run = [&]<class T>() {
-        const T* p = reinterpret_cast<const T*>(xb.data());
-        const T* q = reinterpret_cast<const T*>(yb.data());
-        for (std::int64_t i = 0; i < r.size(); ++i) {
-            bool close;
-            if (detail::is_nan(p[i]) || detail::is_nan(q[i])) {
-                close = equal_nan && detail::is_nan(p[i]) && detail::is_nan(q[i]);
-            } else if (p[i] == q[i]) {
-                close = true;
-            } else {
-                double diff = std::abs(p[i] - q[i]);
-                double scale = std::max(std::abs(p[i]), std::abs(q[i]));
-                close = std::isfinite(diff) && diff <= std::max(rtol * scale, atol);
-            }
-            o[i] = close;
-            every = every && close;
-        }
-    };
-    if (c == DType::Complex128) {
-        run.template operator()<std::complex<double>>();
-    } else {
-        run.template operator()<double>();
-    }
-    if (r.data() != target.data()) {
-        copy_into(r, target);
-    }
-    return target;
-}
-
 namespace {
 
+/** `a` in dtype `d`: itself when it has that dtype, else a converted copy. */
 NDArray converted(const NDArray& a, DType d) {
     if (a.dtype() == d) {
         return a;
@@ -564,6 +518,224 @@ NDArray converted(const NDArray& a, DType d) {
     WarningFlags ignored;
     return cast(a, d, ignored);
 }
+
+/** The tolerances of isclose and allclose. */
+struct CloseTest {
+    double rtol, atol;
+    bool equal_nan;
+
+    /** The test on one pair, in float64 or complex128. */
+    template <class T>
+    bool operator()(T p, T q) const {
+        if (detail::is_nan(p) || detail::is_nan(q)) {
+            return equal_nan && detail::is_nan(p) && detail::is_nan(q);
+        }
+        if (p == q) {
+            return true;
+        }
+        double diff = std::abs(p - q);
+        double scale = std::max(std::abs(p), std::abs(q));
+        return std::isfinite(diff) && diff <= std::max(rtol * scale, atol);
+    }
+};
+
+/**
+ * The test of CloseTest on two float64 lanes, as all-ones lane masks, without branches: equal
+ * values are close; otherwise a difference within the tolerance and no larger than the largest
+ * finite double is (a nan fails the comparison, an infinite operand gives an infinite or nan
+ * difference); and with `EqualNan`, a pair of nans is. FABD rounds |p - q| once, as fabs of the
+ * rounded difference does. The maxima and the minimum differ from std::max only in signs of zeros,
+ * which <= ignores, and in a nan tolerance (rtol 0 times an infinite scale), which occurs only
+ * where the difference is not finite.
+ */
+template <bool EqualNan>
+struct CloseLanes {
+    float64x2_t rtol, atol, largest;
+
+    explicit CloseLanes(const CloseTest& t)
+        : rtol(vdupq_n_f64(t.rtol)), atol(vdupq_n_f64(t.atol)),
+          largest(vdupq_n_f64(std::numeric_limits<double>::max())) {}
+
+    uint64x2_t operator()(float64x2_t p, float64x2_t q) const {
+        float64x2_t diff = vabdq_f64(p, q);
+        float64x2_t scale = vmaxq_f64(vabsq_f64(p), vabsq_f64(q));
+        float64x2_t tol = vminq_f64(vmaxq_f64(vmulq_f64(rtol, scale), atol), largest);
+        uint64x2_t close = vorrq_u64(vceqq_f64(p, q), vcleq_f64(diff, tol));
+        if constexpr (EqualNan) {
+            // Lanes where neither operand is ordered hold two nans.
+            close = vornq_u64(close, vorrq_u64(vceqq_f64(p, p), vceqq_f64(q, q)));
+        }
+        return close;
+    }
+};
+
+/** Sixteen flags of 0 or 1 from eight lane masks, in lane order. */
+inline uint8x16_t narrow_flags(const uint64x2_t (&m)[8]) {
+    uint16x8_t h[2];
+    for (int k = 0; k < 2; ++k) {
+        uint32x4_t lo =
+            vuzp1q_u32(vreinterpretq_u32_u64(m[4 * k]), vreinterpretq_u32_u64(m[4 * k + 1]));
+        uint32x4_t hi =
+            vuzp1q_u32(vreinterpretq_u32_u64(m[4 * k + 2]), vreinterpretq_u32_u64(m[4 * k + 3]));
+        h[k] = vuzp1q_u16(vreinterpretq_u16_u32(lo), vreinterpretq_u16_u32(hi));
+    }
+    uint8x16_t bytes = vuzp1q_u8(vreinterpretq_u8_u16(h[0]), vreinterpretq_u8_u16(h[1]));
+    return vandq_u8(bytes, vdupq_n_u8(1));
+}
+
+/**
+ * The float64 test over n pairs, each operand contiguous or (`ScalarP`, `ScalarQ`) one value
+ * repeated, writing flags to `o` (contiguous) with `Store`. Returns whether every pair is close.
+ */
+template <bool ScalarP, bool ScalarQ, bool EqualNan, bool Store>
+bool close_run(const double* p, const double* q, std::uint8_t* o, std::int64_t n,
+               const CloseTest& test) {
+    const CloseLanes<EqualNan> lanes(test);
+    auto load = [](const double* x, std::int64_t i, bool scalar) {
+        return scalar ? vdupq_n_f64(*x) : vld1q_f64(x + i);
+    };
+    uint8x16_t all = vdupq_n_u8(1);
+    std::int64_t i = 0;
+    for (; i + 16 <= n; i += 16) {
+        uint64x2_t m[8];
+        for (int h = 0; h < 8; ++h) {
+            m[h] = lanes(load(p, i + 2 * h, ScalarP), load(q, i + 2 * h, ScalarQ));
+        }
+        const uint8x16_t flags = narrow_flags(m);
+        all = vandq_u8(all, flags);
+        if constexpr (Store) {
+            vst1q_u8(o + i, flags);
+        }
+    }
+    bool every = vminvq_u8(all) != 0;
+    for (; i < n; ++i) {
+        const bool close = test(p[ScalarP ? 0 : i], q[ScalarQ ? 0 : i]);
+        if constexpr (Store) {
+            o[i] = close;
+        }
+        every = every && close;
+    }
+    return every;
+}
+
+/** close_run with its layout, nan rule and storing chosen at run time. */
+bool close_run(const double* p, bool scalar_p, const double* q, bool scalar_q, std::uint8_t* o,
+               std::int64_t n, const CloseTest& test) {
+    auto pick = [&]<bool A, bool B, bool E>() {
+        return o != nullptr ? close_run<A, B, E, true>(p, q, o, n, test)
+                            : close_run<A, B, E, false>(p, q, o, n, test);
+    };
+    auto by_nan = [&]<bool A, bool B>() {
+        return test.equal_nan ? pick.template operator()<A, B, true>()
+                              : pick.template operator()<A, B, false>();
+    };
+    if (scalar_p) {
+        return scalar_q ? by_nan.template operator()<true, true>()
+                        : by_nan.template operator()<true, false>();
+    }
+    return scalar_q ? by_nan.template operator()<false, true>()
+                    : by_nan.template operator()<false, false>();
+}
+
+/**
+ * The isclose test of `a` and `b` (broadcast to `shape`), into the bool array `r` of that shape
+ * unless it is null; `r` must not overlap the operands. Returns whether every pair is close; when
+ * `r` is null, blocks that start after a pair failed skip their elements.
+ */
+bool close_into(const NDArray& a, const NDArray& b, const Shape& shape, const CloseTest& test,
+                const NDArray* r) {
+    const DType c =
+        is_complex_dtype(*promote(a.dtype(), b.dtype())) ? DType::Complex128 : DType::Float64;
+    NDArray x = converted(a, c), y = converted(b, c);
+    const bool store = r != nullptr;
+    std::array<char*, 3> base{x.data(), y.data(), store ? r->data() : nullptr};
+    std::array<Shape, 3> strides{broadcast_strides(x, shape), broadcast_strides(y, shape),
+                                 store ? r->strides() : Shape(shape.size(), 0)};
+    std::atomic<bool> every{true};
+    auto run = [&]<class T>() {
+        constexpr auto w = static_cast<std::int64_t>(sizeof(T));
+        strided_loop<3>(
+            shape, base, strides,
+            [&](std::int64_t, const std::array<char*, 3>& p, const std::array<std::int64_t, 3>& s,
+                std::int64_t n) {
+                if (!store && !every.load(std::memory_order_relaxed)) {
+                    return;
+                }
+                bool all = true;
+                auto* o = reinterpret_cast<std::uint8_t*>(p[2]);
+                if constexpr (std::is_same_v<T, double>) {
+                    if ((s[0] == w || s[0] == 0) && (s[1] == w || s[1] == 0) &&
+                        (!store || s[2] == 1)) {
+                        const auto* u = reinterpret_cast<const double*>(p[0]);
+                        const auto* v = reinterpret_cast<const double*>(p[1]);
+                        all = close_run(u, s[0] == 0, v, s[1] == 0, store ? o : nullptr, n, test);
+                        if (!all) {
+                            every.store(false, std::memory_order_relaxed);
+                        }
+                        return;
+                    }
+                }
+                for (std::int64_t i = 0; i < n; ++i) {
+                    T pv, qv;
+                    std::memcpy(&pv, p[0] + i * s[0], sizeof(T));
+                    std::memcpy(&qv, p[1] + i * s[1], sizeof(T));
+                    const bool close = test(pv, qv);
+                    if (store) {
+                        o[i * s[2]] = close;
+                    }
+                    all = all && close;
+                }
+                if (!all) {
+                    every.store(false, std::memory_order_relaxed);
+                }
+            },
+            c == DType::Complex128 ? 8 : 2);
+    };
+    if (c == DType::Complex128) {
+        run.template operator()<std::complex<double>>();
+    } else {
+        run.template operator()<double>();
+    }
+    return every.load();
+}
+
+/** The dtype check shared by isclose and allclose. */
+void require_close_operands(const NDArray& a, const NDArray& b, const char* function) {
+    if (!promote(a.dtype(), b.dtype())) {
+        throw TypeError(std::string(function) +
+                        ": strings and numbers cannot be compared; convert one with astype so "
+                        "that both hold strings or both numbers");
+    }
+}
+
+} // namespace
+
+NDArray isclose(const NDArray& a, const NDArray& b, double rtol, double atol, bool equal_nan,
+                const NDArray* out, const char* function) {
+    require_close_operands(a, b, function);
+    Shape shape = broadcast_shapes(a.shape(), b.shape(), function);
+    NDArray target = prepare_out(shape, DType::Bool, out, function);
+    const CloseTest test{rtol, atol, equal_nan};
+    if (out != nullptr && (may_share_memory(target, a) || may_share_memory(target, b))) {
+        // Flags are narrower than the operands' elements, so writing them in place could
+        // overwrite operands not yet read: they go through a buffer of their own.
+        NDArray r = NDArray::allocate(DType::Bool, shape);
+        close_into(a, b, shape, test, &r);
+        copy_into(r, target);
+        return target;
+    }
+    close_into(a, b, shape, test, &target);
+    return target;
+}
+
+bool allclose(const NDArray& a, const NDArray& b, double rtol, double atol, bool equal_nan,
+              const char* function) {
+    require_close_operands(a, b, function);
+    return close_into(a, b, broadcast_shapes(a.shape(), b.shape(), function),
+                      CloseTest{rtol, atol, equal_nan}, nullptr);
+}
+
+namespace {
 
 /** where of contiguous runs: `o[i] = c[i] ? u[i] : v[i]` over n elements of word type W. */
 template <class W>

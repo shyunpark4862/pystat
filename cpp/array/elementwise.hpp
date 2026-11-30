@@ -169,13 +169,22 @@ DType binary_element(Binary op, DType a, const void* pa, DType b, const void* pb
 /**
  * Per element pair of `a` and `b` (broadcast), whether |a - b| <= max(rtol max(|a|, |b|), atol),
  * computed in float64 or complex128: a test symmetric in a and b. Equal values are close, nan is
- * close to nan only with `equal_nan`, and infinite differences are not close. `every` receives
- * whether every pair is. `out` as for binary (a bool array).
+ * close to nan only with `equal_nan`, and infinite differences are not close. `out` as for
+ * binary (a bool array). Float64 runs are tested with NEON, large arrays in parallel blocks.
  *
  * @throws TypeError naming `function` when strings meet numbers.
  */
 NDArray isclose(const NDArray& a, const NDArray& b, double rtol, double atol, bool equal_nan,
-                const NDArray* out, const char* function, bool& every);
+                const NDArray* out, const char* function);
+
+/**
+ * Whether every pair of isclose(a, b, ...) is close, without storing the flags: once a block finds
+ * a pair that is not, the blocks that start later skip their elements.
+ *
+ * @throws TypeError naming `function` when strings meet numbers.
+ */
+bool allclose(const NDArray& a, const NDArray& b, double rtol, double atol, bool equal_nan,
+              const char* function);
 
 /**
  * Per element of the broadcast of `condition`, `a` and `b`, the element of `a` where the
