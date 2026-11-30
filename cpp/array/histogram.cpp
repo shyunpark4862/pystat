@@ -284,7 +284,8 @@ public:
             const double g = std::trunc(t);
             const double f = t - g;
             ok = t >= 0 && t < static_cast<double>(bins_) && f > margin_ && f < 1.0 - margin_;
-            at[j] = static_cast<std::int64_t>(g);
+            // Converted only when in range, which nan and the infinities are not.
+            at[j] = ok ? static_cast<std::int64_t>(g) : 0;
         }
         return ok;
     }
