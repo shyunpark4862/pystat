@@ -808,10 +808,49 @@ double elliptic_e(double m) {
     return complete_float64(m, false);
 }
 
+namespace {
+
+/**
+ * Pi(n | m) = cel(kc, p, 1, 1) with kc = sqrt(1 - m) > 0 and p = 1 - n > 0, by Bulirsch's Gauss
+ * transformation of the general complete integral (R. Bulirsch, Numerical calculation of
+ * elliptic integrals and elliptic functions III, Numer. Math. 13, 1969, 305-315): the
+ * arithmetic-geometric mean of 1 and kc carries a and b along, converging quadratically, and
+ * every quantity stays positive, so the roundings do not cancel. The iteration stops once the
+ * means agree to 2^-28, where the next step leaves a relative error below 2^-58.
+ */
+double cel_pi(double kc, double p) {
+    p = std::sqrt(p);
+    double a = 1.0;
+    double b = 1.0 / p;
+    double e = kc;
+    double em = 1.0;
+    for (int i = 0; i < 40; ++i) {
+        double f = a;
+        a += b / p;
+        double g = e / p;
+        b = 2.0 * std::fma(f, g, b);
+        p += g;
+        g = em;
+        em += kc;
+        if (std::fabs(g - kc) <= 0x1p-28 * g) {
+            break;
+        }
+        kc = 2.0 * std::sqrt(e);
+        e = kc * em;
+    }
+    return 0.5 * kPiDd.hi * std::fma(a, em, b) / (em * (em + p));
+}
+
+} // namespace
+
 double elliptic_pi(double n, double m) {
     if (std::isnan(n) || std::isnan(m) || m > 1 || n == 1) {
         return n == 1 && !(m > 1) ? kInf : kNan;
     }
+    if (n < 1 && m < 1 && std::isfinite(n) && std::isfinite(m)) {
+        return cel_pi(std::sqrt(1.0 - m), 1.0 - n);
+    }
+    // Infinite arguments and m = 1: Carlson's forms give the limits.
     double y = to_double(two_sum(1.0, -m));
     if (n < -1 && m < 0 && 4.0 * m <= n) {
         // Carlson's transformation with the distinguished argument 0 (DLMF 19.21.12 as x -> 0,
@@ -902,7 +941,7 @@ double elliptic_pi_incomplete(double n, double phi, double m) {
         return p == 0 ? kInf : kNan;
     }
     double value =
-        s * carlson_rf(c * c, y, 1.0) + n * s * s * s * rj_accurate(c * c, y, 1.0, p) / 3.0;
+        s * carlson_rf(c * c, y, 1.0) + n * s * s * s * carlson_rj(c * c, y, 1.0, p) / 3.0;
     if (s == 0) {
         value = r;
     }

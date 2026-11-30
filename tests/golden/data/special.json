@@ -897,32 +897,32 @@
  "elliptic_pi": {
   "head": [
    {
-    "float": "0x1.daa4a35759e4bp+0"
+    "float": "0x1.daa4a35759e4ap+0"
    },
    {
-    "float": "0x1.daa4ef5b7c3efp+0"
+    "float": "0x1.daa4ef5b7c3edp+0"
    },
    {
     "float": "0x1.daa53b5fc13aap+0"
    },
    {
-    "float": "0x1.daa5876428d7ep+0"
+    "float": "0x1.daa5876428d7cp+0"
    },
    {
-    "float": "0x1.daa5d368b316dp+0"
+    "float": "0x1.daa5d368b316bp+0"
    },
    {
-    "float": "0x1.daa61f6d5ff78p+0"
+    "float": "0x1.daa61f6d5ff75p+0"
    },
    {
     "float": "0x1.daa66b722f7a0p+0"
    },
    {
-    "float": "0x1.daa6b777219e9p+0"
+    "float": "0x1.daa6b777219e7p+0"
    }
   ],
   "ndarray": "float64",
-  "sha256": "bfa2533d7afe8f7c1e8542d88e8530e3e34b6f4a8e4c243cf98cba5490865be6",
+  "sha256": "e3381e0715740e0089d854de47bf6493c155853d4a15346307e4b1b5e629e71a",
   "shape": [
    200000
   ]

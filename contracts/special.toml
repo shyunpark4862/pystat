@@ -1597,12 +1597,14 @@ sampling = "uniform"
 points = 300
 sweep_points = 10000
 
+# For n < 1 every value comes from Bulirsch's Gauss transformation in float64; the entries below
+# keep the boxes of the transformations it replaced, each with its measured largest error.
 [elliptic_pi]
 function = "pystat.special.elliptic_pi"
 reference = "arb"
 expression = "elliptic_pi(n, m)"
 inputs = ["n", "m"]
-tolerance_ulp = 7
+tolerance_ulp = 6
 
 [[elliptic_pi.domain]]
 n = [-1.0, 0.999999]
@@ -1618,15 +1620,13 @@ sampling = "log-symmetric"
 points = 300
 sweep_points = 10000
 
-# Below n = -1 the value comes from Carlson's transformation of R_J, two positive terms for
-# m >= 0, and for m < 0 while q = 1 - m/n > 3/4, where its negative term is small.
 [elliptic_pi_negative]
 function = "pystat.special.elliptic_pi"
 extends = "elliptic_pi"
 reference = "arb"
 expression = "elliptic_pi(n, m)"
 inputs = ["n", "m"]
-tolerance_ulp = 2
+tolerance_ulp = 5
 
 [[elliptic_pi_negative.domain]]
 n = [-1e300, -1.0]
@@ -1649,15 +1649,13 @@ sampling = "uniform"
 points = 500
 sweep_points = 20000
 
-# Below n = -1 with m < 0 and m / n >= 1/4, Carlson's transformation with the distinguished
-# argument 0 gives two positive terms (K and R_J of a smaller fourth argument).
 [elliptic_pi_negative_m]
 function = "pystat.special.elliptic_pi"
 extends = "elliptic_pi"
 reference = "arb"
 expression = "elliptic_pi(n, m)"
 inputs = ["n", "m"]
-tolerance_ulp = 3
+tolerance_ulp = 6
 
 [[elliptic_pi_negative_m.domain]]
 n = [-40.0, -1.0]

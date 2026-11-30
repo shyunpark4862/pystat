@@ -404,14 +404,14 @@ function. Functions are added in dependency order; each section is written when 
   `m′ = −m/(1 − m)`, `1 − m′ = 1/(1 − m)`, with the rounding of `1 − m` applied to first order.
   With `phi`: φ = kπ + r (r formed with
   π in double-double), `F = sin r R_F(cos² r, cos² r + (1 − m) sin² r, 1) + 2k K`, and likewise
-  E with R_D and Π with R_J. Π(n | m) for n > 1 is the principal value. For n < 0 the two terms
-  of `R_F + (n/3) R_J(0, 1 − m, 1, 1 − n)` cancel as n falls below −1; Carlson's transformation
-  of R_J (DLMF 19.21.12) with the distinguished argument 1 and `q = 1 − m/n` gives
-  `Π = −m/(3n) R_J(0, 1 − m, 1, q) + π / (2 √((1 − n) q))`, two positive terms for m ≥ 0, used
-  for m ≥ 0 and, for m < 0, while q > 3/4. For m < 0 below that, the distinguished argument 0
-  (DLMF 19.21.12 as x → 0, where the R_C term vanishes) gives
-  `Π = (K(m) − (n/3) q′ R_J(0, 1 − m, 1, q′)) / (1 − n)`, `q′ = (1 − m)/(1 − n)`, two positive
-  terms for every m.
+  E with R_D and Π with R_J (the float64 duplication of R_J; its principal value for
+  n sin² r > 1). The complete Π(n | m) for n < 1 and m < 1 is Bulirsch's `cel(k_c, 1 − n, 1, 1)`,
+  `k_c = √(1 − m)`, by his Gauss transformation in float64 (Numer. Math. 13, 1969): the
+  arithmetic-geometric mean of 1 and k_c carries two more sequences along, converging
+  quadratically, with every quantity positive; the iteration stops once the means agree to 2⁻²⁸,
+  where the next step leaves 2⁻⁵⁸. Π(n | m) for n > 1 is the principal value
+  `R_F + (n/3) R_J(0, 1 − m, 1, 1 − n)`; infinite arguments and m = 1 keep Carlson's forms, which
+  give the limits.
 - Incomplete E above m = 0.999: DLMF 19.25.10 scaled by sin² r,
   `E = (1 − m) s R_F(c², y, 1) + m (1 − m) s³ R_D(c², 1, y) / 3 + m s c / √y` with s = sin r,
   c = cos r, y = c² + (1 − m) s², three non-negative terms; the usual form cancels near
