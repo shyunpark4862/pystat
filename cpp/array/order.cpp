@@ -10,6 +10,7 @@
 #include "array/order.hpp"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <complex>
@@ -27,6 +28,7 @@
 #include "array/string_heap.hpp"
 #include "array/string_kernels.hpp"
 #include "base/error.hpp"
+#include "base/thread_pool.hpp"
 
 namespace pyst {
 
@@ -324,15 +326,57 @@ NDArray searchsorted_numeric(const NDArray& sorted, const NDArray& values, bool 
     visit_numeric(*joint, [&]<class T>() {
         const T* a = reinterpret_cast<const T*>(s.data());
         const T* q = reinterpret_cast<const T*>(v.data());
-        std::int64_t n = s.size();
-        for (std::int64_t i = 0; i < v.size(); ++i) {
-            T value = q[i];
-            const T* pos = right ? std::upper_bound(a, a + n, value,
-                                                    [](T x, T y) { return before(x, y, false); })
-                                 : std::lower_bound(a, a + n, value,
-                                                    [](T x, T y) { return before(x, y, false); });
-            o[i] = pos - a;
-        }
+        const std::int64_t n = s.size(), count = v.size();
+        // Whether a sorted element x lies before the position of value y: x < y on the left
+        // side, x <= y on the right.
+        auto below = [right](T x, T y) {
+            if constexpr (std::is_floating_point_v<T>) {
+                // nan sorts last: before a nan value comes every number, and on the right side
+                // every nan as well.
+                return right ? (x <= y) | (y != y) : (x < y) | ((y != y) & (x == x));
+            } else if constexpr (std::is_integral_v<T>) {
+                return right ? x <= y : x < y;
+            } else {
+                return right ? !before(y, x, false) : before(x, y, false);
+            }
+        };
+        // Branch-free binary searches, eight values side by side so that their loads overlap;
+        // each search halves the same lengths, whatever the value. Values are independent, so
+        // blocks of them run in parallel.
+        auto search = [&](std::int64_t begin, std::int64_t end) {
+            std::int64_t i = begin;
+            for (; i + 8 <= end && n > 0; i += 8) {
+                std::array<std::int64_t, 8> base{};
+                std::int64_t len = n;
+                while (len > 1) {
+                    const std::int64_t half = len / 2;
+                    for (std::size_t u = 0; u < 8; ++u) {
+                        base[u] += below(a[base[u] + half - 1], q[i + static_cast<std::int64_t>(u)])
+                                       ? half
+                                       : 0;
+                    }
+                    len -= half;
+                }
+                for (std::size_t u = 0; u < 8; ++u) {
+                    const auto k = i + static_cast<std::int64_t>(u);
+                    o[k] = base[u] + (below(a[base[u]], q[k]) ? 1 : 0);
+                }
+            }
+            for (; i < end; ++i) {
+                const T* pos = right
+                                   ? std::upper_bound(a, a + n, q[i],
+                                                      [](T x, T y) { return before(x, y, false); })
+                                   : std::lower_bound(a, a + n, q[i],
+                                                      [](T x, T y) { return before(x, y, false); });
+                o[i] = pos - a;
+            }
+        };
+        const std::int64_t steps = std::bit_width(static_cast<std::uint64_t>(n)) + 1;
+        const std::int64_t per = std::max<std::int64_t>(64, kBlockElements / steps);
+        parallel_blocks(
+            count, per,
+            [&](std::int64_t, std::int64_t begin, std::int64_t end) { search(begin, end); },
+            std::max<std::int64_t>(per, kSerialElements / steps));
     });
     return out;
 }

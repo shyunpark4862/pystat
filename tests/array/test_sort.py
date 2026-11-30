@@ -690,3 +690,20 @@ def test_histogram_counts_values_at_and_beside_edges(bounds, bins):
         np.minimum(np.searchsorted(e, x, side="right") - 1, bins - 1), minlength=bins
     )
     assert counts.to_numpy().tolist() == expected.tolist()
+
+
+@pytest.mark.parametrize("dtype", ["float64", "float32", "int64", "int32", "uint8"])
+@pytest.mark.parametrize("n", [0, 1, 2, 7, 8, 9, 100, 5000])
+def test_searchsorted_against_numpy(dtype, n):
+    g = np.random.default_rng(n)
+    if dtype.startswith("float"):
+        a = np.sort(np.concatenate([np.round(g.uniform(-2, 2, n), 1), [np.nan] * (n // 7)]))
+        v = np.concatenate([np.round(g.uniform(-3, 3, 37), 1), [np.nan, -0.0, 0.0, np.inf]])
+    else:
+        a = np.sort(g.integers(0, 50, n)).astype(dtype)
+        v = g.integers(0, 60, 37).astype(dtype)
+    a = a.astype(dtype)
+    v = v.astype(dtype)
+    for side in ("left", "right"):
+        got = pyst.searchsorted(pyst.asarray(a), pyst.asarray(v), side=side).to_numpy()
+        assert got.tolist() == np.searchsorted(a, v, side=side).tolist()
