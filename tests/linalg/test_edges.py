@@ -157,35 +157,71 @@ def test_non_finite_propagates_where_nothing_is_factored():
     assert np.array_equal(x[:, 0], [1.0, 2.0]) and np.isnan(x[0, 1])
 
 
-def test_views(rng):
-    # Transposed and strided pystat views give the results of their contiguous copies.
-    base = rng.standard_normal((8, 8)) + 8 * np.eye(8)
+def _values(x):
+    return x.to_numpy() if hasattr(x, "to_numpy") else np.asarray(x)
+
+
+@pytest.mark.parametrize("n", [8, 40])
+def test_views(rng, n):
+    # Strided and reversed views give the bits of their contiguous copies. A column-major view
+    # (a transposed C-order matrix) is factored as it lies where that is faster, which may round
+    # differently (conventions section 8): its results meet the backward-error contracts and agree
+    # with those of the copy within the forward error the contracts imply, 2 n eps cond_1(a)
+    # relative to the largest entry. Kernels that copy it into the same column-major buffer as a
+    # C-order matrix (qr, lu, the tall svd) keep the bits.
+    eps = np.finfo(np.float64).eps
+    base = rng.standard_normal((n, n)) + n * np.eye(n)
     spd = base @ base.T
-    for view, dense in (
-        (arr(base).T, base.T),
-        (arr(np.repeat(base, 2, axis=1))[:, ::2], base),
-        (arr(spd)[::-1, ::-1], spd[::-1, ::-1]),
+    b = arr(np.ones(n))
+    same = (
+        lambda m: L.svd(m).s,
+        lambda m: L.eig(m).w,
+        lambda m: L.qr(m).r,
+        lambda m: L.lu(m).u,
+        L.expm,
+        lambda m: L.matrix_norm(m, ord=1),
+    )
+    layout = {
+        "solve": lambda m: L.solve(m, b),
+        "solve transpose": lambda m: L.solve(m, b, transpose=True),
+        "solve lower": lambda m: L.solve(m, b, structure="lower"),
+        "solve upper": lambda m: L.solve(m, b, structure="upper", transpose=True),
+        "inv": L.inv,
+        "det": L.det,
+    }
+    spd_layout = {
+        "solve positive_definite": lambda m: L.solve(m, b, structure="positive_definite"),
+        "solve symmetric": lambda m: L.solve(m, b, structure="symmetric"),
+        "inv positive_definite": lambda m: L.inv(m, structure="positive_definite"),
+        "cholesky": L.cholesky,
+        "cholesky upper": lambda m: L.cholesky(m, output="upper"),
+    }
+    for view, dense, fortran, functions in (
+        (arr(base).T, base.T, True, layout),
+        (arr(np.repeat(base, 2, axis=1))[:, ::2], base, False, layout),
+        (arr(spd)[::-1, ::-1], spd[::-1, ::-1], False, spd_layout),
+        (arr(spd).T, spd.T, True, spd_layout),
     ):
         copy = arr(np.ascontiguousarray(dense))
-        b = arr(np.ones(8))
-        for f in (
-            lambda m, b=b: L.solve(m, b),
-            lambda m, b=b: L.solve(m, b, structure="lower"),
-            L.inv,
-            L.det,
-            lambda m: L.svd(m).s,
-            lambda m: L.eig(m).w,
-            lambda m: L.qr(m).r,
-            lambda m: L.lu(m).u,
-            L.expm,
-            lambda m: L.matrix_norm(m, ord=1),
-        ):
-            got, ref = f(view), f(copy)
-            if hasattr(got, "to_numpy"):
-                got, ref = got.to_numpy(), ref.to_numpy()
-            assert np.array_equal(got, ref)
-    c = arr(spd).T
-    assert np.array_equal(L.cholesky(c).to_numpy(), L.cholesky(arr(spd.T.copy())).to_numpy())
+        cond = np.linalg.cond(dense, 1)
+        for f in same:
+            assert np.array_equal(_values(f(view)), _values(f(copy)))
+        for name, f in functions.items():
+            got, ref = _values(f(view)), _values(f(copy))
+            if not fortran:
+                assert np.array_equal(got, ref), name
+            else:
+                assert np.abs(got - ref).max() <= 2 * n * eps * cond * np.abs(ref).max(), name
+    # The backward errors of the column-major results.
+    a = arr(base).T
+    x = L.solve(a, b).to_numpy()
+    assert np.abs(base.T @ x - 1).max() <= n * eps * (
+        np.abs(base).sum(0).max() * np.abs(x).max() + 1
+    )
+    inverse = L.inv(a).to_numpy()
+    assert np.abs(inverse @ base.T - np.eye(n)).max() <= n * eps * np.abs(base).sum(0).max() * (
+        np.abs(inverse).sum(1).max()
+    )
 
 
 def test_conditioning_warnings():

@@ -238,9 +238,39 @@ void transpose_copy(const T* src, std::int64_t rows_, std::int64_t cols_, std::i
 }
 
 /**
+ * Whether `x` has exactly `shape` (at least two dimensions, both matrix sides above 1) and dtype
+ * `d`, and stores every matrix column-major (F order), the matrices following one another in C
+ * order of the batch: a transposed view of a C-order stack, as `.T` of a matrix gives. Such a
+ * stack read with the C-order offsets t m n holds matrix t column-major. Kernels may factor it
+ * as it lies, which can round differently from its C-order copy (conventions section 8).
+ */
+inline bool column_major(const NDArray& x, const Shape& shape, DType d) {
+    int nd = x.ndim();
+    bool floating = d == DType::Float32 || d == DType::Float64 || d == DType::Complex64 ||
+                    d == DType::Complex128;
+    if (!floating || x.dtype() != d || nd < 2 || x.shape() != shape) {
+        return false;
+    }
+    std::int64_t item = info(d).itemsize;
+    std::int64_t m = shape[static_cast<std::size_t>(nd - 2)];
+    std::int64_t n = shape[static_cast<std::size_t>(nd - 1)];
+    const Shape& st = x.strides();
+    bool f_order = m > 1 && n > 1 && st[static_cast<std::size_t>(nd - 2)] == item &&
+                   st[static_cast<std::size_t>(nd - 1)] == m * item;
+    std::int64_t count = 1;
+    std::int64_t step = m * n * item;
+    for (int i = nd - 3; i >= 0 && f_order; --i) {
+        auto k = static_cast<std::size_t>(i);
+        f_order = shape[k] == 1 || st[k] == step * count;
+        count *= shape[k];
+    }
+    return f_order;
+}
+
+/**
  * A C-contiguous copy of `x` broadcast to `shape` in dtype `d` (no copy when already so). A stack
- * of F-order matrices of dtype `d` (a transposed view, the matrices in C order of the batch) is
- * copied by the tiled transpose, several times faster than the strided cast.
+ * of F-order matrices of dtype `d` (column_major) is copied by the tiled transpose, several times
+ * faster than the strided cast.
  */
 inline NDArray contiguous(const NDArray& x, const Shape& shape, DType d) {
     NDArray view = x.with_geometry(x.offset(), shape, broadcast_strides(x, shape));
@@ -248,58 +278,49 @@ inline NDArray contiguous(const NDArray& x, const Shape& shape, DType d) {
         return view;
     }
     NDArray out = NDArray::allocate(d, shape);
-    int nd = x.ndim();
-    bool floating = d == DType::Float32 || d == DType::Float64 || d == DType::Complex64 ||
-                    d == DType::Complex128;
-    if (floating && x.dtype() == d && nd >= 2 && x.shape() == shape) {
-        std::int64_t item = info(d).itemsize;
+    if (column_major(x, shape, d)) {
+        int nd = x.ndim();
         std::int64_t m = shape[static_cast<std::size_t>(nd - 2)];
         std::int64_t n = shape[static_cast<std::size_t>(nd - 1)];
-        const Shape& st = x.strides();
-        bool f_order = m > 1 && n > 1 && st[static_cast<std::size_t>(nd - 2)] == item &&
-                       st[static_cast<std::size_t>(nd - 1)] == m * item;
-        std::int64_t count = 1;
-        std::int64_t step = m * n * item;
-        for (int i = nd - 3; i >= 0 && f_order; --i) {
-            auto k = static_cast<std::size_t>(i);
-            f_order = shape[k] == 1 || st[k] == step * count;
-            count *= shape[k];
-        }
-        if (f_order) {
-            visit_float(d, [&]<class T>() {
-                // Matrix t read row-major is its transpose, n x m.
-                const T* src = reinterpret_cast<const T*>(x.data());
-                T* dst = reinterpret_cast<T*>(out.data());
-                for (std::int64_t t = 0; t < count; ++t) {
-                    transpose_copy(src + t * m * n, n, m, m, dst + t * m * n, n);
-                }
-            });
-            return out;
-        }
+        std::int64_t count = x.size() / (m * n);
+        visit_float(d, [&]<class T>() {
+            // Matrix t read row-major is its transpose, n x m.
+            const T* src = reinterpret_cast<const T*>(x.data());
+            T* dst = reinterpret_cast<T*>(out.data());
+            for (std::int64_t t = 0; t < count; ++t) {
+                transpose_copy(src + t * m * n, n, m, m, dst + t * m * n, n);
+            }
+        });
+        return out;
     }
     WarningFlags ignored;
     cast_into(view, out, ignored);
     return out;
 }
 
-/** Matrix t of a C-contiguous stack of m x n matrices, copied to a column-major buffer. */
+/**
+ * Matrix t of a stack of m x n matrices, copied to a column-major buffer: transposed from a
+ * C-contiguous stack, copied as it is from a column-major one (`columns`, see column_major).
+ */
 template <class T>
-void load(const NDArray& stack, std::int64_t t, std::int64_t m, std::int64_t n, std::vector<T>& w) {
+void load(const NDArray& stack, std::int64_t t, std::int64_t m, std::int64_t n, std::vector<T>& w,
+          bool columns = false) {
     const T* src = reinterpret_cast<const T*>(stack.data()) + t * m * n;
     w.resize(static_cast<std::size_t>(m * n));
-    if (m == 1 || n == 1) {
+    if (columns || m == 1 || n == 1) {
         std::copy(src, src + m * n, w.begin());
         return;
     }
     transpose_copy(src, m, n, n, w.data(), m);
 }
 
-/** Matrix t of a C-contiguous stack of n x n matrices, copied as it is: read column-major it is
- * the transpose. */
+/** Matrix t of a stack of m x n matrices, copied as it lies: read column-major it is the
+ * transpose of a C-order matrix, or the matrix itself from a column-major stack. */
 template <class T>
-void load_transposed(const NDArray& stack, std::int64_t t, std::int64_t n, std::vector<T>& w) {
-    const T* src = reinterpret_cast<const T*>(stack.data()) + t * n * n;
-    w.assign(src, src + n * n);
+void load_transposed(const NDArray& stack, std::int64_t t, std::int64_t m, std::int64_t n,
+                     std::vector<T>& w) {
+    const T* src = reinterpret_cast<const T*>(stack.data()) + t * m * n;
+    w.assign(src, src + m * n);
 }
 
 // Workspace slots of linalg's own kernels; the LAPACK wrappers of lapack.hpp hold slots 1 to 4.
@@ -379,6 +400,25 @@ Real<T> upper_symmetric_norm(const T* w, std::int64_t n) {
         const T* col = w + j * n;
         Real<T> s = 0;
         for (std::int64_t i = 0; i < j; ++i) {
+            Real<T> v = std::abs(col[i]);
+            s += v;
+            sums[static_cast<std::size_t>(i)] += v;
+        }
+        sums[static_cast<std::size_t>(j)] += s + std::abs(col[j]);
+    }
+    return n == 0 ? Real<T>(0) : *std::max_element(sums.data(), sums.data() + n);
+}
+
+/** The 1-norm (equal to the infinity norm) of the symmetric or Hermitian matrix whose lower
+ * triangle a column-major n x n buffer holds: one pass in memory order. */
+template <class T>
+Real<T> lower_symmetric_norm(const T* w, std::int64_t n) {
+    auto sums = row_sums<Real<T>>(n);
+    std::fill_n(sums.data(), std::max<std::int64_t>(n, 1), Real<T>(0));
+    for (std::int64_t j = 0; j < n; ++j) {
+        const T* col = w + j * n;
+        Real<T> s = 0;
+        for (std::int64_t i = j + 1; i < n; ++i) {
             Real<T> v = std::abs(col[i]);
             s += v;
             sums[static_cast<std::size_t>(i)] += v;
@@ -476,6 +516,31 @@ void mirror_upper(T* w, std::int64_t n, bool hermitian) {
                 for (std::int64_t j = std::max(j0, i + 1); j < j1; ++j) {
                     T v = w[i + j * n];
                     out[j] = hermitian ? conj_of(v) : v;
+                }
+            }
+        }
+    }
+    if (hermitian) {
+        for (std::int64_t j = 0; j < n; ++j) {
+            w[j + j * n] = T(std::real(w[j + j * n]));
+        }
+    }
+}
+
+/** Mirror the lower triangle of a column-major n x n matrix into the upper one (conjugated with
+ * `hermitian`, whose diagonal then becomes real), tile by tile as mirror_upper. */
+template <class T>
+void mirror_lower(T* w, std::int64_t n, bool hermitian) {
+    for (std::int64_t j0 = 0; j0 < n; j0 += kTransposeTile) {
+        std::int64_t j1 = std::min(n, j0 + kTransposeTile);
+        for (std::int64_t i0 = 0; i0 <= j0; i0 += kTransposeTile) {
+            std::int64_t i1 = std::min(n, i0 + kTransposeTile);
+            // Upper tile (rows i0..i1, columns j0..j1) from the lower tile (j0..j1, i0..i1).
+            for (std::int64_t i = i0; i < i1; ++i) {
+                const T* col = w + i * n;
+                for (std::int64_t j = std::max(j0, i + 1); j < j1; ++j) {
+                    T v = col[j];
+                    w[i + j * n] = hermitian ? conj_of(v) : v;
                 }
             }
         }

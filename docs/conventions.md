@@ -306,6 +306,11 @@ result type never depends on input shape: scalars give scalars, arrays give arra
 | 2 | Same as level 1 for any thread count | default; a documented exception is allowed only where it costs at least 5% |
 | 3 | Same bits across machines or compilers | not promised |
 
+- "Same input" means the same values in the same memory layout. The same values in another
+  layout (an F-order matrix, a transposed or strided view, against its C-order copy) may be
+  computed by another path where that is faster, for example factored as they lie, and then
+  round differently; every accuracy contract holds for each layout, and each layout is
+  bit-identical across thread counts on its own.
 - Reductions split the data into blocks whose size depends on the data, not on the thread count.
   Blocks are handed out dynamically and combined in a fixed order. Work whose blocks are
   independent (each block writes its own results and nothing is combined) may size its blocks by

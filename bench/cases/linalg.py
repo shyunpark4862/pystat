@@ -662,6 +662,38 @@ def _layout_cases():
             lambda d: lambda: sl.solve(d[0], d[1], **G),
         ),
         _case(
+            "solve positive_definite F-order",
+            LARGE_SIDES,
+            _f_order(_spd),
+            lambda d: lambda: L.solve(d[2], d[3], structure="positive_definite"),
+            None,
+            lambda d: lambda: sl.solve(d[0], d[1], assume_a="pos", **F),
+        ),
+        _case(
+            "inv F-order",
+            SIDES,
+            _f_order(_general),
+            lambda d: lambda: L.inv(d[2]),
+            lambda d: lambda: np.linalg.inv(d[0]),
+            lambda d: lambda: sl.inv(d[0], **G),
+        ),
+        _case(
+            "det F-order",
+            SIDES,
+            _f_order(_general),
+            lambda d: lambda: L.det(d[2]),
+            lambda d: lambda: np.linalg.det(d[0]),
+            lambda d: lambda: sl.det(d[0], **F),
+        ),
+        _case(
+            "lu F-order",
+            SIDES,
+            _f_order(_general),
+            lambda d: lambda: L.lu(d[2]),
+            None,
+            lambda d: lambda: sl.lu(d[0], p_indices=True, **F),
+        ),
+        _case(
             "cholesky F-order",
             LARGE_SIDES,
             _f_order(_spd),
@@ -1328,6 +1360,10 @@ def _compares():
     )
     table = {
         "lu": (
+            _invariant(_arrays, lambda o: (o[1], o[2], np.argsort(o[0]))),
+            "scipy returns the inverse permutation first; it is inverted",
+        ),
+        "lu F-order": (
             _invariant(_arrays, lambda o: (o[1], o[2], np.argsort(o[0]))),
             "scipy returns the inverse permutation first; it is inverted",
         ),

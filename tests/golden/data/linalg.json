@@ -114,6 +114,40 @@
    20
   ]
  },
+ "cholesky F-order upper": {
+  "head": [
+   {
+    "float": "0x1.2b429ad5bbb8ap+2"
+   },
+   {
+    "float": "0x1.63b132b6dc656p-6"
+   },
+   {
+    "float": "-0x1.532c62c6e154cp-3"
+   },
+   {
+    "float": "-0x1.e151012280cd7p-5"
+   },
+   {
+    "float": "0x1.410ea52f66f9bp-8"
+   },
+   {
+    "float": "0x1.e897b6313addfp-10"
+   },
+   {
+    "float": "0x1.4fd006a20fa90p-6"
+   },
+   {
+    "float": "-0x1.ad8831929b9e6p-3"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "68f01d16d6c87db48f5002a4fde2e7c36d3d9494570ed6ac97effa807aa43321",
+  "shape": [
+   20,
+   20
+  ]
+ },
  "cholesky pivoted": {
   "CholeskyPivoted": [
    {
@@ -634,6 +668,26 @@
   ]
  },
  "det": {
+  "ndarray": "float64",
+  "shape": [
+   4
+  ],
+  "values": [
+   {
+    "float": "0x1.c360740ca13e3p-9"
+   },
+   {
+    "float": "0x1.76daf9e29c992p-6"
+   },
+   {
+    "float": "0x1.1f5b5579ccbc8p-7"
+   },
+   {
+    "float": "-0x1.928e98aef0bc4p-9"
+   }
+  ]
+ },
+ "det F-order": {
   "ndarray": "float64",
   "shape": [
    4
@@ -2084,6 +2138,131 @@
    20
   ]
  },
+ "inv F-order": {
+  "head": [
+   {
+    "float": "-0x1.321bea5efd66ap-3"
+   },
+   {
+    "float": "-0x1.2d05a92649130p+0"
+   },
+   {
+    "float": "0x1.41ec5c7d5f8f8p-2"
+   },
+   {
+    "float": "0x1.bf5077116f12dp-1"
+   },
+   {
+    "float": "0x1.251fa4738dac9p-2"
+   },
+   {
+    "float": "0x1.0a0fb2e526d9bp+1"
+   },
+   {
+    "float": "-0x1.be9b42a98aa0fp+1"
+   },
+   {
+    "float": "-0x1.5f1ac78386092p-4"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "b56fad23ade4d66ed5469610b5da2e7fa742efd3e9a44edf824d5e9edcc2ea87",
+  "shape": [
+   4,
+   20,
+   20
+  ]
+ },
+ "inv F-order hermitian": {
+  "head": [
+   {
+    "complex": [
+     {
+      "float": "-0x1.959a9e81b90f0p+5"
+     },
+     {
+      "float": "-0x0.0p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.d6bf3ba89fd05p+2"
+     },
+     {
+      "float": "-0x1.4093e5b11c014p+4"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.c0b85ffdc5a12p+2"
+     },
+     {
+      "float": "0x1.c27eb916bcc35p+4"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.796c44cb1b263p+5"
+     },
+     {
+      "float": "-0x1.27879a40c2af3p+4"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.93ca95577f1c6p+2"
+     },
+     {
+      "float": "-0x1.6667d81609e76p+4"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.63f79c8be1dfcp+5"
+     },
+     {
+      "float": "0x1.3dba1c96886fap+4"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.674584239d401p+3"
+     },
+     {
+      "float": "0x1.2f9859ed94773p+4"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.d2009a0c67a1dp+4"
+     },
+     {
+      "float": "-0x1.900dd301f1382p+3"
+     }
+    ]
+   }
+  ],
+  "ndarray": "complex128",
+  "sha256": "48a1a63d4bc95fbbe245f265e44546eae60a9745cdd84fc50c94c959f942d081",
+  "shape": [
+   20,
+   20
+  ]
+ },
  "inv positive definite": {
   "head": [
    {
@@ -2596,6 +2775,23 @@
    },
    {
     "int": "20"
+   }
+  ]
+ },
+ "logdet F-order complex": {
+  "LogDet": [
+   {
+    "complex": [
+     {
+      "float": "0x1.633062f1a43ccp-1"
+     },
+     {
+      "float": "-0x1.70c2d9173e062p-1"
+     }
+    ]
+   },
+   {
+    "float": "0x1.6573d1b5cb3bdp+1"
    }
   ]
  },
@@ -5556,6 +5752,1098 @@
    4,
    20,
    3
+  ]
+ },
+ "solve F-order": {
+  "head": [
+   {
+    "float": "-0x1.44f9cc3732f81p-4"
+   },
+   {
+    "float": "0x1.4bbd1800b9f66p+0"
+   },
+   {
+    "float": "0x1.1abe90987173ep+2"
+   },
+   {
+    "float": "-0x1.3be394051d0cep+0"
+   },
+   {
+    "float": "-0x1.2e42bada89b24p+0"
+   },
+   {
+    "float": "-0x1.5b059355b7e41p+2"
+   },
+   {
+    "float": "0x1.fffe246704d1bp+0"
+   },
+   {
+    "float": "0x1.20c1541b85e7dp+1"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "212c1439c40e53dc5e0fd7d6570a0bae2b1304634d33dea2645328f8d2401adc",
+  "shape": [
+   4,
+   20,
+   3
+  ]
+ },
+ "solve F-order complex transpose": {
+  "ndarray": "complex128",
+  "shape": [
+   20,
+   3
+  ],
+  "values": [
+   {
+    "complex": [
+     {
+      "float": "0x1.edd93b4a8438ap-3"
+     },
+     {
+      "float": "0x1.7cd6867550f92p-4"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.6913b6b78c877p+0"
+     },
+     {
+      "float": "-0x1.6c7d7d718a630p-2"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.9b04dc1dba902p+0"
+     },
+     {
+      "float": "-0x1.22e7e8ff52250p-1"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.57a530c822315p-2"
+     },
+     {
+      "float": "-0x1.b3cf85361d14dp-4"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.1fc0e55d1c890p+0"
+     },
+     {
+      "float": "-0x1.01289cb4bfbe3p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.379dd711c0422p+0"
+     },
+     {
+      "float": "-0x1.ae2ea44ac9a57p-1"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.df78fa355c11dp-2"
+     },
+     {
+      "float": "-0x1.f8cacc610287ep-4"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.c7a460d19ca3fp-1"
+     },
+     {
+      "float": "0x1.82a70b516690ap-2"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0b38bfb8b9747p+0"
+     },
+     {
+      "float": "0x1.2d366f4f9e002p-2"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.e69f0967b5acdp-3"
+     },
+     {
+      "float": "-0x1.cd33ba4c81d9ap-2"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.246b99ff57d07p-1"
+     },
+     {
+      "float": "0x1.6b5ba86c91affp-1"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.09a8d5cbc27cbp+0"
+     },
+     {
+      "float": "0x1.1dc7bfb49da41p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.13db7f0ba620cp-2"
+     },
+     {
+      "float": "0x1.027e465f78cc3p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.dedeeb0fe420cp-2"
+     },
+     {
+      "float": "-0x1.3fc95706e937bp-1"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.5dfdae19d9279p-2"
+     },
+     {
+      "float": "-0x1.03927722fc5b5p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.80c3456ba76c5p-2"
+     },
+     {
+      "float": "0x1.52164b17a7bddp-2"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.195f68385fcdap-1"
+     },
+     {
+      "float": "0x1.700a1a015edb0p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.4497bb4e2eb8dp-2"
+     },
+     {
+      "float": "-0x1.d734f34e43c64p-2"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.939fa650f080fp-6"
+     },
+     {
+      "float": "-0x1.71694132d476bp-4"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.2903b8edea343p-1"
+     },
+     {
+      "float": "-0x1.9ada61432106bp-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.05cc665513eb2p-1"
+     },
+     {
+      "float": "0x1.ef8b34d918925p-6"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.17b30914c5101p-1"
+     },
+     {
+      "float": "-0x1.d1969deed9a92p-2"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.7f60510729c39p-1"
+     },
+     {
+      "float": "-0x1.ea579029f9751p-2"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.fa60146872341p-2"
+     },
+     {
+      "float": "-0x1.150283631e222p-1"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.502c7b16c57ddp-2"
+     },
+     {
+      "float": "0x1.33266b0878ab0p-5"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.20909da8d8029p+0"
+     },
+     {
+      "float": "-0x1.4ec8c1e3e40f5p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.bbb27dfdb2e06p-1"
+     },
+     {
+      "float": "0x1.3c7dc7d9b37fbp-2"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.4d8b23f91bc1ep-2"
+     },
+     {
+      "float": "0x1.a548ded7e4a36p-6"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.6add24f988cfep-4"
+     },
+     {
+      "float": "0x1.dc72f2a19ae09p-2"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.e1d4d46e264edp-2"
+     },
+     {
+      "float": "0x1.5c6d2087230f5p-2"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.6bdfba53b9ec2p-4"
+     },
+     {
+      "float": "0x1.53e40758b8f21p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.ca4b3d544e9fcp-1"
+     },
+     {
+      "float": "-0x1.a4ea9b86e07f1p-4"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.2a921d41e6818p+0"
+     },
+     {
+      "float": "-0x1.46ae50c83f6fcp-6"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.8944fa4318395p-3"
+     },
+     {
+      "float": "0x1.3cc9a4f5efb34p-2"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.db293c69b993dp-5"
+     },
+     {
+      "float": "-0x1.6a0fdc3d03da2p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0642e119813fep-1"
+     },
+     {
+      "float": "-0x1.a19bb4d620e50p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.8faa3e69dcd04p-2"
+     },
+     {
+      "float": "0x1.47aa27feccc38p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.04c7d6af172f8p+0"
+     },
+     {
+      "float": "0x1.33916b3dc39fbp-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.18e23cd90eb53p+0"
+     },
+     {
+      "float": "0x1.d0edcb3409df6p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.4a108019f3d98p-3"
+     },
+     {
+      "float": "0x1.b81af06c073cap-2"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.bc20f4141f7e4p-2"
+     },
+     {
+      "float": "0x1.8988a8f5c1395p-2"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.d86ef49e221cap-1"
+     },
+     {
+      "float": "0x1.543c3c39f4e07p-2"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.0d5104c4e2decp-2"
+     },
+     {
+      "float": "0x1.78fbd6aa206f0p-4"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.6ca6045ae2731p-1"
+     },
+     {
+      "float": "-0x1.1dfc9b4e262ffp-1"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.213f0105b1dabp-1"
+     },
+     {
+      "float": "-0x1.cfbdc48428537p-1"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.119b6ea1e292cp-8"
+     },
+     {
+      "float": "-0x1.f4fc08e4e6cbap-6"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.539ead9b7b174p-2"
+     },
+     {
+      "float": "0x1.109510f0539acp+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.57ee9f5e67221p-1"
+     },
+     {
+      "float": "0x1.6c401ce40e52fp-2"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.0f98b6f40ebadp-3"
+     },
+     {
+      "float": "-0x1.9c5e4377c6daap-4"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.1057d206cc47ap+0"
+     },
+     {
+      "float": "0x1.359ba0ac41547p+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.0654047ee7414p+0"
+     },
+     {
+      "float": "0x1.96915e0306f95p-1"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.5eb774796ecf4p-3"
+     },
+     {
+      "float": "0x1.aa4ffb1a0d2adp-2"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.9581284c18007p-2"
+     },
+     {
+      "float": "0x1.8a005053fb31cp+0"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.8d5e79ec6d0a6p-3"
+     },
+     {
+      "float": "0x1.2d0d28e82b339p+1"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.78ad88c5204a4p-5"
+     },
+     {
+      "float": "0x1.d3e4ec3d1e486p-3"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.62f41f200fb09p-1"
+     },
+     {
+      "float": "-0x1.a00f7911df7cap-2"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.5540bfb94c2e0p-1"
+     },
+     {
+      "float": "-0x1.f181fb593ee7fp-9"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "0x1.b1d272cf91ce7p-2"
+     },
+     {
+      "float": "-0x1.2060613eccabbp-1"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.2e6aa2b4fa89cp-1"
+     },
+     {
+      "float": "-0x1.d3202b7082210p-1"
+     }
+    ]
+   },
+   {
+    "complex": [
+     {
+      "float": "-0x1.420bee57be615p-1"
+     },
+     {
+      "float": "-0x1.24b1aa393669ep+0"
+     }
+    ]
+   }
+  ]
+ },
+ "solve F-order lower": {
+  "head": [
+   {
+    "float": "0x1.5239224c6c578p-1"
+   },
+   {
+    "float": "-0x1.0c230a0af4e1ep+1"
+   },
+   {
+    "float": "-0x1.1a919037e0d1fp+0"
+   },
+   {
+    "float": "0x1.3d7c8d0efa63cp-1"
+   },
+   {
+    "float": "0x1.fe5b46a86e697p+0"
+   },
+   {
+    "float": "0x1.e641574448722p-3"
+   },
+   {
+    "float": "0x1.c14140c0f23c3p+3"
+   },
+   {
+    "float": "0x1.6b839799b215bp+2"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "7298f3f2fa286c9cf99b9a2f968d0813c704692632653f429d932dd0b7a9d55e",
+  "shape": [
+   4,
+   20,
+   3
+  ]
+ },
+ "solve F-order positive definite": {
+  "ndarray": "float64",
+  "shape": [
+   20,
+   3
+  ],
+  "values": [
+   {
+    "float": "0x1.abb66572d985cp-8"
+   },
+   {
+    "float": "-0x1.4822d0d77f5eep-6"
+   },
+   {
+    "float": "-0x1.81bf6aaf5c040p-7"
+   },
+   {
+    "float": "0x1.6f4ad1a330622p-7"
+   },
+   {
+    "float": "0x1.31d51527a0643p-6"
+   },
+   {
+    "float": "-0x1.76708b08bd7b5p-9"
+   },
+   {
+    "float": "-0x1.3ba01608b24ddp-6"
+   },
+   {
+    "float": "-0x1.0a8470404b2edp-7"
+   },
+   {
+    "float": "-0x1.d8fcd064089e4p-9"
+   },
+   {
+    "float": "0x1.e5b52a8b98ed7p-7"
+   },
+   {
+    "float": "-0x1.8a9de8ce7d25ep-10"
+   },
+   {
+    "float": "0x1.6e103f5bef559p-6"
+   },
+   {
+    "float": "0x1.95225f1ab5d83p-8"
+   },
+   {
+    "float": "-0x1.7e165d6019631p-6"
+   },
+   {
+    "float": "-0x1.593a052a09936p-6"
+   },
+   {
+    "float": "0x1.8f843a09e1e2dp-9"
+   },
+   {
+    "float": "0x1.760c169895e75p-7"
+   },
+   {
+    "float": "0x1.508cde4e2fe20p-7"
+   },
+   {
+    "float": "0x1.595f9d3dafb75p-16"
+   },
+   {
+    "float": "-0x1.5fa6a3e85e27ep-6"
+   },
+   {
+    "float": "-0x1.7e5bf5455afc8p-6"
+   },
+   {
+    "float": "0x1.ad732182c71b7p-7"
+   },
+   {
+    "float": "-0x1.055fa72cccd19p-10"
+   },
+   {
+    "float": "-0x1.32ad9fa75744ep-6"
+   },
+   {
+    "float": "0x1.50386ea2aed60p-6"
+   },
+   {
+    "float": "0x1.c754308efe5a5p-9"
+   },
+   {
+    "float": "-0x1.7edd37d34fd94p-8"
+   },
+   {
+    "float": "-0x1.c213200749f9ep-8"
+   },
+   {
+    "float": "0x1.8a44ef24fbc81p-10"
+   },
+   {
+    "float": "-0x1.4af3afdaa59f4p-7"
+   },
+   {
+    "float": "0x1.2ffd1bfc31f28p-6"
+   },
+   {
+    "float": "0x1.351a485950470p-6"
+   },
+   {
+    "float": "0x1.2302e75446851p-6"
+   },
+   {
+    "float": "0x1.086266d343df6p-8"
+   },
+   {
+    "float": "-0x1.eb37583f07f42p-8"
+   },
+   {
+    "float": "0x1.9a754c29f70c3p-7"
+   },
+   {
+    "float": "-0x1.7f62bab8b4aa8p-7"
+   },
+   {
+    "float": "-0x1.52444b989b36ap-8"
+   },
+   {
+    "float": "-0x1.973ca824a66eep-7"
+   },
+   {
+    "float": "-0x1.84f6dfcd66ff5p-6"
+   },
+   {
+    "float": "-0x1.440a4f0063ad5p-6"
+   },
+   {
+    "float": "0x1.6145037ef1c13p-7"
+   },
+   {
+    "float": "-0x1.fb74aa8e5f6e4p-9"
+   },
+   {
+    "float": "-0x1.b049590866ea1p-7"
+   },
+   {
+    "float": "-0x1.82f8b6eb563bdp-6"
+   },
+   {
+    "float": "0x1.26f02ed67b0cap-6"
+   },
+   {
+    "float": "-0x1.6ccf8936f9224p-7"
+   },
+   {
+    "float": "-0x1.b956f5dc5c1d8p-8"
+   },
+   {
+    "float": "0x1.8479786317fcdp-6"
+   },
+   {
+    "float": "-0x1.7cd6df709c25cp-9"
+   },
+   {
+    "float": "0x1.88d0743527fc6p-7"
+   },
+   {
+    "float": "-0x1.064adc1dd6b9cp-6"
+   },
+   {
+    "float": "-0x1.9c77402c62445p-9"
+   },
+   {
+    "float": "-0x1.72192d19236c6p-6"
+   },
+   {
+    "float": "-0x1.eeb3b5f54de23p-7"
+   },
+   {
+    "float": "-0x1.21150d51ede2fp-6"
+   },
+   {
+    "float": "-0x1.75b8d0db76f43p-6"
+   },
+   {
+    "float": "-0x1.bb63bddf57b64p-8"
+   },
+   {
+    "float": "0x1.547e66e60e970p-7"
+   },
+   {
+    "float": "-0x1.e7fb6dda4477ap-7"
+   }
+  ]
+ },
+ "solve F-order small batch": {
+  "head": [
+   {
+    "float": "-0x1.c19e7a3ab1aa9p-7"
+   },
+   {
+    "float": "0x1.5de986842d62ep-7"
+   },
+   {
+    "float": "0x1.62ffe0843c114p-5"
+   },
+   {
+    "float": "0x1.ad5c239488156p-4"
+   },
+   {
+    "float": "0x1.e2d956f9a15f0p-7"
+   },
+   {
+    "float": "-0x1.4bcfd82e5061cp-5"
+   },
+   {
+    "float": "-0x1.094de4aaf4b7dp-3"
+   },
+   {
+    "float": "0x1.ab376792c4247p-4"
+   }
+  ],
+  "ndarray": "float64",
+  "sha256": "4300bcfb8b314bc6f106039984fb440a8ab1adc905d0723eced2f5d182d5d29a",
+  "shape": [
+   3000,
+   5,
+   1
+  ]
+ },
+ "solve F-order symmetric": {
+  "ndarray": "float64",
+  "shape": [
+   20,
+   3
+  ],
+  "values": [
+   {
+    "float": "0x1.e9a3876dbc471p-5"
+   },
+   {
+    "float": "-0x1.71c1363533ec6p-3"
+   },
+   {
+    "float": "-0x1.80bdd16b7cdf3p-1"
+   },
+   {
+    "float": "-0x1.5c5f5538606bep-3"
+   },
+   {
+    "float": "0x1.854343e61dbc2p-3"
+   },
+   {
+    "float": "0x1.1a0a79727a559p-1"
+   },
+   {
+    "float": "0x1.3b24df0193020p-3"
+   },
+   {
+    "float": "0x1.cedb1e1d88946p-2"
+   },
+   {
+    "float": "0x1.6d901f3ea79bfp-1"
+   },
+   {
+    "float": "-0x1.69d4825b13370p-3"
+   },
+   {
+    "float": "0x1.a08d708758c49p-2"
+   },
+   {
+    "float": "0x1.5aad6628b6ae4p-1"
+   },
+   {
+    "float": "0x1.46bcff3bd42b2p-5"
+   },
+   {
+    "float": "-0x1.99c7c0f74c374p-4"
+   },
+   {
+    "float": "-0x1.8351b97db609fp-3"
+   },
+   {
+    "float": "-0x1.9a00395411d88p-3"
+   },
+   {
+    "float": "-0x1.2d88783736200p-4"
+   },
+   {
+    "float": "0x1.bc37312b41ba4p-3"
+   },
+   {
+    "float": "-0x1.fbd0b50aa6602p-6"
+   },
+   {
+    "float": "0x1.46289849e864ep-1"
+   },
+   {
+    "float": "0x1.8ab74881ca548p-1"
+   },
+   {
+    "float": "-0x1.cbaeb1f8e2f93p-3"
+   },
+   {
+    "float": "0x1.bb6e124b6ab90p-2"
+   },
+   {
+    "float": "0x1.000cadcb0a30bp+0"
+   },
+   {
+    "float": "-0x1.5c2c7b282d19ap-3"
+   },
+   {
+    "float": "-0x1.90cb06344bbaep-2"
+   },
+   {
+    "float": "-0x1.c6863f61579e8p-2"
+   },
+   {
+    "float": "-0x1.541f97f84e5e6p-4"
+   },
+   {
+    "float": "-0x1.9ae8d0e705e6fp-4"
+   },
+   {
+    "float": "0x1.72888fc3c24c0p-3"
+   },
+   {
+    "float": "-0x1.96278002601fcp-5"
+   },
+   {
+    "float": "-0x1.760c0ff382a92p-2"
+   },
+   {
+    "float": "-0x1.ca4e56b47692bp-2"
+   },
+   {
+    "float": "0x1.99b0f75044525p-4"
+   },
+   {
+    "float": "-0x1.1f0734fc52630p-2"
+   },
+   {
+    "float": "-0x1.7da333ef7d866p-1"
+   },
+   {
+    "float": "0x1.6ae1c88b59772p-3"
+   },
+   {
+    "float": "0x1.541da1cbebfb2p-2"
+   },
+   {
+    "float": "0x1.5df7f1e26791ap-2"
+   },
+   {
+    "float": "0x1.20c945f79a40fp-3"
+   },
+   {
+    "float": "0x1.c2286b6d05b7ep-2"
+   },
+   {
+    "float": "0x1.60338af2e045cp-4"
+   },
+   {
+    "float": "-0x1.6e662841248bfp-4"
+   },
+   {
+    "float": "0x1.02274cb90ae38p-3"
+   },
+   {
+    "float": "0x1.d999851f8bcb6p-2"
+   },
+   {
+    "float": "0x1.ec19cebb96dd8p-6"
+   },
+   {
+    "float": "-0x1.1153ce2afa172p-4"
+   },
+   {
+    "float": "-0x1.5b9de2012597cp-2"
+   },
+   {
+    "float": "-0x1.8d03cf256e820p-6"
+   },
+   {
+    "float": "-0x1.9e019d5d33510p-7"
+   },
+   {
+    "float": "-0x1.816a48f5de335p-2"
+   },
+   {
+    "float": "0x1.bd11030c2155cp-3"
+   },
+   {
+    "float": "-0x1.f646aab7af312p-2"
+   },
+   {
+    "float": "-0x1.5c04c285892bfp-1"
+   },
+   {
+    "float": "0x1.5f24105ca5d08p-3"
+   },
+   {
+    "float": "-0x1.4fe2dbb1e6b16p-3"
+   },
+   {
+    "float": "-0x1.d99b962d85f04p-2"
+   },
+   {
+    "float": "0x1.8f0d99ff01d8bp-3"
+   },
+   {
+    "float": "-0x1.0d3efc9f68a97p-1"
+   },
+   {
+    "float": "-0x1.8b568d92be4a1p-1"
+   }
   ]
  },
  "solve complex transpose": {

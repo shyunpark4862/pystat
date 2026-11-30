@@ -463,6 +463,18 @@ Int potrf_upper(Int n, T* a) {
  * (faster than the transposed copy and the lower factor from about n = 1500, measured). */
 constexpr std::int64_t kUpperCholeskyOrder = 1024;
 
+/** Below this order a column-major positive definite matrix is factored as it lies, by potrf on
+ * its lower triangle; from it on it is transposed to C order and factored as F = aᵀ by
+ * recursive_potrf on the upper triangle (measured at 2048 and 4096: potrf('L') and a lower
+ * recursive variant are up to 40% slower at one or ten threads). */
+constexpr std::int64_t kColumnsCholeskyOrder = 2048;
+
+/** Whether a column-major matrix of order n and this structure is solved or inverted as it
+ * lies: every structure except positive definite ones from kColumnsCholeskyOrder. */
+bool columns_as_lie(Structure structure, std::int64_t n) {
+    return structure != Structure::PositiveDefinite || n < kColumnsCholeskyOrder;
+}
+
 /**
  * Solve with matrix t of the stack `a` (m x m, C order) on the column-major right-hand sides wb
  * (m x cols_all, the k columns of b, then the probes), in place.
@@ -476,8 +488,11 @@ constexpr std::int64_t kUpperCholeskyOrder = 1024;
  * - lower, upper: the named triangle of a is the other triangle of F, used in place without a
  *   copy; a x = b is Fᵀ x = b, aᵀ x = b is F x = b and aᴴ x = b is F conj(x) = conj(b).
  *
- * With `columns` (general structure only) the stack holds a column-major, as an F-order matrix
- * does: one tiled transposed copy gives the same F as a C-order stack, and so the same bits.
+ * With `columns` the stack holds a column-major (column_major), so F = a itself, factored as it
+ * lies in the same way: general: LU of a, solved with a, aᵀ or aᴴ; symmetric, Hermitian and
+ * positive definite: the lower triangle of a, as given (aᴴ x = b of complex symmetric a is
+ * a conj(x) = conj(b)); lower and upper: the named triangle, solved with a, aᵀ or aᴴ. It may
+ * round differently from the C-order copy (conventions section 8).
  *
  * The part of a that is read must be finite: inf can give a finite but meaningless result (a
  * zero for an infinite pivot), so it is checked before the factorization, which costs a fraction
@@ -503,21 +518,15 @@ void solve_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_
     };
     switch (structure) {
     case Structure::General: {
-        // wa holds F = aᵀ, the C-order a read column-major; `along` says whether the system is
-        // solved with F (aᵀ x = b) or with Fᵀ.
-        // It is a workspace, which is not cleared when it grows.
+        // The workspace (not cleared when it grows) holds F, the matrix read column-major: aᵀ
+        // for C order, a for a column-major stack. `along` says whether the system is solved
+        // with F itself (aᵀ x = b, or a x = b with `columns`) or with Fᵀ or Fᴴ.
         auto fw = workspace<T, kSolveSlot>(m * m);
-        bool along = transpose;
-        // The 1-norm of the operator solved with: the 1-norm of the matrix in wa or of its
-        // transpose (its infinity norm), computed while the matrix is copied. It is nan for
-        // non-finite input, which must be caught before the factorization.
-        double anorm = 0;
-        if (columns) {
-            transpose_copy(src, m, m, m, fw.data(), m);
-            anorm = general_norm(fw.data(), m, along);
-        } else {
-            anorm = general_norm(src, m, along, fw.data());
-        }
+        bool along = transpose != columns;
+        // The 1-norm of the operator solved with: the 1-norm of F or its infinity norm,
+        // computed while the matrix is copied. It is nan for non-finite input, which must be
+        // caught before the factorization.
+        double anorm = general_norm(src, m, along, fw.data());
         if (std::isnan(anorm)) {
             if (!all_finite(src, m * m)) {
                 fail_not_finite(name, t, count);
@@ -529,12 +538,13 @@ void solve_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_
         if (info > 0) {
             fail_zero_pivot(name, t, count, "U", info, kDependent);
         }
-        // aᴴ x = b is F conj(x) = conj(b).
-        bool flip = transpose && complex;
+        // With C order, aᴴ x = b is F conj(x) = conj(b); a column-major a is solved with Fᴴ.
+        bool flip = transpose && complex && !columns;
+        char trans = along ? 'N' : (columns && complex ? 'C' : 'T');
         if (flip) {
             conjugate(wb.data(), size);
         }
-        lapack::getrs<T>(along ? 'N' : 'T', m, cols_all, fw, m, ipiv.data(), wb.data(), m);
+        lapack::getrs<T>(trans, m, cols_all, fw, m, ipiv.data(), wb.data(), m);
         if (flip) {
             conjugate(wb.data(), size);
         }
@@ -544,6 +554,24 @@ void solve_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_
         return;
     }
     case Structure::PositiveDefinite:
+        if (columns) {
+            // The lower triangle of a as it lies (below kColumnsCholeskyOrder). a is Hermitian,
+            // so aᴴ x = b is a x = b.
+            Real<T> anorm = lower_symmetric_norm(src, m);
+            load_transposed(a, t, m, m, wa);
+            Int info = lapack::potrf<T>('L', m, wa.data(), m);
+            if (info > 0) {
+                if (!triangle_finite(src, m, false)) {
+                    fail_not_finite(name, t, count);
+                }
+                fail_not_positive_definite(name, t, count, info,
+                                           "use structure=\"symmetric\" for indefinite matrices");
+            }
+            lapack::potrs<T>('L', m, cols_all, wa.data(), m, wb.data(), m);
+            finish(true, false, static_cast<double>(anorm),
+                   [&] { return lapack::pocon<T>('L', m, wa.data(), m, anorm); });
+            return;
+        }
         if (m < kUpperCholeskyOrder) {
             // Accelerate's lower Cholesky is faster below this order (by 2x at n = 16 and 20%
             // at n = 500, measured), more than the transposed copy costs.
@@ -565,14 +593,18 @@ void solve_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_
         [[fallthrough]];
     case Structure::Symmetric:
     case Structure::Hermitian: {
-        load_transposed(a, t, m, wa);
+        load_transposed(a, t, m, m, wa);
         bool pd = structure == Structure::PositiveDefinite;
         bool herm = complex && structure != Structure::Symmetric;
-        Real<T> anorm = upper_symmetric_norm(wa.data(), m);
+        // F = aᵀ holds the lower triangle of a in its upper triangle (as conj(a) for Hermitian
+        // input); a column-major a holds it as it is.
+        char uplo = columns ? 'L' : 'U';
+        Real<T> anorm =
+            columns ? lower_symmetric_norm(wa.data(), m) : upper_symmetric_norm(wa.data(), m);
         Int info = pd ? potrf_upper<T>(m, wa.data())
-                      : lapack::sytrf<T>(herm, 'U', m, wa.data(), m, ipiv.data());
+                      : lapack::sytrf<T>(herm, uplo, m, wa.data(), m, ipiv.data());
         if (info > 0) {
-            if (!triangle_finite(src, m, true)) {
+            if (!triangle_finite(src, m, !columns)) {
                 fail_not_finite(name, t, count);
             }
             if (pd) {
@@ -581,42 +613,47 @@ void solve_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_
             }
             fail_zero_pivot(name, t, count, "D", info, kDependent);
         }
-        bool flip = complex && (herm || transpose);
+        // Solved with conj(a) on conjugated right-hand sides: Hermitian a from F = conj(a), and
+        // aᴴ x = b of complex symmetric a in either layout.
+        bool flip = complex && (columns ? transpose && !herm : herm || transpose);
         if (flip) {
             conjugate(wb.data(), size);
         }
         if (pd) {
             lapack::potrs<T>('U', m, cols_all, wa.data(), m, wb.data(), m);
         } else {
-            lapack::sytrs<T>(herm, 'U', m, cols_all, wa.data(), m, ipiv.data(), wb.data(), m);
+            lapack::sytrs<T>(herm, uplo, m, cols_all, wa.data(), m, ipiv.data(), wb.data(), m);
         }
         if (flip) {
             conjugate(wb.data(), size);
         }
         finish(true, false, static_cast<double>(anorm), [&] {
             return pd ? lapack::pocon<T>('U', m, wa.data(), m, anorm)
-                      : lapack::sycon<T>(herm, 'U', m, wa.data(), m, ipiv.data(), anorm);
+                      : lapack::sycon<T>(herm, uplo, m, wa.data(), m, ipiv.data(), anorm);
         });
         return;
     }
     case Structure::Lower:
     case Structure::Upper: {
-        // The lower triangle of a is the upper triangle of F, and the reverse.
-        bool upper_f = structure == Structure::Lower;
+        // The lower triangle of a is the upper triangle of F = aᵀ, and the reverse; a
+        // column-major a holds its triangle as it is.
+        bool upper_f = (structure == Structure::Lower) != columns;
         char uplo = upper_f ? 'U' : 'L';
         char diag = unit ? 'U' : 'N';
-        bool flip = transpose && complex;
+        // Whether the operator is F itself, whose 1-norm is then that of F.
+        bool along = transpose != columns;
+        bool flip = transpose && complex && !columns;
         if (flip) {
             conjugate(wb.data(), size);
         }
         if (std::is_same_v<T, double> && k == 1) {
             // One right-hand side: pystat's kernel, one pass over the triangle for the solve,
-            // the norm and the finiteness check.
+            // the norm and the finiteness check. It reads a C-order matrix: a column-major a is
+            // the C-order aᵀ, whose other triangle is solved with the other operator.
             double tnorm = 0;
             Int zero = 0;
             if constexpr (std::is_same_v<T, double>) {
-                zero = triangular_three(src, m, structure == Structure::Lower, transpose, unit,
-                                        wb.data(), tnorm);
+                zero = triangular_three(src, m, upper_f, along, unit, wb.data(), tnorm);
             }
             if (!std::isfinite(static_cast<double>(tnorm)) && !triangle_finite(src, m, upper_f)) {
                 fail_not_finite(name, t, count);
@@ -629,14 +666,14 @@ void solve_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_
                 conjugate(wb.data(), size);
             }
             finish(upper_f, false, static_cast<double>(tnorm),
-                   [&] { return lapack::trcon<T>(transpose ? '1' : 'I', uplo, diag, m, src, m); });
+                   [&] { return lapack::trcon<T>(along ? '1' : 'I', uplo, diag, m, src, m); });
             return;
         }
         if (!triangle_finite(src, m, upper_f)) {
             fail_not_finite(name, t, count);
         }
-        Int info =
-            lapack::trtrs<T>(uplo, transpose ? 'N' : 'T', diag, m, cols_all, src, m, wb.data(), m);
+        char trans = along ? 'N' : (columns && complex ? 'C' : 'T');
+        Int info = lapack::trtrs<T>(uplo, trans, diag, m, cols_all, src, m, wb.data(), m);
         if (info > 0) {
             if (!triangle_finite(src, m, upper_f)) {
                 fail_not_finite(name, t, count);
@@ -647,10 +684,10 @@ void solve_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_
         if (flip) {
             conjugate(wb.data(), size);
         }
-        // ||Fᵀ||₁ = ||F||_∞ for a x = b, ||F||₁ for the transposed systems.
-        double anorm = static_cast<double>(triangle_norm(src, m, upper_f, unit, !transpose));
+        // ||F||₁ when solving with F, ||Fᵀ||₁ = ||F||_∞ otherwise.
+        double anorm = static_cast<double>(triangle_norm(src, m, upper_f, unit, !along));
         finish(upper_f, false, anorm,
-               [&] { return lapack::trcon<T>(transpose ? '1' : 'I', uplo, diag, m, src, m); });
+               [&] { return lapack::trcon<T>(along ? '1' : 'I', uplo, diag, m, src, m); });
         return;
     }
     }
@@ -663,19 +700,26 @@ void solve_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_
  * definite ones mirrored from their upper triangle, triangular ones from the other triangle) read
  * back in C order are a⁻¹ as well, so the result is copied without a transposition. The inverse
  * gives the exact 1-norm condition number in O(n²): ||a||₁ = ||F||_∞ and ||a⁻¹||₁ = ||F⁻¹||_∞.
+ *
+ * With `columns` (general, symmetric, Hermitian and positive definite structures) the stack
+ * holds a column-major, F = a: the general inverse solves aᵀ X = I, whose X = (a⁻¹)ᵀ read back
+ * in C order is a⁻¹; the others factor and invert the lower triangle of a and mirror it, a
+ * symmetric inverse whose C-order reading is a⁻¹, or conj(a⁻¹) for Hermitian input, which is
+ * conjugated.
  */
 template <class T>
 void inv_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_t n,
-             Structure structure, std::vector<T>& w, std::vector<Int>& ipiv, T* dst,
+             Structure structure, bool columns, std::vector<T>& w, std::vector<Int>& ipiv, T* dst,
              Conditioning& c) {
     const char* name = "inv";
     constexpr bool complex = is_complex_v<T>;
     const T* src = matrix_at<T>(a, t, n);
-    load_transposed(a, t, n, w);
+    load_transposed(a, t, n, n, w);
     Real<T> anorm = 0;
     // The part of a that is read, for the check of non-finite input after a failure.
     bool whole = structure == Structure::General;
-    bool upper_f = structure != Structure::Upper;
+    bool upper_f = structure != Structure::Upper && !columns;
+    char uplo = columns ? 'L' : 'U';
     auto failed = [&] {
         if (!(whole ? all_finite(src, n * n) : triangle_finite(src, n, upper_f))) {
             fail_not_finite(name, t, count);
@@ -686,7 +730,7 @@ void inv_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_t 
     T* result = w.data();
     switch (structure) {
     case Structure::General: {
-        anorm = norm_inf(w, n);
+        anorm = columns ? norm1(w, n, false) : norm_inf(w, n);
         Int info = lapack::getrf<T>(n, n, w.data(), n, ipiv.data());
         if (info > 0) {
             failed();
@@ -696,33 +740,47 @@ void inv_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_t 
         for (std::int64_t i = 0; i < n; ++i) {
             dst[i + i * n] = T(1);
         }
-        lapack::getrs<T>('N', n, n, w.data(), n, ipiv.data(), dst, n);
+        lapack::getrs<T>(columns ? 'T' : 'N', n, n, w.data(), n, ipiv.data(), dst, n);
         result = dst;
         break;
     }
     case Structure::Symmetric:
     case Structure::Hermitian: {
         bool herm = complex && structure == Structure::Hermitian;
-        anorm = upper_symmetric_norm(w.data(), n);
-        Int info = lapack::sytrf<T>(herm, 'U', n, w.data(), n, ipiv.data());
+        anorm = columns ? lower_symmetric_norm(w.data(), n) : upper_symmetric_norm(w.data(), n);
+        Int info = lapack::sytrf<T>(herm, uplo, n, w.data(), n, ipiv.data());
         if (info > 0) {
             failed();
             fail_zero_pivot(name, t, count, "D", info, kDependent);
         }
-        lapack::sytri<T>(herm, 'U', n, w.data(), n, ipiv.data());
-        mirror_upper(w.data(), n, herm);
+        lapack::sytri<T>(herm, uplo, n, w.data(), n, ipiv.data());
+        if (columns) {
+            mirror_lower(w.data(), n, herm);
+            if (herm) {
+                conjugate(w.data(), n * n);
+            }
+        } else {
+            mirror_upper(w.data(), n, herm);
+        }
         break;
     }
     case Structure::PositiveDefinite: {
-        anorm = upper_symmetric_norm(w.data(), n);
-        Int info = potrf_upper<T>(n, w.data());
+        anorm = columns ? lower_symmetric_norm(w.data(), n) : upper_symmetric_norm(w.data(), n);
+        Int info = columns ? lapack::potrf<T>('L', n, w.data(), n) : potrf_upper<T>(n, w.data());
         if (info > 0) {
             failed();
             fail_not_positive_definite(name, t, count, info,
                                        "use structure=\"symmetric\" for indefinite matrices");
         }
-        lapack::potri<T>('U', n, w.data(), n);
-        mirror_upper(w.data(), n, complex);
+        lapack::potri<T>(uplo, n, w.data(), n);
+        if (columns) {
+            mirror_lower(w.data(), n, complex);
+            if (complex) {
+                conjugate(w.data(), n * n);
+            }
+        } else {
+            mirror_upper(w.data(), n, complex);
+        }
         break;
     }
     case Structure::Lower:
@@ -764,13 +822,10 @@ NDArray solve(const NDArray& a_in, const NDArray& b_in, Structure structure, boo
     std::int64_t k = cols(b_mat);
     DType d = joint_dtype(a_in, b_mat, name);
     Shape batch = broadcast_shapes(batch_of(a_in, 2), batch_of(b_mat, 2), name);
-    // One F-order general matrix of the computation dtype is moved into the workspace by the
-    // tiled transpose, instead of a strided conversion to C order and a copy.
-    std::int64_t item = info(d).itemsize;
-    bool columns = structure == Structure::General && batch.empty() && a_in.ndim() == 2 &&
-                   a_in.dtype() == d && m > 1 && a_in.strides()[0] == item &&
-                   a_in.strides()[1] == m * item;
-    NDArray a = columns ? a_in : contiguous(a_in, with_core(batch, {m, m}), d);
+    // A column-major stack of the computation dtype, not broadcast, is factored as it lies.
+    Shape full = with_core(batch, {m, m});
+    bool columns = columns_as_lie(structure, m) && column_major(a_in, full, d);
+    NDArray a = columns ? a_in : contiguous(a_in, full, d);
     NDArray b = contiguous(b_mat, with_core(batch, {m, k}), d);
     NDArray out = NDArray::allocate(d, with_core(batch, {m, k}));
     std::int64_t count = shape_size(batch, name);
@@ -804,7 +859,11 @@ NDArray inv(const NDArray& a_in, Structure structure, Conditioning& conditioning
     std::int64_t n = rows(a_in);
     DType d = compute_dtype(a_in.dtype(), name);
     Shape batch = batch_of(a_in, 2);
-    NDArray a = contiguous(a_in, a_in.shape(), d);
+    // A column-major stack is factored as it lies, except for triangular inverses, whose result
+    // would then need a transposition.
+    bool columns = structure != Structure::Lower && structure != Structure::Upper &&
+                   columns_as_lie(structure, n) && column_major(a_in, a_in.shape(), d);
+    NDArray a = columns ? a_in : contiguous(a_in, a_in.shape(), d);
     NDArray out = NDArray::allocate(d, a_in.shape());
     std::int64_t count = shape_size(batch, name);
     if (n == 0) {
@@ -816,7 +875,7 @@ NDArray inv(const NDArray& a_in, Structure structure, Conditioning& conditioning
                             std::vector<T> w;
                             std::vector<Int> ipiv(static_cast<std::size_t>(n));
                             for (std::int64_t t = lo; t < hi; ++t) {
-                                inv_one<T>(a, t, count, n, structure, w, ipiv,
+                                inv_one<T>(a, t, count, n, structure, columns, w, ipiv,
                                            reinterpret_cast<T*>(out.data()) + t * n * n, c);
                             }
                         });
@@ -826,19 +885,20 @@ NDArray inv(const NDArray& a_in, Structure structure, Conditioning& conditioning
 
 namespace {
 
-/** Run getrf on every matrix and pass (t, factor, ipiv) to `f`. With `transposed` (square
- * matrices whose result does not change under transposition, such as the determinant) the C-order
- * matrix is factored as it lies, which is its transpose. */
+/** Run getrf on every matrix and pass (t, factor, ipiv) to `f`. With `as_lies` the matrix is
+ * factored as it lies: a column-major stack (column_major) itself, or a C-order square matrix
+ * whose result does not change under transposition (such as the determinant) as its transpose.
+ */
 template <class T, class F>
 void each_lu(const char* name, const NDArray& a, std::int64_t count, std::int64_t m, std::int64_t n,
-             F&& f, bool transposed = false) {
+             F&& f, bool as_lies = false) {
     for_each_matrix(count, std::max(m, n), [&](std::int64_t lo, std::int64_t hi) {
         std::vector<T> w;
         std::vector<Int> ipiv(static_cast<std::size_t>(std::min(m, n)));
         for (std::int64_t t = lo; t < hi; ++t) {
             need_finite<T>(a, t, m * n, name, count);
-            if (transposed) {
-                load_transposed(a, t, n, w);
+            if (as_lies) {
+                load_transposed(a, t, m, n, w);
             } else {
                 load(a, t, m, n, w);
             }
@@ -867,7 +927,9 @@ NDArray det(const NDArray& a_in) {
     std::int64_t n = rows(a_in);
     DType d = compute_dtype(a_in.dtype(), name);
     Shape batch = batch_of(a_in, 2);
-    NDArray a = contiguous(a_in, a_in.shape(), d);
+    // det(aᵀ) = det(a): either layout is factored as it lies.
+    bool columns = column_major(a_in, a_in.shape(), d);
+    NDArray a = columns ? a_in : contiguous(a_in, a_in.shape(), d);
     NDArray out = NDArray::allocate(d, batch);
     std::int64_t count = shape_size(batch, name);
     visit_float(d, [&]<class T>() {
@@ -909,7 +971,8 @@ void logdet(const NDArray& a_in, NDArray& sign, NDArray& log_abs_det) {
     DType d = compute_dtype(a_in.dtype(), name);
     DType real = real_dtype(d);
     Shape batch = batch_of(a_in, 2);
-    NDArray a = contiguous(a_in, a_in.shape(), d);
+    bool columns = column_major(a_in, a_in.shape(), d);
+    NDArray a = columns ? a_in : contiguous(a_in, a_in.shape(), d);
     sign = NDArray::allocate(d, batch);
     log_abs_det = NDArray::allocate(real, batch);
     std::int64_t count = shape_size(batch, name);
@@ -954,7 +1017,9 @@ void lu(const NDArray& a_in, bool packed, NDArray& l, NDArray& u, NDArray& perm)
     std::int64_t k = std::min(m, n);
     DType d = compute_dtype(a_in.dtype(), name);
     Shape batch = batch_of(a_in, 2);
-    NDArray a = contiguous(a_in, a_in.shape(), d);
+    // A column-major stack is copied as it lies: the same column-major matrix as from C order.
+    bool columns = column_major(a_in, a_in.shape(), d);
+    NDArray a = columns ? a_in : contiguous(a_in, a_in.shape(), d);
     perm = NDArray::allocate(DType::Int64, with_core(batch, {m}));
     if (packed) {
         l = NDArray::allocate(d, a_in.shape());
@@ -965,34 +1030,35 @@ void lu(const NDArray& a_in, bool packed, NDArray& l, NDArray& u, NDArray& perm)
     std::int64_t count = shape_size(batch, name);
     visit_float(d, [&]<class T>() {
         auto* p = reinterpret_cast<std::int64_t*>(perm.data());
-        each_lu<T>(name, a, count, m, n,
-                   [&](std::int64_t t, std::vector<T>& w, std::vector<Int>& ipiv, Int) {
-                       std::int64_t* row = p + t * m;
-                       for (std::int64_t i = 0; i < m; ++i) {
-                           row[i] = i;
-                       }
-                       for (std::int64_t i = 0; i < k; ++i) {
-                           std::swap(row[i], row[ipiv[static_cast<std::size_t>(i)] - 1]);
-                       }
-                       if (packed) {
-                           store(w, m, t, m, n, l);
-                           return;
-                       }
-                       T* lo = reinterpret_cast<T*>(l.data()) + t * m * k;
-                       T* up = reinterpret_cast<T*>(u.data()) + t * k * n;
-                       for (std::int64_t i = 0; i < m; ++i) {
-                           for (std::int64_t j = 0; j < k; ++j) {
-                               lo[i * k + j] = i > j ? w[static_cast<std::size_t>(i + j * m)]
-                                                     : T(i == j ? 1 : 0);
-                           }
-                       }
-                       for (std::int64_t i = 0; i < k; ++i) {
-                           for (std::int64_t j = 0; j < n; ++j) {
-                               up[i * n + j] =
-                                   i <= j ? w[static_cast<std::size_t>(i + j * m)] : T(0);
-                           }
-                       }
-                   });
+        each_lu<T>(
+            name, a, count, m, n,
+            [&](std::int64_t t, std::vector<T>& w, std::vector<Int>& ipiv, Int) {
+                std::int64_t* row = p + t * m;
+                for (std::int64_t i = 0; i < m; ++i) {
+                    row[i] = i;
+                }
+                for (std::int64_t i = 0; i < k; ++i) {
+                    std::swap(row[i], row[ipiv[static_cast<std::size_t>(i)] - 1]);
+                }
+                if (packed) {
+                    store(w, m, t, m, n, l);
+                    return;
+                }
+                T* lo = reinterpret_cast<T*>(l.data()) + t * m * k;
+                T* up = reinterpret_cast<T*>(u.data()) + t * k * n;
+                for (std::int64_t i = 0; i < m; ++i) {
+                    for (std::int64_t j = 0; j < k; ++j) {
+                        lo[i * k + j] =
+                            i > j ? w[static_cast<std::size_t>(i + j * m)] : T(i == j ? 1 : 0);
+                    }
+                }
+                for (std::int64_t i = 0; i < k; ++i) {
+                    for (std::int64_t j = 0; j < n; ++j) {
+                        up[i * n + j] = i <= j ? w[static_cast<std::size_t>(i + j * m)] : T(0);
+                    }
+                }
+            },
+            columns);
     });
 }
 
@@ -1223,11 +1289,11 @@ NDArray cholesky(const NDArray& a_in, bool upper) {
     std::int64_t n = rows(a_in);
     DType d = compute_dtype(a_in.dtype(), name);
     Shape batch = batch_of(a_in, 2);
-    // One F-order matrix of the computation dtype is transposed by the tiled kernel into the
-    // output, where it is factored, instead of a strided conversion to C order and a copy.
-    std::int64_t item = info(d).itemsize;
-    bool f_order = a_in.ndim() == 2 && a_in.dtype() == d && n > kSmallCholeskyColumns &&
-                   a_in.strides()[0] == item && a_in.strides()[1] == n * item;
+    // A column-major stack of the computation dtype (column_major) is moved into the output,
+    // where it is factored, instead of a strided conversion to C order and a copy: for the lower
+    // factor by the tiled transpose (the bits of the C-order copy), for the upper factor below
+    // kColumnsCholeskyOrder as it lies, factored as the lower triangle of a.
+    bool f_order = n > kSmallCholeskyColumns && column_major(a_in, a_in.shape(), d);
     NDArray a = f_order ? a_in : contiguous(a_in, a_in.shape(), d);
     NDArray out = NDArray::allocate(d, a_in.shape());
     std::int64_t count = shape_size(batch, name);
@@ -1264,10 +1330,29 @@ NDArray cholesky(const NDArray& a_in, bool upper) {
             std::vector<T> w;
             for (std::int64_t t = lo; t < hi; ++t) {
                 T* dst = reinterpret_cast<T*>(out.data()) + t * n * n;
+                if (f_order && upper && n < kColumnsCholeskyOrder) {
+                    // The column-major a holds its lower triangle as it is: potrf('L') gives
+                    // a = L Lᴴ, and L read back in C order is Lᵀ, the upper factor Lᴴ up to a
+                    // conjugation. The strictly upper triangle of L (column-major) is cleared.
+                    const T* src = matrix_at<T>(a, t, n);
+                    std::copy(src, src + n * n, dst);
+                    if (!triangle_finite(dst, n, false)) {
+                        fail_not_finite(name, t, count);
+                    }
+                    failed(t, lapack::potrf<T>('L', n, dst, n));
+                    for_rows(n, [&](std::int64_t j) {
+                        T* col = dst + j * n;
+                        std::fill(col, col + j, T(0));
+                        if constexpr (is_complex_v<T>) {
+                            conjugate(col + j, n - j);
+                        }
+                    });
+                    continue;
+                }
                 const T* src = f_order ? dst : matrix_at<T>(a, t, n);
                 if (f_order) {
                     // The F-order data read as C order is aᵀ: one tiled transposed copy.
-                    transpose_copy(reinterpret_cast<const T*>(a_in.data()), n, n, n, dst, n);
+                    transpose_copy(matrix_at<T>(a, t, n), n, n, n, dst, n);
                 }
                 // Read column-major, the C-order matrix holds the lower triangle of a in its
                 // upper triangle, as conj(a): potrf('U') gives conj(a) = Uᴴ U, so a = Uᵀ conj(U)

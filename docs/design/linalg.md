@@ -21,10 +21,27 @@ lands.
   Hermitian input, conj(a), solved on conjugated right-hand sides; lower and upper: the other
   triangle of F, used in place without a copy); `lu_solve` and `cholesky_solve` use the C-order
   factors in place the same way; `det` and `logdet` use `det(aᵀ) = det(a)`; `cholesky` reads the
-  lower triangle of a as the upper triangle of `conj(a)`. A general `solve` with one F-order
-  matrix moves it into its workspace by the tiled transpose (the bits of its C-order copy), and
-  the norm for the conditioning check is summed while a C-order matrix is copied. Positive definite solves below order
-  1024 copy instead and factor the lower triangle, which Accelerate does faster there. Elsewhere
+  lower triangle of a as the upper triangle of `conj(a)`. The norm for the conditioning check
+  is summed while the matrix is copied. Positive definite solves of C-order matrices below order
+  1024 copy instead and factor the lower triangle, which Accelerate does faster there.
+- **F-order input.** A stack of the computation dtype whose matrices are each column-major (an
+  F-order matrix, a transposed C-order view; not broadcast) holds a itself when read
+  column-major, and is factored as it lies, without the transposition into C order
+  (conventions section 8: another layout may round differently, within the contracts, and is
+  bit-identical across thread counts on its own): `solve` in every structure (general: `getrf`
+  of a with `getrs` on a, aᵀ or aᴴ; symmetric, Hermitian and positive definite: the lower
+  triangle of a as given, by `sytrf` or `potrf`; lower and upper: the named
+  triangle in place), `inv` (general: aᵀ X = I gives X = (a⁻¹)ᵀ, which read in C order is a⁻¹;
+  symmetric, Hermitian and positive definite from the lower triangle, mirrored, a Hermitian
+  inverse conjugated; triangular inverses still transpose, since their result would need it),
+  `det` and `logdet` (getrf of a), and `cholesky` with `output="upper"` (`potrf` of the lower
+  triangle, whose factor read in C order is the upper one). Positive definite matrices from order
+  2048 are transposed and factored as F = aᵀ by the recursive Cholesky below, as C-order ones are:
+  there `potrf('L')` and a lower recursive variant are up to 40% slower at one or ten threads
+  (measured at 2048 and 4096). `lu`, `qr` and the tall `svd` (sides
+  above 16) copy it as it lies into the column-major buffer that a C-order matrix is transposed
+  into, so they keep the bits of the C-order copy; the lower `cholesky` factor moves it into the
+  output by the tiled transpose, as before. Elsewhere
   each matrix is copied into a column-major buffer and back by one transpose kernel (32 x 32
   tiles of 8 x 8 register blocks, walked by destination panels, parallel above 2¹⁸ elements;
   about 6 times faster than the naive loop at 4096²).
@@ -113,7 +130,8 @@ lands.
   up to order 8 by an unblocked row-by-row factorization, without the per-matrix LAPACK call,
   three times faster on batches of 4 x 4; orders 9 to 16 right-looking in a local column-major
   copy, as potf2, 3.3 times faster than a LAPACK call each on batches of 16 x 16; larger ones
-  factored in place in the output, an F-order matrix first moved there by the tiled transpose;
+  factored in place in the output, an F-order matrix first moved there by the tiled transpose
+  (for the upper factor below order 2048, copied as it lies and factored as its lower triangle);
   from order 1024, in the positive definite solves and inverses as well, by recursion on halves
   with one `trsm` and one `syrk`/`herk` per level and `potrf` on blocks up to 256, 1.05 to 1.6
   times faster than `potrf` for real matrices at one thread and for complex ones at ten;

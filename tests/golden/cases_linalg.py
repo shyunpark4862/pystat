@@ -47,6 +47,32 @@ def cases():
     yield "cholesky", lambda: L.cholesky(spd)
     yield "cholesky pivoted", lambda: L.cholesky(spd, pivoting=True)
     yield "cholesky_solve", lambda: L.cholesky_solve(L.cholesky(spd), b[2])
+    # Column-major (F-order) stacks are factored as they lie: their own bits, which must not
+    # depend on the threads either.
+    af = pyst.transpose(a, axis=(0, 2, 1))
+    yield "solve F-order", lambda: L.solve(af, b)
+    yield (
+        "solve F-order small batch",
+        lambda: L.solve(pyst.transpose(small, axis=(0, 2, 1)), _matrices((3000, 5, 1), 41)),
+    )
+    yield (
+        "solve F-order complex transpose",
+        lambda: L.solve(c.T, b[0].astype(pyst.complex128), transpose=True),
+    )
+    yield (
+        "solve F-order symmetric",
+        lambda: L.solve((spd - 25.0 * pyst.eye(20)).T, b[0], structure="symmetric"),
+    )
+    yield (
+        "solve F-order positive definite",
+        lambda: L.solve(spd.T, b[0], structure="positive_definite"),
+    )
+    yield "solve F-order lower", lambda: L.solve(af, b, structure="lower")
+    yield "inv F-order", lambda: L.inv(af)
+    yield "inv F-order hermitian", lambda: L.inv((c + pyst.conj(c.T)).T, structure="hermitian")
+    yield "det F-order", lambda: L.det(af)
+    yield "logdet F-order complex", lambda: L.logdet(c.T)
+    yield "cholesky F-order upper", lambda: L.cholesky(spd.T, output="upper")
     yield "trace", lambda: L.trace(a)
     t = _matrices((30, 20), 7)
     yield "qr", lambda: L.qr(t)

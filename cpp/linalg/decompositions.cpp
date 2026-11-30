@@ -385,14 +385,15 @@ void sign_rule(std::int64_t m, std::int64_t n, std::int64_t k, std::int64_t ku, 
 }
 
 /**
- * SVD of one C-order m x n matrix. The C-order matrix read column-major is F = aᵀ; with
+ * SVD of one C-order m x n matrix, or with `columns` of a tall one (m > n) stored column-major.
+ * The C-order matrix read column-major is F = aᵀ; with
  * F = U_F S Vh_F, a = Vh_Fᵀ S U_Fᵀ, and Vh_F (column-major) read in C order is u while U_F read in
  * C order is vh: no transposition is needed. `job` is 'N', 'S' or 'A'; u is m x ku and vh is
  * kv x n in C order (ku = kv = min(m, n) for 'S', m and n for 'A').
  */
 template <class T>
 void svd_one(const T* a, std::int64_t m, std::int64_t n, char job, Real<T>* s, T* u, T* vh,
-             const char* function, std::int64_t t, std::int64_t count) {
+             const char* function, std::int64_t t, std::int64_t count, bool columns = false) {
     std::int64_t k = std::min(m, n);
     if (k == 0) {
         return;
@@ -442,7 +443,7 @@ void svd_one(const T* a, std::int64_t m, std::int64_t n, char job, Real<T>* s, T
     wide = m <= n;
     auto f = workspace<T, kSvdSlot>(m * n);
     auto fill = [&] {
-        if (wide) {
+        if (wide || columns) {
             std::copy(a, a + m * n, f.data());
         } else {
             transpose_copy(a, m, n, n, f.data(), m);
@@ -819,7 +820,9 @@ void qr(const NDArray& a_in, QrMode mode, bool pivoting, NDArray& q, NDArray& r,
     std::int64_t k = std::min(m, n);
     DType d = compute_dtype(a_in.dtype(), name);
     Shape batch = batch_of(a_in, 2);
-    NDArray a = contiguous(a_in, a_in.shape(), d);
+    // A column-major stack is copied as it lies: the same column-major matrix as from C order.
+    bool columns = column_major(a_in, a_in.shape(), d);
+    NDArray a = columns ? a_in : contiguous(a_in, a_in.shape(), d);
     std::int64_t rq = mode == QrMode::Complete ? m : k;
     r = NDArray::allocate(d, with_core(batch, {rq, n}));
     if (mode != QrMode::R) {
@@ -837,7 +840,7 @@ void qr(const NDArray& a_in, QrMode mode, bool pivoting, NDArray& q, NDArray& r,
             std::vector<T> qbuf;
             for (std::int64_t t = lo; t < hi; ++t) {
                 need_finite<T>(a, t, m * n, name, count);
-                load(a, t, m, n, w);
+                load(a, t, m, n, w, columns);
                 if (k > 0) {
                     if (pivoting) {
                         std::fill(jpvt.begin(), jpvt.end(), 0);
@@ -897,7 +900,11 @@ void svd(const NDArray& a_in, bool full, bool vectors, NDArray& u, NDArray& s, N
     std::int64_t k = std::min(m, n);
     DType d = compute_dtype(a_in.dtype(), name);
     Shape batch = batch_of(a_in, 2);
-    NDArray a = contiguous(a_in, a_in.shape(), d);
+    // A tall column-major stack beyond the sizes of the Jacobi kernels is the column-major copy
+    // that gesdd factors (the same bits as from C order): it is copied as it lies.
+    bool columns =
+        m > n && std::max(m, n) > 2 * kSmallJacobi && column_major(a_in, a_in.shape(), d);
+    NDArray a = columns ? a_in : contiguous(a_in, a_in.shape(), d);
     s = NDArray::allocate(real_dtype(d), with_core(batch, {k}));
     char job = !vectors ? 'N' : (full ? 'A' : 'S');
     std::int64_t ku = full ? m : k;
@@ -924,7 +931,8 @@ void svd(const NDArray& a_in, bool full, bool vectors, NDArray& u, NDArray& s, N
                     }
                 }
                 svd_one<T>(reinterpret_cast<const T*>(a.data()) + t * m * n, m, n, job,
-                           reinterpret_cast<Real<T>*>(s.data()) + t * k, uo, vo, name, t, count);
+                           reinterpret_cast<Real<T>*>(s.data()) + t * k, uo, vo, name, t, count,
+                           columns);
             }
         });
     });
