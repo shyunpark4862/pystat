@@ -473,11 +473,15 @@ def _dtype_cases():
             ),
             _case(
                 f"expm {tag}",
-                SIDES,
+                HEAVY_SIDES if tag == "float32" else SIDES,
                 setup(_scaled),
                 lambda d: lambda: L.expm(d[2]),
                 None,
                 lambda d: lambda: sl.expm(d[0]),
+                SCIPY + "; its float32 expm does not return at 1800 and 2048 (over an hour), so "
+                "that sweep stops at 1024"
+                if tag == "float32"
+                else SCIPY,
             ),
         ]
     return cases
