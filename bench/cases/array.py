@@ -397,7 +397,10 @@ def _elementwise_cases():
     for dtype, operators, positive in plan:
         for op in operators:
             f = _BINARY[op]
-            expression = f"a {op} b" if dtype in _NUMEXPR_DTYPES else None
+            # numexpr's // and % are not Python's: floor(a / b) and a - floor(a / b) * b, so
+            # 1.0 // 0.1 is 10 and remainders can take the wrong sign.
+            numexpr_ok = dtype in _NUMEXPR_DTYPES and op not in ("//", "%")
+            expression = f"a {op} b" if numexpr_ok else None
             result.append(
                 _binary_case(
                     f"{op} {dtype}", f, f, _binary_input(dtype, None, positive), expression
