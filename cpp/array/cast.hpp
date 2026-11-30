@@ -90,16 +90,9 @@ void note_cast_loss(WarningFlags& flags, CastLoss loss);
 
 /**
  * Record in `flags` that values changed by the cast from `from` to `to`, the kind of cast_loss.
- * A real-to-integer cast records nothing here: it needs the values (the overloads below).
+ * A real-to-integer cast records nothing here: it needs the values (real_to_int_losses).
  */
 void note_cast_loss(WarningFlags& flags, DType from, DType to);
-
-/**
- * Record in `flags` that values of `source` changed by the cast to `to`: the kind of cast_loss,
- * or for a real-to-integer cast the kinds its elements show, found by a scan that runs only when
- * values changed.
- */
-void note_cast_loss(WarningFlags& flags, const NDArray& source, DType to);
 
 /**
  * The bits (1 << CastLoss) of the kinds of loss among the `n` real values of dtype `from` at

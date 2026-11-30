@@ -193,6 +193,41 @@ std::int64_t cast_float64_to_int(To* dst, const double* src, std::int64_t n) {
     return changed;
 }
 
+/**
+ * float64 to uint8, sixteen elements at a time with NEON. Values are first limited to 255 (nan
+ * stays nan), then converted with the unsigned instruction, which truncates toward zero and turns
+ * negative values and nan into zero: the rule of the cast. A value is lossy exactly when the
+ * result converted back differs from it.
+ */
+std::int64_t cast_float64_to_uint8(std::uint8_t* dst, const double* src, std::int64_t n) {
+    std::int64_t i = 0;
+    uint64x2_t kept[2] = {vdupq_n_u64(0), vdupq_n_u64(0)};
+    const float64x2_t top = vdupq_n_f64(255.0);
+    for (; i + 16 <= n; i += 16) {
+        std::array<uint32x4_t, 4> words;
+        for (int k = 0; k < 4; ++k) {
+            std::array<uint64x2_t, 2> r;
+            for (int h = 0; h < 2; ++h) {
+                const float64x2_t v = vld1q_f64(src + i + 4 * k + 2 * h);
+                r[static_cast<std::size_t>(h)] = vcvtq_u64_f64(vminq_f64(v, top));
+                const uint64x2_t same = vceqq_f64(vcvtq_f64_u64(r[static_cast<std::size_t>(h)]), v);
+                kept[h] = vsubq_u64(kept[h], same);
+            }
+            words[static_cast<std::size_t>(k)] = vcombine_u32(vmovn_u64(r[0]), vmovn_u64(r[1]));
+        }
+        const uint16x8_t lo = vcombine_u16(vmovn_u32(words[0]), vmovn_u32(words[1]));
+        const uint16x8_t hi = vcombine_u16(vmovn_u32(words[2]), vmovn_u32(words[3]));
+        vst1q_u8(dst + i, vcombine_u8(vmovn_u16(lo), vmovn_u16(hi)));
+    }
+    std::int64_t changed = i - static_cast<std::int64_t>(vaddvq_u64(vaddq_u64(kept[0], kept[1])));
+    for (; i < n; ++i) {
+        bool flag = false;
+        dst[i] = float_to_int<std::uint8_t>(src[i], flag);
+        changed += flag ? 1 : 0;
+    }
+    return changed;
+}
+
 /** Elements per chunk of the narrowing casts, whose lossy elements are counted only in chunks
  * where a cheaper test finds some. */
 constexpr std::int64_t kNarrowChunk = 16384;
@@ -279,6 +314,8 @@ std::int64_t cast_contiguous(To* dst, const From* src, std::int64_t n) {
     if constexpr (std::is_same_v<From, double> &&
                   (std::is_same_v<To, std::int64_t> || std::is_same_v<To, std::int32_t>)) {
         return cast_float64_to_int(dst, src, n);
+    } else if constexpr (std::is_same_v<From, double> && std::is_same_v<To, std::uint8_t>) {
+        return cast_float64_to_uint8(dst, src, n);
     } else if constexpr (std::is_same_v<From, double> && std::is_same_v<To, float>) {
         // A narrowing is lossy when a finite value becomes infinite or a nonzero value becomes
         // zero. Zeros and infinities stay what they are and nan stays nan, so the lossy count of a
@@ -731,17 +768,50 @@ std::uint16_t real_to_int_losses_typed(const char* data, std::int64_t n, std::in
     };
     constexpr std::uint16_t all =
         bit(CastLoss::Fraction) | bit(CastLoss::Saturated) | bit(CastLoss::NonFinite);
+    // Chunks without branches on the values, which stop once every kind has been seen. Once a
+    // fraction has been seen, a chunk whose values all lie strictly between low - 1 and high
+    // (nan does not) can add nothing, which one comparison per value shows.
+    constexpr std::int64_t kChunk = 512;
+    const T above = low - T{1};
     std::uint16_t found = 0;
-    for (std::int64_t i = 0; i < n && found != all; ++i) {
+    auto at = [&](std::int64_t i) {
         T v;
         std::memcpy(&v, data + i * stride, sizeof(T));
-        if (!std::isfinite(v)) {
-            found |= bit(CastLoss::NonFinite);
-        } else if (const T t = std::trunc(v); t < low || t >= high) {
-            found |= bit(CastLoss::Saturated);
-        } else if (t != v) {
-            found |= bit(CastLoss::Fraction);
+        return v;
+    };
+    auto scan = [&](auto value) {
+        for (std::int64_t start = 0; start < n && found != all; start += kChunk) {
+            const std::int64_t end = std::min(n, start + kChunk);
+            if ((found & bit(CastLoss::Fraction)) != 0) {
+                bool inside = true;
+                for (std::int64_t i = start; i < end; ++i) {
+                    const T v = value(i);
+                    inside &= (v > above) & (v < high);
+                }
+                if (inside) {
+                    continue;
+                }
+            }
+            bool fraction = false, saturated = false, non_finite = false;
+            for (std::int64_t i = start; i < end; ++i) {
+                const T v = value(i);
+                const bool finite = std::abs(v) <= std::numeric_limits<T>::max();
+                const T t = std::trunc(v);
+                const bool out = t < low || t >= high;
+                non_finite |= !finite;
+                saturated |= finite && out;
+                fraction |= finite && !out && t != v;
+            }
+            found |= static_cast<std::uint16_t>((fraction ? bit(CastLoss::Fraction) : 0) |
+                                                (saturated ? bit(CastLoss::Saturated) : 0) |
+                                                (non_finite ? bit(CastLoss::NonFinite) : 0));
         }
+    };
+    if (stride == static_cast<std::int64_t>(sizeof(T))) {
+        const auto* p = reinterpret_cast<const T*>(data);
+        scan([p](std::int64_t i) { return p[i]; });
+    } else {
+        scan(at);
     }
     return found;
 }
@@ -752,18 +822,6 @@ std::uint16_t real_to_int_losses(const char* data, std::int64_t n, std::int64_t 
                                  DType to) {
     return from == DType::Float32 ? real_to_int_losses_typed<float>(data, n, stride, to)
                                   : real_to_int_losses_typed<double>(data, n, stride, to);
-}
-
-void note_cast_loss(WarningFlags& flags, const NDArray& source, DType to) {
-    const char t = info(to).kind;
-    if (info(source.dtype()).kind != 'f' || (t != 'i' && t != 'u')) {
-        note_cast_loss(flags, source.dtype(), to);
-        return;
-    }
-    // Values changed, so the warning will be emitted: the scan is part of its cost.
-    const NDArray flat = source.c_contiguous() ? source : source.copy();
-    flags.cast_losses |=
-        real_to_int_losses(flat.data(), flat.size(), flat.itemsize(), source.dtype(), to);
 }
 
 std::pair<const char*, const char*> cast_warning_text(const WarningFlags& flags) {
@@ -834,32 +892,53 @@ namespace {
  * Convert the elements at `source` with the byte strides `source_strides()` returns (shaped like
  * `target`) into `target` with `kernel`, adding the changed and converted counts to `flags`.
  * `contiguous` says that the source elements, of `itemsize` bytes, are adjacent in the target's
- * order; a single run then needs no strides.
+ * order; a single run then needs no strides. `from` is the source dtype when it is a pystat
+ * dtype: a real source cast to an integer records its kinds of loss.
  */
 template <class Strides>
 void run_cast(CastLoop kernel, const NDArray& target, const char* source, std::int64_t itemsize,
-              const Strides& source_strides, bool contiguous, WarningFlags& flags) {
+              const Strides& source_strides, bool contiguous, WarningFlags& flags,
+              DType from = DType::Int64) {
     const std::int64_t n = target.size();
+    // A real-to-integer cast finds the kinds of loss of a run that changed values right after
+    // converting it, while the run is in cache.
+    const char to_kind = info(target.dtype()).kind;
+    const bool kinds = info(from).kind == 'f' && (to_kind == 'i' || to_kind == 'u');
+    auto losses_of = [&](const char* src, std::int64_t step, std::int64_t count) {
+        return kinds ? real_to_int_losses(src, count, step, from, target.dtype())
+                     : std::uint16_t{0};
+    };
     if (n > 0 && n <= block_elements(kCastCost) && contiguous && target.c_contiguous()) {
         // The one run strided_loop would make, without building the iteration.
-        flags.add(Warning::Cast, kernel(target.data(), target.itemsize(), source, itemsize, n));
+        const std::int64_t changed = kernel(target.data(), target.itemsize(), source, itemsize, n);
+        flags.add(Warning::Cast, changed);
         flags.total += n;
+        if (changed > 0) {
+            flags.cast_losses |= losses_of(source, itemsize, n);
+        }
         return;
     }
-    std::vector<std::int64_t> changed(
-        static_cast<std::size_t>(loop_blocks_upper_bound(target.shape(), kCastCost)), 0);
+    const auto blocks =
+        static_cast<std::size_t>(loop_blocks_upper_bound(target.shape(), kCastCost));
+    std::vector<std::int64_t> changed(blocks, 0);
+    std::vector<std::uint16_t> losses(blocks, 0);
     std::array<char*, 2> base{target.data(), const_cast<char*>(source)};
     std::array<Shape, 2> strides{target.strides(), source_strides()};
     strided_loop<2>(
         target.shape(), base, strides,
         [&](std::int64_t block, std::array<char*, 2> p, std::array<std::int64_t, 2> s,
             std::int64_t n) {
-            changed[static_cast<std::size_t>(block)] += kernel(p[0], s[0], p[1], s[1], n);
+            const std::int64_t here = kernel(p[0], s[0], p[1], s[1], n);
+            changed[static_cast<std::size_t>(block)] += here;
+            if (here > 0) {
+                losses[static_cast<std::size_t>(block)] |= losses_of(p[1], s[1], n);
+            }
         },
         kCastCost);
     std::int64_t total_changed = 0;
-    for (std::int64_t c : changed) {
-        total_changed += c;
+    for (std::size_t b = 0; b < blocks; ++b) {
+        total_changed += changed[b];
+        flags.cast_losses |= losses[b];
     }
     flags.add(Warning::Cast, total_changed);
     flags.total += n;
@@ -953,9 +1032,9 @@ void cast_into(const NDArray& source, const NDArray& target, WarningFlags& flags
     run_cast(
         cast_loop(source.dtype(), target.dtype()), target, source.data(), source.itemsize(),
         [&] { return broadcast_strides(source, target.shape()); },
-        source.shape() == target.shape() && source.c_contiguous(), flags);
+        source.shape() == target.shape() && source.c_contiguous(), flags, source.dtype());
     if (flags.count(Warning::Cast) > before) {
-        note_cast_loss(flags, source, target.dtype());
+        note_cast_loss(flags, source.dtype(), target.dtype());
     }
 }
 
