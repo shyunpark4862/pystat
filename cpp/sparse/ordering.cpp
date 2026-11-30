@@ -141,10 +141,11 @@ Span span(Lists& lists, std::int64_t i) {
  * the variables of L_p, in this order: the lists drop entries that have stopped being variables or
  * elements and the variables now joined through p, and gain p in the room this frees (p itself or
  * an element of p left them); |L_e \ L_p| is counted for their other elements, and an element with
- * none left is absorbed into p (aggressive absorption); a variable adjacent to nothing but p is
- * eliminated with p at once (mass elimination); variables with equal adjacency, found through a
- * hash of their lists, merge into supervariables; and the others get their approximate external
- * degrees.
+ * none left is absorbed into p (aggressive absorption); variables with equal adjacency, found
+ * through a hash of their lists, merge into supervariables; and they get their approximate
+ * external degrees. Variables adjacent to nothing but p are not eliminated with it (mass
+ * elimination): they merge into one supervariable, and eliminating them at once gave COLAMD
+ * 3% more fill on random patterns at no measurable gain in time.
  */
 void eliminate(std::int64_t n, std::int64_t N, std::vector<char>& status, Lists& adj,
                std::vector<std::int32_t>& nvar, Lists& evars, std::vector<std::int64_t>& elemw,
@@ -170,8 +171,9 @@ void eliminate(std::int64_t n, std::int64_t N, std::vector<char>& status, Lists&
     std::vector<std::int32_t> lp;
     // Per variable of L_p: the external degree beyond L_p, and the hash of its lists.
     std::vector<std::int64_t> external(u(n), 0), hash(u(n), 0);
-    // Hash buckets: the first variable of each bucket and the next one in it.
-    std::vector<std::int32_t> hhead(u(n), -1), hnext(u(n), -1);
+    // Hash buckets: the first variable of each bucket and the next one in it; a bucket's
+    // variables in increasing order.
+    std::vector<std::int32_t> hhead(u(n), -1), hnext(u(n), -1), group;
     auto append_chain = [&](std::int32_t v) {
         for (std::int32_t k = v; k >= 0; k = chain_next[u(k)]) {
             order.push_back(k);
@@ -255,8 +257,7 @@ void eliminate(std::int64_t n, std::int64_t N, std::vector<char>& status, Lists&
             adj.push(i, p);
         }
         // Elements covered by L_p are absorbed into p; external degrees and hashes of the
-        // remaining lists; variables adjacent only to p are eliminated with it.
-        std::int64_t eliminated = 0;
+        // remaining lists.
         for (std::int32_t i : lp) {
             std::int64_t ext = 0, h = p;
             for (std::int32_t j : vars_of(i)) {
@@ -282,25 +283,13 @@ void eliminate(std::int64_t n, std::int64_t N, std::vector<char>& status, Lists&
             }
             *w++ = p;
             adj.truncate(i, w - adj.begin(i));
-            if (adj.size(i) == 1) {
-                append_chain(i);
-                status[u(i)] = kMerged;
-                eliminated += weight[u(i)];
-                adj.clear(i);
-                nvar[u(i)] = 0;
-                continue;
-            }
             external[u(i)] = ext;
             hash[u(i)] = h % n;
         }
-        if (eliminated > 0) {
-            remaining -= eliminated;
-            lpw -= eliminated;
-            lp.erase(std::remove_if(lp.begin(), lp.end(),
-                                    [&](std::int32_t i) { return status[u(i)] != kVariable; }),
-                     lp.end());
-        }
-        // Supervariables: variables of L_p with the same lists, found within hash buckets.
+        // Supervariables: variables of L_p with the same lists, found within hash buckets. The
+        // smallest index of a set stays and the others follow it in increasing order. (Keeping
+        // the one met last in L_p, first in its degree list, gave 9% more fill on the 2-D grid
+        // with couplings across its rows, LU's a + a^T on the convection-diffusion grids.)
         for (std::int32_t i : lp) {
             auto h = u(hash[u(i)]);
             hnext[u(i)] = hhead[h];
@@ -313,12 +302,22 @@ void eliminate(std::int64_t n, std::int64_t N, std::vector<char>& status, Lists&
                 continue; // bucket done
             }
             hhead[h] = -1;
+            if (hnext[u(head)] < 0) {
+                continue; // alone in its bucket
+            }
+            group.clear();
             for (std::int32_t i = head; i >= 0; i = hnext[u(i)]) {
-                if (status[u(i)] != kVariable || hnext[u(i)] < 0) {
+                group.push_back(i);
+            }
+            std::sort(group.begin(), group.end());
+            for (std::size_t a = 0; a + 1 < group.size(); ++a) {
+                std::int32_t i = group[a];
+                if (status[u(i)] != kVariable) {
                     continue;
                 }
                 std::int64_t cstamp = -1;
-                for (std::int32_t j = hnext[u(i)]; j >= 0; j = hnext[u(j)]) {
+                for (std::size_t b = a + 1; b < group.size(); ++b) {
+                    std::int32_t j = group[b];
                     if (status[u(j)] != kVariable || adj.size(i) != adj.size(j) ||
                         nvar[u(i)] != nvar[u(j)]) {
                         continue;

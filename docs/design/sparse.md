@@ -178,10 +178,13 @@ Sections are written when their group lands.
   "colamd" or "natural"; all are pystat's own. AMD and COLAMD share one elimination core on a
   quotient graph (approximate external degrees, Amestoy, Davis and Duff 1996) with one list per
   variable (its variables, then its elements) in a pooled store, aggressive absorption of
-  elements covered by the new one, mass elimination of variables adjacent only to it, and
-  supervariables found by a hash of their lists; it is serial and its ties are broken by the
-  order of the degree lists, so an ordering depends on the pattern alone. Factors follow the
-  state protocol; a saved
+  elements covered by the new one, and supervariables found by a hash of their lists (the
+  smallest index of a set stays); it is serial and its ties are broken by the order of the
+  degree lists, so an ordering depends on the pattern alone. Ties decide much of the fill:
+  keeping a supervariable's last-met member instead of its smallest index gave LU's a + a^T on
+  the convection-diffusion grids (a 2-D grid with couplings across its rows) 9% more fill, and
+  eliminating variables adjacent only to the pivot with it (mass elimination) gave COLAMD 3%
+  more on random patterns, so neither is done. Factors follow the state protocol; a saved
   state is checked array by array (count, dimension and dtype) when it is restored.
 - **nan and inf.** `factorize`, `refactorize`, `incomplete_factorize` and the triangular path of
   `solve` raise `LinAlgError` when a stored value is nan or inf (conventions section 7);
