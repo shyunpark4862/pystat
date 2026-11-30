@@ -508,9 +508,9 @@ const BinaryLoop* arithmetic_for(Binary op) {
         case Binary::TrueDivide:
             return &kBinaryLoop<C, C, TrueDivide, 1>;
         case Binary::FloorDivide:
-            return &kBinaryLoop<C, C, FloorDivide, 32>;
+            return &kBinaryLoop<C, C, FloorDivide, 2>;
         case Binary::Remainder:
-            return &kBinaryLoop<C, C, Remainder, 32>;
+            return &kBinaryLoop<C, C, Remainder, 2>;
         case Binary::Power:
             return &kBinaryLoop<C, C, Power, 32>;
         default:
