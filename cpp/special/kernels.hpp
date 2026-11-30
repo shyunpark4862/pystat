@@ -287,6 +287,51 @@ inline DD log_ext(double x) {
     return quick_two_sum(u.hi, low);
 }
 
+/** |u| below which log1p_ext takes the series of log1p itself. */
+inline constexpr double kLog1pSeries = 0x1p-9;
+
+/**
+ * log(1 + u) for u > -1 with 1 + u below the overflow, as a double-double of about 70 bits, in
+ * the operations of log_ext: 1 + u = s + d exactly (two-sum) and log_ext's reduction of s, with
+ * d / s added to first order. log_ext's error is absolute, so for |u| < 2^-9 the reduction is
+ * replaced without a branch by r = u with no exponent or table term: the same polynomial is then
+ * the series of log1p (its remainder below 2^-75 of the result). From 2^-9 on the absolute error
+ * stays below 2^-58 of the result.
+ */
+inline DD log1p_ext(double u) {
+    DD s = two_sum(1.0, u);
+    bool series = std::fabs(u) < kLog1pSeries;
+    auto bits = std::bit_cast<std::uint64_t>(s.hi);
+    double e = static_cast<double>(static_cast<std::int64_t>(bits >> 52U) - 1023);
+    auto i = static_cast<std::size_t>((bits >> 45U) & 127U);
+    double m = std::bit_cast<double>((bits & 0x000fffffffffffffULL) | 0x3ff0000000000000ULL);
+    double r = series ? u : std::fma(m, kLogTableC[i], -1.0);
+    e = series ? 0.0 : e;
+    double table_hi = series ? 0.0 : kLogTableHi[i];
+    double table_lo = series ? 0.0 : kLogTableLo[i];
+    double d = series ? 0.0 : s.lo / s.hi;
+    double q = std::fma(
+        r,
+        std::fma(
+            r,
+            std::fma(
+                r,
+                std::fma(r,
+                         std::fma(r, std::fma(r, std::fma(r, 1.0 / 9.0, -1.0 / 8.0), 1.0 / 7.0),
+                                  -1.0 / 6.0),
+                         1.0 / 5.0),
+                -1.0 / 4.0),
+            1.0 / 3.0),
+        -0.5);
+    q *= r * r;
+    DD a = two_prod(e, kLn2.hi);
+    DD b = two_sum(a.hi, table_hi);
+    DD v = two_sum(b.hi, r);
+    double low = ((a.lo + e * kLn2.lo) + (b.lo + table_lo)) + (v.lo + q);
+    DD l = quick_two_sum(v.hi, low);
+    return {l.hi, l.lo + d};
+}
+
 /** 64 / log 2, for the reduction of exp_ext_dd and its vector forms. */
 inline constexpr double kInvLn2x64 = 0x1.71547652b82fep0 * 64.0;
 /** log 2 / 64 in three parts: 33 bits, the next bits of kLn2.hi / 64 (both short enough that the

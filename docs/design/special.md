@@ -122,9 +122,9 @@ function. Functions are added in dependency order; each section is written when 
 | `logistic(x)` | `1 / (1 + e)` for x ≥ 0, `e / (1 + e)` otherwise, with `e = exp(−|x|)` (`exp_inline` up to |x| = 708) and the numerator selected without a branch |
 | `logit(p)` | `log(r_hi) + d` for `r = p / (1 − p) = r_hi (1 + d)`, with `1 − p` exact as a pair and d from the exact residual; near p = 1/2 the logarithm of r_hi keeps its relative accuracy, so no branch is needed; `nan` outside [0, 1] |
 | `softplus(x)` | `x + log1p(exp(−x))` for x > 0, `log1p(exp(x))` otherwise |
-| `log_add_exp(x, y)` | `m + log1p(exp(−|x − y|))` with `m = max(x, y)`; equal infinities return themselves |
+| `log_add_exp(x, y)` | `m + log1p(exp(−|x − y|))` with `m = max(x, y)`; equal infinities return themselves. For finite arguments at most 708 apart, `exp_inline` and `log1p_ext` (below), the sum with m formed exactly and rounded once; the library's functions elsewhere |
 | `log_sub_exp(x, y)` | `x + log(−expm1(y − x))` when `y − x > −log 2`, `x + log1p(−exp(y − x))` otherwise; `−inf` for x = y, `nan` for x < y |
-| `x_log_y(x, y)`, `x_log1p_y(x, y)` | `0` when x = 0 and y is not `nan`, otherwise `x · log(y)` and `x · log1p(y)` |
+| `x_log_y(x, y)`, `x_log1p_y(x, y)` | `0` when x = 0 and y is not `nan`, otherwise `x · log(y)` and `x · log1p(y)`: for finite x and normal y (−1 < y < 2¹⁰²³ for log1p), the double-double of `log_ext` (`log1p_ext`) times x, rounded once by a fused multiply-add; the library's functions elsewhere |
 | `gcd(a, b)`, `lcm(a, b)` | Integers and `bool`, cast like the operators (section 1). Arrays: Euclid's algorithm on the absolute values of eight pairs at once, in one loop whose only branch is its shared exit (the division of this machine finishes early on small quotients, and the eight chains overlap; a finished pair divides a by `a | 1`, a quotient finished at once). Single values: Stein's binary steps; where they are 4 or more bits apart, or the smaller u is at most 64, one Euclidean step first (the larger modulo u), then a table for u ≤ 64 and a loop of fixed length `bit_width(u)` up to 16 bits. `lcm = |a / gcd · b|`, `0` when either is 0. Results wrap like integer arithmetic (conventions section 3), so `gcd(INT64_MIN, 0)` is `INT64_MIN` |
 
 - **float32 kernels.** `logistic`, `logit`, `softplus`, `gamma` and `log_gamma` (section 5) have
@@ -134,6 +134,12 @@ function. Functions are added in dependency order; each section is written when 
   log m = 2 atanh((m − 1) / (m + 1)) to the 13th power), both with relative errors below 1e-9;
   `logit` takes the logarithm of the ratio p / (1 − p), whose denominator is exact for float32 p,
   and `softplus` adds the rounding of 1 + e to `log_short(1 + e)` to first order.
+- `log1p_ext(u)`: `1 + u = s + d` exactly, log_ext's reduction of s and d / s to first order;
+  for |u| < 2⁻⁹, where log_ext's absolute error would not be small against the result, the
+  reduction is replaced without a branch by r = u with no exponent or table term, so that the same
+  polynomial is the series of log1p. `log_add_exp`, `x_log_y` and `x_log1p_y` evaluate two
+  elements at a time in the lanes of NEON vectors (`log_ext_pair`, `log1p_ext_pair`, with the
+  scalar bits) where both lie in the inline range.
 - Contracts: `log_add_exp` and `log_sub_exp` are guaranteed on the whole plane; where the result
   crosses zero the error is divided by the condition number (process section 5.2).
 

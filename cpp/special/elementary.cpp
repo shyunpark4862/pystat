@@ -13,8 +13,11 @@
 #include <numbers>
 #include <utility>
 
+#include <arm_neon.h>
+
 #include "special/batch.hpp"
 #include "special/kernels.hpp"
+#include "special/kernels_neon.hpp"
 #include "special/special.hpp"
 
 namespace pyst::special {
@@ -222,7 +225,11 @@ double softplus(double x) {
     return std::log1p(std::exp(x));
 }
 
-double log_add_exp(double x, double y) {
+namespace {
+
+/** The cases of log_add_exp outside log_add_exp_fast: infinite or nan arguments, and arguments
+ * more than 708 apart. Out of line, to keep the loop short. */
+[[gnu::noinline]] double log_add_exp_rest(double x, double y) {
     if (std::isnan(x) || std::isnan(y)) {
         return kNan;
     }
@@ -231,6 +238,69 @@ double log_add_exp(double x, double y) {
     }
     double m = std::fmax(x, y);
     return m + std::log1p(std::exp(-std::fabs(x - y)));
+}
+
+/**
+ * max(x, y) + log1p(exp(-|x - y|)) for finite arguments at most 708 apart, inline and without a
+ * branch: the exponential from exp_inline, log1p from log1p_ext, and the sum with the maximum
+ * formed exactly and rounded once.
+ */
+[[gnu::always_inline]] inline double log_add_exp_fast(double x, double y) {
+    double m = std::fmax(x, y);
+    double e = detail::exp_inline(-std::fabs(x - y));
+    DD l = detail::log1p_ext(e);
+    DD r = two_sum(m, l.hi);
+    return r.hi + (r.lo + l.lo);
+}
+
+[[gnu::always_inline]] inline double log_add_exp_value(double x, double y) {
+    bool fast = std::fabs(x) < kInf && std::fabs(y) < kInf && std::fabs(x - y) <= 708.0;
+    return fast ? log_add_exp_fast(x, y) : log_add_exp_rest(x, y);
+}
+
+/** x log y (or x log1p y) for y outside the range of the inline logarithm, or x infinite or nan,
+ * with the library's logarithm. Out of line. */
+[[gnu::noinline]] double x_log_y_rest(double x, double y) {
+    if (x == 0 && !std::isnan(y)) {
+        return 0.0;
+    }
+    return x * std::log(y);
+}
+
+[[gnu::noinline]] double x_log1p_y_rest(double x, double y) {
+    if (x == 0 && !std::isnan(y)) {
+        return 0.0;
+    }
+    return x * std::log1p(y);
+}
+
+/**
+ * x log y for finite x and normal positive finite y: log_ext's double-double times x with one
+ * rounding; 0 for x = 0.
+ */
+[[gnu::always_inline]] inline double x_log_y_value(double x, double y) {
+    if (!(std::fabs(x) < kInf && y >= 0x1p-1022 && y < kInf)) [[unlikely]] {
+        return x_log_y_rest(x, y);
+    }
+    DD l = detail::log_ext(y);
+    double r = std::fma(x, l.hi, x * l.lo);
+    return x == 0 ? 0.0 : r;
+}
+
+/** x log1p y for finite x and -1 < y < 2^1023, from log1p_ext likewise. */
+[[gnu::always_inline]] inline double x_log1p_y_value(double x, double y) {
+    if (!(std::fabs(x) < kInf && y > -1.0 && y < 0x1p1023)) [[unlikely]] {
+        return x_log1p_y_rest(x, y);
+    }
+    DD l = detail::log1p_ext(y);
+    double r = std::fma(x, l.hi, x * l.lo);
+    return x == 0 ? 0.0 : r;
+}
+
+} // namespace
+
+double log_add_exp(double x, double y) {
+    return log_add_exp_value(x, y);
 }
 
 double log_sub_exp(double x, double y) {
@@ -251,17 +321,11 @@ double log_sub_exp(double x, double y) {
 }
 
 double x_log_y(double x, double y) {
-    if (x == 0 && !std::isnan(y)) {
-        return 0.0;
-    }
-    return x * std::log(y);
+    return x_log_y_value(x, y);
 }
 
 double x_log1p_y(double x, double y) {
-    if (x == 0 && !std::isnan(y)) {
-        return 0.0;
-    }
-    return x * std::log1p(y);
+    return x_log1p_y_value(x, y);
 }
 
 std::int64_t gcd(std::int64_t a, std::int64_t b) {
@@ -289,10 +353,101 @@ void softplus(const double* x, double* y, std::int64_t n, DomainCount& count) {
     detail::batch<1>(kDomainSoftplus, [](double a) { return softplus(a); }, {x}, y, n, count);
 }
 
+namespace {
+
+/** exp_inline in both lanes, in the same operations. */
+inline float64x2_t exp_inline_pair(float64x2_t t) {
+    float64x2_t kd = vrndnq_f64(vmulq_n_f64(t, detail::kInvLn2x64));
+    float64x2_t r = vfmsq_f64(t, kd, vdupq_n_f64(detail::kLn2Over64A));
+    r = vfmsq_f64(r, kd, vdupq_n_f64(detail::kLn2Over64B));
+    r = vfmsq_f64(r, kd, vdupq_n_f64(detail::kLn2Over64C));
+    float64x2_t poly = vfmaq_f64(vdupq_n_f64(1.0 / 120.0), r, vdupq_n_f64(1.0 / 720.0));
+    poly = vfmaq_f64(vdupq_n_f64(1.0 / 24.0), r, poly);
+    poly = vfmaq_f64(vdupq_n_f64(1.0 / 6.0), r, poly);
+    poly = vfmaq_f64(vdupq_n_f64(0.5), r, poly);
+    float64x2_t q = vfmaq_f64(r, vmulq_f64(r, r), poly);
+    int64x2_t k = vcvtq_s64_f64(kd);
+    int64x2_t j = vandq_s64(k, vdupq_n_s64(63));
+    auto j0 = static_cast<std::size_t>(vgetq_lane_s64(j, 0));
+    auto j1 = static_cast<std::size_t>(vgetq_lane_s64(j, 1));
+    float64x2_t table = {kExp2CoarseHi[j0], kExp2CoarseHi[j1]};
+    float64x2_t table_lo = {kExp2CoarseLo[j0], kExp2CoarseLo[j1]};
+    float64x2_t m = vaddq_f64(table, vfmaq_f64(table_lo, table, q));
+    int64x2_t n = vshrq_n_s64(k, 6);
+    float64x2_t scale = vreinterpretq_f64_s64(vshlq_n_s64(vaddq_s64(n, vdupq_n_s64(1023)), 52));
+    return vmulq_f64(m, scale);
+}
+
+/**
+ * The batched loop of a two-argument kernel with a form for two elements at once: where
+ * `fast(a, b)` holds in both lanes, `pair(a, b)` gives both results (with the bits of `value`),
+ * otherwise `value` evaluates each element. The domain count is fused in.
+ */
+template <std::size_t P, class Domain, class Fast, class Pair, class Value>
+inline void batch_pairs(const Domain& domain, Fast fast, Pair pair, Value value, const double* x,
+                        const double* y, double* r, std::int64_t n, DomainCount& count) {
+    std::int64_t outside = 0;
+    std::int64_t i = 0;
+    // P pairs per step, so that their dependency chains overlap.
+    constexpr auto kStep = static_cast<std::int64_t>(2 * P);
+    for (; i + kStep <= n; i += kStep) {
+        std::array<float64x2_t, P> a;
+        std::array<float64x2_t, P> b;
+        uint64x2_t ok = vdupq_n_u64(~std::uint64_t{0});
+        for (std::size_t h = 0; h < P; ++h) {
+            a[h] = vld1q_f64(x + i + 2 * static_cast<std::int64_t>(h));
+            b[h] = vld1q_f64(y + i + 2 * static_cast<std::int64_t>(h));
+            ok = vandq_u64(ok, fast(a[h], b[h]));
+        }
+        std::array<float64x2_t, P> v;
+        if ((vgetq_lane_u64(ok, 0) & vgetq_lane_u64(ok, 1)) != 0) [[likely]] {
+            for (std::size_t h = 0; h < P; ++h) {
+                v[h] = pair(a[h], b[h]);
+            }
+        } else {
+            for (std::size_t h = 0; h < P; ++h) {
+                v[h] = float64x2_t{value(vgetq_lane_f64(a[h], 0), vgetq_lane_f64(b[h], 0)),
+                                   value(vgetq_lane_f64(a[h], 1), vgetq_lane_f64(b[h], 1))};
+            }
+        }
+        for (std::size_t h = 0; h < P; ++h) {
+            std::array<double, 2> lo{vgetq_lane_f64(a[h], 0), vgetq_lane_f64(b[h], 0)};
+            std::array<double, 2> hi{vgetq_lane_f64(a[h], 1), vgetq_lane_f64(b[h], 1)};
+            outside += counts_outside(domain, lo, vgetq_lane_f64(v[h], 0)) ? 1 : 0;
+            outside += counts_outside(domain, hi, vgetq_lane_f64(v[h], 1)) ? 1 : 0;
+            vst1q_f64(r + i + 2 * static_cast<std::int64_t>(h), v[h]);
+        }
+    }
+    for (; i < n; ++i) {
+        std::array<double, 2> args{x[i], y[i]};
+        double v = value(args[0], args[1]);
+        r[i] = v;
+        outside += counts_outside(domain, args, v) ? 1 : 0;
+    }
+    count.outside += outside;
+}
+
+inline uint64x2_t finite_lanes(float64x2_t a) {
+    return vcltq_f64(vabsq_f64(a), vdupq_n_f64(kInf));
+}
+
+} // namespace
+
 void log_add_exp(const double* x, const double* y, double* r, std::int64_t n, DomainCount& count) {
-    detail::batch<2>(
-        kDomainLogAddExp, [](double a, double b) { return log_add_exp(a, b); }, {x, y}, r, n,
-        count);
+    batch_pairs<2>(
+        kDomainLogAddExp,
+        [](float64x2_t a, float64x2_t b) {
+            return vandq_u64(vandq_u64(finite_lanes(a), finite_lanes(b)),
+                             vcleq_f64(vabdq_f64(a, b), vdupq_n_f64(708.0)));
+        },
+        [](float64x2_t a, float64x2_t b) {
+            float64x2_t m = vmaxnmq_f64(a, b);
+            float64x2_t e = exp_inline_pair(vnegq_f64(vabdq_f64(a, b)));
+            DDPair l = detail::log1p_ext_pair(e);
+            DDPair s = two_sum_pair(m, l.hi);
+            return vaddq_f64(s.hi, vaddq_f64(s.lo, l.lo));
+        },
+        [](double a, double b) { return log_add_exp_value(a, b); }, x, y, r, n, count);
 }
 
 void log_sub_exp(const double* x, const double* y, double* r, std::int64_t n, DomainCount& count) {
@@ -302,13 +457,33 @@ void log_sub_exp(const double* x, const double* y, double* r, std::int64_t n, Do
 }
 
 void x_log_y(const double* x, const double* y, double* r, std::int64_t n, DomainCount& count) {
-    detail::batch<2>(
-        kDomainXLogY, [](double a, double b) { return x_log_y(a, b); }, {x, y}, r, n, count);
+    batch_pairs<1>(
+        kDomainXLogY,
+        [](float64x2_t a, float64x2_t b) {
+            return vandq_u64(finite_lanes(a), vandq_u64(vcgeq_f64(b, vdupq_n_f64(0x1p-1022)),
+                                                        vcltq_f64(b, vdupq_n_f64(kInf))));
+        },
+        [](float64x2_t a, float64x2_t b) {
+            DDPair l = detail::log_ext_pair(b);
+            float64x2_t v = vfmaq_f64(vmulq_f64(a, l.lo), a, l.hi);
+            return vbslq_f64(vceqzq_f64(a), vdupq_n_f64(0.0), v);
+        },
+        [](double a, double b) { return x_log_y_value(a, b); }, x, y, r, n, count);
 }
 
 void x_log1p_y(const double* x, const double* y, double* r, std::int64_t n, DomainCount& count) {
-    detail::batch<2>(
-        kDomainXLog1pY, [](double a, double b) { return x_log1p_y(a, b); }, {x, y}, r, n, count);
+    batch_pairs<1>(
+        kDomainXLog1pY,
+        [](float64x2_t a, float64x2_t b) {
+            return vandq_u64(finite_lanes(a), vandq_u64(vcgtq_f64(b, vdupq_n_f64(-1.0)),
+                                                        vcltq_f64(b, vdupq_n_f64(0x1p1023))));
+        },
+        [](float64x2_t a, float64x2_t b) {
+            DDPair l = detail::log1p_ext_pair(b);
+            float64x2_t v = vfmaq_f64(vmulq_f64(a, l.lo), a, l.hi);
+            return vbslq_f64(vceqzq_f64(a), vdupq_n_f64(0.0), v);
+        },
+        [](double a, double b) { return x_log1p_y_value(a, b); }, x, y, r, n, count);
 }
 
 void gcd(const std::int64_t* a, const std::int64_t* b, std::int64_t* r, std::int64_t n) {
