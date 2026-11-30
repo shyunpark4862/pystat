@@ -35,10 +35,10 @@ upper layers for additions to lower layers go to a wish list and are applied bet
 |---|---|---|
 | 1. Scope | Candidate table per module (include or exclude) in `docs/scope/<module>.md` | the owner reviews the rows where a different judgement is plausible |
 | 2. Design | Short design note per module: API (each choice justified by a rule of the conventions; a missing rule is proposed as a new general rule), algorithms with sources, accuracy targets, performance plan, benchmark comparators. L0 adds the foundation (array memory model, dtype dispatch, thread pool, call path, string buffers, array repr). L1 adds the frame column model and frame repr | decisions not covered by the conventions; the L0 foundation design |
-| 3. Implement and test | In dependency order, one group of functions at a time: C++, bindings, tests, golden cases, accuracy contracts | — |
+| 3. Implement and test | In dependency order, one group of functions at a time: C++, bindings, tests, golden cases, accuracy contracts, benchmark cases with the comparators of the design note (section 5.4) | — |
 | 4. Review 1 (structure) | Fresh reviewers per concern: correctness, conventions, structure and data layout, missing tests, and scope completeness (every included row of the scope table, with each of its options, dtypes and cases, against the code, the tests and the benchmark cases). Structural problems are cheapest to fix before optimization | findings that change the design |
 | 5. Accuracy | Wide sweeps fix the guaranteed domain; shortfalls are fixed | lowering a target |
-| 6. Benchmark and optimize | Three parts in order: (a) benchmark cases for every function of the layer in `bench/cases/<module>.py`, with the comparators of the design note and a reason for each; (b) a run of the whole suite at 1 and 10 threads, stored as the baseline, and a table of the shortfalls (ratio below 1.0, and below 1.2 as no clear margin) in `docs/status/bench-<layer>.md`; (c) optimization, slowest ratios first; continue while there is room. Aggressive: the goal is to beat the fastest comparator by a clear margin, not to reach parity, and structural changes are in scope | accepting a shortfall |
+| 6. Benchmark and optimize | Two parts in order: (a) a run of the whole suite at 1 and 10 threads, stored as the baseline, and a table of the shortfalls (ratio below 1.0, and below 1.2 as no clear margin) in `docs/status/bench-<layer>.md`; (b) optimization, slowest ratios first; continue while there is room. The cases themselves are written with each function in step 3. Aggressive: the goal is to beat the fastest comparator by a clear margin, not to reach parity, and structural changes are in scope | accepting a shortfall |
 | 7. Review 2 (final) | The whole layer, for its structure rather than its speed: duplicated code or mechanisms that should be one, inconsistency with the conventions and between modules, and needless complexity (code, options or special cases that a simpler form would cover). Correctness of the SIMD, parallel and undefined-behaviour changes from steps 5 and 6 is checked along the way. Tests, accuracy and benchmarks are re-run afterwards, and a simplification may not cost speed beyond noise | summary |
 | 8. Documents and cleanup | Design notes, conventions, decisions, STATUS and the module docs are brought up to date with the code as built (APIs, algorithms, accuracy domains, measured speed). Files nothing uses are deleted: dead code, tools and scripts, reference data and golden cases without an owner, stale branches and worktrees | — |
 | 9. Soft freeze | The layer's public API only grows from now on | layer report |
@@ -59,8 +59,8 @@ upper layers for additions to lower layers go to a wish list and are applied bet
    exceptions.
 5. Every new public function has golden cases and an accuracy contract.
 6. A function is complete when it is committed: every option, option value and dtype that its
-   scope row includes is implemented and has a test and, where it selects a different path, a
-   benchmark case (section 5.4). The scope table and the code agree (`tests/test_scope.py`), and
+   scope row includes is implemented and has a test; the function has a benchmark case, and so
+   has every option, option value and dtype that selects a different path (section 5.4). The scope table and the code agree (`tests/test_scope.py`), and
    library code holds no TODOs or stubs that raise in place of a feature; what is not done yet is
    an open item in `docs/status/<module>.md`, not code.
 
@@ -137,8 +137,8 @@ Commits are small, go to `main`, and have English messages.
      case that measures its path; the exemption list with those reasons is checked by a tool.
   2. *Variants.* Every option value, dtype family and layout that selects a different kernel or
      path has its own case: `out=`, `axis`, `keepdims`, `structure=`, methods, `return_*` flags,
-     float32 and complex where a kernel differs, strided and transposed input, broadcasting. A
-     feature or option added after the benchmark step gets its cases in the same commit.
+     float32 and complex where a kernel differs, strided and transposed input, broadcasting. The
+     cases are part of the commit that adds the function or option.
   3. *Same work.* Both sides compute the same result from the same input: equal parameters
      wherever the defaults differ (tolerances, ddof, normalization), the same output allocation
      (both allocate, or both write into a given array), no precomputed state on one side only,
