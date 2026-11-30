@@ -174,6 +174,121 @@ struct SumPolicy {
                 [this](const P& a, const P& b) { return combine(a, b); });
         });
     }
+    /**
+     * The tree of pairwise_rows over the n <= 128 rows from `first`, `row_step` bytes apart, for
+     * nl adjacent lanes of float32 or float64 summed in double, into out: four lanes at a time,
+     * whose eight partial rows stay in registers while every row passes, instead of a pass over
+     * the partial rows per row. Each lane gets the operations of the tree in their order, so the
+     * bits are those of row(). The lines a few ahead along every row are fetched in advance, as
+     * the rows are read side by side. False, doing nothing, for other sums, other lanes and
+     * leaves of more than kLeafBytes.
+     */
+    bool rows_leaf(const char* first, std::int64_t row_step, std::int64_t lane_step, std::int64_t n,
+                   std::int64_t nl, P* out) const {
+        if constexpr (Omit || Product || !std::is_floating_point_v<T> ||
+                      !std::is_same_v<A, double>) {
+            return false;
+        } else {
+            // Rows read side by side stream from memory less well than one at a time, so leaves
+            // much larger than the second-level cache keep the row passes.
+            constexpr std::int64_t kLeafBytes = std::int64_t{2} << 20;
+            if (lane_step != static_cast<std::int64_t>(sizeof(T)) ||
+                n * nl * static_cast<std::int64_t>(sizeof(T)) > kLeafBytes) {
+                return false;
+            }
+            constexpr std::int64_t kLine = 64 / static_cast<std::int64_t>(sizeof(T));
+            constexpr std::int64_t kAheadLines = 4;
+            auto load = [&](std::int64_t i, std::int64_t l, float64x2_t& a, float64x2_t& b) {
+                const T* q = reinterpret_cast<const T*>(first + i * row_step) + l;
+                if constexpr (std::is_same_v<T, float>) {
+                    const float32x4_t v = vld1q_f32(q);
+                    a = vcvt_f64_f32(vget_low_f32(v));
+                    b = vcvt_high_f64_f32(v);
+                } else {
+                    a = vld1q_f64(q);
+                    b = vld1q_f64(q + 2);
+                }
+            };
+            auto at = [&](std::int64_t i, std::int64_t l) {
+                T v;
+                std::memcpy(&v, first + i * row_step + l * lane_step, sizeof(T));
+                return static_cast<A>(v);
+            };
+            std::int64_t l = 0;
+            for (; l + 4 <= nl; l += 4) {
+                if (l % kLine == 0 && l + (kAheadLines + 1) * kLine <= nl) {
+                    for (std::int64_t i = 0; i < n; ++i) {
+                        __builtin_prefetch(first + i * row_step +
+                                           (l + kAheadLines * kLine) * lane_step);
+                    }
+                }
+                float64x2_t a, b;
+                if (n < 8) {
+                    float64x2_t sa = vdupq_n_f64(0.0), sb = vdupq_n_f64(0.0);
+                    for (std::int64_t i = 0; i < n; ++i) {
+                        load(i, l, a, b);
+                        sa = vaddq_f64(sa, a);
+                        sb = vaddq_f64(sb, b);
+                    }
+                    vst1q_f64(out + l, sa);
+                    vst1q_f64(out + l + 2, sb);
+                    continue;
+                }
+                std::array<float64x2_t, 8> ra, rb;
+                for (int k = 0; k < 8; ++k) {
+                    load(k, l, ra[static_cast<std::size_t>(k)], rb[static_cast<std::size_t>(k)]);
+                }
+                std::int64_t i = 8;
+                for (; i + 8 <= n; i += 8) {
+                    for (int k = 0; k < 8; ++k) {
+                        const auto u = static_cast<std::size_t>(k);
+                        load(i + k, l, a, b);
+                        ra[u] = vaddq_f64(ra[u], a);
+                        rb[u] = vaddq_f64(rb[u], b);
+                    }
+                }
+                auto tree = [](const std::array<float64x2_t, 8>& r) {
+                    return vaddq_f64(vaddq_f64(vaddq_f64(r[0], r[1]), vaddq_f64(r[2], r[3])),
+                                     vaddq_f64(vaddq_f64(r[4], r[5]), vaddq_f64(r[6], r[7])));
+                };
+                float64x2_t sa = tree(ra), sb = tree(rb);
+                for (; i < n; ++i) {
+                    load(i, l, a, b);
+                    sa = vaddq_f64(sa, a);
+                    sb = vaddq_f64(sb, b);
+                }
+                vst1q_f64(out + l, sa);
+                vst1q_f64(out + l + 2, sb);
+            }
+            for (; l < nl; ++l) {
+                if (n < 8) {
+                    A sum{};
+                    for (std::int64_t i = 0; i < n; ++i) {
+                        sum = sum + at(i, l);
+                    }
+                    out[l] = sum;
+                    continue;
+                }
+                std::array<A, 8> r;
+                for (int k = 0; k < 8; ++k) {
+                    r[static_cast<std::size_t>(k)] = at(k, l);
+                }
+                std::int64_t i = 8;
+                for (; i + 8 <= n; i += 8) {
+                    for (int k = 0; k < 8; ++k) {
+                        const auto u = static_cast<std::size_t>(k);
+                        r[u] = r[u] + at(i + k, l);
+                    }
+                }
+                A sum = ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]));
+                for (; i < n; ++i) {
+                    sum = sum + at(i, l);
+                }
+                out[l] = sum;
+            }
+            return true;
+        }
+    }
     void row(const Ptrs<1>& p, const Steps<1>& s, std::int64_t, std::int64_t nl, P* dst,
              bool init) const {
         if (s[0] == static_cast<std::int64_t>(sizeof(T))) {

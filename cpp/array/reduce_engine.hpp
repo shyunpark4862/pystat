@@ -136,9 +136,15 @@ P pairwise(std::int64_t lo, std::int64_t n, const P& identity, const At& at, con
  * result goes to out[0, nl); scratch holds (8 + L) * nl values for a recursion depth of L, at
  * most log2(n / 128) + 2.
  */
-template <class P, class Row, class Op>
+template <class P, class Row, class Op, class Leaf>
 void pairwise_rows(std::int64_t lo, std::int64_t n, std::int64_t nl, const P& identity,
-                   const Row& row, const Op& op, P* out, P* scratch, std::int64_t level) {
+                   const Row& row, const Op& op, P* out, P* scratch, std::int64_t level,
+                   const Leaf& leaf) {
+    // A leaf may compute the tree of up to 128 rows below itself in one pass, with the same
+    // operations in the same order for every lane.
+    if (n <= 128 && leaf(lo, n, out)) {
+        return;
+    }
     if (n < 8) {
         std::fill(out, out + nl, identity);
         for (std::int64_t i = 0; i < n; ++i) {
@@ -168,9 +174,9 @@ void pairwise_rows(std::int64_t lo, std::int64_t n, std::int64_t nl, const P& id
     }
     std::int64_t half = n / 2;
     half -= half % 8;
-    pairwise_rows<P>(lo, half, nl, identity, row, op, out, scratch, level + 1);
+    pairwise_rows<P>(lo, half, nl, identity, row, op, out, scratch, level + 1, leaf);
     P* right = scratch + (8 + level) * nl;
-    pairwise_rows<P>(lo + half, n - half, nl, identity, row, op, right, scratch, level + 1);
+    pairwise_rows<P>(lo + half, n - half, nl, identity, row, op, right, scratch, level + 1, leaf);
     for (std::int64_t l = 0; l < nl; ++l) {
         out[l] = op(out[l], right[l]);
     }
@@ -489,7 +495,17 @@ void run_pass(const Source<Policy::kOperands>& src, int axis, const Policy& poli
                 policy.row(advance<K>(p, step, i), lane_step, lo + i, nl, d, init);
             };
             if constexpr (Policy::kTree) {
-                pairwise_rows<P>(0, len, nl, identity, row, combine, dst, scratch.get(), 0);
+                auto leaf = [&](std::int64_t i, std::int64_t m, P* d) {
+                    if constexpr (requires {
+                                      policy.rows_leaf(p[0], step[0], lane_step[0], m, nl, d);
+                                  }) {
+                        return policy.rows_leaf(advance<K>(p, step, i)[0], step[0], lane_step[0], m,
+                                                nl, d);
+                    } else {
+                        return false;
+                    }
+                };
+                pairwise_rows<P>(0, len, nl, identity, row, combine, dst, scratch.get(), 0, leaf);
             } else {
                 row(0, dst, true);
                 for (std::int64_t i = 1; i < len; ++i) {
@@ -524,7 +540,8 @@ void run_pass(const Source<Policy::kOperands>& src, int axis, const Policy& poli
                         d[l] = init ? v[l] : combine(d[l], v[l]);
                     }
                 };
-                pairwise_rows<P>(0, chunks, nl, identity, row, combine, result, scratch.get(), 0);
+                pairwise_rows<P>(0, chunks, nl, identity, row, combine, result, scratch.get(), 0,
+                                 [](std::int64_t, std::int64_t, P*) { return false; });
             } else {
                 std::copy(q, q + nl, result);
                 for (std::int64_t k = 1; k < chunks; ++k) {

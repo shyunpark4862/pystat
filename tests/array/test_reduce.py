@@ -307,3 +307,45 @@ def test_min_max_keep_the_first_nan_and_zero(dtype, n):
         assert struct.pack("<d", got) == struct.pack("<d", first)
         m = g.uniform(-1, 1, (7, n)).astype(dtype)
         assert np.array_equal(f(pyst.asarray(m), axis=1).to_numpy(), ref(m, axis=1))
+
+
+def _pairwise_rows(x):
+    """The pairwise tree of the row reductions over axis 0, lane by lane, in float64."""
+    n = x.shape[0]
+    if n < 8:
+        out = np.zeros(x.shape[1])
+        for i in range(n):
+            out = out + x[i]
+        return out
+    if n <= 128:
+        r = [x[k].copy() for k in range(8)]
+        i = 8
+        while i + 8 <= n:
+            for k in range(8):
+                r[k] = r[k] + x[i + k]
+            i += 8
+        out = ((r[0] + r[1]) + (r[2] + r[3])) + ((r[4] + r[5]) + (r[6] + r[7]))
+        for j in range(i, n):
+            out = out + x[j]
+        return out
+    half = n // 2
+    half -= half % 8
+    return _pairwise_rows(x[:half]) + _pairwise_rows(x[half:])
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+@pytest.mark.parametrize(
+    "shape", [(3, 5), (8, 9), (13, 4), (127, 33), (129, 6), (300, 17), (1000, 3)]
+)
+def test_axis_0_sums_follow_the_pairwise_rows(dtype, shape):
+    g = np.random.default_rng(shape[0])
+    a = (g.standard_normal(shape) * 10.0 ** g.integers(-8, 8, shape)).astype(dtype)
+    a[0, 0] = -0.0
+    before = pyst.get_num_threads()
+    pyst.set_num_threads(1)
+    try:
+        got = pyst.sum(pyst.asarray(a), axis=0).to_numpy()
+    finally:
+        pyst.set_num_threads(before)
+    want = _pairwise_rows(a.astype(np.float64)).astype(dtype)
+    assert got.tobytes() == want.tobytes()
