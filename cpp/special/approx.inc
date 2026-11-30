@@ -3285,6 +3285,14 @@ inline constexpr Piecewise<2, 13> kRgamma1pm1{
     }},
 };
 
+// rgamma1pm1_short: (rgamma(1 + x) - 1) / (x * (1 - x)) with x = t; degree 9, relative error 9.45e-12 (9.45e-12 with float64 coefficients).
+inline constexpr Piecewise<1, 10> kRgamma1pm1Short{
+    {0.0, 1.0},
+    {{
+        {0.5, 2.0, {0x1.06eba82144ff8p-1, -0x1.514d3d905983dp-4, -0x1.ae7f93afaeef8p-7, 0x1.54ea68a783952p-8, -0x1.9f4ad8e37b5adp-12, -0x1.1ad8ed031f9b8p-14, 0x1.218ca4a6fcd6fp-16, -0x1.3838086450c3bp-20, -0x1.c85541c445e2fp-24, 0x1.d0542d3643071p-26}},
+    }},
+};
+
 // ei_root: arb('0.3725074107813666344619918665801191335356894977716540515556574352422001206362018543849260499515489424')
 inline constexpr DoubleDouble kEiRoot{0x1.7d72952b4b5fcp-2, 0x1.e4c986021c6f2p-57};
 

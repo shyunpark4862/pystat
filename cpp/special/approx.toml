@@ -227,6 +227,13 @@ f = "(rgamma(1 + x) - 1) / (x * (1 - x))"
 breaks = [0.0, 0.5, 1.0]
 tolerance = 1e-18
 
+# The same on [0, 1] in one piece of float32 accuracy, for the float32 kernels of log_gamma and
+# gamma, which evaluate it without a piece lookup.
+[rgamma1pm1_short]
+f = "(rgamma(1 + x) - 1) / (x * (1 - x))"
+breaks = [0.0, 1.0]
+tolerance = 1e-11
+
 # --- exponential, sine, cosine and Fresnel integrals --------------------------------------------
 
 [ei_root]

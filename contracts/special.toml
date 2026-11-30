@@ -396,6 +396,7 @@ reference = "arb"
 expression = "gamma(x)"
 inputs = ["x"]
 tolerance_ulp = 3
+tolerance_ulp_float32 = 1
 
 [[gamma.domain]]
 x = [-170.5, -5.6e-309]
@@ -428,6 +429,7 @@ reference = "arb"
 expression = "lgamma(x)"
 inputs = ["x"]
 tolerance_ulp = 2
+tolerance_ulp_float32 = 1
 
 [[log_gamma.domain]]
 x = [5e-324, 2.55e305]
@@ -452,6 +454,7 @@ expression = "log_abs_gamma(x)"
 condition = "abs(x * digamma(x) / log_abs_gamma(x))"
 inputs = ["x"]
 tolerance_ulp = 1
+tolerance_ulp_float32 = 1
 
 [[log_gamma_negative.domain]]
 x = [-4503599627370496.0, -5e-324]

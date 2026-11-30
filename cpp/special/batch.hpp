@@ -44,11 +44,14 @@ inline void batch(const Domain& domain, F f, const std::array<const double*, N>&
 /**
  * batch for a float32 kernel of one argument: y[i] = f(x[i]) with the count of the elements
  * outside `Domain` fused in, f and the count free of branches and calls so that the loop
- * vectorizes. The results of a block go
- * through a buffer of its own, which no argument aliases, so y may alias x.
+ * vectorizes. Where `rare(x)` holds (arguments outside the part of the line that f covers), the
+ * element is evaluated again by `fallback`, in a second loop over the block that branches only
+ * where such elements occur. The results of a block go through a buffer of their own, which no
+ * argument aliases, so y may alias x.
  */
-template <const auto& Domain, class F>
-inline void batch_float(F f, const float* x, float* y, std::int64_t n, DomainCount& count) {
+template <const auto& Domain, class F, class Rare, class Fallback>
+inline void batch_float(F f, Rare rare, Fallback fallback, const float* x, float* y, std::int64_t n,
+                        DomainCount& count) {
     static constexpr auto& domain = kFloatDomain<Domain>;
     constexpr std::int64_t kBlock = 256;
     std::array<float, kBlock> v;
@@ -57,15 +60,33 @@ inline void batch_float(F f, const float* x, float* y, std::int64_t n, DomainCou
         const std::int64_t m = std::min(kBlock, n - start);
         const float* xs = x + start;
         int block_outside = 0;
+        int block_rare = 0;
         for (std::int64_t i = 0; i < m; ++i) {
             float r = f(xs[i]);
             v[static_cast<std::size_t>(i)] = r;
             block_outside += counts_outside_float(domain, xs[i], r);
+            block_rare += static_cast<int>(rare(xs[i]));
+        }
+        if (block_rare != 0) {
+            for (std::int64_t i = 0; i < m; ++i) {
+                if (rare(xs[i])) {
+                    float& r = v[static_cast<std::size_t>(i)];
+                    block_outside -= counts_outside_float(domain, xs[i], r);
+                    r = fallback(xs[i]);
+                    block_outside += counts_outside_float(domain, xs[i], r);
+                }
+            }
         }
         outside += block_outside;
         std::copy_n(v.data(), m, y + start);
     }
     count.outside += outside;
+}
+
+/** batch_float for a kernel that covers the whole line. */
+template <const auto& Domain, class F>
+inline void batch_float(F f, const float* x, float* y, std::int64_t n, DomainCount& count) {
+    batch_float<Domain>(f, [](float) { return false; }, [](float a) { return a; }, x, y, n, count);
 }
 
 /**

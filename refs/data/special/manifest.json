@@ -737,6 +737,14 @@
     "count": 2500,
     "key": "a0e18f1dc74848f6"
   },
+  "gamma_float32": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 3496,
+    "key": "fc12a4abb7250aaa"
+  },
   "gamma_inc": {
     "columns": [
       "a",
@@ -981,6 +989,14 @@
     "count": 2000,
     "key": "affdf53b9f661255"
   },
+  "log_gamma_float32": {
+    "columns": [
+      "x",
+      "reference"
+    ],
+    "count": 2999,
+    "key": "d276e2d52c1052b1"
+  },
   "log_gamma_negative": {
     "columns": [
       "x",
@@ -989,6 +1005,15 @@
     ],
     "count": 3000,
     "key": "126da47bf70e0e0b"
+  },
+  "log_gamma_negative_float32": {
+    "columns": [
+      "x",
+      "reference",
+      "condition"
+    ],
+    "count": 2999,
+    "key": "397b0c8b2031181e"
   },
   "log_sub_exp": {
     "columns": [

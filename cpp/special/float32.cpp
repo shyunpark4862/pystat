@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <limits>
 
+#include "special/approx.hpp"
 #include "special/batch.hpp"
 #include "special/kernels.hpp"
 #include "special/special.hpp"
@@ -106,7 +107,80 @@ constexpr double kExpShortMin = -120.0;
     return static_cast<float>((xd > 0 ? xd : 0.0) + l);
 }
 
+constexpr double kHalfLogTwoPi = 0x1.d67f1c864beb5p-1;
+
+/** The argument from which the float32 gamma kernels take Stirling's series. */
+constexpr double kStirlingFrom = 4.0;
+
+/**
+ * Gamma(x) for 0 < x < 4 to about 1e-11 relative: Gamma(x) = p / (s (1 + q)) with t = x reduced
+ * to [1, 2) exactly, 1 / Gamma(t) = 1 + q, q = a (1 - a) P(a) for a = t - 1 (both zeros factored
+ * out, so that q keeps its relative accuracy next to them), p = t (t + 1) ... (x - 1) for x >= 2
+ * (up to two factors, each exact) and s = x for x < 1. Near the zeros of log Gamma at 1 and 2 the
+ * ratio stays within a few float64 roundings of its distance from 1.
+ */
+[[gnu::always_inline]] inline double gamma_below_four(double x) {
+    double whole = std::floor(x);
+    double t = x < 1.0 ? x + 1.0 : x - whole + 1.0;
+    double a = t - 1.0;
+    double q = a * (1.0 - a) * kRgamma1pm1Short.pieces[0](a);
+    double p = (whole >= 2.0 ? t : 1.0) * (whole >= 3.0 ? t + 1.0 : 1.0);
+    double s = x < 1.0 ? x : 1.0;
+    return p / (s * (1.0 + q));
+}
+
+/** log Gamma(x) for x >= 4 by Stirling's series to 1 / x^7 (remainder below 4e-9 absolute), with
+ * l = log x. */
+[[gnu::always_inline]] inline double stirling(double x, double l) {
+    double w = 1.0 / x;
+    double w2 = w * w;
+    double series =
+        w * std::fma(w2, std::fma(w2, std::fma(w2, -1.0 / 1680.0, 1.0 / 1260.0), -1.0 / 360.0),
+                     1.0 / 12.0);
+    return std::fma(x - 0.5, l, -x) + (kHalfLogTwoPi + series);
+}
+
+/** True for the arguments that the float32 gamma kernels leave to the float64 ones: not
+ * positive, infinite or nan. */
+[[gnu::always_inline]] inline bool not_positive_finite(float x) {
+    return !(x > 0.0F && x < std::numeric_limits<float>::infinity());
+}
+
+/** log Gamma(x) for positive finite x: the logarithm of gamma_below_four below 4, Stirling's
+ * series from 4 on, one log_short for both. */
+[[gnu::always_inline]] inline float log_gamma_float(float x) {
+    auto xd = static_cast<double>(x);
+    bool below = xd < kStirlingFrom;
+    double u = below ? gamma_below_four(below ? xd : 1.5) : xd;
+    double l = log_short(u);
+    return static_cast<float>(below ? l : stirling(xd, l));
+}
+
+/** Gamma(x) for positive finite x: gamma_below_four below 4, the exponential of Stirling's series
+ * from 4 on (from 36 on, where the float32 result overflows, that of 36). */
+[[gnu::always_inline]] inline float gamma_float(float x) {
+    auto xd = static_cast<double>(x);
+    bool below = xd < kStirlingFrom;
+    double small = gamma_below_four(below ? xd : 1.5);
+    double xl = below ? kStirlingFrom : (xd < 36.0 ? xd : 36.0);
+    double large = exp_short(stirling(xl, log_short(xl)));
+    return static_cast<float>(below ? small : large);
+}
+
 } // namespace
+
+void log_gamma(const float* x, float* y, std::int64_t n, DomainCount& count) {
+    detail::batch_float<kDomainLogGamma>(
+        log_gamma_float, not_positive_finite,
+        [](float a) { return static_cast<float>(log_gamma(static_cast<double>(a))); }, x, y, n,
+        count);
+}
+
+void gamma(const float* x, float* y, std::int64_t n, DomainCount& count) {
+    detail::batch_float<kDomainGamma>(
+        gamma_float, not_positive_finite,
+        [](float a) { return static_cast<float>(gamma(static_cast<double>(a))); }, x, y, n, count);
+}
 
 void logistic(const float* x, float* y, std::int64_t n, DomainCount& count) {
     detail::batch_float<kDomainLogistic>(logistic_float, x, y, n, count);

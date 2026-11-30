@@ -125,9 +125,10 @@ function. Functions are added in dependency order; each section is written when 
 | `log_add_exp(x, y)` | `m + log1p(exp(−|x − y|))` with `m = max(x, y)`; equal infinities return themselves |
 | `log_sub_exp(x, y)` | `x + log(−expm1(y − x))` when `y − x > −log 2`, `x + log1p(−exp(y − x))` otherwise; `−inf` for x = y, `nan` for x < y |
 | `x_log_y(x, y)`, `x_log1p_y(x, y)` | `0` when x = 0 and y is not `nan`, otherwise `x · log(y)` and `x · log1p(y)` |
-| `gcd(a, b)`, `lcm(a, b)` | Integers and `bool`, cast like the operators (section 1). Stein's binary steps on the absolute values; where they are 4 or more bits apart, or the smaller u is at most 64, one Euclidean step first (the larger modulo u), then a table for u ≤ 64 and a loop of fixed length `bit_width(u)` up to 16 bits; `lcm = |a / gcd · b|`, `0` when either is 0. Results wrap like integer arithmetic (conventions section 3), so `gcd(INT64_MIN, 0)` is `INT64_MIN` |
+| `gcd(a, b)`, `lcm(a, b)` | Integers and `bool`, cast like the operators (section 1). Arrays: Euclid's algorithm on the absolute values of eight pairs at once, in one loop whose only branch is its shared exit (the division of this machine finishes early on small quotients, and the eight chains overlap; a finished pair divides a by `a | 1`, a quotient finished at once). Single values: Stein's binary steps; where they are 4 or more bits apart, or the smaller u is at most 64, one Euclidean step first (the larger modulo u), then a table for u ≤ 64 and a loop of fixed length `bit_width(u)` up to 16 bits. `lcm = |a / gcd · b|`, `0` when either is 0. Results wrap like integer arithmetic (conventions section 3), so `gcd(INT64_MIN, 0)` is `INT64_MIN` |
 
-- **float32 kernels.** `logistic`, `logit` and `softplus` have their own, within 1 float32 ULP:
+- **float32 kernels.** `logistic`, `logit`, `softplus`, `gamma` and `log_gamma` (section 5) have
+  their own, within 1 float32 ULP:
   `exp_short` (e^t by t = k log 2 + r and Taylor's series to r^8, 2^k from its exponent bits) and
   `log_short` (u = 2^k m with m in [sqrt(1/2), sqrt(2)) from the bits of u, and
   log m = 2 atanh((m − 1) / (m + 1)) to the 13th power), both with relative errors below 1e-9;
@@ -186,6 +187,14 @@ function. Functions are added in dependency order; each section is written when 
   the rest is out of line. For x < 0 the
   reflection `π / (sin(πx) Γ(1 − x))` with `1 − x` split exactly and its low part applied through
   `digamma`, or the same formula in logarithms below −170. Poles give `nan`, `±0` give `±inf`.
+- float32 `gamma` and `log_gamma` for positive finite x (other arguments take the float64 kernels,
+  rounded once): below 4, Γ(x) = p / (s (1 + q)) with x reduced exactly to t in [1, 2),
+  1/Γ(t) = 1 + q, q = a (1 − a) P(a) for a = t − 1 (a fit of float32 accuracy with both zeros
+  factored out, so that the ratio stays within a few float64 roundings of its distance from 1
+  next to the zeros of log Γ), p the up to two factors t (t + 1) and s = x below 1; log Γ is
+  `log_short` of that ratio. From 4 on, Stirling's series to 1/x⁷ with `log_short(x)`, and Γ its
+  `exp_short` (from 36 on, where the float32 result overflows, that of 36). Measured within 0.53
+  float32 ULP.
 - `log_gamma(x)`: dedicated factors `(x − 1) P(x)` and `(x − 2) P(x)` around the zeros at 1 and 2,
   `log Γ(x + 1) − log |x|` for −1/2 < x < 1/2, `log` of the polynomial up to 8, `lgamma_dd`
   beyond, and below −1/2 the reflection `log π − log |sin πx| − log Γ(1 − x)` in double-double,
@@ -428,6 +437,8 @@ function. Functions are added in dependency order; each section is written when 
   where the next step leaves 2⁻⁵⁸. Π(n | m) for n > 1 is the principal value
   `R_F + (n/3) R_J(0, 1 − m, 1, 1 − n)`; infinite arguments and m = 1 keep Carlson's forms, which
   give the limits.
+- Incomplete E below m = 0.999 runs the duplications of R_F(c², y, 1) and R_D(c², y, 1), which
+  share their arguments, in one loop until both series hold.
 - Incomplete E above m = 0.999: DLMF 19.25.10 scaled by sin² r,
   `E = (1 − m) s R_F(c², y, 1) + m (1 − m) s³ R_D(c², 1, y) / 3 + m s c / √y` with s = sin r,
   c = cos r, y = c² + (1 − m) s², three non-negative terms; the usual form cancels near

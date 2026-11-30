@@ -215,6 +215,8 @@ void lcm(const std::int64_t* a, const std::int64_t* b, std::int64_t* r, std::int
 void logistic(const float* x, float* y, std::int64_t n, DomainCount& count);
 void logit(const float* p, float* y, std::int64_t n, DomainCount& count);
 void softplus(const float* x, float* y, std::int64_t n, DomainCount& count);
+void gamma(const float* x, float* y, std::int64_t n, DomainCount& count);
+void log_gamma(const float* x, float* y, std::int64_t n, DomainCount& count);
 
 void erf(const double* x, double* y, std::int64_t n, DomainCount& count);
 

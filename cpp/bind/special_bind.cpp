@@ -310,16 +310,17 @@ nb::object complex_call(const char* name, nb::handle z, nb::handle out, std::int
 
 /**
  * A function of one argument x with a real and a complex kernel: complex x (a Python complex or an
- * array of a complex dtype) goes to complex_call, every other x to real_call.
+ * array of a complex dtype) goes to complex_call, every other x to real_call (with the float32
+ * kernel `real32` when given).
  */
-template <class R, class C>
+template <class R, class C, class R32 = std::nullptr_t>
 nb::object real_or_complex_call(const char* name, nb::handle x, nb::handle out,
                                 std::int64_t real_cost, R real, std::int64_t complex_cost,
-                                C complex) {
+                                C complex, R32 real32 = nullptr) {
     if (is_complex_argument(x)) {
         return complex_call(name, x, out, complex_cost, complex);
     }
-    return real_call<1, 1>(name, {x}, {"x"}, out, real_cost, real);
+    return real_call<1, 1>(name, {x}, {"x"}, out, real_cost, real, Result::None, real32);
 }
 
 /**
@@ -521,9 +522,24 @@ void bind_special(nb::module_& parent) {
     PYST_UNARY(erf_inv, "y", 55, "Return the inverse of erf; nan outside [-1, 1].");
     PYST_UNARY(erfc_inv, "q", 90, "Return the inverse of erfc; nan outside [0, 2].");
 
-    PYST_REAL_COMPLEX(
-        gamma, 80, 70,
-        "Return the gamma function of real or complex x; nan at the poles 0, -1, -2, ...");
+    {
+        static constexpr auto f = +[](nb::handle x, nb::handle o) {
+            return real_or_complex_call(
+                "gamma", x, o, 80,
+                [](const double* const* a, double* const* y, std::int64_t n, DomainCount& c) {
+                    sp::gamma(a[0], y[0], n, c);
+                },
+                70,
+                [](const Complex* z, Complex* w, std::int64_t n, DomainCount& c) {
+                    sp::gamma(z, w, n, c);
+                },
+                [](const float* const* a, float* const* y, std::int64_t n, DomainCount& c) {
+                    sp::gamma(a[0], y[0], n, c);
+                });
+        };
+        def(m, "gamma", f, nb::arg("x"), nb::kw_only(), out,
+            "Return the gamma function of real or complex x; nan at the poles 0, -1, -2, ...");
+    }
 #undef PYST_REAL_COMPLEX
     PYST_UNARY(reciprocal_gamma, "x", 100,
                "Return 1 / gamma(x), an entire function that is 0 at the poles of gamma.");
@@ -555,6 +571,9 @@ void bind_special(nb::module_& parent) {
                 250,
                 [](const Complex* z, Complex* w, std::int64_t n, DomainCount& c) {
                     sp::log_gamma(z, w, n, c);
+                },
+                [](const float* const* a, float* const* y, std::int64_t n, DomainCount& c) {
+                    sp::log_gamma(a[0], y[0], n, c);
                 });
         }
         if (is_complex_argument(x)) {
