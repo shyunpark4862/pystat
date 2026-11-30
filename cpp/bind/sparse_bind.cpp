@@ -336,6 +336,7 @@ sp::Factor factor_from_state(const nb::tuple& t) {
         parts.push_back(nb::cast<NDArray>(h));
     }
     f.parts = sp::parts_from_arrays(f.kind, f.dtype, parts);
+    sp::derive_parts(f);
     return f;
 }
 

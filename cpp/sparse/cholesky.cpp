@@ -24,6 +24,7 @@
 #include "sparse/factor_detail.hpp"
 #include "sparse/matrix.hpp"
 #include "sparse/ordering.hpp"
+#include "sparse/solve_panel.hpp"
 
 namespace pyst::sparse {
 
@@ -787,31 +788,20 @@ namespace {
 
 /**
  * solve_in_place for one right-hand side: per supernode a dense triangular solve on its own
- * (contiguous) rows, and the rows below updated through a gathered vector: t = L21 x1 by columns
- * (contiguous, vectorized) scattered as x2 -= t forward, and x1 -= L21^H x2 as dot products with
- * four partial sums backward.
+ * (contiguous) rows, and the rows below updated by the panel kernels: t = L21 x1 accumulated
+ * and scattered as x2 -= t forward, and x1 -= L21^H x2 as dot products with four partial sums
+ * backward, ahead of the triangle.
  */
 template <class T, class B>
 void solve_one(const Symbolic& s, const T* L, B* x) {
     std::int64_t ns = s.supernodes();
-    std::vector<B> t;
+    std::vector<B> dots;
     for (std::int64_t q = 0; q < ns; ++q) {
         std::int64_t f = s.super[u(q)], ncol = s.super[u(q + 1)] - f;
         const std::int32_t* rq = s.rows.data() + s.rows_ptr[u(q)];
         std::int64_t nrow = s.rows_ptr[u(q + 1)] - s.rows_ptr[u(q)];
-        std::int64_t below = nrow - ncol;
         const T* Lq = L + s.value_ptr[u(q)];
         B* x1 = x + f;
-        if (ncol == 1) {
-            // A single column updates the rows below directly, without the gathered vector.
-            B v = x1[0] / widen<B>(Lq[0]);
-            x1[0] = v;
-            for (std::int64_t r = 0; r < below; ++r) {
-                x[rq[1 + r]] -= widen<B>(Lq[1 + r]) * v;
-            }
-            continue;
-        }
-        t.assign(u(below), B{});
         for (std::int64_t j = 0; j < ncol; ++j) {
             const T* lj = Lq + j * nrow;
             B v = x1[j] / widen<B>(lj[j]);
@@ -819,64 +809,37 @@ void solve_one(const Symbolic& s, const T* L, B* x) {
             for (std::int64_t r = j + 1; r < ncol; ++r) {
                 x1[r] -= widen<B>(lj[r]) * v;
             }
-            const T* l2 = lj + ncol;
-            for (std::int64_t r = 0; r < below; ++r) {
-                t[u(r)] += widen<B>(l2[r]) * v;
-            }
         }
-        for (std::int64_t r = 0; r < below; ++r) {
-            x[rq[ncol + r]] -= t[u(r)];
+        // A single column updates the rows directly; wider blocks accumulate t first.
+        if (ncol == 1) {
+            panel_forward<true>(nrow - 1, 1, Lq + 1, nrow, x1, rq + 1, x);
+        } else {
+            panel_forward<false>(nrow - ncol, ncol, Lq + ncol, nrow, x1, rq + ncol, x);
         }
     }
     for (std::int64_t q = ns - 1; q >= 0; --q) {
         std::int64_t f = s.super[u(q)], ncol = s.super[u(q + 1)] - f;
         const std::int32_t* rq = s.rows.data() + s.rows_ptr[u(q)];
         std::int64_t nrow = s.rows_ptr[u(q + 1)] - s.rows_ptr[u(q)];
-        std::int64_t below = nrow - ncol;
         const T* Lq = L + s.value_ptr[u(q)];
         B* x1 = x + f;
-        if (ncol == 1) {
-            // A single column reads the rows below in place instead of gathering them first.
-            const T* l2 = Lq + 1;
-            const std::int32_t* r2 = rq + 1;
-            B a0{}, a1{}, a2{}, a3{};
-            std::int64_t r = 0;
-            for (; r + 4 <= below; r += 4) {
-                a0 += widen<B>(conj_of(l2[r])) * x[r2[r]];
-                a1 += widen<B>(conj_of(l2[r + 1])) * x[r2[r + 1]];
-                a2 += widen<B>(conj_of(l2[r + 2])) * x[r2[r + 2]];
-                a3 += widen<B>(conj_of(l2[r + 3])) * x[r2[r + 3]];
-            }
-            for (; r < below; ++r) {
-                a0 += widen<B>(conj_of(l2[r])) * x[r2[r]];
-            }
-            B a = (a0 + a1) + (a2 + a3);
-            x1[0] = (x1[0] - a) / widen<B>(Lq[0]);
-            continue;
+        dots.resize(u(ncol));
+        const std::int32_t* r2 = rq + ncol;
+        panel_dots(
+            nrow - ncol, ncol, Lq + ncol, nrow, [&](std::int64_t r) { return x[r2[r]]; },
+            dots.data());
+        // The triangle by rows from the last column up: each finished x1[i] updates the
+        // columns before it, so the critical path is one division and one update per column.
+        for (std::int64_t j = 0; j < ncol; ++j) {
+            x1[j] -= dots[u(j)];
         }
-        t.resize(u(below));
-        for (std::int64_t r = 0; r < below; ++r) {
-            t[u(r)] = x[rq[ncol + r]];
-        }
-        for (std::int64_t j = ncol - 1; j >= 0; --j) {
-            const T* lj = Lq + j * nrow;
-            const T* l2 = lj + ncol;
-            B a0{}, a1{}, a2{}, a3{};
-            std::int64_t r = 0;
-            for (; r + 4 <= below; r += 4) {
-                a0 += widen<B>(conj_of(l2[r])) * t[u(r)];
-                a1 += widen<B>(conj_of(l2[r + 1])) * t[u(r + 1)];
-                a2 += widen<B>(conj_of(l2[r + 2])) * t[u(r + 2)];
-                a3 += widen<B>(conj_of(l2[r + 3])) * t[u(r + 3)];
+        for (std::int64_t i = ncol - 1; i >= 0; --i) {
+            const T* li = Lq + i;
+            B xi = x1[i] / widen<B>(li[i * nrow]);
+            x1[i] = xi;
+            for (std::int64_t j = 0; j < i; ++j) {
+                x1[j] -= widen<B>(conj_of(li[j * nrow])) * xi;
             }
-            for (; r < below; ++r) {
-                a0 += widen<B>(conj_of(l2[r])) * t[u(r)];
-            }
-            B a = (a0 + a1) + (a2 + a3);
-            for (std::int64_t i = j + 1; i < ncol; ++i) {
-                a += widen<B>(conj_of(lj[i])) * x1[i];
-            }
-            x1[j] = (x1[j] - a) / widen<B>(lj[j]);
         }
     }
 }
@@ -983,120 +946,49 @@ void permute_rows(char* to, const char* from, const std::int32_t* perm, std::int
 }
 
 /**
- * Iterative refinement of an LDL^T solution: the threshold pivoting (u = 0.01) can leave a
- * backward error well above n eps on indefinite matrices. While the normwise backward error
- * ||b - a x||_inf / (||a||_inf ||x||_inf + ||b||_inf) of some column exceeds n eps and still
- * decreases, solve for the residual and correct x, at most twice. a is Hermitian and given by
- * its lower triangle.
+ * The LDL^H solution with iterative refinement, in the factor's numbering: the threshold
+ * pivoting (u = 0.01) can leave a backward error well above n eps on indefinite matrices. While
+ * the normwise backward error ||b - a x||_inf / (||a||_inf ||x||_inf + ||b||_inf) of some column
+ * exceeds n eps and still decreases, solve for the residual and correct x, at most twice.
  */
-NDArray refine_ldlt(const Factor& f, const NDArray& b, NDArray x) {
+NDArray solve_ldlt(const Factor& f, const NDArray& b) {
     const Symbolic& s = *f.symbolic;
     std::int64_t n = f.rows;
     std::int64_t k = b.ndim() == 2 ? b.shape()[1] : 1;
-    DType d = x.dtype();
+    DType d = solve_dtype(f.dtype, b.dtype());
+    std::int64_t item = info(d).itemsize;
     WarningFlags ignored;
-    NDArray bc = cast(b.c_contiguous() ? b : b.copy(), d, ignored);
-    const auto* ptr = reinterpret_cast<const std::int64_t*>(s.a_indptr.data());
-    const auto* idx = reinterpret_cast<const std::int32_t*>(s.a_indices.data());
-    visit_float(f.dtype, [&]<class T>() {
-        const T* av = reinterpret_cast<const T*>(std::get<LdltParts>(f.parts).a_values.data());
+    NDArray bc =
+        b.dtype() == d && b.c_contiguous() ? b : cast(b.c_contiguous() ? b : b.copy(), d, ignored);
+    NDArray bp = NDArray::allocate(d, {n, k});
+    permute_rows(bp.data(), bc.data(), s.perm.data(), n, k * item, false);
+    NDArray x = bp.copy();
+    ldlt_solve(f, x, k);
+    NDArray r = NDArray::allocate(d, {n, k});
+    double target = static_cast<double>(n) * linalg::detail::epsilon_of(d);
+    double err = ldlt_residual(f, bp, x, r);
+    for (int step = 0; step < 2 && err > target; ++step) {
+        ldlt_solve(f, r, k);
+        NDArray next = x.copy();
         visit_float(d, [&]<class B>() {
-            if constexpr ((is_complex_v<B> || !is_complex_v<T>) &&
-                          sizeof(lp::Real<B>) >= sizeof(lp::Real<T>)) {
-                using R = lp::Real<B>;
-                // y = a z from the lower triangle; with Norm, also the row sums of |a| over both
-                // triangles, accumulated in the same order.
-                std::vector<R> rows(u(n), R{});
-                auto apply = [&]<bool Norm>(const B* z, B* y) {
-                    std::fill(y, y + n * k, B{});
-                    for (std::int64_t major = 0; major < n; ++major) {
-                        for (std::int64_t t = ptr[major]; t < ptr[major + 1]; ++t) {
-                            std::int64_t i = s.a_csr ? major : idx[t];
-                            std::int64_t j = s.a_csr ? idx[t] : major;
-                            if (i < j) {
-                                // The rest of a sorted row is above the diagonal.
-                                if (s.a_csr) {
-                                    break;
-                                }
-                                continue;
-                            }
-                            B v = widen<B>(av[t]);
-                            if constexpr (Norm) {
-                                R m = static_cast<R>(std::abs(v));
-                                rows[u(i)] += m;
-                                if (i != j) {
-                                    rows[u(j)] += m;
-                                }
-                            }
-                            if (k == 1) {
-                                y[i] += v * z[j];
-                                if (i != j) {
-                                    y[j] += conj_of(v) * z[i];
-                                }
-                                continue;
-                            }
-                            for (std::int64_t c = 0; c < k; ++c) {
-                                y[i * k + c] += v * z[j * k + c];
-                                if (i != j) {
-                                    y[j * k + c] += conj_of(v) * z[i * k + c];
-                                }
-                            }
-                        }
-                    }
-                };
-                R anorm = 0;
-                const B* bv = reinterpret_cast<const B*>(bc.data());
-                NDArray r = NDArray::allocate(d, b.shape());
-                // ||a||_inf comes from the first product.
-                bool first = true;
-                auto backward_error = [&](const B* xv, B* rv) {
-                    if (first) {
-                        apply.template operator()<true>(xv, rv);
-                        for (R m : rows) {
-                            anorm = std::max(anorm, m);
-                        }
-                        first = false;
-                    } else {
-                        apply.template operator()<false>(xv, rv);
-                    }
-                    R worst = 0;
-                    for (std::int64_t c = 0; c < k; ++c) {
-                        R rn = 0, xn = 0, bn = 0;
-                        for (std::int64_t i = 0; i < n; ++i) {
-                            rv[i * k + c] = bv[i * k + c] - rv[i * k + c];
-                            rn = std::max(rn, static_cast<R>(std::abs(rv[i * k + c])));
-                            xn = std::max(xn, static_cast<R>(std::abs(xv[i * k + c])));
-                            bn = std::max(bn, static_cast<R>(std::abs(bv[i * k + c])));
-                        }
-                        R denom = anorm * xn + bn;
-                        worst = std::max(worst, denom > 0 ? rn / denom : R{});
-                    }
-                    return worst;
-                };
-                R target = static_cast<R>(n) * std::numeric_limits<R>::epsilon();
-                R err = backward_error(reinterpret_cast<const B*>(x.data()),
-                                       reinterpret_cast<B*>(r.data()));
-                for (int step = 0; step < 2 && err > target; ++step) {
-                    NDArray dx = solve_once(f, r, false);
-                    NDArray next = x.copy();
-                    B* nv = reinterpret_cast<B*>(next.data());
-                    const B* dv = reinterpret_cast<const B*>(dx.data());
-                    for (std::int64_t i = 0; i < n * k; ++i) {
-                        nv[i] += dv[i];
-                    }
-                    NDArray rn = NDArray::allocate(d, b.shape());
-                    R e2 = backward_error(nv, reinterpret_cast<B*>(rn.data()));
-                    if (!(e2 < err)) {
-                        break;
-                    }
-                    x = next;
-                    r = rn;
-                    err = e2;
-                }
+            B* nv = reinterpret_cast<B*>(next.data());
+            const B* dv = reinterpret_cast<const B*>(r.data());
+            for (std::int64_t i = 0; i < n * k; ++i) {
+                nv[i] += dv[i];
             }
         });
-    });
-    return x;
+        NDArray rn = NDArray::allocate(d, {n, k});
+        double e2 = ldlt_residual(f, bp, next, rn);
+        if (!(e2 < err)) {
+            break;
+        }
+        x = next;
+        r = rn;
+        err = e2;
+    }
+    NDArray out = NDArray::allocate(d, b.shape());
+    permute_rows(out.data(), x.data(), s.perm.data(), n, k * item, true);
+    return out;
 }
 
 } // namespace
@@ -1119,8 +1011,8 @@ NDArray factor_solve(const Factor& f, const NDArray& b, bool transpose) {
     // The transposed solve is with a^H, which is a itself for a Hermitian factorization.
     bool hermitian = f.kind == FactorKind::Cholesky || f.kind == FactorKind::Ldlt ||
                      f.kind == FactorKind::IncompleteCholesky;
-    NDArray x = solve_once(f, b, transpose && !hermitian);
-    return f.kind == FactorKind::Ldlt ? refine_ldlt(f, b, x) : x;
+    return f.kind == FactorKind::Ldlt ? solve_ldlt(f, b)
+                                      : solve_once(f, b, transpose && !hermitian);
 }
 
 namespace {
@@ -1164,8 +1056,6 @@ NDArray solve_once(const Factor& f, const NDArray& b, bool transpose) {
     permute_rows(work.data(), bc.data(), s.perm.data(), f.rows, k * item, false);
     if (f.kind == FactorKind::IncompleteLu || f.kind == FactorKind::IncompleteCholesky) {
         incomplete_solve(f, work, k, transpose);
-    } else if (f.kind == FactorKind::Ldlt) {
-        ldlt_solve(f, work, k);
     } else
         visit_float(f.dtype, [&]<class T>() {
             const T* L = reinterpret_cast<const T*>(f.values.data());

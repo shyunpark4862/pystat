@@ -64,6 +64,17 @@ void ldlt_numeric(Factor& out, const SparseMatrix& a, const char* function);
 /** Solve L D L^H x = b in place on `work` (n x k, row-major, the factor's numbering). */
 void ldlt_solve(const Factor& f, NDArray& work, std::int64_t k);
 
+/** The rows of both triangles of a in the factor's numbering and ||a||_inf, into f's LdltParts
+ * (derive_parts). */
+void ldlt_derive(Factor& f);
+
+/**
+ * r = b - a x in the factor's numbering, for b, x and r of n x k (row-major, the solve's dtype);
+ * returns the largest normwise backward error ||r_c||_inf / (||a||_inf ||x_c||_inf +
+ * ||b_c||_inf) over the columns c (0 for a zero denominator).
+ */
+double ldlt_residual(const Factor& f, const NDArray& b, const NDArray& x, NDArray& r);
+
 /** log|det| and the sign (+1 or -1) of the factored matrix. */
 void ldlt_logdet(const Factor& f, double& logabs, double& sign);
 

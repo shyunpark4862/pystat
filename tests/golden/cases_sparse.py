@@ -181,6 +181,7 @@ def factor_cases():
     shifted = a - S.from_diagonals(pyst.full(n, 4.5), 0, (n, n), format="csc")
     fl = S.factorize(shifted, kind="ldlt")
     yield "ldlt solve", lambda: S.factor_solve(fl, b)
+    yield "ldlt solve vector", lambda: S.factor_solve(fl, b[:, 0])
     yield "ldlt logdet", lambda: tuple(S.factor_logdet(fl))
     yield "ldlt refactorize", lambda: S.factor_solve(S.refactorize(fl, shifted * 3.0), b)
     yield (

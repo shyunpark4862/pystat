@@ -199,7 +199,13 @@ Sections are written when their group lands.
   leave a backward error above n ε on random indefinite matrices,
   so `factor_solve` refines: while the normwise backward error of some column exceeds n ε and
   decreases, it solves for the residual (from a's lower triangle, kept in the factor) and
-  corrects x, at most twice.
+  corrects x, at most twice. The check runs in the factor's numbering on the rows of both
+  triangles and ‖a‖∞, derived once per factorization or restore, so it costs one product with
+  a; the rows are computed in parallel blocks, each row by one thread.
+- **Solves** with one right-hand side work per supernode or front on its dense column block:
+  the rows below are updated or reduced several columns at a time (the same operations per
+  entry as column by column), and the backward triangle runs by rows from the last column up,
+  so that its critical path is one update per column.
 - **LU** of a matrix whose pattern is at least 50% symmetric (matched off-diagonal entries) is
   multifrontal with the default ordering: AMD on a + aᵀ and its supernodes as dense square
   fronts, which gather a's entries and their children's contribution blocks (extend-add),

@@ -17,6 +17,7 @@
 #include "base/assert.hpp"
 #include "base/error.hpp"
 #include "linalg/element.hpp"
+#include "sparse/factor_detail.hpp"
 
 namespace pyst::sparse {
 
@@ -272,6 +273,12 @@ std::shared_ptr<Symbolic> symbolic_from_arrays(std::int64_t n, bool a_csr,
     s->lsrc = r.vector<std::int64_t>(DType::Int64);
     s->lconj = r.vector<char>(DType::UInt8);
     return s;
+}
+
+void derive_parts(Factor& f) {
+    if (f.kind == FactorKind::Ldlt) {
+        detail::ldlt_derive(f);
+    }
 }
 
 std::vector<NDArray> parts_to_arrays(const Factor& f) {

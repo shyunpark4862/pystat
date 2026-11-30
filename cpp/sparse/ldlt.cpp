@@ -30,18 +30,16 @@
 #include "array/cast.hpp"
 #include "array/elementwise.hpp"
 #include "base/error.hpp"
+#include "base/thread_pool.hpp"
 #include "sparse/factor.hpp"
 #include "sparse/factor_detail.hpp"
+#include "sparse/solve_panel.hpp"
 
 namespace pyst::sparse::detail {
 
 namespace {
 
 constexpr double kThreshold = 0.01;
-
-/** Fronts with at most this many pivots are solved on the rows of y in place; larger ones on a
- * gathered dense block. */
-constexpr std::int64_t kInPlace = 4;
 
 template <class T>
 struct Contribution {
@@ -427,211 +425,343 @@ void ldlt_numeric(Factor& out, const SparseMatrix& a, const char* function) {
                               .e = to_array(o.e, out.dtype),
                               .a_values = vals.copy()};
     });
+    ldlt_derive(out);
+}
+
+void ldlt_derive(Factor& f) {
+    const Symbolic& s = *f.symbolic;
+    LdltParts& parts = std::get<LdltParts>(f.parts);
+    std::int64_t n = s.n;
+    // Row i holds the lower entries (i, j) and, for j != i, row j their conjugates (j, i).
+    std::vector<std::int64_t> ptr(u(n + 1), 0);
+    for (std::int64_t j = 0; j < n; ++j) {
+        for (std::int64_t t = s.lptr[u(j)]; t < s.lptr[u(j + 1)]; ++t) {
+            std::int64_t i = s.lrow[u(t)];
+            ++ptr[u(i + 1)];
+            if (i != j) {
+                ++ptr[u(j + 1)];
+            }
+        }
+    }
+    for (std::int64_t i = 0; i < n; ++i) {
+        ptr[u(i + 1)] += ptr[u(i)];
+    }
+    std::vector<std::int32_t> col(u(ptr[u(n)]));
+    std::vector<std::int64_t> next(ptr.begin(), ptr.end() - 1);
+    visit_float(f.dtype, [&]<class T>() {
+        const T* av = data_of<T>(parts.a_values);
+        std::vector<T> val(u(ptr[u(n)]));
+        for (std::int64_t j = 0; j < n; ++j) {
+            for (std::int64_t t = s.lptr[u(j)]; t < s.lptr[u(j + 1)]; ++t) {
+                std::int64_t i = s.lrow[u(t)];
+                T v = av[s.lsrc[u(t)]];
+                v = s.lconj[u(t)] != 0 ? conj_of(v) : v;
+                std::int64_t q = next[u(i)]++;
+                col[u(q)] = static_cast<std::int32_t>(j);
+                val[u(q)] = v;
+                if (i != j) {
+                    q = next[u(j)]++;
+                    col[u(q)] = static_cast<std::int32_t>(i);
+                    val[u(q)] = conj_of(v);
+                }
+            }
+        }
+        double norm = 0;
+        for (std::int64_t i = 0; i < n; ++i) {
+            double row = 0;
+            for (std::int64_t t = ptr[u(i)]; t < ptr[u(i + 1)]; ++t) {
+                row += static_cast<double>(std::abs(val[u(t)]));
+            }
+            norm = std::max(norm, row);
+        }
+        parts.a_row_values = to_array(val, f.dtype);
+        parts.a_norm = norm;
+    });
+    parts.a_ptr = to_array(ptr, DType::Int64);
+    parts.a_col = to_array(col, DType::Int32);
+}
+
+double ldlt_residual(const Factor& f, const NDArray& b, const NDArray& x, NDArray& r) {
+    const LdltParts& parts = std::get<LdltParts>(f.parts);
+    std::int64_t n = f.rows;
+    std::int64_t k = b.ndim() == 2 ? b.shape()[1] : 1;
+    const std::int64_t* ptr = data_of<std::int64_t>(parts.a_ptr);
+    const std::int32_t* col = data_of<std::int32_t>(parts.a_col);
+    std::int64_t nnz = ptr[n];
+    double worst = 0;
+    visit_float(f.dtype, [&]<class T>() {
+        visit_float(b.dtype(), [&]<class B>() {
+            if constexpr ((is_complex_v<B> || !is_complex_v<T>) &&
+                          sizeof(lp::Real<B>) >= sizeof(lp::Real<T>)) {
+                using Re = lp::Real<B>;
+                const T* val = data_of<T>(parts.a_row_values);
+                const B* bv = data_of<B>(b);
+                const B* xv = data_of<B>(x);
+                B* rv = reinterpret_cast<B*>(r.data());
+                // Rows in blocks of about kBlockElements entries (the split depends on the data
+                // only, and every row is computed alike), each with its own column maxima of |r|,
+                // combined afterwards; a maximum does not depend on the order.
+                std::int64_t per = std::max<std::int64_t>(1, kBlockElements * n / (nnz + n + 1));
+                std::int64_t blocks = n == 0 ? 0 : (n + per - 1) / per;
+                std::vector<Re> maxima(u(blocks * k), Re{});
+                std::int64_t serial = kSerialElements * n / (nnz + n + 1);
+                parallel_blocks(
+                    n, per,
+                    [&](std::int64_t blk, std::int64_t begin, std::int64_t end) {
+                        Re* m = maxima.data() + blk * k;
+                        if (k == 1) {
+                            Re rn = 0;
+                            for (std::int64_t i = begin; i < end; ++i) {
+                                B acc{};
+                                for (std::int64_t t = ptr[i]; t < ptr[i + 1]; ++t) {
+                                    acc += widen<B>(val[t]) * xv[col[t]];
+                                }
+                                B ri = bv[i] - acc;
+                                rv[i] = ri;
+                                rn = std::max(rn, static_cast<Re>(std::abs(ri)));
+                            }
+                            m[0] = rn;
+                            return;
+                        }
+                        for (std::int64_t i = begin; i < end; ++i) {
+                            for (std::int64_t c = 0; c < k; ++c) {
+                                B acc{};
+                                for (std::int64_t t = ptr[i]; t < ptr[i + 1]; ++t) {
+                                    acc += widen<B>(val[t]) * xv[col[t] * k + c];
+                                }
+                                B ri = bv[i * k + c] - acc;
+                                rv[i * k + c] = ri;
+                                m[c] = std::max(m[c], static_cast<Re>(std::abs(ri)));
+                            }
+                        }
+                    },
+                    serial);
+                // The maxima of |x| and |b| by column, in one pass each.
+                std::vector<Re> xmax(u(k), Re{}), bmax(u(k), Re{});
+                for (std::int64_t i = 0; i < n * k; ++i) {
+                    xmax[u(i % k)] = std::max(xmax[u(i % k)], static_cast<Re>(std::abs(xv[i])));
+                    bmax[u(i % k)] = std::max(bmax[u(i % k)], static_cast<Re>(std::abs(bv[i])));
+                }
+                Re anorm = static_cast<Re>(parts.a_norm);
+                for (std::int64_t c = 0; c < k; ++c) {
+                    Re rn = 0;
+                    for (std::int64_t blk = 0; blk < blocks; ++blk) {
+                        rn = std::max(rn, maxima[u(blk * k + c)]);
+                    }
+                    Re denom = anorm * xmax[u(c)] + bmax[u(c)];
+                    worst = std::max(worst, denom > 0 ? static_cast<double>(rn / denom) : 0.0);
+                }
+            }
+        });
+    });
+    return worst;
 }
 
 namespace {
 
+/** The pointers of an LDL^H factor's parts. */
+template <class T>
+struct LdltView {
+    const std::int64_t* front_ptr;
+    const std::int32_t* idx;
+    const std::int64_t* npiv;
+    const std::int64_t* lptr;
+    const std::uint8_t* psize;
+    const T* d;
+    const T* e;
+    const T* L;
+    std::int64_t fronts;
+
+    explicit LdltView(const Factor& f) {
+        const LdltParts& parts = std::get<LdltParts>(f.parts);
+        front_ptr = data_of<std::int64_t>(parts.front_ptr);
+        idx = data_of<std::int32_t>(parts.idx);
+        npiv = data_of<std::int64_t>(parts.npiv);
+        lptr = data_of<std::int64_t>(parts.lptr);
+        psize = data_of<std::uint8_t>(parts.psize);
+        d = data_of<T>(parts.d);
+        e = data_of<T>(parts.e);
+        L = data_of<T>(f.values);
+        fronts = parts.npiv.size();
+    }
+};
+
+/** The first row of the pivot block below the diagonal entries of column c's pivot: a 2 x 2
+ * pivot's two columns both start below its second row. */
+inline std::int64_t below_pivot(const std::uint8_t* psize, std::int64_t c) {
+    return c + (psize[c] == 2 ? 2 : 1);
+}
+
+/** y = D^-1 y on the pivots of one front (y[c] for its c-th pivot, given by `at`). */
+template <class T, class B, class At>
+void apply_d(const T* d, const T* e, const std::uint8_t* psize, std::int64_t p, At at) {
+    for (std::int64_t c = 0; c < p; ++c) {
+        if (psize[c] == 1) {
+            at(c) /= widen<B>(d[c]);
+        } else if (psize[c] == 2) {
+            B a = widen<B>(d[c]), b = widen<B>(e[c]);
+            B cc = widen<B>(d[c + 1]);
+            B det = a * cc - b * conj_of(b);
+            B v1 = at(c), v2 = at(c + 1);
+            at(c) = (cc * v1 - conj_of(b) * v2) / det;
+            at(c + 1) = (a * v2 - b * v1) / det;
+        }
+    }
+}
+
+/**
+ * L D L^H y = b for one right-hand side, in place on y (the factor's numbering). Per front, the
+ * pivot rows are gathered into v. Forward, the triangle runs on v by columns, the rows below are
+ * updated by panel_forward and D is applied before v goes back. Backward, the rows below are
+ * reduced by panel_dots and subtracted, then the triangle runs by rows from the last pivot up
+ * (an update of the earlier pivots per finished one), so that its critical path is one
+ * operation per pivot. A front of one 1 x 1 pivot, the most common kind, skips the gathering.
+ */
 template <class T, class B>
-void solve_typed(const Factor& f, B* y, std::int64_t k) {
-    const LdltParts& parts = std::get<LdltParts>(f.parts);
-    const std::int64_t* front_ptr = data_of<std::int64_t>(parts.front_ptr);
-    const std::int32_t* idx = data_of<std::int32_t>(parts.idx);
-    const std::int64_t* npiv = data_of<std::int64_t>(parts.npiv);
-    const std::int64_t* lptr = data_of<std::int64_t>(parts.lptr);
-    const std::uint8_t* psize = data_of<std::uint8_t>(parts.psize);
-    const T* d = data_of<T>(parts.d);
-    const T* e = data_of<T>(parts.e);
-    const T* L = data_of<T>(f.values);
-    std::int64_t fronts = parts.npiv.size();
-    // Each front gathers its rows of y into a dense block x (nf x k, row-major), works on it
-    // with contiguous columns of L, and scatters it back. Every entry of y receives the same
-    // operations in the same order as a column-by-column sweep over the sparse rows.
+void solve_one(const LdltView<T>& f, B* y) {
     std::int64_t widest = 0;
-    for (std::int64_t q = 0; q < fronts; ++q) {
-        widest = std::max(widest, front_ptr[q + 1] - front_ptr[q]);
+    for (std::int64_t q = 0; q < f.fronts; ++q) {
+        widest = std::max(widest, f.npiv[q]);
+    }
+    std::vector<B> v(u(widest)), s(u(widest));
+    std::vector<std::int64_t> first(u(f.fronts));
+    std::int64_t pivot = 0;
+    for (std::int64_t q = 0; q < f.fronts; ++q) {
+        first[u(q)] = pivot;
+        const std::int32_t* fi = f.idx + f.front_ptr[q];
+        std::int64_t nf = f.front_ptr[q + 1] - f.front_ptr[q], p = f.npiv[q];
+        const T* Lq = f.L + f.lptr[q];
+        const std::uint8_t* ps = f.psize + pivot;
+        if (p == 1 && ps[0] == 1) {
+            B v0 = y[fi[0]];
+            panel_forward<true>(nf - 1, 1, Lq + 1, nf, &v0, fi + 1, y);
+            y[fi[0]] = v0 / widen<B>(f.d[pivot]);
+            pivot += 1;
+            continue;
+        }
+        for (std::int64_t c = 0; c < p; ++c) {
+            v[u(c)] = y[fi[c]];
+        }
+        for (std::int64_t c = 0; c < p; ++c) {
+            const T* lc = Lq + c * nf;
+            B vc = v[u(c)];
+            for (std::int64_t i = below_pivot(ps, c); i < p; ++i) {
+                v[u(i)] -= widen<B>(lc[i]) * vc;
+            }
+        }
+        panel_forward<true>(nf - p, p, Lq + p, nf, v.data(), fi + p, y);
+        apply_d<T, B>(f.d + pivot, f.e + pivot, ps, p,
+                      [&](std::int64_t c) -> B& { return v[u(c)]; });
+        for (std::int64_t c = 0; c < p; ++c) {
+            y[fi[c]] = v[u(c)];
+        }
+        pivot += p;
+    }
+    for (std::int64_t q = f.fronts - 1; q >= 0; --q) {
+        const std::int32_t* fi = f.idx + f.front_ptr[q];
+        std::int64_t nf = f.front_ptr[q + 1] - f.front_ptr[q], p = f.npiv[q];
+        const T* Lq = f.L + f.lptr[q];
+        const std::uint8_t* ps = f.psize + first[u(q)];
+        const std::int32_t* below = fi + p;
+        auto load = [&](std::int64_t r) {
+            return y[below[r]];
+        };
+        if (p == 1) {
+            B s0;
+            panel_dots(nf - 1, 1, Lq + 1, nf, load, &s0);
+            y[fi[0]] -= s0;
+            continue;
+        }
+        panel_dots(nf - p, p, Lq + p, nf, load, s.data());
+        for (std::int64_t c = 0; c < p; ++c) {
+            v[u(c)] = y[fi[c]] - s[u(c)];
+        }
+        for (std::int64_t i = p - 1; i > 0; --i) {
+            // Row i of the pivot block reaches the pivots before it, except the first column of
+            // a 2 x 2 pivot that ends at i.
+            B xi = v[u(i)];
+            const T* li = Lq + i;
+            std::int64_t end = ps[i - 1] == 2 ? i - 1 : i;
+            for (std::int64_t c = 0; c < end; ++c) {
+                v[u(c)] -= widen<B>(conj_of(li[c * nf])) * xi;
+            }
+        }
+        for (std::int64_t c = 0; c < p; ++c) {
+            y[fi[c]] = v[u(c)];
+        }
+    }
+}
+
+/** L D L^H y = b for k > 1 right-hand sides, in place on y (n x k, row-major). */
+template <class T, class B>
+void solve_many(const LdltView<T>& f, B* y, std::int64_t k) {
+    // Each front gathers its rows of y into a dense block x (nf x k, row-major), works on it
+    // with contiguous columns of L, and scatters it back.
+    std::int64_t widest = 0;
+    for (std::int64_t q = 0; q < f.fronts; ++q) {
+        widest = std::max(widest, f.front_ptr[q + 1] - f.front_ptr[q]);
     }
     std::vector<B> x(u(widest * k));
     std::vector<B> acc(u(2 * k));
     auto gather = [&](const std::int32_t* fi, std::int64_t nf) {
-        if (k == 1) {
-            for (std::int64_t i = 0; i < nf; ++i) {
-                x[u(i)] = y[fi[i]];
-            }
-            return;
-        }
         for (std::int64_t i = 0; i < nf; ++i) {
             std::copy(y + fi[i] * k, y + (fi[i] + 1) * k, x.data() + i * k);
         }
     };
     auto scatter = [&](const std::int32_t* fi, std::int64_t nf) {
-        if (k == 1) {
-            for (std::int64_t i = 0; i < nf; ++i) {
-                y[fi[i]] = x[u(i)];
-            }
-            return;
-        }
         for (std::int64_t i = 0; i < nf; ++i) {
             std::copy(x.data() + i * k, x.data() + (i + 1) * k, y + fi[i] * k);
         }
     };
-    // Forward: L z = b, front by front, column by column.
+    // Forward: L z = b, front by front, column by column; then D.
     std::int64_t pivot = 0;
-    std::vector<std::int64_t> first(u(fronts));
-    for (std::int64_t q = 0; q < fronts; ++q) {
+    std::vector<std::int64_t> first(u(f.fronts));
+    for (std::int64_t q = 0; q < f.fronts; ++q) {
         first[u(q)] = pivot;
-        const std::int32_t* fi = idx + front_ptr[q];
-        std::int64_t nf = front_ptr[q + 1] - front_ptr[q], p = npiv[q];
-        const T* Lq = L + lptr[q];
-        if (k == 1 && p <= kInPlace) {
-            // A few pivots update the rows in place, without the gathered block.
-            for (std::int64_t c = 0; c < p; ++c) {
-                std::uint8_t size = psize[pivot + c];
-                if (size == 0) {
-                    continue;
-                }
-                std::int64_t cols = size == 2 ? 2 : 1;
-                for (std::int64_t t = 0; t < cols; ++t) {
-                    const T* lc = Lq + (c + t) * nf;
-                    B v0 = y[fi[c + t]];
-                    for (std::int64_t i = c + cols; i < nf; ++i) {
-                        y[fi[i]] -= widen<B>(lc[i]) * v0;
-                    }
-                }
-            }
-            pivot += p;
-            continue;
-        }
+        const std::int32_t* fi = f.idx + f.front_ptr[q];
+        std::int64_t nf = f.front_ptr[q + 1] - f.front_ptr[q], p = f.npiv[q];
+        const T* Lq = f.L + f.lptr[q];
+        const std::uint8_t* ps = f.psize + pivot;
         gather(fi, nf);
         for (std::int64_t c = 0; c < p; ++c) {
-            std::uint8_t size = psize[pivot + c];
-            if (size == 0) {
-                continue;
-            }
-            std::int64_t cols = size == 2 ? 2 : 1;
-            for (std::int64_t t = 0; t < cols; ++t) {
-                const T* lc = Lq + (c + t) * nf;
-                const B* xc = x.data() + (c + t) * k;
-                if (k == 1) {
-                    B v0 = xc[0];
-                    for (std::int64_t i = c + cols; i < nf; ++i) {
-                        x[u(i)] -= widen<B>(lc[i]) * v0;
-                    }
-                } else {
-                    for (std::int64_t i = c + cols; i < nf; ++i) {
-                        B v = widen<B>(lc[i]);
-                        B* xi = x.data() + i * k;
-                        for (std::int64_t s = 0; s < k; ++s) {
-                            xi[s] -= v * xc[s];
-                        }
-                    }
+            const T* lc = Lq + c * nf;
+            const B* xc = x.data() + c * k;
+            for (std::int64_t i = below_pivot(ps, c); i < nf; ++i) {
+                B lv = widen<B>(lc[i]);
+                B* xi = x.data() + i * k;
+                for (std::int64_t t = 0; t < k; ++t) {
+                    xi[t] -= lv * xc[t];
                 }
             }
+        }
+        for (std::int64_t t = 0; t < k; ++t) {
+            apply_d<T, B>(f.d + pivot, f.e + pivot, ps, p,
+                          [&](std::int64_t c) -> B& { return x[u(c * k + t)]; });
         }
         scatter(fi, nf);
         pivot += p;
     }
-    // D.
-    pivot = 0;
-    for (std::int64_t q = 0; q < fronts; ++q) {
-        const std::int32_t* fi = idx + front_ptr[q];
-        for (std::int64_t c = 0; c < npiv[q]; ++c) {
-            std::uint8_t size = psize[pivot + c];
-            if (size == 1) {
-                B dv = widen<B>(d[pivot + c]);
-                B* yc = y + fi[c] * k;
-                for (std::int64_t s = 0; s < k; ++s) {
-                    yc[s] /= dv;
-                }
-            } else if (size == 2) {
-                B a = widen<B>(d[pivot + c]), b = widen<B>(e[pivot + c]);
-                B cc = widen<B>(d[pivot + c + 1]);
-                B det = a * cc - b * conj_of(b);
-                B* y1 = y + fi[c] * k;
-                B* y2 = y + fi[c + 1] * k;
-                for (std::int64_t s = 0; s < k; ++s) {
-                    B v1 = y1[s], v2 = y2[s];
-                    y1[s] = (cc * v1 - conj_of(b) * v2) / det;
-                    y2[s] = (a * v2 - b * v1) / det;
-                }
-            }
-        }
-        pivot += npiv[q];
-    }
     // Backward: L^H x = z, fronts and columns in reverse.
-    for (std::int64_t q = fronts - 1; q >= 0; --q) {
-        const std::int32_t* fi = idx + front_ptr[q];
-        std::int64_t nf = front_ptr[q + 1] - front_ptr[q], p = npiv[q];
-        const T* Lq = L + lptr[q];
-        if (k == 1 && p <= kInPlace) {
-            // A few pivots read and write the rows in place.
-            for (std::int64_t c = p - 1; c >= 0; --c) {
-                std::uint8_t size = psize[first[u(q)] + c];
-                if (size == 0) {
-                    continue;
-                }
-                std::int64_t cols = size == 2 ? 2 : 1;
-                B sums[2];
-                for (std::int64_t t = 0; t < cols; ++t) {
-                    const T* lc = Lq + (c + t) * nf;
-                    B a0{}, a1{}, a2{}, a3{};
-                    std::int64_t i = c + cols;
-                    for (; i + 4 <= nf; i += 4) {
-                        a0 += widen<B>(conj_of(lc[i])) * y[fi[i]];
-                        a1 += widen<B>(conj_of(lc[i + 1])) * y[fi[i + 1]];
-                        a2 += widen<B>(conj_of(lc[i + 2])) * y[fi[i + 2]];
-                        a3 += widen<B>(conj_of(lc[i + 3])) * y[fi[i + 3]];
-                    }
-                    for (; i < nf; ++i) {
-                        a0 += widen<B>(conj_of(lc[i])) * y[fi[i]];
-                    }
-                    sums[t] = (a0 + a1) + (a2 + a3);
-                }
-                for (std::int64_t t = 0; t < cols; ++t) {
-                    y[fi[c + t]] -= sums[t];
-                }
-            }
-            continue;
-        }
+    for (std::int64_t q = f.fronts - 1; q >= 0; --q) {
+        const std::int32_t* fi = f.idx + f.front_ptr[q];
+        std::int64_t nf = f.front_ptr[q + 1] - f.front_ptr[q], p = f.npiv[q];
+        const T* Lq = f.L + f.lptr[q];
+        const std::uint8_t* ps = f.psize + first[u(q)];
         gather(fi, nf);
         for (std::int64_t c = p - 1; c >= 0; --c) {
-            std::uint8_t size = psize[first[u(q)] + c];
-            if (size == 0) {
-                continue; // handled with its first column
-            }
-            std::int64_t cols = size == 2 ? 2 : 1;
-            for (std::int64_t t = 0; t < cols; ++t) {
-                const T* lc = Lq + (c + t) * nf;
-                B* a = acc.data() + t * k;
-                if (k == 1) {
-                    // A dot product with four partial sums, as the Cholesky solve.
-                    B a0{}, a1{}, a2{}, a3{};
-                    std::int64_t i = c + cols;
-                    for (; i + 4 <= nf; i += 4) {
-                        a0 += widen<B>(conj_of(lc[i])) * x[u(i)];
-                        a1 += widen<B>(conj_of(lc[i + 1])) * x[u(i + 1)];
-                        a2 += widen<B>(conj_of(lc[i + 2])) * x[u(i + 2)];
-                        a3 += widen<B>(conj_of(lc[i + 3])) * x[u(i + 3)];
-                    }
-                    for (; i < nf; ++i) {
-                        a0 += widen<B>(conj_of(lc[i])) * x[u(i)];
-                    }
-                    a[0] = (a0 + a1) + (a2 + a3);
-                    continue;
-                }
-                std::fill(a, a + k, B{});
-                for (std::int64_t i = c + cols; i < nf; ++i) {
-                    B v = widen<B>(conj_of(lc[i]));
-                    const B* xi = x.data() + i * k;
-                    for (std::int64_t s = 0; s < k; ++s) {
-                        a[s] += v * xi[s];
-                    }
+            const T* lc = Lq + c * nf;
+            B* a = acc.data();
+            std::fill(a, a + k, B{});
+            for (std::int64_t i = below_pivot(ps, c); i < nf; ++i) {
+                B lv = widen<B>(conj_of(lc[i]));
+                const B* xi = x.data() + i * k;
+                for (std::int64_t t = 0; t < k; ++t) {
+                    a[t] += lv * xi[t];
                 }
             }
-            for (std::int64_t t = 0; t < cols; ++t) {
-                B* xc = x.data() + (c + t) * k;
-                for (std::int64_t s = 0; s < k; ++s) {
-                    xc[s] -= acc[u(t * k + s)];
-                }
+            B* xc = x.data() + c * k;
+            for (std::int64_t t = 0; t < k; ++t) {
+                xc[t] -= a[t];
             }
         }
         scatter(fi, p);
@@ -645,7 +775,13 @@ void ldlt_solve(const Factor& f, NDArray& work, std::int64_t k) {
         visit_float(work.dtype(), [&]<class B>() {
             if constexpr ((is_complex_v<B> || !is_complex_v<T>) &&
                           sizeof(lp::Real<B>) >= sizeof(lp::Real<T>)) {
-                solve_typed<T, B>(f, reinterpret_cast<B*>(work.data()), k);
+                LdltView<T> view(f);
+                B* y = reinterpret_cast<B*>(work.data());
+                if (k == 1) {
+                    solve_one(view, y);
+                } else {
+                    solve_many(view, y, k);
+                }
             }
         });
     });

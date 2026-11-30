@@ -71,6 +71,11 @@ struct CholeskyParts {
 /** LDL^H fronts and pivots, and a's values for iterative refinement (ldlt.cpp). */
 struct LdltParts {
     NDArray front_ptr, idx, npiv, lptr, psize, d, e, a_values;
+    // Derived from a_values and the symbolic analysis by derive_parts, not saved: a in the
+    // factor's numbering as rows of both triangles (offsets, columns, values), for the residuals
+    // of iterative refinement, and ||a||_inf.
+    NDArray a_ptr, a_col, a_row_values;
+    double a_norm = 0;
 
     std::vector<NDArray> to_arrays() const;
     static LdltParts from_arrays(const std::vector<NDArray>& arrays, DType dtype);
@@ -147,6 +152,10 @@ std::vector<NDArray> parts_to_arrays(const Factor& f);
 /** The parts of a factor of `kind` and `dtype` from parts_to_arrays's arrays; ValueError when
  * they do not match. */
 FactorParts parts_from_arrays(FactorKind kind, DType dtype, const std::vector<NDArray>& arrays);
+
+/** Rebuild what f's parts derive from its saved arrays and its symbolic analysis, after a
+ * numeric phase or a restore. */
+void derive_parts(Factor& f);
 
 /** Factor `a` (kind "cholesky" or "ldlt"; ordering "default", "amd" or "natural"). */
 Factor factorize(const SparseMatrix& a, const std::string& kind, const std::string& ordering,
