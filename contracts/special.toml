@@ -2280,6 +2280,106 @@ sampling = "log"
 points = 300
 sweep_points = 10000
 
+# Orders 0 and +-1 have float64 kernels of their own (design section 11), which the boxes of
+# real orders above almost never sample.
+[bessel_i_order01]
+function = "pystat.special.bessel_i"
+extends = "bessel_i"
+reference = "arb"
+expression = "bessel_i(x, nu)"
+inputs = ["nu", "x"]
+tolerance_ulp = 3
+
+[[bessel_i_order01.domain]]
+nu = [-1.0, 1.0]
+x = [1e-300, 700.0]
+sampling = "log"
+integers = ["nu"]
+points = 300
+sweep_points = 20000
+
+[[bessel_i_order01.domain]]
+nu = [-1.0, 1.0]
+x = [-30.0, 30.0]
+sampling = "uniform"
+integers = ["nu"]
+points = 300
+sweep_points = 20000
+
+[bessel_i_scaled_order01]
+function = "pystat.special.bessel_i"
+extends = "bessel_i_scaled"
+options = { scaled = true }
+reference = "arb"
+expression = "bessel_i_scaled(x, nu)"
+inputs = ["nu", "x"]
+tolerance_ulp = 2
+
+[[bessel_i_scaled_order01.domain]]
+nu = [-1.0, 1.0]
+x = [1e-300, 1e5]
+sampling = "log"
+integers = ["nu"]
+points = 300
+sweep_points = 20000
+
+[[bessel_i_scaled_order01.domain]]
+nu = [-1.0, 1.0]
+x = [0.0, 30.0]
+sampling = "uniform"
+integers = ["nu"]
+points = 300
+sweep_points = 20000
+
+[bessel_k_order01]
+function = "pystat.special.bessel_k"
+extends = "bessel_k"
+reference = "arb"
+expression = "bessel_k_safe(x, nu)"
+inputs = ["nu", "x"]
+tolerance_ulp = 3
+
+[[bessel_k_order01.domain]]
+nu = [-1.0, 1.0]
+x = [1e-300, 700.0]
+sampling = "log"
+integers = ["nu"]
+points = 300
+sweep_points = 20000
+
+[[bessel_k_order01.domain]]
+nu = [-1.0, 1.0]
+x = [0.01, 30.0]
+sampling = "uniform"
+integers = ["nu"]
+points = 300
+sweep_points = 20000
+
+[bessel_k_scaled_order01]
+function = "pystat.special.bessel_k"
+extends = "bessel_k_scaled"
+options = { scaled = true }
+reference = "arb"
+expression = "bessel_k_scaled(x, nu)"
+inputs = ["nu", "x"]
+tolerance_ulp = 3
+
+[[bessel_k_scaled_order01.domain]]
+nu = [-1.0, 1.0]
+x = [1e-300, 1e5]
+sampling = "log"
+integers = ["nu"]
+points = 300
+sweep_points = 20000
+
+[[bessel_k_scaled_order01.domain]]
+nu = [-1.0, 1.0]
+x = [0.01, 30.0]
+sampling = "uniform"
+integers = ["nu"]
+points = 300
+sweep_points = 20000
+
 # --- Bessel functions J and Y ----------------------------------------------------------------------
 
 # J and Y oscillate through zero: their error is measured against the modulus sqrt(J^2 + Y^2).
@@ -2390,6 +2490,57 @@ x = [0.01, 60.0]
 sampling = "uniform"
 points = 1000
 sweep_points = 30000
+
+# Orders 0 and +-1 of J and Y have float64 kernels of their own (design section 12).
+[bessel_j_order01]
+function = "pystat.special.bessel_j"
+extends = "bessel_j"
+reference = "arb"
+expression = "bessel_j(x, nu)"
+envelope = "sqrt(bessel_j(x, nu) ** 2 + bessel_y(x, nu) ** 2)"
+inputs = ["nu", "x"]
+tolerance_ulp = 4
+
+[[bessel_j_order01.domain]]
+nu = [-1.0, 1.0]
+x = [0.01, 1e4]
+sampling = "log"
+integers = ["nu"]
+points = 300
+sweep_points = 20000
+
+[[bessel_j_order01.domain]]
+nu = [-1.0, 1.0]
+x = [0.01, 60.0]
+sampling = "uniform"
+integers = ["nu"]
+points = 300
+sweep_points = 20000
+
+[bessel_y_order01]
+function = "pystat.special.bessel_y"
+extends = "bessel_y"
+reference = "arb"
+expression = "bessel_y(x, nu)"
+envelope = "sqrt(bessel_j(x, nu) ** 2 + bessel_y(x, nu) ** 2)"
+inputs = ["nu", "x"]
+tolerance_ulp = 5
+
+[[bessel_y_order01.domain]]
+nu = [-1.0, 1.0]
+x = [0.01, 1e4]
+sampling = "log"
+integers = ["nu"]
+points = 300
+sweep_points = 20000
+
+[[bessel_y_order01.domain]]
+nu = [-1.0, 1.0]
+x = [0.01, 60.0]
+sampling = "uniform"
+integers = ["nu"]
+points = 300
+sweep_points = 20000
 
 # --- Airy functions ------------------------------------------------------------------------------
 

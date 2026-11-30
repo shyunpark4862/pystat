@@ -444,16 +444,17 @@ tolerance = 1e-18
 precision = 1000
 
 # Y_0(x) = 2/pi log(x) J_0(x) + R(x^2) and Y_1(x) = 2/pi (log(x) J_1(x) - 1/x) + x R(x^2) for
-# x < 5, R entire. R has zeros there, so the entries are R + 1/2, which keeps its absolute
-# accuracy, enough against the modulus sqrt(J^2 + Y^2) > 0.35 of the contract.
+# x < 5, R entire. R has zeros there (it lies in [-0.2, 0.6]), so the entries are R + 1/4, which
+# keeps its absolute accuracy, enough against the modulus sqrt(J^2 + Y^2) > 0.35 of the contract;
+# the offset is small so that the rounding of the entry stays small too.
 [bessel_y0_small]
-f = "bessel_y(x, 0) - 2 / pi * log(x) * bessel_j(x, 0) + 0.5"
+f = "bessel_y(x, 0) - 2 / pi * log(x) * bessel_j(x, 0) + 0.25"
 x = "sqrt(t)"
 breaks = [0.0, 6.25, 12.5, 18.75, 25.0]
 tolerance = 1e-18
 
 [bessel_y1_small]
-f = "(bessel_y(x, 1) - 2 / pi * (log(x) * bessel_j(x, 1) - 1 / x)) / x + 0.5"
+f = "(bessel_y(x, 1) - 2 / pi * (log(x) * bessel_j(x, 1) - 1 / x)) / x + 0.25"
 x = "sqrt(t)"
 breaks = [0.0, 6.25, 12.5, 18.75, 25.0]
 tolerance = 1e-18

@@ -343,23 +343,26 @@ inline DD exp_ext_dd(DD a) {
 }
 
 /**
- * exp(t) for |t| <= 708 within about one ULP, inline and without a branch, for kernels whose
- * error budget has room for it: t = k log 2 / 64 + r with log 2 / 64 in the three parts of
- * exp_ext_dd, e^r = 1 + q by Taylor's series to r^5 (|r| <= log 2 / 128, remainder below
- * 4e-17), 2^(j/64) from the table of exp_dd and 2^n, a normal number in this range, from its
- * exponent bits.
+ * exp(t) for |t| <= 708 within about 0.52 ULP, inline and without a branch, for kernels that
+ * cannot afford a library call per element: t = k log 2 / 64 + r with log 2 / 64 in the three
+ * parts of exp_ext_dd, e^r = 1 + q by Taylor's series to r^6 (|r| <= log 2 / 128, remainder
+ * below 3e-20), 2^(j/64) as the double-double of exp_dd's table (its low part added with q, so
+ * the result rounds about once) and 2^n, a normal number in this range, from its exponent bits.
  */
 inline double exp_inline(double t) {
     double kd = std::nearbyint(t * kInvLn2x64);
     double r = std::fma(-kd, kLn2Over64A, t);
     r = std::fma(-kd, kLn2Over64B, r);
     r = std::fma(-kd, kLn2Over64C, r);
-    double poly = std::fma(r, std::fma(r, std::fma(r, 1.0 / 120.0, 1.0 / 24.0), 1.0 / 6.0), 0.5);
+    double poly = std::fma(
+        r, std::fma(r, std::fma(r, std::fma(r, 1.0 / 720.0, 1.0 / 120.0), 1.0 / 24.0), 1.0 / 6.0),
+        0.5);
     double q = std::fma(r * r, poly, r);
     auto k = static_cast<std::int64_t>(kd);
-    double table = kExp2CoarseHi[static_cast<std::size_t>(k & 63)];
+    auto j = static_cast<std::size_t>(k & 63);
+    double table = kExp2CoarseHi[j];
     double scale = std::bit_cast<double>(static_cast<std::uint64_t>((k >> 6) + 1023) << 52U);
-    return std::fma(table, q, table) * scale;
+    return (table + std::fma(table, q, kExp2CoarseLo[j])) * scale;
 }
 
 /** log_ext of a double-double a > 0: the low part enters to first order. */

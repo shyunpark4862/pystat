@@ -67,7 +67,7 @@ function. Functions are added in dependency order; each section is written when 
   branch-free form below 2¹⁸π; `log_ext` and `exp_ext` carry about 70 bits (an 8-bit reciprocal
   table that makes the reduced argument of the logarithm exact; the 2^(j/64) table of `exp_dd`),
   enough for a float64 result within 0.51 ULP where the full double-double is not needed;
-  `exp_inline` is a float64 exponential within about one ULP for |t| ≤ 708 that inlines into the
+  `exp_inline` is a float64 exponential within about 0.52 ULP for |t| ≤ 708 that inlines into the
   loops. The domain test of AccuracyWarning is always inlined.
 - **Branches.** With random arguments a mispredicted branch costs about the whole latency of a
   kernel, since the next elements cannot overlap it. Kernels whose forms are cheap evaluate both
@@ -510,7 +510,7 @@ function. Functions are added in dependency order; each section is written when 
 
 - `bessel_y` of order 0 and ±1 has a float64 kernel: below 5, `Y₀ = (2/π) log(x) J₀(x) + R(x²)`
   and `Y₁ = (2/π)(log(x) J₁(x) − 1/x) + x R(x²)` with J from the kernel below and R entire,
-  fitted as R + 1/2 (R has zeros; its absolute error is what counts against a modulus above
+  fitted as R + 1/4 (R has zeros; its absolute error is what counts against a modulus above
   0.35); from 5 on the modulus and phase parts of J with `Y = √(2/(πx)) (P sin χ + Q cos χ)`.
   For J and Y the division, the piece and the sine and cosine of χ are formed for a block first
   (section 1, Branches).
@@ -521,7 +521,7 @@ function. Functions are added in dependency order; each section is written when 
   a branch; the fits are generated at 1000 bits, since the expressions of P and Q cancel at
   large x), and `cos χ`, `sin χ` from Cody and Waite's reduction with the three parts of π/4
   applied by fused multiply-adds and the polynomials of `sincos_shifted`: an absolute error of
-  about one ulp of 1, enough against the modulus. Measured against the modulus its error is at most 3 ULP.
+  about one ulp of 1, enough against the modulus. Measured against the modulus its error is at most 4 ULP.
 
 - x ≥ max(25, ν²): Hankel's asymptotic expansions P and Q. The phase `x − νπ/2 − π/4` is never
   formed: `cos x` and `sin x` are combined with `cospi(ν/2)` and `sinpi(ν/2)`, whose argument is

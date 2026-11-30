@@ -3702,25 +3702,25 @@ inline constexpr Piecewise<5, 12> kBesselJ1Q{
     }},
 };
 
-// bessel_y0_small: bessel_y(x, 0) - 2 / pi * log(x) * bessel_j(x, 0) + 0.5 with x = sqrt(t); degree 10, relative error 1.79e-19 (6.05e-17 with float64 coefficients).
+// bessel_y0_small: bessel_y(x, 0) - 2 / pi * log(x) * bessel_j(x, 0) + 0.25 with x = sqrt(t); degree 10, relative error 4.32e-19 (7.21e-17 with float64 coefficients).
 inline constexpr Piecewise<4, 11> kBesselY0Small{
     {0.0, 6.25, 12.5, 18.75, 25.0},
     {{
-        {3.125, 0.32, {0x1.adfabef35d7e0p-1, 0x1.25cc7432ddf7cp-2, -0x1.ce03e2a8e28c5p-4, 0x1.ad93266b01430p-7, -0x1.8f3e567de9d95p-11, 0x1.c1e891b536b37p-16, -0x1.55949e21f21b5p-21, 0x1.75e23704ac9dep-27, -0x1.354f120a6077ap-33, 0x1.90b417c1aa5e9p-40, -0x1.a17faf44d4e94p-47}},
-        {9.375, 0.32, {0x1.0e52ff5224135p+0, -0x1.e008afba560b7p-6, -0x1.9d00bfdb92031p-5, 0x1.05f543b4c63cbp-7, -0x1.1524d3c0b1897p-11, 0x1.5023e74de7fabp-16, -0x1.0bc207c587736p-21, 0x1.2f3b020c8ab51p-27, -0x1.015645a006cb7p-33, 0x1.540faec1f93bcp-40, -0x1.67fffaab47a3dp-47}},
-        {15.625, 0.32, {0x1.b41f57b64c893p-1, -0x1.34165532cb565p-3, -0x1.bf31193e61d92p-7, 0x1.266006597094dp-8, -0x1.751e8be688255p-12, 0x1.eea8074bba330p-17, -0x1.a016ca253bfdcp-22, 0x1.e91c5a102e5b9p-28, -0x1.aa935c409f3f5p-34, 0x1.1fd2277b81913p-40, -0x1.35ce041ddbe95p-47}},
-        {21.875, 0.32, {0x1.0dd7916b07e45p-1, -0x1.4a8b93057008fp-3, 0x1.7faf7565b98bdp-8, 0x1.1d4b66d40fa58p-9, -0x1.e1e0fc09e3802p-13, 0x1.654b0409007afp-17, -0x1.400d785ef1013p-22, 0x1.88099fb28d797p-28, -0x1.601d23888a988p-34, 0x1.e5d1cb495ef8bp-41, -0x1.0a0d860559e89p-47}},
+        {3.125, 0.32, {0x1.2dfabef35d7e0p-1, 0x1.25cc7432ddf7cp-2, -0x1.ce03e2a8e28c5p-4, 0x1.ad93266b01430p-7, -0x1.8f3e567de9d95p-11, 0x1.c1e891b536b37p-16, -0x1.55949e21f21b5p-21, 0x1.75e23704ac9dep-27, -0x1.354f120a6077ap-33, 0x1.90b417c1aa5e9p-40, -0x1.a17faf44d4e94p-47}},
+        {9.375, 0.32, {0x1.9ca5fea44826bp-1, -0x1.e008afba560b7p-6, -0x1.9d00bfdb92031p-5, 0x1.05f543b4c63cbp-7, -0x1.1524d3c0b1897p-11, 0x1.5023e74de7fabp-16, -0x1.0bc207c587736p-21, 0x1.2f3b020c8ab51p-27, -0x1.015645a006cb7p-33, 0x1.540faec1f93bcp-40, -0x1.67fffaab47a3dp-47}},
+        {15.625, 0.32, {0x1.341f57b64c893p-1, -0x1.34165532cb565p-3, -0x1.bf31193e61d92p-7, 0x1.266006597094dp-8, -0x1.751e8be688255p-12, 0x1.eea8074bba330p-17, -0x1.a016ca253bfdcp-22, 0x1.e91c5a102e5b9p-28, -0x1.aa935c409f3f5p-34, 0x1.1fd2277b81913p-40, -0x1.35ce041ddbe95p-47}},
+        {21.875, 0.32, {0x1.1baf22d60fc8ap-2, -0x1.4a8b93057008fp-3, 0x1.7faf7565b98bdp-8, 0x1.1d4b66d40fa58p-9, -0x1.e1e0fc09e3802p-13, 0x1.654b0409007afp-17, -0x1.400d785ef1013p-22, 0x1.88099fb28d797p-28, -0x1.601d23888a988p-34, 0x1.e5d1cb495ef8bp-41, -0x1.0a0d860559e89p-47}},
     }},
 };
 
-// bessel_y1_small: (bessel_y(x, 1) - 2 / pi * (log(x) * bessel_j(x, 1) - 1 / x)) / x + 0.5 with x = sqrt(t); degree 10, relative error 1.06e-20 (8.83e-17 with float64 coefficients).
+// bessel_y1_small: (bessel_y(x, 1) - 2 / pi * (log(x) * bessel_j(x, 1) - 1 / x)) / x + 0.25 with x = sqrt(t); degree 10, relative error 5.99e-20 (1.34e-16 with float64 coefficients).
 inline constexpr Piecewise<4, 11> kBesselY1Small{
     {0.0, 6.25, 12.5, 18.75, 25.0},
     {{
-        {3.125, 0.32, {0x1.c9beaebd14d72p-2, 0x1.e49b631d619d7p-4, -0x1.764486bbc49bcp-6, 0x1.e095528c61b2ap-10, -0x1.5871afcbe85c5p-14, 0x1.3d062e5b6a10bp-19, -0x1.9784c0a011f5ap-25, 0x1.8311334f0625ap-31, -0x1.1af6adcb8eaa2p-37, 0x1.4879453a01827p-44, -0x1.3618e728e005ep-51}},
-        {9.375, 0.32, {0x1.361d4105bc6b1p-1, 0x1.7cd86f3e6ef0bp-5, -0x1.bed8eaea4852dp-7, 0x1.4b3d15028324ap-10, -0x1.0085d49a0a3b3p-14, 0x1.f02d0109c8c00p-20, -0x1.4a2dd64d7fc5ap-25, 0x1.41d3313bfa681p-31, -0x1.e01271c7ecc47p-38, 0x1.1b26774bf8459p-44, -0x1.0ed898f78a0b9p-51}},
-        {15.625, 0.32, {0x1.4e7ee2461cea7p-1, 0x1.5aa9d02f37beap-8, -0x1.e3ebe4366f716p-8, 0x1.b9a8ce15e9abcp-11, -0x1.78062a2206e9ep-15, 0x1.80c5667f931fap-20, -0x1.09fe5f5fcacc0p-25, 0x1.0a8d88993cdfcp-31, -0x1.9622993a4d97cp-38, 0x1.e72f84f233c16p-45, -0x1.d868d60070bc5p-52}},
-        {21.875, 0.32, {0x1.47e53d1571bd6p-1, -0x1.fab33730bfccap-7, -0x1.b043f380db886p-9, 0x1.193f40dad7220p-11, -0x1.0e4843a91eae3p-15, 0x1.274a66f04d6a5p-20, -0x1.a9dfd2fb55ff2p-26, 0x1.b7b778a929c7cp-32, -0x1.5697a96665760p-38, 0x1.a23e101e3d631p-45, -0x1.9b564776706b5p-52}},
+        {3.125, 0.32, {0x1.937d5d7a29ae4p-3, 0x1.e49b631d619d7p-4, -0x1.764486bbc49bcp-6, 0x1.e095528c61b2ap-10, -0x1.5871afcbe85c5p-14, 0x1.3d062e5b6a10bp-19, -0x1.9784c0a011f5ap-25, 0x1.8311334f0625ap-31, -0x1.1af6adcb8eaa2p-37, 0x1.4879453a01827p-44, -0x1.3618e728e005ep-51}},
+        {9.375, 0.32, {0x1.6c3a820b78d63p-2, 0x1.7cd86f3e6ef0bp-5, -0x1.bed8eaea4852dp-7, 0x1.4b3d15028324ap-10, -0x1.0085d49a0a3b3p-14, 0x1.f02d0109c8c00p-20, -0x1.4a2dd64d7fc5ap-25, 0x1.41d3313bfa681p-31, -0x1.e01271c7ecc47p-38, 0x1.1b26774bf8459p-44, -0x1.0ed898f78a0b9p-51}},
+        {15.625, 0.32, {0x1.9cfdc48c39d4fp-2, 0x1.5aa9d02f37beap-8, -0x1.e3ebe4366f716p-8, 0x1.b9a8ce15e9abcp-11, -0x1.78062a2206e9ep-15, 0x1.80c5667f931fap-20, -0x1.09fe5f5fcacc0p-25, 0x1.0a8d88993cdfcp-31, -0x1.9622993a4d97cp-38, 0x1.e72f84f233c16p-45, -0x1.d868d60070bc5p-52}},
+        {21.875, 0.32, {0x1.8fca7a2ae37acp-2, -0x1.fab33730bfccap-7, -0x1.b043f380db886p-9, 0x1.193f40dad7220p-11, -0x1.0e4843a91eae3p-15, 0x1.274a66f04d6a5p-20, -0x1.a9dfd2fb55ff2p-26, 0x1.b7b778a929c7cp-32, -0x1.5697a96665760p-38, 0x1.a23e101e3d631p-45, -0x1.9b564776706b5p-52}},
     }},
 };
 

@@ -105,6 +105,15 @@
     "count": 300,
     "key": "a8b30019496afa9c"
   },
+  "bessel_i_order01": {
+    "columns": [
+      "nu",
+      "x",
+      "reference"
+    ],
+    "count": 600,
+    "key": "dfd8d497655b9bf3"
+  },
   "bessel_i_scaled": {
     "columns": [
       "nu",
@@ -113,6 +122,15 @@
     ],
     "count": 1000,
     "key": "eb98378276ef9451"
+  },
+  "bessel_i_scaled_order01": {
+    "columns": [
+      "nu",
+      "x",
+      "reference"
+    ],
+    "count": 600,
+    "key": "e2724071b75628d9"
   },
   "bessel_j": {
     "columns": [
@@ -133,6 +151,16 @@
     ],
     "count": 300,
     "key": "0be391ec75eb39a6"
+  },
+  "bessel_j_order01": {
+    "columns": [
+      "nu",
+      "x",
+      "reference",
+      "envelope"
+    ],
+    "count": 600,
+    "key": "28c290f9593486de"
   },
   "bessel_j_small": {
     "columns": [
@@ -171,6 +199,15 @@
     "count": 1800,
     "key": "3c8c3d96404ad5bb"
   },
+  "bessel_k_order01": {
+    "columns": [
+      "nu",
+      "x",
+      "reference"
+    ],
+    "count": 600,
+    "key": "211248c27afbfdf1"
+  },
   "bessel_k_scaled": {
     "columns": [
       "nu",
@@ -179,6 +216,15 @@
     ],
     "count": 1800,
     "key": "4b7989c66ddbe89d"
+  },
+  "bessel_k_scaled_order01": {
+    "columns": [
+      "nu",
+      "x",
+      "reference"
+    ],
+    "count": 600,
+    "key": "5368954541668a77"
   },
   "bessel_y": {
     "columns": [
@@ -189,6 +235,16 @@
     ],
     "count": 2000,
     "key": "aad100c185b2a719"
+  },
+  "bessel_y_order01": {
+    "columns": [
+      "nu",
+      "x",
+      "reference",
+      "envelope"
+    ],
+    "count": 600,
+    "key": "9b13dddc0ad84806"
   },
   "beta": {
     "columns": [

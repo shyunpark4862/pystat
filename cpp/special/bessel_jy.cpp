@@ -405,7 +405,7 @@ template <int N>
 /**
  * Y_0(x) (N = 0) or Y_1(x) (N = 1) for x > 0 in float64, measured against the modulus like J:
  * below 5, Y_0 = 2/pi log(x) J_0(x) + R(x^2) and Y_1 = 2/pi (log(x) J_1(x) - 1/x) + x R(x^2)
- * with J from bessel_j01 and R entire, fitted as R + 1/2 (R has zeros; its absolute error is
+ * with J from bessel_j01 and R entire, fitted as R + 1/4 (R has zeros; its absolute error is
  * what counts against a modulus above 0.35); from 5 on the modulus and phase parts of J.
  */
 template <int N>
@@ -416,10 +416,10 @@ template <int N>
         double l = std::log(x);
         double two_over_pi = 2.0 * kInvPiDd.hi;
         if (N == 0) {
-            double r = detail::piecewise_indexed<kBesselY0Small>(t) - 0.5;
+            double r = detail::piecewise_indexed<kBesselY0Small>(t) - 0.25;
             return std::fma(two_over_pi * l, j, r);
         }
-        double r = x * (detail::piecewise_indexed<kBesselY1Small>(t) - 0.5);
+        double r = std::fma(x, detail::piecewise_indexed<kBesselY1Small>(t), -0.25 * x);
         return std::fma(two_over_pi, std::fma(l, j, -1.0 / x), r);
     }
     return jy01_large<N, true>(x, plan);
