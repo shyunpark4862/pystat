@@ -8,7 +8,7 @@ libraries. Multi-dimensional transforms use pystat's tuple `axis`.
 
 import numpy as np
 import scipy.fft as sf
-from benchkit import Case, own, threads
+from benchkit import Case, own, same_shape_and_dtype, threads
 
 import pystat as pyst
 
@@ -470,15 +470,39 @@ def _other_cases():
                 "scipy": lambda n: lambda: _GOOD_SIZE(n, True),
             },
             reasons={"scipy": NEXT_FAST_LEN_REAL},
+            compare=same_shape_and_dtype,
+            compare_reason="the lengths differ by design (5-smooth against 7-smooth)",
         ),
     ]
 
 
+# Single-precision transforms agree to a few float32 ulps of the largest value, not of each
+# value: an element far below the norm carries the rounding error of the whole sum.
+SINGLE = {"fft complex64", "rfft float32", "dct type 2 float32"}
+SINGLE_REASON = (
+    "float32 transforms agree normwise: largest difference within 1e-5 of the largest value"
+)
+
+
+def _normwise(ours, theirs):
+    problem = same_shape_and_dtype(ours, theirs)
+    if problem is not None:
+        return problem
+    a, b = np.asarray(ours), np.asarray(theirs)
+    error = float(np.max(np.abs(a - b)) / np.max(np.abs(b)))
+    return None if error <= 1e-5 else f"normwise error {error:.3g}"
+
+
 def cases() -> list[Case]:
-    return (
+    result = (
         _one_dimensional_cases()
         + _long_cases()
         + _trigonometric_cases()
         + _multi_dimensional_cases()
         + _other_cases()
     )
+    for case in result:
+        if case.name in SINGLE:
+            case.compare = _normwise
+            case.compare_reason = SINGLE_REASON
+    return result

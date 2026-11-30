@@ -13,7 +13,7 @@ import math
 
 import numpy as np
 import scipy.special as sc
-from benchkit import Case, own
+from benchkit import Case, close, own
 
 import pystat as pyst
 
@@ -43,6 +43,10 @@ HEAVY = {
     "hyp1f1",
     "hyp2f1",
 }
+
+# Functions whose results reach the subnormal range, where scipy returns zero.
+SUBNORMAL = {"gamma_inc", "gamma_inc upper", "beta_inc"}
+SUBNORMAL_REASON = "scipy flushes subnormal results to zero; pystat returns them"
 
 SCIPY = "scipy.special, the standard and fastest widely used implementation"
 NUMPY = "NumPy's own ufunc for this function"
@@ -433,4 +437,7 @@ def cases() -> list[Case]:
     for case in result:
         if case.name in HEAVY:
             case.sizes = HEAVY_SIZES
+        if case.name in SUBNORMAL:
+            case.compare = close(atol=1e-300)
+            case.compare_reason = SUBNORMAL_REASON
     return result

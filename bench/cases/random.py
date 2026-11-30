@@ -7,7 +7,7 @@ implementation; construction of the engine is timed with the draw, as pystat's c
 """
 
 import numpy as np
-from benchkit import Case, own, threads
+from benchkit import Case, own, same_shape_and_dtype, threads
 
 import pystat as pyst
 
@@ -41,7 +41,16 @@ def _setup(n):
     }
 
 
-def _sampling_case(name, ours, theirs, sizes=SIZES):
+DIFFERENT_STREAMS = "the generators differ, so the values do; shapes and dtypes must agree"
+
+
+def _same_count(ours, theirs):
+    if len(ours) != len(theirs):
+        return f"{len(ours)} generators against {len(theirs)}"
+    return None
+
+
+def _sampling_case(name, ours, theirs, sizes=SIZES, compare=same_shape_and_dtype):
     return Case(
         name=name,
         sizes=sizes,
@@ -52,6 +61,10 @@ def _sampling_case(name, ours, theirs, sizes=SIZES):
             "numpy_pcg64": lambda d: theirs(d, d["numpy_pcg64"]),
         },
         reasons=REASONS,
+        compare=compare,
+        compare_reason=DIFFERENT_STREAMS
+        if compare is same_shape_and_dtype
+        else "generators have no comparable value; the counts must agree",
     )
 
 
@@ -140,6 +153,7 @@ def _sampling_cases():
             lambda d, g: lambda: R.spawn(d["n"], rng=g),
             lambda d, g: lambda: g.spawn(d["n"]),
             sizes=[1, 10, 100, 1000],
+            compare=_same_count,
         ),
     ]
 
@@ -165,13 +179,17 @@ DISCREPANCY = (
 )
 
 
-def _qmc_case(name, ours, theirs, reason=QMC, sizes=QMC_SIZES):
+def _qmc_case(name, ours, theirs, reason=QMC, random=True):
+    checks = (
+        {"compare": same_shape_and_dtype, "compare_reason": DIFFERENT_STREAMS} if random else {}
+    )
     return Case(
         name=name,
-        sizes=sizes,
+        sizes=QMC_SIZES,
         setup=lambda n: n,
         impls={"pystat": ours, "scipy": theirs},
         reasons={"scipy": reason},
+        **checks,
     )
 
 
@@ -194,6 +212,7 @@ def _qmc_cases():
             lambda n: lambda: R.sobol(n, DIMENSIONS, scramble=False),
             lambda n: lambda: qmc.Sobol(DIMENSIONS, scramble=False).random(n),
             SAME_ALGORITHM,
+            random=False,
         ),
         _qmc_case(
             "halton",
