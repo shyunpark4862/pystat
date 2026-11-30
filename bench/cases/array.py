@@ -276,7 +276,8 @@ def _elementwise_cases():
     def close(n):
         g = _rng()
         a = g.uniform(0.0, 1.0, n)
-        b = a + g.uniform(-1e-9, 1e-9, n) * (g.random(n) < 0.5)
+        # Close under both libraries' default tolerances, so that allclose scans every pair.
+        b = a * (1.0 + g.uniform(-1e-12, 1e-12, n))
         return a, b, own(a), own(b), np.empty(n, dtype=bool), pyst.zeros((n,), dtype=pyst.bool)
 
     result.append(
