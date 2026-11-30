@@ -472,16 +472,32 @@ SparseMatrix kron(const SparseMatrix& a_in, const SparseMatrix& b_in) {
     pattern = build(rows, cols, true, a.dtype(), counts, nnz,
                     [&](SparseMatrix& out, std::int64_t row, std::int64_t q) {
                         std::int64_t i = row / b.rows, r = row % b.rows;
+                        std::int64_t t0 = pb[r], nb = pb[r + 1] - t0;
+                        std::int32_t* oi = idx_of(out);
                         for (std::int64_t s = pa[i]; s < pa[i + 1]; ++s) {
-                            for (std::int64_t t = pb[r]; t < pb[r + 1]; ++t) {
-                                idx_of(out)[q] =
-                                    static_cast<std::int32_t>(a.idx()[s] * b.cols + b.idx()[t]);
-                                std::memcpy(va.data() + q * ia, a.data.data() + s * ia,
-                                            static_cast<std::size_t>(ia));
-                                std::memcpy(vb.data() + q * ib, b.data.data() + t * ib,
-                                            static_cast<std::size_t>(ib));
-                                ++q;
+                            auto shift = static_cast<std::int32_t>(a.idx()[s] * b.cols);
+                            for (std::int64_t t = 0; t < nb; ++t) {
+                                oi[q + t] = shift + b.idx()[t0 + t];
                             }
+                            // a's value repeated, one word per entry where the size allows;
+                            // b's values of the line as one block.
+                            const char* x = a.data.data() + s * ia;
+                            with_unit_word(ia, [&]<class W>() {
+                                if constexpr (std::is_void_v<W>) {
+                                    for (std::int64_t t = 0; t < nb; ++t) {
+                                        std::memcpy(va.data() + (q + t) * ia, x,
+                                                    static_cast<std::size_t>(ia));
+                                    }
+                                } else {
+                                    W w;
+                                    std::memcpy(&w, x, sizeof(W));
+                                    W* to = reinterpret_cast<W*>(va.data()) + q;
+                                    std::fill(to, to + nb, w);
+                                }
+                            });
+                            std::memcpy(vb.data() + q * ib, b.data.data() + t0 * ib,
+                                        static_cast<std::size_t>(nb * ib));
+                            q += nb;
                         }
                     });
     return with_values(pattern, binary(Binary::Multiply, va, vb, nullptr, "kron"));
@@ -554,14 +570,22 @@ SparseMatrix triangle(const SparseMatrix& a, std::int64_t k, bool lower) {
     std::int64_t item = a.data.itemsize();
     return build(a.rows, a.cols, a.csr, a.dtype(), counts, a.nnz(),
                  [&](SparseMatrix& out, std::int64_t i, std::int64_t q) {
+                     // The kept entries of a line form one run (the triangle's boundary cuts
+                     // each sorted line once), copied as a block.
+                     std::int64_t first = -1, last = -1;
                      for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
                          if (keep(i, t)) {
-                             idx_of(out)[q] = ix[t];
-                             std::memcpy(out.data.data() + q * item, a.data.data() + t * item,
-                                         static_cast<std::size_t>(item));
-                             ++q;
+                             first = first < 0 ? t : first;
+                             last = t + 1;
                          }
                      }
+                     if (first < 0) {
+                         return;
+                     }
+                     std::memcpy(idx_of(out) + q, ix + first,
+                                 static_cast<std::size_t>(last - first) * sizeof(std::int32_t));
+                     std::memcpy(out.data.data() + q * item, a.data.data() + first * item,
+                                 static_cast<std::size_t>((last - first) * item));
                  });
 }
 
