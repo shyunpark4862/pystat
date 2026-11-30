@@ -3751,32 +3751,32 @@
    {
     "head": [
      {
-      "float": "-0x1.78c52fd68c1fep-6"
+      "float": "-0x1.78c52fd68c33bp-6"
      },
      {
-      "float": "0x1.ae60b83b1acdap-6"
+      "float": "0x1.ae60b83b1abb1p-6"
      },
      {
-      "float": "-0x1.295fab3e3c0b3p-8"
+      "float": "-0x1.295fab3e3b9f5p-8"
      },
      {
-      "float": "-0x1.0d5fa56671fb7p-5"
+      "float": "-0x1.0d5fa56671f29p-5"
      },
      {
-      "float": "-0x1.22eee104d1a14p-6"
+      "float": "-0x1.22eee104d19a9p-6"
      },
      {
-      "float": "-0x1.16e88f257c9dep-8"
+      "float": "-0x1.16e88f257c75ap-8"
      },
      {
-      "float": "0x1.6f1eee959040fp-10"
+      "float": "0x1.6f1eee9590934p-10"
      },
      {
-      "float": "-0x1.c0f17a5f6a9edp-7"
+      "float": "-0x1.c0f17a5f6aa93p-7"
      }
     ],
     "ndarray": "float64",
-    "sha256": "ad741b8622ed01b2be037e673a4063a0c6ed8ba9bc3cd9747fed0f7ee78e5c72",
+    "sha256": "ec10c2dddc1fbc575822a7da9f62392eef2c7120276add0e7c7dc1579dd1d19d",
     "shape": [
      3000,
      4
