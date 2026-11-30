@@ -113,7 +113,12 @@ lands.
   up to order 8 by an unblocked row-by-row factorization, without the per-matrix LAPACK call,
   three times faster on batches of 4 x 4; orders 9 to 16 right-looking in a local column-major
   copy, as potf2, 3.3 times faster than a LAPACK call each on batches of 16 x 16; larger ones
-  factored in place in the output, an F-order matrix first moved there by the tiled transpose);
+  factored in place in the output, an F-order matrix first moved there by the tiled transpose;
+  from order 1024, in the positive definite solves and inverses as well, by recursion on halves
+  with one `trsm` and one `syrk`/`herk` per level and `potrf` on blocks up to 256, 1.05 to 1.6
+  times faster than `potrf` for real matrices at one thread and for complex ones at ten;
+  the copy, its finiteness check and the clearing of the other triangle run in parallel row
+  blocks above 2¹⁸ entries);
   `output`
   chooses the returned factor, lower (`a = c cᴴ`) or upper (`a = cᴴ c`), and the other triangle
   of the result is zero. `pivoting=True` is `pstrf` for positive semidefinite input (real matrices up to order 16 by

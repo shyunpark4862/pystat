@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <cstdlib>
 #include <limits>
 #include <string>
 #include <type_traits>
@@ -17,6 +18,7 @@
 
 #include "array/cast.hpp"
 #include "base/error.hpp"
+#include "linalg/blas.hpp"
 #include "linalg/common.hpp"
 #include "linalg/lapack.hpp"
 #include "linalg/linalg.hpp"
@@ -410,6 +412,53 @@ Int padded_columns(std::int64_t m, std::int64_t k) {
 /** Workspace slot of the factor of a general solve. */
 constexpr int kSolveSlot = 15;
 
+/** From this order on, Cholesky factorizations of the upper triangle run recursive_potrf
+ * (measured against potrf: 1.05 to 1.6 times faster for real matrices from order 1024 at one
+ * thread, and for complex ones from order 1024 at ten threads; complex ones are 4 % slower at one
+ * thread at orders 1024 and 2048). */
+constexpr std::int64_t kRecursiveCholesky = 1024;
+
+/** The order up to which recursive_potrf hands a block to potrf. */
+constexpr Int kCholeskyLeaf = 256;
+
+/**
+ * Cholesky factorization conj(a) = Uᴴ U of the upper triangle of the column-major n x n a, in
+ * place, by recursion on halves: U₁₁ of the leading block, U₁₂ = U₁₁⁻ᴴ A₁₂ by one triangular
+ * solve, the trailing block updated by A₂₂ − U₁₂ᴴ U₁₂ in one rank-k update, then U₂₂ (Gustavson,
+ * Recursive leads to automatic variable blocking for dense linear-algebra algorithms, 1997). The
+ * work lands in a few large trsm and syrk/herk calls, which run near the speed of gemm. Leaves
+ * are factored by potrf. Returns potrf's info: 0, or the order of the first leading minor that is
+ * not positive.
+ */
+template <class T>
+Int recursive_potrf(Int n, T* a, Int lda) {
+    if (n <= kCholeskyLeaf) {
+        return lapack::potrf<T>('U', n, a, lda);
+    }
+    // The leading half rounded to a multiple of 64 keeps the blocks aligned for the BLAS kernels.
+    Int n1 = std::max<Int>(64, (n / 2 + 32) / 64 * 64);
+    Int n2 = n - n1;
+    Int info = recursive_potrf(n1, a, lda);
+    if (info > 0) {
+        return info;
+    }
+    T* a12 = a + n1 * lda;
+    T* a22 = a12 + n1;
+    blas::trsm<T>(CblasColMajor, CblasLeft, CblasUpper, blas::adjoint_if<T>(true), CblasNonUnit, n1,
+                  n2, T(1), a, lda, a12, lda);
+    blas::herk<T>(CblasColMajor, CblasUpper, blas::adjoint_if<T>(true), n2, n1, Real<T>(-1), a12,
+                  lda, Real<T>(1), a22, lda);
+    info = recursive_potrf(n2, a22, lda);
+    return info > 0 ? info + n1 : 0;
+}
+
+/** Cholesky factorization of the upper triangle of the column-major n x n a (lda = n): potrf
+ * below kRecursiveCholesky, recursive_potrf from it on. */
+template <class T>
+Int potrf_upper(Int n, T* a) {
+    return n >= kRecursiveCholesky ? recursive_potrf<T>(n, a, n) : lapack::potrf<T>('U', n, a, n);
+}
+
 /** From this order on, positive definite solves factor the upper triangle of F = aᵀ in place
  * (faster than the transposed copy and the lower factor from about n = 1500, measured). */
 constexpr std::int64_t kUpperCholeskyOrder = 1024;
@@ -520,7 +569,7 @@ void solve_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_
         bool pd = structure == Structure::PositiveDefinite;
         bool herm = complex && structure != Structure::Symmetric;
         Real<T> anorm = upper_symmetric_norm(wa.data(), m);
-        Int info = pd ? lapack::potrf<T>('U', m, wa.data(), m)
+        Int info = pd ? potrf_upper<T>(m, wa.data())
                       : lapack::sytrf<T>(herm, 'U', m, wa.data(), m, ipiv.data());
         if (info > 0) {
             if (!triangle_finite(src, m, true)) {
@@ -666,7 +715,7 @@ void inv_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_t 
     }
     case Structure::PositiveDefinite: {
         anorm = upper_symmetric_norm(w.data(), n);
-        Int info = lapack::potrf<T>('U', n, w.data(), n);
+        Int info = potrf_upper<T>(n, w.data());
         if (info > 0) {
             failed();
             fail_not_positive_definite(name, t, count, info,
@@ -1118,6 +1167,54 @@ std::int64_t small_cholesky_columns(const T* a, std::int64_t n, T* c, bool upper
     return 0;
 }
 
+/**
+ * Run f(i) for every row i of an n x n matrix: in parallel blocks of 32 rows above
+ * kParallelTransposeElements entries, which is safe for work whose rows are independent (copies,
+ * checks), since its results do not depend on the split.
+ */
+template <class F>
+void for_rows(std::int64_t n, F&& f) {
+    constexpr std::int64_t kRows = 32;
+    std::int64_t blocks = (n + kRows - 1) / kRows;
+    auto block = [&](std::int64_t b) {
+        for (std::int64_t i = b * kRows; i < std::min(n, (b + 1) * kRows); ++i) {
+            f(i);
+        }
+    };
+    if (n * n >= kParallelTransposeElements && blocks > 1) {
+        parallel_for(blocks, block);
+    } else {
+        for (std::int64_t b = 0; b < blocks; ++b) {
+            block(b);
+        }
+    }
+}
+
+/**
+ * Copy the C-order n x n src into dst (unless they are the same) and check its lower triangle for
+ * nan and inf in the same pass. Returns whether the triangle is finite.
+ */
+template <class T>
+bool copy_lower_checked(const T* src, std::int64_t n, T* dst) {
+    auto row_ok = [&](std::int64_t i) {
+        const T* row = src + i * n;
+        if (row != dst + i * n) {
+            std::copy(row, row + n, dst + i * n);
+        }
+        return all_finite(row, i + 1);
+    };
+    if (n * n < kParallelTransposeElements) {
+        bool finite = true;
+        for (std::int64_t i = 0; i < n; ++i) {
+            finite = row_ok(i) && finite;
+        }
+        return finite;
+    }
+    std::vector<unsigned char> ok(static_cast<std::size_t>(n), 1);
+    for_rows(n, [&](std::int64_t i) { ok[static_cast<std::size_t>(i)] = row_ok(i) ? 1 : 0; });
+    return std::all_of(ok.begin(), ok.end(), [](unsigned char x) { return x != 0; });
+}
+
 } // namespace
 
 NDArray cholesky(const NDArray& a_in, bool upper) {
@@ -1172,18 +1269,18 @@ NDArray cholesky(const NDArray& a_in, bool upper) {
                     // The F-order data read as C order is aᵀ: one tiled transposed copy.
                     transpose_copy(reinterpret_cast<const T*>(a_in.data()), n, n, n, dst, n);
                 }
-                if (!triangle_finite(src, n, true)) {
-                    fail_not_finite(name, t, count);
-                }
                 // Read column-major, the C-order matrix holds the lower triangle of a in its
                 // upper triangle, as conj(a): potrf('U') gives conj(a) = Uᴴ U, so a = Uᵀ conj(U)
                 // and the lower factor Uᵀ is U read back in C order. It is formed in place in the
-                // output, without a transposition.
-                if (!f_order) {
-                    std::copy(src, src + n * n, dst);
+                // output, without a transposition. Accelerate's potrf may write the other
+                // triangle, which is set to zero afterwards.
+                if (!copy_lower_checked(src, n, dst)) {
+                    fail_not_finite(name, t, count);
                 }
-                failed(t, n == 0 ? 0 : lapack::potrf<T>('U', n, dst, n));
-                zero_triangle(dst, n, true);
+                failed(t, n == 0 ? 0 : potrf_upper<T>(n, dst));
+                for_rows(n, [&](std::int64_t i) {
+                    std::fill(dst + i * n + i + 1, dst + (i + 1) * n, T(0));
+                });
                 if (upper) {
                     // The upper factor (Uᵀ)ᴴ = conj(U): U read column-major, conjugated.
                     w.assign(dst, dst + n * n);

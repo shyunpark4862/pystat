@@ -74,6 +74,22 @@ void trsm(CBLAS_ORDER order, CBLAS_SIDE side, CBLAS_UPLO uplo, CBLAS_TRANSPOSE t
     }
 }
 
+/** c = alpha op(a) op(a)ᴴ + beta c on the `uplo` triangle of the n x n c, the inner dimension
+ * k: syrk for real T, herk (real alpha and beta) for complex T. */
+template <class T>
+void herk(CBLAS_ORDER order, CBLAS_UPLO uplo, CBLAS_TRANSPOSE t, Int n, Int k, Real<T> alpha,
+          const T* a, Int lda, Real<T> beta, T* c, Int ldc) {
+    if constexpr (std::is_same_v<T, double>) {
+        cblas_dsyrk(order, uplo, t, n, k, alpha, a, lda, beta, c, ldc);
+    } else if constexpr (std::is_same_v<T, float>) {
+        cblas_ssyrk(order, uplo, t, n, k, alpha, a, lda, beta, c, ldc);
+    } else if constexpr (std::is_same_v<T, std::complex<double>>) {
+        cblas_zherk(order, uplo, t, n, k, alpha, a, lda, beta, c, ldc);
+    } else {
+        cblas_cherk(order, uplo, t, n, k, alpha, a, lda, beta, c, ldc);
+    }
+}
+
 /** x' = c x + s y, y' = c y - conj(s) x over n entries (BLAS rot; LAPACK's for complex s). */
 template <class T>
 void rot(Int n, T* x, Int incx, T* y, Int incy, Real<T> c, T s) {
