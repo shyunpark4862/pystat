@@ -196,6 +196,17 @@ def test_independent_permutation_shuffles_each_slice():
     assert len({tuple(np.argsort(row)) for row in p}) == 20
 
 
+@pytest.mark.parametrize("n", [1, 2, 100, 20_000, 40_000, 140_000])
+def test_independent_lanes_follow_the_permutation_order(n):
+    # Lane 0 takes the stream positions of a permutation of one lane, so the two agree for every
+    # length: short lanes, lanes split before ordering, and lanes ordered in parallel.
+    a = pyst.asarray(np.arange(3 * n, dtype=np.float64).reshape(3, n))
+    lanes = np.asarray(R.permutation(a, independent=True, rng=R.Generator(11)))
+    first = np.asarray(R.permutation(a[0], rng=R.Generator(11)))
+    assert np.array_equal(lanes[0], first)
+    assert all(sorted(row) == list(range(k * n, k * n + n)) for k, row in enumerate(lanes.tolist()))
+
+
 def test_permutation_keeps_strings():
     s = pyst.array(["a long string of text", "b", "c"])
     assert sorted(values(R.permutation(s, rng=g()))) == ["a long string of text", "b", "c"]

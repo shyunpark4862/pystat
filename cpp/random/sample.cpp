@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <numeric>
@@ -76,10 +77,11 @@ struct Keyed {
  * bits leaves only items of the same bucket out of order, which an insertion pass over the whole
  * range puts right in expected O(m). Both passes are stable and the input comes in increasing
  * index order, so comparing keys alone gives the order by (key, index). `item(t)` gives input
- * item t; the indices in order go to `out`. `sorted` and `count` are scratch space.
+ * item t; `emit(t, index)` receives the index at place t of the order. `sorted` and `count` are
+ * scratch space.
  */
-template <class Item>
-void bucket_order(std::int64_t m, unsigned skip, Item item, Keyed* sorted, std::int64_t* out,
+template <class Item, class Emit>
+void bucket_order(std::int64_t m, unsigned skip, Item item, Keyed* sorted, Emit emit,
                   std::vector<std::uint32_t>& count) {
     int bits = ceil_log2(static_cast<std::uint64_t>(m));
     if (static_cast<unsigned>(bits) + skip > 64U) {
@@ -115,7 +117,74 @@ void bucket_order(std::int64_t m, unsigned skip, Item item, Keyed* sorted, std::
         }
     }
     for (std::int64_t t = 0; t < m; ++t) {
-        out[t] = sorted[t].index;
+        emit(t, sorted[t].index);
+    }
+}
+
+/** Leading key bits of the first pass of key_order. */
+constexpr unsigned kOrderTopBits = 8;
+
+/**
+ * Orders from this many items on are split by their leading kOrderTopBits key bits first, so that
+ * the counting sort of every part works in the level 1 cache. Measured on the target machine: 7%
+ * faster at 125 000 items, 10% slower at 12 500, where the counts fit without the split.
+ */
+constexpr std::int64_t kOrderSplitItems = std::int64_t{1} << 15;
+
+/**
+ * Scratch space of key_order for orders of up to `n` items, kept across the orders of a block.
+ * The arrays are left uninitialized: clearing them would cost as much as a short order.
+ */
+struct OrderScratch {
+    explicit OrderScratch(std::int64_t n)
+        : keys(std::make_unique_for_overwrite<std::uint64_t[]>(static_cast<std::size_t>(n))),
+          split(n >= kOrderSplitItems
+                    ? std::make_unique_for_overwrite<Keyed[]>(static_cast<std::size_t>(n))
+                    : nullptr),
+          sorted(std::make_unique_for_overwrite<Keyed[]>(static_cast<std::size_t>(n))) {}
+
+    std::unique_ptr<std::uint64_t[]> keys;
+    std::unique_ptr<Keyed[]> split, sorted;
+    std::vector<std::uint32_t> count, part;
+};
+
+/**
+ * `emit(t, index)` for the order of keys[0 .. n) by (key, index), on this thread. Splitting by the
+ * leading bits is a stable partition and every part is ordered by bucket_order, so the order is
+ * the same either way.
+ */
+template <class Emit>
+void key_order(const std::uint64_t* keys, std::int64_t n, OrderScratch& s, Emit emit) {
+    if (n < kOrderSplitItems) {
+        bucket_order(
+            n, 0, [&](std::int64_t t) { return Keyed{keys[static_cast<std::size_t>(t)], t}; },
+            s.sorted.get(), emit, s.count);
+        return;
+    }
+    constexpr std::size_t parts = std::size_t{1} << kOrderTopBits;
+    auto top = [](std::uint64_t k) {
+        return static_cast<std::size_t>(k >> (64U - kOrderTopBits));
+    };
+    s.part.assign(parts + 1, 0);
+    for (std::int64_t t = 0; t < n; ++t) {
+        ++s.part[top(keys[static_cast<std::size_t>(t)]) + 1];
+    }
+    for (std::size_t q = 0; q < parts; ++q) {
+        s.part[q + 1] += s.part[q];
+    }
+    // part[q] advances to the end of part q, which is where part q + 1 starts.
+    for (std::int64_t t = 0; t < n; ++t) {
+        std::uint64_t k = keys[static_cast<std::size_t>(t)];
+        s.split[s.part[top(k)]++] = {k, t};
+    }
+    std::int64_t lo = 0;
+    for (std::size_t q = 0; q < parts; ++q) {
+        auto hi = static_cast<std::int64_t>(s.part[q]);
+        bucket_order(
+            hi - lo, kOrderTopBits,
+            [&](std::int64_t t) { return s.split[static_cast<std::size_t>(lo + t)]; },
+            s.sorted.get() + lo, [&](std::int64_t t, std::int64_t i) { emit(lo + t, i); }, s.count);
+        lo = hi;
     }
 }
 
@@ -214,7 +283,7 @@ void random_order(const Draws& d, std::uint64_t start, std::int64_t n, std::int6
         std::vector<std::uint32_t> count;
         bucket_order(
             n, 0, [&](std::int64_t t) { return Keyed{keys[static_cast<std::size_t>(t)], t}; },
-            sorted.get(), out, count);
+            sorted.get(), [&](std::int64_t t, std::int64_t i) { out[t] = i; }, count);
         return;
     }
     // Large orders: the leading kTopBits bits split the items into independent parts (per-block
@@ -234,8 +303,71 @@ void random_order(const Draws& d, std::uint64_t start, std::int64_t n, std::int6
         std::vector<std::uint32_t> count;
         bucket_order(
             m, kTopBits, [&](std::int64_t t) { return split[static_cast<std::size_t>(lo + t)]; },
-            sorted.get() + lo, out + lo, count);
+            sorted.get() + lo, [&](std::int64_t t, std::int64_t i) { out[lo + t] = i; }, count);
     });
+}
+
+void shuffle_lanes(const Draws& d, std::int64_t lanes, std::int64_t n, std::int64_t size,
+                   const char* src, char* dst) {
+    if (lanes <= 0 || n <= 0) {
+        return;
+    }
+    if (n == 1) {
+        // A lane of one item has one order, whatever its key.
+        std::memcpy(dst, src, static_cast<std::size_t>(lanes * size));
+        return;
+    }
+    // Item i of a lane moves to place t: copied as one word W, or as `size` bytes (W void).
+    auto run = [&]<class W>() {
+        // The mover of a lane holds its pointers by value, so that they stay in registers while
+        // the items are stored.
+        auto mover = [&](std::int64_t lane) {
+            const std::int64_t bytes = size;
+            const char* from = src + lane * n * bytes;
+            char* to = dst + lane * n * bytes;
+            return [=](std::int64_t t, std::int64_t i) {
+                if constexpr (std::is_void_v<W>) {
+                    std::memcpy(to + t * bytes, from + i * bytes, static_cast<std::size_t>(bytes));
+                } else {
+                    std::memcpy(reinterpret_cast<W*>(to) + t, reinterpret_cast<const W*>(from) + i,
+                                sizeof(W));
+                }
+            };
+        };
+        if (n >= 2 * kBlockElements) {
+            // Lanes this long are ordered one after the other, each in parallel.
+            std::vector<std::int64_t> idx(static_cast<std::size_t>(n));
+            for (std::int64_t lane = 0; lane < lanes; ++lane) {
+                random_order(d, static_cast<std::uint64_t>(lane * n), n, idx.data());
+                auto move = mover(lane);
+                parallel_blocks(n, kBlockElements,
+                                [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+                                    for (std::int64_t t = begin; t < end; ++t) {
+                                        move(t, idx[static_cast<std::size_t>(t)]);
+                                    }
+                                });
+            }
+            return;
+        }
+        // Every lane draws from its own place in the stream, so the blocks only split the work;
+        // the lanes of a block share their scratch space.
+        const std::int64_t per = std::max<std::int64_t>(1, kBlockElements / n);
+        parallel_blocks(
+            lanes, per,
+            [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+                OrderScratch s(n);
+                for (std::int64_t lane = begin; lane < end; ++lane) {
+                    d.fill_first(static_cast<std::uint64_t>(lane * n), n, s.keys.get());
+                    key_order(s.keys.get(), n, s, mover(lane));
+                }
+            },
+            1);
+    };
+    if (size == 1 || size == 4 || size == 8 || size == 16) {
+        with_item_word(size, run);
+    } else {
+        run.template operator()<void>();
+    }
 }
 
 void random_order_prefix(const Draws& d, std::int64_t n, std::int64_t k, std::int64_t* out) {

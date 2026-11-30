@@ -315,20 +315,7 @@ NDArray permutation(nb::handle x, nb::handle axis, nb::handle independent, nb::h
             gather_units(out.data(), moved.data(), idx.data(), n, lanes * item);
             return;
         }
-        // Every lane draws from its own place in the stream, so the blocks only split the work.
-        std::int64_t per = std::max<std::int64_t>(1, kBlockElements / std::max<std::int64_t>(1, n));
-        parallel_blocks(
-            lanes, per,
-            [&](std::int64_t, std::int64_t begin, std::int64_t end) {
-                std::vector<std::int64_t> idx(static_cast<std::size_t>(n));
-                for (std::int64_t lane = begin; lane < end; ++lane) {
-                    random::random_order(draws, static_cast<std::uint64_t>(lane * n), n,
-                                         idx.data());
-                    gather_units(out.data() + lane * n * item, moved.data() + lane * n * item,
-                                 idx.data(), n, item);
-                }
-            },
-            1);
+        random::shuffle_lanes(draws, lanes, n, item, moved.data(), out.data());
     });
     if (identity) {
         return out;

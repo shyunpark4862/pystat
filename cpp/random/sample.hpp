@@ -72,6 +72,14 @@ std::uint64_t bounded(const Draws& d, std::uint64_t i, std::uint64_t word0, std:
 /** The order of elements start .. start + n by their random keys: out[k] in [0, n). */
 void random_order(const Draws& d, std::uint64_t start, std::int64_t n, std::int64_t* out);
 
+/**
+ * Shuffle `lanes` consecutive lanes of n items of `size` bytes from `src` into `dst` (which do
+ * not overlap): lane l is put in the order random_order(d, l * n, n) gives. Short lanes are
+ * ordered in parallel, each on one thread; long ones one after the other, each in parallel.
+ */
+void shuffle_lanes(const Draws& d, std::int64_t lanes, std::int64_t n, std::int64_t size,
+                   const char* src, char* dst);
+
 /** A uniform ordered sample of k of the n items 0 .. n, without replacement. */
 void random_order_prefix(const Draws& d, std::int64_t n, std::int64_t k, std::int64_t* out);
 
