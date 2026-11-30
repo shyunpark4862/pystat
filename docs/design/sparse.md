@@ -204,8 +204,9 @@ Sections are written when their group lands.
   a; the rows are computed in parallel blocks, each row by one thread.
 - **Solves** with one right-hand side work per supernode or front on its dense column block:
   the rows below are updated or reduced several columns at a time (the same operations per
-  entry as column by column), and the backward triangle runs by rows from the last column up,
-  so that its critical path is one update per column.
+  entry as column by column), and the backward sweep takes the block's columns in groups of
+  four from the last, each reduced over all rows below it before its own small triangle, so a
+  column waits only for the four after it and every read runs down a column.
 - **LU** of a matrix whose pattern is at least 50% symmetric (matched off-diagonal entries) is
   multifrontal with the default ordering: AMD on a + aᵀ and its supernodes as dense square
   fronts, which gather a's entries and their children's contribution blocks (extend-add),

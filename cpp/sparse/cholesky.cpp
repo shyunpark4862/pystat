@@ -787,15 +787,15 @@ Factor refactorize(const Factor& f, const SparseMatrix& a) {
 namespace {
 
 /**
- * solve_in_place for one right-hand side: per supernode a dense triangular solve on its own
- * (contiguous) rows, and the rows below updated by the panel kernels: t = L21 x1 accumulated
- * and scattered as x2 -= t forward, and x1 -= L21^H x2 as dot products with four partial sums
- * backward, ahead of the triangle.
+ * solve_in_place for one right-hand side: per supernode, forward, a dense triangular solve on
+ * its own (contiguous) rows and the rows below updated by panel_forward (t = L21 x1 accumulated,
+ * then x2 -= t); backward, panel_backward on the supernode's rows gathered.
  */
 template <class T, class B>
 void solve_one(const Symbolic& s, const T* L, B* x) {
     std::int64_t ns = s.supernodes();
-    std::vector<B> dots;
+    std::vector<B> t;
+    B dots[5];
     for (std::int64_t q = 0; q < ns; ++q) {
         std::int64_t f = s.super[u(q)], ncol = s.super[u(q + 1)] - f;
         const std::int32_t* rq = s.rows.data() + s.rows_ptr[u(q)];
@@ -823,24 +823,23 @@ void solve_one(const Symbolic& s, const T* L, B* x) {
         std::int64_t nrow = s.rows_ptr[u(q + 1)] - s.rows_ptr[u(q)];
         const T* Lq = L + s.value_ptr[u(q)];
         B* x1 = x + f;
-        dots.resize(u(ncol));
-        const std::int32_t* r2 = rq + ncol;
-        panel_dots(
-            nrow - ncol, ncol, Lq + ncol, nrow, [&](std::int64_t r) { return x[r2[r]]; },
-            dots.data());
-        // The triangle by rows from the last column up: each finished x1[i] updates the
-        // columns before it, so the critical path is one division and one update per column.
-        for (std::int64_t j = 0; j < ncol; ++j) {
-            x1[j] -= dots[u(j)];
+        if (ncol == 1) {
+            // A single column reads the rows below in place instead of gathering them first.
+            const std::int32_t* r2 = rq + 1;
+            B a;
+            panel_dots(nrow - 1, 1, Lq + 1, nrow, [&](std::int64_t r) { return x[r2[r]]; }, &a);
+            x1[0] = (x1[0] - a) / widen<B>(Lq[0]);
+            continue;
         }
-        for (std::int64_t i = ncol - 1; i >= 0; --i) {
-            const T* li = Lq + i;
-            B xi = x1[i] / widen<B>(li[i * nrow]);
-            x1[i] = xi;
-            for (std::int64_t j = 0; j < i; ++j) {
-                x1[j] -= widen<B>(conj_of(li[j * nrow])) * xi;
-            }
+        t.resize(u(nrow));
+        std::copy(x1, x1 + ncol, t.data());
+        for (std::int64_t r = ncol; r < nrow; ++r) {
+            t[u(r)] = x[rq[r]];
         }
+        panel_backward(
+            nrow, ncol, Lq, nrow, t.data(), nullptr, dots,
+            [&](std::int64_t c, B xc, B a) { return (xc - a) / widen<B>(Lq[c + c * nrow]); });
+        std::copy(t.data(), t.data() + ncol, x1);
     }
 }
 

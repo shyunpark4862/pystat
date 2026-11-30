@@ -612,18 +612,18 @@ void apply_d(const T* d, const T* e, const std::uint8_t* psize, std::int64_t p, 
 /**
  * L D L^H y = b for one right-hand side, in place on y (the factor's numbering). Per front, the
  * pivot rows are gathered into v. Forward, the triangle runs on v by columns, the rows below are
- * updated by panel_forward and D is applied before v goes back. Backward, the rows below are
- * reduced by panel_dots and subtracted, then the triangle runs by rows from the last pivot up
- * (an update of the earlier pivots per finished one), so that its critical path is one
- * operation per pivot. A front of one 1 x 1 pivot, the most common kind, skips the gathering.
+ * updated by panel_forward and D is applied before v goes back. Backward, the front's rows are
+ * gathered and panel_backward runs on them. A front of one pivot, the most common kind, works
+ * on y in place.
  */
 template <class T, class B>
 void solve_one(const LdltView<T>& f, B* y) {
     std::int64_t widest = 0;
     for (std::int64_t q = 0; q < f.fronts; ++q) {
-        widest = std::max(widest, f.npiv[q]);
+        widest = std::max(widest, f.front_ptr[q + 1] - f.front_ptr[q]);
     }
-    std::vector<B> v(u(widest)), s(u(widest));
+    std::vector<B> v(u(widest));
+    B s[5];
     std::vector<std::int64_t> first(u(f.fronts));
     std::int64_t pivot = 0;
     for (std::int64_t q = 0; q < f.fronts; ++q) {
@@ -672,20 +672,11 @@ void solve_one(const LdltView<T>& f, B* y) {
             y[fi[0]] -= s0;
             continue;
         }
-        panel_dots(nf - p, p, Lq + p, nf, load, s.data());
-        for (std::int64_t c = 0; c < p; ++c) {
-            v[u(c)] = y[fi[c]] - s[u(c)];
+        for (std::int64_t i = 0; i < nf; ++i) {
+            v[u(i)] = y[fi[i]];
         }
-        for (std::int64_t i = p - 1; i > 0; --i) {
-            // Row i of the pivot block reaches the pivots before it, except the first column of
-            // a 2 x 2 pivot that ends at i.
-            B xi = v[u(i)];
-            const T* li = Lq + i;
-            std::int64_t end = ps[i - 1] == 2 ? i - 1 : i;
-            for (std::int64_t c = 0; c < end; ++c) {
-                v[u(c)] -= widen<B>(conj_of(li[c * nf])) * xi;
-            }
-        }
+        panel_backward(nf, p, Lq, nf, v.data(), ps, s,
+                       [](std::int64_t, B xc, B a) { return xc - a; });
         for (std::int64_t c = 0; c < p; ++c) {
             y[fi[c]] = v[u(c)];
         }

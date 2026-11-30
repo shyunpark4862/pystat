@@ -137,4 +137,39 @@ void panel_dots(std::int64_t nb, std::int64_t p, const T* l, std::int64_t ld, Lo
     }
 }
 
+/**
+ * The backward sweep of one block with p pivot columns over x, its nf rows gathered (the pivot
+ * rows first; the rows below are final): x[c] for c < p, last column first, becomes
+ * finish(c, x[c], a) with a = sum over the rows i below c's pivot of conj(l[i + c ld]) x[i].
+ *
+ * The columns go in groups of four from the last one: panel_dots reduces a group over the rows
+ * below it, then the group's own triangle adds the rest. A column's reduction thus waits only
+ * for the four columns after it, and every read of l runs down a column. With psize (LDL^H), a
+ * 2 x 2 pivot stays in one group and its first column skips the second's row.
+ */
+template <class T, class B, class Finish>
+void panel_backward(std::int64_t nf, std::int64_t p, const T* l, std::int64_t ld, B* x,
+                    const std::uint8_t* psize, B* s, Finish finish) {
+    using linalg::detail::conj_of;
+    std::int64_t hi = p;
+    while (hi > 0) {
+        std::int64_t lo = hi > 4 ? hi - 4 : 0;
+        if (psize != nullptr && lo > 0 && psize[lo] == 0) {
+            --lo;
+        }
+        panel_dots(
+            nf - hi, hi - lo, l + lo * ld + hi, ld, [&](std::int64_t r) { return x[hi + r]; }, s);
+        for (std::int64_t c = hi - 1; c >= lo; --c) {
+            const T* lc = l + c * ld;
+            B a = s[c - lo];
+            std::int64_t first = c + (psize != nullptr && psize[c] == 2 ? 2 : 1);
+            for (std::int64_t i = first; i < hi; ++i) {
+                a += widen<B>(conj_of(lc[i])) * x[i];
+            }
+            x[c] = finish(c, x[c], a);
+        }
+        hi = lo;
+    }
+}
+
 } // namespace pyst::sparse::detail
