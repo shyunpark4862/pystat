@@ -5,10 +5,15 @@
  * sections 1 and 2).
  */
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
+#include <limits>
 #include <string>
+#include <type_traits>
 #include <vector>
+
+#include <arm_neon.h>
 
 #include "array/cast.hpp"
 #include "base/error.hpp"
@@ -50,6 +55,256 @@ namespace {
 template <class T>
 const T* matrix_at(const NDArray& stack, std::int64_t t, std::int64_t n) {
     return reinterpret_cast<const T*>(stack.data()) + t * n * n;
+}
+
+/** Rows of a triangular solve handled together, so that each load of x serves four rows. */
+constexpr std::int64_t kTriangleRows = 4;
+
+/** Sum of the two lanes. */
+inline double lanes(float64x2_t v) {
+    return vgetq_lane_f64(v, 0) + vgetq_lane_f64(v, 1);
+}
+
+/**
+ * Forward (lower) or backward (upper) substitution for a x = b with the triangle of a (n x n, C
+ * order) on three columns of x (column-major, n rows, in place), by dot products along the rows,
+ * four rows at a time; sums[j] collects the column sums of the magnitudes of the triangle.
+ */
+inline void dot_solve(const double* a, std::int64_t n, bool lower, bool unit, double* x,
+                      double* sums, Int& zero) {
+    double* x1 = x + n;
+    double* x2 = x + 2 * n;
+    for (std::int64_t done = 0; done < n; done += kTriangleRows) {
+        std::int64_t rows = std::min(kTriangleRows, n - done);
+        // The block's rows [i0, i0 + rows) and the columns [lo, hi) all of them share.
+        std::int64_t i0 = lower ? done : n - done - rows;
+        std::int64_t lo = lower ? 0 : i0 + rows;
+        std::int64_t hi = lower ? i0 : n;
+        double v[kTriangleRows][3] = {};
+        if (rows == kTriangleRows) {
+            float64x2_t acc[kTriangleRows][3];
+            for (auto& q : acc) {
+                for (auto& c : q) {
+                    c = vdupq_n_f64(0.0);
+                }
+            }
+            const double* r[kTriangleRows];
+            for (std::int64_t q = 0; q < kTriangleRows; ++q) {
+                r[q] = a + (i0 + q) * n;
+            }
+            std::int64_t j = lo;
+            for (; j + 2 <= hi; j += 2) {
+                float64x2_t c0 = vld1q_f64(x + j);
+                float64x2_t c1 = vld1q_f64(x1 + j);
+                float64x2_t c2 = vld1q_f64(x2 + j);
+                float64x2_t s = vld1q_f64(sums + j);
+                for (std::int64_t q = 0; q < kTriangleRows; ++q) {
+                    float64x2_t rv = vld1q_f64(r[q] + j);
+                    acc[q][0] = vfmaq_f64(acc[q][0], rv, c0);
+                    acc[q][1] = vfmaq_f64(acc[q][1], rv, c1);
+                    acc[q][2] = vfmaq_f64(acc[q][2], rv, c2);
+                    s = vaddq_f64(s, vabsq_f64(rv));
+                }
+                vst1q_f64(sums + j, s);
+            }
+            for (std::int64_t q = 0; q < kTriangleRows; ++q) {
+                for (int c = 0; c < 3; ++c) {
+                    v[q][c] = lanes(acc[q][c]);
+                }
+            }
+            for (; j < hi; ++j) {
+                for (std::int64_t q = 0; q < kTriangleRows; ++q) {
+                    double rj = r[q][j];
+                    v[q][0] += rj * x[j];
+                    v[q][1] += rj * x1[j];
+                    v[q][2] += rj * x2[j];
+                    sums[j] += std::abs(rj);
+                }
+            }
+        } else {
+            for (std::int64_t q = 0; q < rows; ++q) {
+                const double* r = a + (i0 + q) * n;
+                for (std::int64_t j = lo; j < hi; ++j) {
+                    v[q][0] += r[j] * x[j];
+                    v[q][1] += r[j] * x1[j];
+                    v[q][2] += r[j] * x2[j];
+                    sums[j] += std::abs(r[j]);
+                }
+            }
+        }
+        // The triangle inside the block, in the order of the substitution.
+        for (std::int64_t step = 0; step < rows; ++step) {
+            std::int64_t q = lower ? step : rows - 1 - step;
+            std::int64_t i = i0 + q;
+            const double* r = a + i * n;
+            std::int64_t plo = lower ? i0 : i + 1;
+            std::int64_t phi = lower ? i : i0 + rows;
+            double y0 = x[i] - v[q][0];
+            double y1 = x1[i] - v[q][1];
+            double y2 = x2[i] - v[q][2];
+            for (std::int64_t p = plo; p < phi; ++p) {
+                y0 -= r[p] * x[p];
+                y1 -= r[p] * x1[p];
+                y2 -= r[p] * x2[p];
+                sums[p] += std::abs(r[p]);
+            }
+            if (unit) {
+                sums[i] += 1.0;
+            } else {
+                double d = r[i];
+                sums[i] += std::abs(d);
+                if (d == 0.0 && zero == 0) {
+                    zero = static_cast<Int>(i + 1);
+                }
+                y0 /= d;
+                y1 /= d;
+                y2 /= d;
+            }
+            x[i] = y0;
+            x1[i] = y1;
+            x2[i] = y2;
+        }
+    }
+}
+
+/**
+ * Substitution for aᵀ x = b with the triangle of a (n x n, C order) on three columns of x
+ * (column-major, n rows, in place): row j of a is column j of aᵀ, so once x[j] is final it
+ * updates the entries it reaches, four rows at a time (backward for a lower triangle, forward for
+ * an upper one). Returns the largest row sum of the magnitudes of the triangle.
+ */
+inline double axpy_solve(const double* a, std::int64_t n, bool lower, bool unit, double* x,
+                         Int& zero, bool& finite) {
+    double* x1 = x + n;
+    double* x2 = x + 2 * n;
+    double best = 0;
+    for (std::int64_t done = 0; done < n; done += kTriangleRows) {
+        std::int64_t rows = std::min(kTriangleRows, n - done);
+        std::int64_t j0 = lower ? n - done - rows : done;
+        // The rows of the block first: each final x[j] updates the block's later rows.
+        double row[kTriangleRows] = {};
+        for (std::int64_t step = 0; step < rows; ++step) {
+            std::int64_t q = lower ? rows - 1 - step : step;
+            std::int64_t j = j0 + q;
+            const double* r = a + j * n;
+            if (unit) {
+                row[q] += 1.0;
+            } else {
+                double d = r[j];
+                row[q] += std::abs(d);
+                if (d == 0.0 && zero == 0) {
+                    zero = static_cast<Int>(j + 1);
+                }
+                x[j] /= d;
+                x1[j] /= d;
+                x2[j] /= d;
+            }
+            std::int64_t plo = lower ? j0 : j + 1;
+            std::int64_t phi = lower ? j : j0 + rows;
+            for (std::int64_t p = plo; p < phi; ++p) {
+                x[p] -= r[p] * x[j];
+                x1[p] -= r[p] * x1[j];
+                x2[p] -= r[p] * x2[j];
+                row[q] += std::abs(r[p]);
+            }
+        }
+        // The entries outside the block: [0, j0) for a lower triangle, [j0 + rows, n) otherwise.
+        std::int64_t lo = lower ? 0 : j0 + rows;
+        std::int64_t hi = lower ? j0 : n;
+        if (rows == kTriangleRows) {
+            const double* r[kTriangleRows];
+            float64x2_t y[kTriangleRows][3];
+            float64x2_t s[kTriangleRows];
+            for (std::int64_t q = 0; q < kTriangleRows; ++q) {
+                std::int64_t j = j0 + q;
+                r[q] = a + j * n;
+                y[q][0] = vdupq_n_f64(x[j]);
+                y[q][1] = vdupq_n_f64(x1[j]);
+                y[q][2] = vdupq_n_f64(x2[j]);
+                s[q] = vdupq_n_f64(0.0);
+            }
+            std::int64_t i = lo;
+            for (; i + 2 <= hi; i += 2) {
+                float64x2_t c0 = vld1q_f64(x + i);
+                float64x2_t c1 = vld1q_f64(x1 + i);
+                float64x2_t c2 = vld1q_f64(x2 + i);
+                for (std::int64_t q = 0; q < kTriangleRows; ++q) {
+                    float64x2_t rv = vld1q_f64(r[q] + i);
+                    c0 = vfmsq_f64(c0, rv, y[q][0]);
+                    c1 = vfmsq_f64(c1, rv, y[q][1]);
+                    c2 = vfmsq_f64(c2, rv, y[q][2]);
+                    s[q] = vaddq_f64(s[q], vabsq_f64(rv));
+                }
+                vst1q_f64(x + i, c0);
+                vst1q_f64(x1 + i, c1);
+                vst1q_f64(x2 + i, c2);
+            }
+            for (std::int64_t q = 0; q < kTriangleRows; ++q) {
+                row[q] += lanes(s[q]);
+            }
+            for (; i < hi; ++i) {
+                for (std::int64_t q = 0; q < kTriangleRows; ++q) {
+                    std::int64_t j = j0 + q;
+                    x[i] -= r[q][i] * x[j];
+                    x1[i] -= r[q][i] * x1[j];
+                    x2[i] -= r[q][i] * x2[j];
+                    row[q] += std::abs(r[q][i]);
+                }
+            }
+        } else {
+            for (std::int64_t q = 0; q < rows; ++q) {
+                std::int64_t j = j0 + q;
+                const double* r = a + j * n;
+                for (std::int64_t i = lo; i < hi; ++i) {
+                    x[i] -= r[i] * x[j];
+                    x1[i] -= r[i] * x1[j];
+                    x2[i] -= r[i] * x2[j];
+                    row[q] += std::abs(r[i]);
+                }
+            }
+        }
+        for (std::int64_t q = 0; q < rows; ++q) {
+            finite = finite && std::isfinite(row[q]);
+            best = std::max(best, row[q]);
+        }
+    }
+    return best;
+}
+
+/**
+ * A triangular solve of one right-hand side and the two probes (the first three columns of x,
+ * column-major with n rows, in place) with the named triangle of a (n x n, C order), which is
+ * read once: Accelerate's trtrs reads it once too, but the separate passes for the norm and the
+ * finiteness check cost as much again. The same pass gives the 1-norm of the operator (column
+ * sums of the triangle for a, row sums for aᵀ; the diagonal counts 1 when `unit`) and the
+ * finiteness of the part read: `anorm` is nan when an entry read is not finite. Returns the
+ * 1-based index of the first zero diagonal entry, or 0.
+ */
+inline Int triangular_three(const double* a, std::int64_t n, bool lower, bool transpose, bool unit,
+                            double* x, double& anorm) {
+    Int zero = 0;
+    bool finite = true;
+    double best = 0;
+    if (!transpose) {
+        auto sums = row_sums<double>(n);
+        std::fill_n(sums.data(), n, 0.0);
+        dot_solve(a, n, lower, unit, x, sums.data(), zero);
+        for (std::int64_t j = 0; j < n; ++j) {
+            double v = sums[static_cast<std::size_t>(j)];
+            finite = finite && std::isfinite(v);
+            best = std::max(best, v);
+        }
+    } else {
+        best = axpy_solve(a, n, lower, unit, x, zero, finite);
+    }
+    if (unit) {
+        // The diagonal is not read by the solve but belongs to the checked triangle.
+        for (std::int64_t i = 0; i < n && finite; ++i) {
+            finite = std::isfinite(a[i * n + i]);
+        }
+    }
+    anorm = finite ? best : std::numeric_limits<double>::quiet_NaN();
+    return zero;
 }
 
 /** Whether the upper (or lower) triangle of a column-major n x n matrix is finite. */
@@ -113,8 +368,9 @@ void solve_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_
     const T* src = matrix_at<T>(a, t, m);
     std::int64_t size = m * cols_all;
     bool whole = structure == Structure::General;
-    if (!(whole ? all_finite(src, m * m)
-                : triangle_finite(src, m, structure != Structure::Upper))) {
+    bool triangular = structure == Structure::Lower || structure == Structure::Upper;
+    // Triangular solves check their triangle themselves.
+    if (!triangular && !(whole ? all_finite(src, m * m) : triangle_finite(src, m, true))) {
         fail_not_finite(name, t, count);
     }
     auto finish = [&](bool, bool, double anorm, auto exact) {
@@ -213,6 +469,32 @@ void solve_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_
         bool flip = transpose && complex;
         if (flip) {
             conjugate(wb.data(), size);
+        }
+        if (std::is_same_v<T, double> && k == 1) {
+            // One right-hand side: pystat's kernel, one pass over the triangle for the solve,
+            // the norm and the finiteness check.
+            double tnorm = 0;
+            Int zero = 0;
+            if constexpr (std::is_same_v<T, double>) {
+                zero = triangular_three(src, m, structure == Structure::Lower, transpose, unit,
+                                        wb.data(), tnorm);
+            }
+            if (!std::isfinite(static_cast<double>(tnorm)) && !triangle_finite(src, m, upper_f)) {
+                fail_not_finite(name, t, count);
+            }
+            if (zero > 0) {
+                fail_zero_pivot(name, t, count, "a", zero,
+                                "a triangular matrix needs a nonzero diagonal");
+            }
+            if (flip) {
+                conjugate(wb.data(), size);
+            }
+            finish(upper_f, false, static_cast<double>(tnorm),
+                   [&] { return lapack::trcon<T>(transpose ? '1' : 'I', uplo, diag, m, src, m); });
+            return;
+        }
+        if (!triangle_finite(src, m, upper_f)) {
+            fail_not_finite(name, t, count);
         }
         Int info =
             lapack::trtrs<T>(uplo, transpose ? 'N' : 'T', diag, m, cols_all, src, m, wb.data(), m);
