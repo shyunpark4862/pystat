@@ -151,7 +151,15 @@ std::array<std::uint64_t, kGcdLanes> gcd_group(const std::array<std::uint64_t, k
     }
     std::array<std::uint64_t, kGcdLanes> g{};
     for (std::size_t k = 0; k < kGcdLanes; ++k) {
-        g[k] = binary_gcd(a[k], b[k]);
+        std::uint64_t u = std::min(a[k], b[k]);
+        std::uint64_t v = std::max(a[k], b[k]);
+        if (u == 0 || u > kSmallGcdLimit) {
+            g[k] = binary_gcd(u, v);
+            continue;
+        }
+        // binary_gcd's path for a small u, inline: one division and the table.
+        std::uint64_t r = v % u;
+        g[k] = r == 0 ? u : kSmallGcd[u][r];
     }
     return g;
 }

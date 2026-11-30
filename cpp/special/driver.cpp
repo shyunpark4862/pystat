@@ -488,13 +488,27 @@ void evaluate(const IntegerBatch& kernel, const NDArray& a, const NDArray& b,
     const Shape& shape = result.shape();
     const std::int64_t total = result.size();
     std::array<DType, 3> dtypes{a.dtype(), b.dtype(), result.dtype()};
+    // The dtype is chosen outside the loops, so that the conversions vectorize.
     auto load_integer = [](const char* q, std::int64_t step, DType d, std::int64_t* out,
                            std::int64_t n) {
-        for (std::int64_t i = 0; i < n; ++i) {
-            const char* e = q + i * step;
-            out[i] = d == DType::Int64   ? load<std::int64_t>(e)
-                     : d == DType::Int32 ? load<std::int32_t>(e)
-                                         : load<std::uint8_t>(e);
+        auto convert = [&]<class T>(T) {
+            if (step == static_cast<std::int64_t>(sizeof(T))) {
+                for (std::int64_t i = 0; i < n; ++i) {
+                    out[i] = static_cast<std::int64_t>(
+                        load<T>(q + i * static_cast<std::int64_t>(sizeof(T))));
+                }
+                return;
+            }
+            for (std::int64_t i = 0; i < n; ++i) {
+                out[i] = static_cast<std::int64_t>(load<T>(q + i * step));
+            }
+        };
+        if (d == DType::Int64) {
+            convert(std::int64_t{});
+        } else if (d == DType::Int32) {
+            convert(std::int32_t{});
+        } else {
+            convert(std::uint8_t{});
         }
     };
     auto body = [&](std::int64_t, const std::array<char*, 3>& p,
@@ -518,16 +532,24 @@ void evaluate(const IntegerBatch& kernel, const NDArray& a, const NDArray& b,
             }
             kernel(v[0].data(), v[1].data(), v[2].data(), m);
             char* o = p[2] + start * step[2];
-            for (std::int64_t i = 0; i < m; ++i) {
-                std::int64_t r = v[2][static_cast<std::size_t>(i)];
-                char* e = o + i * step[2];
-                if (dtypes[2] == DType::Int64) {
-                    store(e, r);
-                } else if (dtypes[2] == DType::Int32) {
-                    store(e, static_cast<std::int32_t>(r));
-                } else {
-                    store(e, static_cast<std::uint8_t>(r));
+            auto put = [&]<class T>(T) {
+                if (step[2] == static_cast<std::int64_t>(sizeof(T))) {
+                    for (std::int64_t i = 0; i < m; ++i) {
+                        store(o + i * static_cast<std::int64_t>(sizeof(T)),
+                              static_cast<T>(v[2][static_cast<std::size_t>(i)]));
+                    }
+                    return;
                 }
+                for (std::int64_t i = 0; i < m; ++i) {
+                    store(o + i * step[2], static_cast<T>(v[2][static_cast<std::size_t>(i)]));
+                }
+            };
+            if (dtypes[2] == DType::Int64) {
+                put(std::int64_t{});
+            } else if (dtypes[2] == DType::Int32) {
+                put(std::int32_t{});
+            } else {
+                put(std::uint8_t{});
             }
         }
     };
