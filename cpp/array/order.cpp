@@ -722,36 +722,27 @@ NDArray set_difference(const NDArray& a, const NDArray& b) {
         y = cy;
     }
     auto [fa, fb] = promoted_pair(x, y, "set_difference");
-    NDArray u = unique_numeric(fa, false, false, false, false).values;
+    // For strings the first index of each kept code is its position in the joint array, whose
+    // first part is `a`.
+    Unique u = unique_numeric(fa, false, strings, false, false);
     NDArray out;
+    std::vector<std::int64_t> positions;
     visit_numeric(fa.dtype(), [&]<class T>() {
         std::vector<slot_t<T>> set = sorted_distinct<T>(fb);
-        const T* p = reinterpret_cast<const T*>(u.data());
+        const T* p = reinterpret_cast<const T*>(u.values.data());
         std::vector<slot_t<T>> keep;
-        for (std::int64_t i = 0; i < u.size(); ++i) {
+        for (std::int64_t i = 0; i < u.values.size(); ++i) {
             if (!contains<T>(set, p[i])) {
                 keep.push_back(static_cast<slot_t<T>>(p[i]));
+                if (strings) {
+                    positions.push_back(u.first_index[static_cast<std::size_t>(i)]);
+                }
             }
         }
         out = NDArray::allocate(fa.dtype(), {static_cast<std::int64_t>(keep.size())});
         std::memcpy(out.data(), keep.data(), keep.size() * sizeof(T));
     });
-    if (!strings) {
-        return out;
-    }
-    // Codes of the first part index the joint array directly.
-    std::vector<std::int64_t> positions;
-    const auto* codes = reinterpret_cast<const std::int64_t*>(out.data());
-    const auto* xs = reinterpret_cast<const std::int64_t*>(fa.data());
-    for (std::int64_t k = 0; k < out.size(); ++k) {
-        for (std::int64_t i = 0; i < fa.size(); ++i) {
-            if (xs[i] == codes[k]) {
-                positions.push_back(i);
-                break;
-            }
-        }
-    }
-    return pick(joint, positions);
+    return strings ? pick(joint, positions) : out;
 }
 
 NDArray isin(const NDArray& x, const NDArray& values) {
