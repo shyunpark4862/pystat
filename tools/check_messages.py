@@ -42,7 +42,6 @@ EXEMPT: dict[tuple[str, str], str] = {
     ("cpp/linalg/partial.cpp", "partial_eig: reordering the Schur form failed"): (
         "a failure inside LAPACK's Schur reordering with no action open to the caller"
     ),
-    ("cpp/probe/probe.cpp", "block {} failed"): "the internal test probe; tests read the text",
 }
 
 

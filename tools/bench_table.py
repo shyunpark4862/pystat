@@ -16,7 +16,6 @@ import _cli
 
 BASELINES = _cli.ROOT / "bench" / "baselines"
 TABLE = _cli.ROOT / "docs" / "status" / "bench-L0.md"
-SKIP = ("probe",)
 NO_MARGIN = 1.2
 
 # Cases below 1.0 / between 1.0 and 1.2 at worst, per module, after each earlier stage.
@@ -80,8 +79,6 @@ def load() -> tuple[list[tuple], list[tuple], dict[str, set[str]]]:
     rows, sizes, cases = [], [], {}
     for path in sorted(BASELINES.glob("*.json")):
         module = path.stem
-        if module in SKIP:
-            continue
         cases[module] = set()
         for key, record in json.loads(path.read_text()).items():
             ident, condition = key.rsplit(" [", 1)

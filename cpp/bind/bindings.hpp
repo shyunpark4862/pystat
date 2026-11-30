@@ -207,9 +207,6 @@ bool elementwise_operand(nb::handle value, DType partner, NDArray& out, WarningF
  * @throws TypeError for anything but a pystat.random.Generator. */
 random::Generator& generator_arg(nb::handle rng, const char* function);
 
-/** Register the internal probe kernel. */
-void bind_probe(nb::module_& m);
-
 /**
  * Read a dtype argument: a DType object or its name.
  *

@@ -1,10 +1,24 @@
-# Accuracy contract of pyst.special. Each table is one function entry (format:
-# contracts/probe.toml); `options` are keyword arguments passed with every call, `keyword_inputs`
-# the inputs passed by keyword; `extends` names the entry whose domain the boxes of this entry
-# enlarge (used where the reference needs another expression). The union of an entry's domain boxes
-# is the function's guaranteed domain: tests and sweeps measure it, and the kernels emit
-# AccuracyWarning outside it (tools/contract_domains.py). The integer functions gcd and lcm are
-# exact and have no entry.
+# Accuracy contract of pyst.special. Each table is one function entry:
+#   function       dotted path of the callable
+#   reference      "arb": closed-form expression evaluated with ball arithmetic
+#   expression     expression over the inputs; functions are methods of flint.arb
+#   inputs         argument names, in call order
+#   keyword_inputs inputs passed by keyword (options of the function); they are the last inputs
+#   options        keyword arguments passed with every call
+#   argument       "complex": the inputs x and y are the real and imaginary parts of one argument
+#   output         the part of the result that is measured: an index into a tuple, or "real" or
+#                  "imag" of a complex value
+#   domain         guaranteed domain: one interval per input, a sampling rule and point counts
+#   tolerance_ulp  largest allowed error inside the domain, in units in the last place
+#   envelope       optional expression: the error is measured in ULP of it where it exceeds the
+#                  value (oscillating functions near their zeros)
+#   condition      optional expression, the condition number of the function: the error is
+#                  divided by it where it exceeds 1 (ill-conditioned points, process section 5.2)
+#   extends        the entry whose domain the boxes of this entry enlarge (used where the
+#                  reference needs another expression)
+# The union of an entry's domain boxes is the function's guaranteed domain: tests and sweeps
+# measure it, and the kernels emit AccuracyWarning outside it (tools/contract_domains.py). The
+# integer functions gcd and lcm are exact and have no entry.
 
 [logistic]
 function = "pystat.special.logistic"

@@ -1,5 +1,4 @@
 # Accuracy contract of the top level: every function whose result is not exact. Format:
-# contracts/probe.toml, with `argument`, `output`, `envelope` and `extends` as in
 # contracts/special.toml. Functions without an entry are exact: real +, -, *, / and sqrt are
 # correctly rounded by IEEE 754 (sqrt has an entry all the same), and abs of real numbers, sign,
 # floor, ceil, trunc, rint, copysign, nextafter, min, max, comparisons, sorting and the functions

@@ -59,27 +59,37 @@ def test_thread_control():
         pyst.set_num_threads(before)
 
 
+# Large enough that every reduction runs in dozens of parallel blocks (kBlockElements in
+# cpp/base/thread_pool.hpp), more than there are threads.
+PARALLEL_SIZE = 4_000_003
+
+
 @pytest.mark.serial
-def test_parallel_result_independent_of_threads():
+@pytest.mark.parametrize("reduction", ["sum", "mean", "std", "log_sum_exp"])
+def test_parallel_reduction_independent_of_threads(reduction):
+    # The blocks of a parallel reduction combine in index order, so the bits do not depend on the
+    # thread count or on which thread finishes first.
+    x = pyst.random.uniform(shape=(PARALLEL_SIZE,), rng=pyst.random.Generator(3)) - 0.5
+    f = getattr(pyst, reduction)
     before = pyst.get_num_threads()
     try:
         results = set()
-        for threads in (1, 3, pyst.get_num_threads() if before > 1 else 1, before):
-            pyst.set_num_threads(threads)
-            for _ in range(5):
-                results.add(pyst._core._probe_parallel_sum(1_000_003, 4096).hex())
+        for threads in (1, 3, 10, before):
+            pyst.set_num_threads(min(threads, before))
+            for _ in range(3):
+                results.add(float(f(x)).hex())
         assert len(results) == 1
     finally:
         pyst.set_num_threads(before)
 
 
 def test_parallel_exception_propagates():
-    with pytest.raises(ValueError, match="block 7 failed"):
-        pyst._core._probe_parallel_raise(64, 7)
+    # An exception thrown inside a worker-thread block reaches the caller.
+    with pytest.raises(ValueError, match="_test_parallel_raise: block 7 failed"):
+        pyst._core._test_parallel_raise(64, 7)
     # The pool stays usable afterwards.
-    assert pyst._core._probe_parallel_sum(10_000, 100) == pyst._core._probe_parallel_sum(
-        10_000, 100
-    )
+    x = pyst.random.uniform(shape=(PARALLEL_SIZE,), rng=pyst.random.Generator(4))
+    assert float(pyst.sum(x)) == float(pyst.sum(x))
 
 
 def test_linalg_error_is_value_error():
@@ -88,10 +98,13 @@ def test_linalg_error_is_value_error():
 
 
 def test_warning_from_kernel_flags():
+    # Kernels count the affected values; the message is "<function>: <count> of <total> ...".
+    x = pyst.array([300, 1, 2, -1] * 250)
     with pytest.warns(pyst.warnings.CastWarning) as record:
-        pyst._core._probe_warn(3, 1000)
+        x.astype("uint8")
+    assert len(record) == 1
     assert str(record[0].message) == (
-        "_probe_warn: 3 of 1000 values had a fractional part and were truncated toward zero"
+        "astype: 500 of 1000 values were out of range and wrapped around (two's complement)"
     )
 
 
@@ -101,4 +114,4 @@ def test_warning_filter_can_raise():
     with warnings.catch_warnings():
         warnings.simplefilter("error", pyst.warnings.CastWarning)
         with pytest.raises(pyst.warnings.CastWarning):
-            pyst._core._probe_warn(1, 2)
+            pyst.array([1.5, 2.0]).astype("int32")

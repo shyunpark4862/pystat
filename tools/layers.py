@@ -8,7 +8,6 @@
 LAYERS = {
     # L0 foundation
     "base": 0,
-    "probe": 0,
     "tqdm": 0,
     "warnings": 0,
     "array": 0,
@@ -51,10 +50,9 @@ LAYERS = {
 EXEMPT = {"bind", "_loader", "__init__"}
 
 # The order inside L0: a module may depend only on those before it. The infrastructure modules
-# probe, tqdm and warnings stand with base.
+# tqdm and warnings stand with base.
 L0_ORDER = {
     "base": 0,
-    "probe": 0,
     "tqdm": 0,
     "warnings": 0,
     "array": 1,

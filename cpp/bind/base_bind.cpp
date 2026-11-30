@@ -242,6 +242,22 @@ void bind_base(nb::module_& m) {
     def(
         m, "get_num_threads", [] { return num_threads(); },
         "Return how many threads parallel kernels use.");
+    // Test-only: an exception thrown inside a worker-thread block must reach the caller, which no
+    // public function can provoke on demand (tests/test_foundation.py).
+    def(
+        m, "_test_parallel_raise",
+        [](nb::handle n_blocks, nb::handle failing) {
+            std::int64_t n = index_arg(n_blocks, "_test_parallel_raise", "n_blocks");
+            std::int64_t f = index_arg(failing, "_test_parallel_raise", "failing");
+            parallel_for(n, [f](std::int64_t b) {
+                if (b == f) {
+                    throw ValueError("_test_parallel_raise: block " + std::to_string(b) +
+                                     " failed; the test entry point raises on purpose");
+                }
+            });
+        },
+        nb::arg("n_blocks"), nb::arg("failing"),
+        "Test only: run a parallel loop of n_blocks blocks in which block `failing` raises.");
 }
 
 } // namespace pyst::bind

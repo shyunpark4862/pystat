@@ -251,9 +251,7 @@ def main() -> int:
     entries = [e for e in selected if e.table.get("reference") in refs.REFERENCE_KINDS]
     # Entries measured by a function (no reference data) are checked by their module's pytest
     # accuracy file, whose test is parametrized over the contract entries.
-    measured = sorted(
-        {e.module for e in selected if "reference" not in e.table and e.module != "probe"}
-    )
+    measured = sorted({e.module for e in selected if "reference" not in e.table})
     measured_ok = run_measured(measured, args.match)
     if not entries:
         if measured:
