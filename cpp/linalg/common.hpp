@@ -405,18 +405,23 @@ void need_finite(const NDArray& stack, std::int64_t t, std::int64_t size, const 
 /** 1-norm of a column-major n x n matrix; `lower_only` mirrors the lower triangle
  * (`hermitian` with conjugation, which does not change the norm). */
 template <class T>
-Real<T> norm1(const std::vector<T>& w, std::int64_t n, bool lower_only) {
+Real<T> norm1(const T* w, std::int64_t n, bool lower_only) {
     Real<T> best = 0;
     for (std::int64_t j = 0; j < n; ++j) {
         Real<T> s = 0;
         for (std::int64_t i = 0; i < n; ++i) {
             std::int64_t r = lower_only ? std::max(i, j) : i;
             std::int64_t c = lower_only ? std::min(i, j) : j;
-            s += std::abs(w[static_cast<std::size_t>(r + c * n)]);
+            s += std::abs(w[r + c * n]);
         }
         best = std::max(best, s);
     }
     return best;
+}
+
+template <class T>
+Real<T> norm1(const std::vector<T>& w, std::int64_t n, bool lower_only) {
+    return norm1(w.data(), n, lower_only);
 }
 
 inline std::string position(std::int64_t t, std::int64_t count) {

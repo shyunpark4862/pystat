@@ -21,7 +21,9 @@ lands.
   Hermitian input, conj(a), solved on conjugated right-hand sides; lower and upper: the other
   triangle of F, used in place without a copy); `lu_solve` and `cholesky_solve` use the C-order
   factors in place the same way; `det` and `logdet` use `det(aᵀ) = det(a)`; `cholesky` reads the
-  lower triangle of a as the upper triangle of `conj(a)`. Positive definite solves below order
+  lower triangle of a as the upper triangle of `conj(a)`. A general `solve` with one F-order
+  matrix moves it into its workspace by the tiled transpose (the bits of its C-order copy), and
+  the norm for the conditioning check is summed while a C-order matrix is copied. Positive definite solves below order
   1024 copy instead and factor the lower triangle, which Accelerate does faster there. Elsewhere
   each matrix is copied into a column-major buffer and back by one transpose kernel (32 x 32
   tiles of 8 x 8 register blocks, walked by destination panels, parallel above 2¹⁸ elements;
@@ -114,7 +116,10 @@ lands.
   factored in place in the output, an F-order matrix first moved there by the tiled transpose);
   `output`
   chooses the returned factor, lower (`a = c cᴴ`) or upper (`a = cᴴ c`), and the other triangle
-  of the result is zero. `pivoting=True` is `pstrf` for positive semidefinite input and returns
+  of the result is zero. `pivoting=True` is `pstrf` for positive semidefinite input (real matrices up to order 16 by
+  pystat's left-looking factorization with the same pivot rule and tolerance, rows of the factor
+  left in place and indexed through the permutation; up to order 64 `pstrf` on the upper triangle
+  of F = aᵀ in the output, without transpositions; larger ones on a transposed copy) and returns
   `CholeskyPivoted(c, permutation, rank)` with `a[permutation][:, permutation] = c @ cᴴ`
   restricted to the leading `rank` columns of c, its tolerance n ε max(diag a).
 - `cholesky_solve(c, b, *, structure="lower")`: `potrs` with the factor, whose triangle

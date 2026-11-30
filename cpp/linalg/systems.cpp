@@ -343,10 +343,11 @@ constexpr const char* kDependent = "check for linearly dependent rows or columns
  * in memory order with independent accumulators; nan when an entry is not finite (or a sum
  * overflows), so that the norm doubles as the finiteness check of the matrix. A complex
  * magnitude is √(re² + im²), without hypot's scaling (several times faster): the caller
- * recomputes the norm when this overflows on finite input.
+ * recomputes the norm when this overflows on finite input. With `copy`, each column is also
+ * copied there while it is in cache, which saves a pass over the matrix.
  */
 template <class T>
-double general_norm(const T* w, std::int64_t n, bool columns) {
+double general_norm(const T* w, std::int64_t n, bool columns, T* copy = nullptr) {
     using R = Real<T>;
     auto mag = [](T x) {
         if constexpr (is_complex_v<T>) {
@@ -377,6 +378,9 @@ double general_norm(const T* w, std::int64_t n, bool columns) {
                 sums[static_cast<std::size_t>(i)] += mag(col[i]);
             }
         }
+        if (copy != nullptr) {
+            std::copy(col, col + n, copy + j * n);
+        }
     }
     double best = 0;
     for (std::int64_t i = 0; i < n; ++i) {
@@ -403,6 +407,9 @@ Int padded_columns(std::int64_t m, std::int64_t k) {
     return static_cast<Int>(pad ? std::max<std::int64_t>(k, 8) : k);
 }
 
+/** Workspace slot of the factor of a general solve. */
+constexpr int kSolveSlot = 15;
+
 /** From this order on, positive definite solves factor the upper triangle of F = aᵀ in place
  * (faster than the transposed copy and the lower factor from about n = 1500, measured). */
 constexpr std::int64_t kUpperCholeskyOrder = 1024;
@@ -420,14 +427,17 @@ constexpr std::int64_t kUpperCholeskyOrder = 1024;
  * - lower, upper: the named triangle of a is the other triangle of F, used in place without a
  *   copy; a x = b is Fᵀ x = b, aᵀ x = b is F x = b and aᴴ x = b is F conj(x) = conj(b).
  *
+ * With `columns` (general structure only) the stack holds a column-major, as an F-order matrix
+ * does: one tiled transposed copy gives the same F as a C-order stack, and so the same bits.
+ *
  * The part of a that is read must be finite: inf can give a finite but meaningless result (a
  * zero for an infinite pivot), so it is checked before the factorization, which costs a fraction
  * of a pass over the triangle.
  */
 template <class T>
 void solve_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_t m, std::int64_t k,
-               Int cols_all, Structure structure, bool transpose, bool unit, std::vector<T>& wa,
-               std::vector<T>& wb, std::vector<Int>& ipiv, Conditioning& c) {
+               Int cols_all, Structure structure, bool transpose, bool unit, bool columns,
+               std::vector<T>& wa, std::vector<T>& wb, std::vector<Int>& ipiv, Conditioning& c) {
     const char* name = "solve";
     constexpr bool complex = is_complex_v<T>;
     const T* src = matrix_at<T>(a, t, m);
@@ -446,19 +456,27 @@ void solve_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_
     case Structure::General: {
         // wa holds F = aᵀ, the C-order a read column-major; `along` says whether the system is
         // solved with F (aᵀ x = b) or with Fᵀ.
-        load_transposed(a, t, m, wa);
+        // It is a workspace, which is not cleared when it grows.
+        auto fw = workspace<T, kSolveSlot>(m * m);
         bool along = transpose;
         // The 1-norm of the operator solved with: the 1-norm of the matrix in wa or of its
-        // transpose (its infinity norm). It is nan for non-finite input, which must be caught
-        // before the factorization.
-        double anorm = general_norm(wa.data(), m, along);
+        // transpose (its infinity norm), computed while the matrix is copied. It is nan for
+        // non-finite input, which must be caught before the factorization.
+        double anorm = 0;
+        if (columns) {
+            transpose_copy(src, m, m, m, fw.data(), m);
+            anorm = general_norm(fw.data(), m, along);
+        } else {
+            anorm = general_norm(src, m, along, fw.data());
+        }
         if (std::isnan(anorm)) {
             if (!all_finite(src, m * m)) {
                 fail_not_finite(name, t, count);
             }
-            anorm = static_cast<double>(along ? norm1(wa, m, false) : norm_inf(wa, m));
+            anorm =
+                static_cast<double>(along ? norm1(fw.data(), m, false) : norm_inf(fw.data(), m));
         }
-        Int info = lapack::getrf<T>(m, m, wa.data(), m, ipiv.data());
+        Int info = lapack::getrf<T>(m, m, fw, m, ipiv.data());
         if (info > 0) {
             fail_zero_pivot(name, t, count, "U", info, kDependent);
         }
@@ -467,13 +485,12 @@ void solve_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_
         if (flip) {
             conjugate(wb.data(), size);
         }
-        lapack::getrs<T>(along ? 'N' : 'T', m, cols_all, wa.data(), m, ipiv.data(), wb.data(), m);
+        lapack::getrs<T>(along ? 'N' : 'T', m, cols_all, fw, m, ipiv.data(), wb.data(), m);
         if (flip) {
             conjugate(wb.data(), size);
         }
         finish(false, true, anorm, [&] {
-            return lapack::gecon<T>(along ? '1' : 'I', m, wa.data(), m,
-                                    static_cast<Real<T>>(anorm));
+            return lapack::gecon<T>(along ? '1' : 'I', m, fw, m, static_cast<Real<T>>(anorm));
         });
         return;
     }
@@ -698,7 +715,13 @@ NDArray solve(const NDArray& a_in, const NDArray& b_in, Structure structure, boo
     std::int64_t k = cols(b_mat);
     DType d = joint_dtype(a_in, b_mat, name);
     Shape batch = broadcast_shapes(batch_of(a_in, 2), batch_of(b_mat, 2), name);
-    NDArray a = contiguous(a_in, with_core(batch, {m, m}), d);
+    // One F-order general matrix of the computation dtype is moved into the workspace by the
+    // tiled transpose, instead of a strided conversion to C order and a copy.
+    std::int64_t item = info(d).itemsize;
+    bool columns = structure == Structure::General && batch.empty() && a_in.ndim() == 2 &&
+                   a_in.dtype() == d && m > 1 && a_in.strides()[0] == item &&
+                   a_in.strides()[1] == m * item;
+    NDArray a = columns ? a_in : contiguous(a_in, with_core(batch, {m, m}), d);
     NDArray b = contiguous(b_mat, with_core(batch, {m, k}), d);
     NDArray out = NDArray::allocate(d, with_core(batch, {m, k}));
     std::int64_t count = shape_size(batch, name);
@@ -718,7 +741,7 @@ NDArray solve(const NDArray& a_in, const NDArray& b_in, Structure structure, boo
                                 load(b, t, m, k, wb);
                                 append_probes(wb, m, k, cols_all);
                                 solve_one<T>(a, t, count, m, k, cols_all, structure, transpose,
-                                             unit_diagonal, wa, wb, ipiv, c);
+                                             unit_diagonal, columns, wa, wb, ipiv, c);
                                 store(wb, m, t, m, k, out);
                             }
                         });
@@ -1172,6 +1195,82 @@ NDArray cholesky(const NDArray& a_in, bool upper) {
     return out;
 }
 
+namespace {
+
+/** The largest real order factored by pivoted_cholesky_rows instead of pstrf (measured: from
+ * order 32 on pstrf is faster). */
+constexpr std::int64_t kRowPivotedCholesky = 16;
+
+/** Workspace slot of the pivoted Cholesky factorizations. */
+constexpr int kPivotedCholeskySlot = 14;
+
+/** Up to this order pivoted factorizations run pstrf on the upper triangle of F = aᵀ in place,
+ * which saves two transpositions; above it pstrf on the upper triangle is the slower one (twice
+ * as slow at order 256, measured). */
+constexpr std::int64_t kUpperPivotedCholesky = 64;
+
+/**
+ * Pivoted Cholesky factorization of the real positive semidefinite n x n matrix whose lower
+ * triangle the C-order a holds: Pᵀ a P = L Lᵀ. Row i of L (columns 0 .. rank-1) is left in row
+ * perm[i] of the C-order n x n workspace w, so that no row or column is ever moved; perm is the
+ * permutation and d (n entries) the updated diagonal in the order of perm.
+ *
+ * Left-looking with complete (diagonal) pivoting as LAPACK's pstf2 (Higham, Accuracy and Stability
+ * of Numerical Algorithms, 2002, section 10.3): step k takes the largest remaining diagonal entry
+ * (the first on ties) and stops when it is at most n u max(diag a), u the unit roundoff, the
+ * tolerance pstrf uses by default. Each entry of column k is a dot product of two contiguous rows
+ * of w.
+ *
+ * @return The rank: the number of steps taken.
+ */
+template <class T>
+std::int64_t pivoted_cholesky_rows(const T* a, std::int64_t n, T* w, T* d, std::int64_t* perm) {
+    for (std::int64_t i = 0; i < n; ++i) {
+        d[i] = a[i * n + i];
+        perm[i] = i;
+    }
+    T stop = 0;
+    for (std::int64_t k = 0; k < n; ++k) {
+        std::int64_t p = k;
+        for (std::int64_t i = k + 1; i < n; ++i) {
+            if (d[i] > d[p]) {
+                p = i;
+            }
+        }
+        T ajj = d[p];
+        if (k == 0) {
+            if (!(ajj > T(0))) {
+                return 0;
+            }
+            stop = static_cast<T>(n) * (std::numeric_limits<T>::epsilon() / 2) * ajj;
+        } else if (!(ajj > stop)) {
+            return k;
+        }
+        std::swap(d[k], d[p]);
+        std::swap(perm[k], perm[p]);
+        std::int64_t q = perm[k];
+        T r = std::sqrt(ajj);
+        T inv = T(1) / r;
+        const T* lk = w + q * n;
+        w[q * n + k] = r;
+        for (std::int64_t i = k + 1; i < n; ++i) {
+            std::int64_t o = perm[i];
+            T* ri = w + o * n;
+            T t = 0;
+            for (std::int64_t j = 0; j < k; ++j) {
+                t += ri[j] * lk[j];
+            }
+            // Entry (o, q) of a from its lower triangle.
+            T x = ((o > q ? a[o * n + q] : a[q * n + o]) - t) * inv;
+            ri[k] = x;
+            d[i] -= x * x;
+        }
+    }
+    return n;
+}
+
+} // namespace
+
 void cholesky_pivoted(const NDArray& a_in, bool upper, NDArray& c, NDArray& perm, NDArray& rank) {
     const char* name = "cholesky";
     need_square(a_in, name, "a");
@@ -1187,29 +1286,86 @@ void cholesky_pivoted(const NDArray& a_in, bool upper, NDArray& c, NDArray& perm
         auto* p = reinterpret_cast<std::int64_t*>(perm.data());
         auto* r = reinterpret_cast<std::int64_t*>(rank.data());
         for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
-            std::vector<T> w;
             std::vector<Int> piv(static_cast<std::size_t>(n));
+            auto w = workspace<T, kPivotedCholeskySlot>(n * n + n);
             for (std::int64_t t = lo; t < hi; ++t) {
-                if (!triangle_finite(matrix_at<T>(a, t, n), n, true)) {
+                const T* src = matrix_at<T>(a, t, n);
+                if (!triangle_finite(src, n, true)) {
                     fail_not_finite(name, t, count);
                 }
-                load(a, t, n, n, w);
+                T* dst = reinterpret_cast<T*>(c.data()) + t * n * n;
+                if constexpr (!is_complex_v<T>) {
+                    if (n <= kRowPivotedCholesky) {
+                        // Row i of the factor is row p[i] of the workspace.
+                        std::int64_t* pt = p + t * n;
+                        std::int64_t got = pivoted_cholesky_rows(src, n, w.data(), w + n * n, pt);
+                        for (std::int64_t i = 0; i < n; ++i) {
+                            const T* row = w + pt[i] * n;
+                            std::int64_t width = std::min(i + 1, got);
+                            for (std::int64_t j = 0; j < n; ++j) {
+                                dst[upper ? j * n + i : i * n + j] = j < width ? row[j] : T(0);
+                            }
+                        }
+                        r[t] = got;
+                        continue;
+                    }
+                }
+                if (n <= kUpperPivotedCholesky) {
+                    // Read column-major, the C-order matrix holds the lower triangle of a in its
+                    // upper triangle, as conj(a): pstrf('U') gives Pᵀ conj(a) P = Uᴴ U, so the
+                    // lower factor of a is Uᵀ, which is U read back in C order. It is formed in
+                    // place in the output, without a transposition.
+                    std::copy(src, src + n * n, dst);
+                    Int got = 0;
+                    Int info = lapack::pstrf<T>('U', n, dst, n, piv.data(), got, -1);
+                    if (info < 0) {
+                        fail(name, t, count, "could not be factored", "check the input for nan");
+                    }
+                    for (std::int64_t i = 0; i < n; ++i) {
+                        std::fill(dst + i * n + std::min<std::int64_t>(i + 1, got),
+                                  dst + (i + 1) * n, T(0));
+                    }
+                    if (upper) {
+                        // The upper factor (Uᵀ)ᴴ = conj(U): U read column-major, conjugated.
+                        std::copy(dst, dst + n * n, w.data());
+                        transpose_copy<T, true>(w.data(), n, n, n, dst, n);
+                    }
+                    for (std::int64_t i = 0; i < n; ++i) {
+                        p[t * n + i] = piv[static_cast<std::size_t>(i)] - 1;
+                    }
+                    r[t] = got;
+                    continue;
+                }
+                if (n > 1) {
+                    transpose_copy(src, n, n, n, w.data(), n);
+                } else {
+                    std::copy_n(src, n, w.data());
+                }
                 Int got = 0;
-                Int info = n == 0 ? 0 : lapack::pstrf<T>('L', n, w.data(), n, piv.data(), got, -1);
+                Int info = n == 0 ? 0 : lapack::pstrf<T>('L', n, w, n, piv.data(), got, -1);
                 if (info < 0) {
                     fail(name, t, count, "could not be factored", "check the input for nan");
                 }
-                zero_triangle(w.data(), n, false);
-                // Columns from the rank on are not part of the factor.
-                std::fill(w.begin() + got * n, w.end(), T(0));
-                T* dst = reinterpret_cast<T*>(c.data()) + t * n * n;
+                // Read in C order, the column-major lower factor is its transpose: the upper
+                // factor after conjugation, the lower one after a transposition. Entries outside
+                // the triangle and in the columns from the rank on are not part of the factor.
                 if (upper) {
-                    // The upper factor is the conjugate transpose of the lower one, which the
-                    // column-major buffer read in C order already transposes.
-                    std::copy(w.begin(), w.end(), dst);
+                    for (std::int64_t i = 0; i < n; ++i) {
+                        std::int64_t from = i < got ? i : n;
+                        std::fill(dst + i * n, dst + i * n + from, T(0));
+                        std::copy(w + i * n + from, w + (i + 1) * n, dst + i * n + from);
+                    }
                     conjugate(dst, n * n);
                 } else {
-                    store(w, n, t, n, n, c);
+                    if (n > 1) {
+                        transpose_copy(w.data(), n, n, n, dst, n);
+                    } else {
+                        std::copy_n(w.data(), n, dst);
+                    }
+                    for (std::int64_t i = 0; i < n; ++i) {
+                        std::fill(dst + i * n + std::min<std::int64_t>(i + 1, got),
+                                  dst + (i + 1) * n, T(0));
+                    }
                 }
                 for (std::int64_t i = 0; i < n; ++i) {
                     p[t * n + i] = piv[static_cast<std::size_t>(i)] - 1;
