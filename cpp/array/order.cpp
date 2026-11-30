@@ -555,6 +555,47 @@ std::uint64_t mix(std::uint64_t z) {
     return z ^ (z >> 31);
 }
 
+/** The 128-bit product of a and b folded to 64 bits (the mixing step of wyhash, Wang Yi). */
+inline std::uint64_t fold_product(std::uint64_t a, std::uint64_t b) {
+    unsigned __int128 r = static_cast<unsigned __int128>(a) * b;
+    return static_cast<std::uint64_t>(r) ^ static_cast<std::uint64_t>(r >> 64);
+}
+
+inline std::uint64_t word_at(const char* p) {
+    std::uint64_t w;
+    std::memcpy(&w, p, 8);
+    return w;
+}
+
+/**
+ * The hash of the UTF-8 bytes of a string, a function of the bytes alone: the string as words
+ * of 8 bytes (little-endian, zero past the end), taken in pairs by fold_product with the
+ * length. Up to 16 bytes are one pair; longer strings fold 16 bytes at a time, the last pair
+ * ending at the last byte. Inline elements hold zeros after their string, so their two words
+ * are read from the element.
+ */
+inline std::uint64_t text_hash(const StringElement& e, const StringHeap* heap) {
+    constexpr std::uint64_t kKey0 = 0xa0761d6478bd642fULL;
+    constexpr std::uint64_t kKey1 = 0xe7037ed1a0b428dbULL;
+    constexpr std::uint64_t kKey2 = 0x8ebc6af09c88c6e3ULL;
+    std::size_t n = e.length;
+    if (n <= kInlineBytes) {
+        const char* p = reinterpret_cast<const char*>(&e) + 4;
+        std::uint32_t high;
+        std::memcpy(&high, p + 8, 4);
+        return fold_product(word_at(p) ^ kKey0 ^ n, std::uint64_t{high} ^ kKey1);
+    }
+    const char* p = heap->view(e).data();
+    if (n <= 16) {
+        return fold_product(word_at(p) ^ kKey0 ^ n, (word_at(p + n - 8) >> (8 * (16 - n))) ^ kKey1);
+    }
+    std::uint64_t h = kKey2 ^ n;
+    for (std::size_t i = 0; i + 16 < n; i += 16) {
+        h = fold_product(word_at(p + i) ^ kKey0 ^ h, word_at(p + i + 8) ^ kKey1);
+    }
+    return fold_product(word_at(p + n - 16) ^ kKey0 ^ h, word_at(p + n - 8) ^ kKey1 ^ n);
+}
+
 /** Bits of a value with -0.0 equal to 0.0 and every nan equal to one nan. */
 template <class T>
 std::uint64_t bits_of(T v) {
@@ -783,21 +824,19 @@ NDArray hash_values(std::span<const NDArray> columns, std::int64_t seed) {
             parallel_blocks(n, std::int64_t{1} << 13,
                             [&](std::int64_t, std::int64_t begin, std::int64_t end) {
                                 for (std::int64_t i = begin; i < end; ++i) {
-                                    // FNV-1a over the UTF-8 bytes, then the common mixing.
-                                    std::uint64_t h = 0xcbf29ce484222325ULL;
-                                    for (char ch : string_of(e[i], heap)) {
-                                        h = (h ^ static_cast<unsigned char>(ch)) * 0x100000001b3ULL;
-                                    }
-                                    o[i] = mix(o[i] ^ h);
+                                    o[i] = mix(o[i] ^ text_hash(e[i], heap));
                                 }
                             });
             continue;
         }
         visit_numeric(c.dtype(), [&]<class T>() {
             const T* p = reinterpret_cast<const T*>(c.data());
-            for (std::int64_t i = 0; i < n; ++i) {
-                o[i] = mix(o[i] ^ bits_of(p[i]));
-            }
+            parallel_blocks(n, kBlockElements,
+                            [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+                                for (std::int64_t i = begin; i < end; ++i) {
+                                    o[i] = mix(o[i] ^ bits_of(p[i]));
+                                }
+                            });
         });
     }
     return out;
