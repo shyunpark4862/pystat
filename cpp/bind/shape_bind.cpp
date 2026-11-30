@@ -25,6 +25,7 @@
 #include "array/indexing.hpp"
 #include "array/ndarray.hpp"
 #include "base/error.hpp"
+#include "base/thread_pool.hpp"
 #include "bind/bindings.hpp"
 #include "bind/call.hpp"
 #include "bind/convert.hpp"
@@ -154,15 +155,17 @@ nb::tuple to_tuple(std::vector<NDArray> arrays) {
     return nb::tuple(items);
 }
 
-std::vector<std::int64_t> int_values(const NDArray& a, const char* name) {
+/** The values of an integer array as C-contiguous int64: the array itself when it is one. */
+NDArray int64_values(const NDArray& a, const char* name) {
     if (info(a.dtype()).kind != 'i' && info(a.dtype()).kind != 'u') {
         throw TypeError(std::string(name) + ": expected an integer array, got dtype " +
                         std::string(info(a.dtype()).name) + "; convert with .astype(pyst.int64)");
     }
+    if (a.dtype() == DType::Int64 && a.c_contiguous()) {
+        return a;
+    }
     WarningFlags ignored;
-    NDArray c = cast(a, DType::Int64, ignored);
-    const auto* p = reinterpret_cast<const std::int64_t*>(c.data());
-    return std::vector<std::int64_t>(p, p + c.size());
+    return cast(a, DType::Int64, ignored);
 }
 
 } // namespace
@@ -404,21 +407,11 @@ void bind_shape(nb::module_& m) {
             const std::int64_t* counts = nullptr;
             std::int64_t uniform = 0;
             if (const NDArray* r = array_ptr(repeats)) {
-                if (info(r->dtype()).kind != 'i' && info(r->dtype()).kind != 'u') {
-                    throw TypeError("repeat: expected an integer array, got dtype " +
-                                    std::string(info(r->dtype()).name) +
-                                    "; convert with .astype(pyst.int64)");
-                }
+                count_array = int64_values(*r, "repeat");
                 if (r->size() != n) {
                     throw ValueError("repeat: repeats needs one count per element along the "
                                      "axis; pass " +
                                      std::to_string(n) + " counts or a single int");
-                }
-                if (r->dtype() == DType::Int64 && r->c_contiguous()) {
-                    count_array = *r;
-                } else {
-                    WarningFlags ignored;
-                    count_array = cast(*r, DType::Int64, ignored);
                 }
                 counts = reinterpret_cast<const std::int64_t*>(count_array.data());
             } else {
@@ -751,7 +744,7 @@ void bind_shape(nb::module_& m) {
             }
             std::int64_t k = index_arg(k_value, "diag", "k");
             std::int64_t n = a.shape()[0] + (k < 0 ? -k : k);
-            NDArray out = NDArray::allocate(a.dtype(), {n, n}, true);
+            NDArray out = NDArray::allocate(a.dtype(), {n, n}, true, true);
             out.share_strings(a);
             std::int64_t item = a.itemsize();
             for (std::int64_t i = 0; i < a.shape()[0]; ++i) {
@@ -822,22 +815,32 @@ void bind_shape(nb::module_& m) {
                                                          "pass a matrix or a stack of matrices");
                 }
                 std::int64_t k = index_arg(k_value, name, "k");
-                NDArray out = a.copy();
-                std::int64_t rows = a.shape()[static_cast<std::size_t>(a.ndim() - 2)];
-                std::int64_t cols = a.shape()[static_cast<std::size_t>(a.ndim() - 1)];
-                std::int64_t item = out.itemsize();
-                std::int64_t matrices = rows * cols == 0 ? 0 : out.size() / (rows * cols);
-                for (std::int64_t b = 0; b < matrices; ++b) {
-                    for (std::int64_t i = 0; i < rows; ++i) {
-                        for (std::int64_t j = 0; j < cols; ++j) {
-                            bool zero = lower ? j - i > k : j - i < k;
-                            if (zero) {
-                                std::memset(out.data() + ((b * rows + i) * cols + j) * item, 0,
-                                            static_cast<std::size_t>(item));
-                            }
-                        }
-                    }
-                }
+                const std::int64_t rows = a.shape()[static_cast<std::size_t>(a.ndim() - 2)];
+                const std::int64_t cols = a.shape()[static_cast<std::size_t>(a.ndim() - 1)];
+                const NDArray src = a.c_contiguous() ? a : a.copy();
+                NDArray out = maybe_without_gil(a.size(), [&] {
+                    NDArray o = NDArray::allocate(a.dtype(), a.shape());
+                    o.share_strings(a);
+                    const auto item = static_cast<std::size_t>(o.itemsize());
+                    const std::int64_t lines = rows * cols == 0 ? 0 : o.size() / cols;
+                    // Each row keeps one run of columns and zeros the rest; the zero word is the
+                    // zero of every dtype, the empty text included.
+                    parallel_lines(lines, o.size(), [&](std::int64_t line) {
+                        const std::int64_t i = line % rows;
+                        const std::int64_t edge =
+                            std::clamp<std::int64_t>(lower ? i + k + 1 : i + k, 0, cols);
+                        const auto first = static_cast<std::size_t>(lower ? 0 : edge);
+                        const auto last = static_cast<std::size_t>(lower ? edge : cols);
+                        const auto row = static_cast<std::size_t>(line * cols) * item;
+                        char* to = o.data() + row;
+                        const char* from = src.data() + row;
+                        std::memset(to, 0, first * item);
+                        std::memcpy(to + first * item, from + first * item, (last - first) * item);
+                        std::memset(to + last * item, 0,
+                                    (static_cast<std::size_t>(cols) - last) * item);
+                    });
+                    return o;
+                });
                 return nb::cast(out);
             },
             nb::arg("x"), nb::kw_only(), nb::arg("k") = 0,
@@ -914,22 +917,20 @@ void bind_shape(nb::module_& m) {
             const NDArray& idx = array_arg(indices, "unravel_index", "indices");
             Shape shape = shape_arg(shape_value, "unravel_index");
             std::int64_t total = shape_size(shape, "unravel_index");
-            std::vector<std::int64_t> flat = int_values(idx, "unravel_index");
+            const NDArray flat = int64_values(idx, "unravel_index");
+            const auto* p = reinterpret_cast<const std::int64_t*>(flat.data());
             std::vector<NDArray> out;
+            std::vector<std::int64_t*> coords;
             for (std::size_t d = 0; d < shape.size(); ++d) {
                 out.push_back(NDArray::allocate(DType::Int64, idx.shape()));
+                coords.push_back(reinterpret_cast<std::int64_t*>(out.back().data()));
             }
-            for (std::size_t k = 0; k < flat.size(); ++k) {
-                std::int64_t v = flat[k];
-                if (v < 0 || v >= total) {
-                    throw ValueError("unravel_index: index " + std::to_string(v) +
-                                     " is out of range for the shape; use indices from 0 to " +
-                                     std::to_string(total - 1));
-                }
-                for (std::size_t d = shape.size(); d-- > 0;) {
-                    reinterpret_cast<std::int64_t*>(out[d].data())[k] = v % shape[d];
-                    v /= shape[d];
-                }
+            const std::int64_t bad = maybe_without_gil(
+                flat.size(), [&] { return unravel(p, flat.size(), shape, coords.data()); });
+            if (bad >= 0) {
+                throw ValueError("unravel_index: index " + std::to_string(p[bad]) +
+                                 " is out of range for the shape; use indices from 0 to " +
+                                 std::to_string(total - 1));
             }
             return to_tuple(out);
         },

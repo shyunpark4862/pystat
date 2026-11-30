@@ -424,23 +424,33 @@ bool mark_loop(const std::int64_t* idx, std::int64_t first, std::int64_t last, s
     return clash != 0;
 }
 
-/** Store every element at `pos`, advancing it for True ones, until the block's end. */
+/** Mask elements per group of the mask loops: a group without True elements is skipped. */
+constexpr std::int64_t kMaskGroup = 8;
+
+/** Whether the kMaskGroup mask elements at `m` hold no True element. */
+inline bool group_empty(const unsigned char* m) {
+    return load<std::uint64_t>(reinterpret_cast<const char*>(m)) == 0;
+}
+
+/**
+ * Store every element at `pos`, advancing it for True ones, until the block's end. Groups of
+ * the mask without True elements are skipped, which a sparse mask makes the common, predictable
+ * case; the others store without branching on the mask.
+ */
 template <class T>
 void compact_loop(char* out, const char* src, std::int64_t stride, const unsigned char* m,
                   std::int64_t n, std::int64_t pos, std::int64_t end) {
     constexpr auto kItem = static_cast<std::int64_t>(sizeof(T));
     std::int64_t i = 0;
-    // Four elements per iteration while four stores cannot pass the end: the loop's speed then
-    // does not hang on where its few instructions fall in the code.
-    for (; i + 4 <= n && pos + 4 <= end; i += 4, src += 4 * stride) {
-        store<T>(out + pos * kItem, load<T>(src));
-        pos += m[i] != 0;
-        store<T>(out + pos * kItem, load<T>(src + stride));
-        pos += m[i + 1] != 0;
-        store<T>(out + pos * kItem, load<T>(src + 2 * stride));
-        pos += m[i + 2] != 0;
-        store<T>(out + pos * kItem, load<T>(src + 3 * stride));
-        pos += m[i + 3] != 0;
+    for (; i + kMaskGroup <= n && pos + kMaskGroup <= end;
+         i += kMaskGroup, src += kMaskGroup * stride) {
+        if (group_empty(m + i)) {
+            continue;
+        }
+        for (std::int64_t k = 0; k < kMaskGroup; ++k) {
+            store<T>(out + pos * kItem, load<T>(src + k * stride));
+            pos += m[i + k] != 0;
+        }
     }
     for (; i < n && pos < end; ++i, src += stride) {
         store<T>(out + pos * kItem, load<T>(src));
@@ -448,10 +458,20 @@ void compact_loop(char* out, const char* src, std::int64_t stride, const unsigne
     }
 }
 
-/** Rewrite every element, selected ones with `s`: no branch depends on the mask. */
+/** Rewrite the elements of groups with a True element, selected ones with `s`. */
 template <class T>
 void fill_loop(char* dst, std::int64_t stride, const unsigned char* m, std::int64_t n, T s) {
-    for (std::int64_t i = 0; i < n; ++i, dst += stride) {
+    std::int64_t i = 0;
+    for (; i + kMaskGroup <= n; i += kMaskGroup, dst += kMaskGroup * stride) {
+        if (group_empty(m + i)) {
+            continue;
+        }
+        for (std::int64_t k = 0; k < kMaskGroup; ++k) {
+            char* d = dst + k * stride;
+            store<T>(d, pick(m[i + k] != 0, s, load<T>(d)));
+        }
+    }
+    for (; i < n; ++i, dst += stride) {
         store<T>(dst, pick(m[i] != 0, s, load<T>(dst)));
     }
 }
@@ -459,10 +479,23 @@ void fill_loop(char* dst, std::int64_t stride, const unsigned char* m, std::int6
 template <class T>
 void assign_loop(char* dst, std::int64_t stride, const unsigned char* m, std::int64_t n,
                  const char* value, std::int64_t pos, std::int64_t end) {
-    for (std::int64_t i = 0; i < n && pos < end; ++i, dst += stride) {
+    constexpr auto kItem = static_cast<std::int64_t>(sizeof(T));
+    std::int64_t i = 0;
+    for (; i + kMaskGroup <= n && pos + kMaskGroup <= end;
+         i += kMaskGroup, dst += kMaskGroup * stride) {
+        if (group_empty(m + i)) {
+            continue;
+        }
+        for (std::int64_t k = 0; k < kMaskGroup; ++k) {
+            char* d = dst + k * stride;
+            const bool take = m[i + k] != 0;
+            store<T>(d, pick(take, load<T>(value + pos * kItem), load<T>(d)));
+            pos += take;
+        }
+    }
+    for (; i < n && pos < end; ++i, dst += stride) {
         bool take = m[i] != 0;
-        store<T>(dst, pick(take, load<T>(value + pos * static_cast<std::int64_t>(sizeof(T))),
-                           load<T>(dst)));
+        store<T>(dst, pick(take, load<T>(value + pos * kItem), load<T>(dst)));
         pos += take;
     }
 }
@@ -1264,6 +1297,73 @@ NDArray repeat(const NDArray& x, int axis, const std::int64_t* counts, std::int6
         });
     });
     return out;
+}
+
+std::int64_t unravel(const std::int64_t* flat, std::int64_t n, const Shape& shape,
+                     std::int64_t* const* coords) {
+    const std::size_t dims = shape.size();
+    std::int64_t total = 1;
+    for (std::int64_t e : shape) {
+        total *= e;
+    }
+    // Below 2^52, indices and extents convert to float64 exactly, and the index times the rounded
+    // reciprocal of the extent is within 1 of the quotient, which one step corrects: a vector
+    // form where integer division has none.
+    const bool exact = total <= (std::int64_t{1} << 52);
+    const std::int64_t blocks = (n + kBlockElements - 1) / kBlockElements;
+    std::vector<std::int64_t> first_bad(static_cast<std::size_t>(blocks), -1);
+    parallel_blocks(n, kBlockElements, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
+        bool bad = false;
+        for (std::int64_t k = begin; k < end; ++k) {
+            bad |= flat[k] < 0 || flat[k] >= total;
+        }
+        if (bad) {
+            for (std::int64_t k = begin; k < end; ++k) {
+                if (flat[k] < 0 || flat[k] >= total) {
+                    first_bad[static_cast<std::size_t>(b)] = k;
+                    return;
+                }
+            }
+        }
+        if (dims == 1) {
+            std::copy(flat + begin, flat + end, coords[0] + begin);
+            return;
+        }
+        // From the last axis to the second; the quotients go to coords[0], the first axis.
+        std::int64_t* rest = coords[0];
+        for (std::size_t d = dims; d-- > 1;) {
+            std::int64_t* c = coords[d];
+            const std::int64_t e = shape[d];
+            const std::int64_t* from = d == dims - 1 ? flat : rest;
+            if (exact) {
+                const double inverse = 1.0 / static_cast<double>(e);
+                for (std::int64_t k = begin; k < end; ++k) {
+                    const std::int64_t v = from[k];
+                    std::int64_t q = static_cast<std::int64_t>(static_cast<double>(v) * inverse);
+                    std::int64_t r = v - q * e;
+                    // The rounded product is within one of the quotient.
+                    q -= r < 0 ? 1 : 0;
+                    r += r < 0 ? e : 0;
+                    q += r >= e ? 1 : 0;
+                    r -= r >= e ? e : 0;
+                    c[k] = r;
+                    rest[k] = q;
+                }
+            } else {
+                for (std::int64_t k = begin; k < end; ++k) {
+                    const std::int64_t v = from[k];
+                    c[k] = v % e;
+                    rest[k] = v / e;
+                }
+            }
+        }
+    });
+    for (std::int64_t b : first_bad) {
+        if (b >= 0) {
+            return b;
+        }
+    }
+    return -1;
 }
 
 } // namespace pyst

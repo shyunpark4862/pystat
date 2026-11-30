@@ -133,16 +133,26 @@ NDArray bincount(const NDArray& x, const NDArray* weights, std::int64_t length, 
         return count_values(x.c_contiguous() ? x : x.copy(), bins, grow);
     }
     WarningFlags ignored;
-    NDArray idx = cast(x, DType::Int64, ignored);
+    // Operands of the dtype and layout the loop reads are read in place.
+    const NDArray idx =
+        x.dtype() == DType::Int64 && x.c_contiguous() ? x : cast(x, DType::Int64, ignored);
     const auto* p = reinterpret_cast<const std::int64_t*>(idx.data());
     check_bins(p, idx.size(), bins, grow);
-    NDArray wf = cast(*weights, DType::Float64, ignored);
+    const NDArray wf = weights->dtype() == DType::Float64 && weights->c_contiguous()
+                           ? *weights
+                           : cast(*weights, DType::Float64, ignored);
     const std::int64_t k = weights->ndim() == 2 ? weights->shape()[1] : 1;
     Shape shape = weights->ndim() == 2 ? Shape{bins, k} : Shape{bins};
     NDArray out = NDArray::allocate(DType::Float64, shape, true);
     auto* o = reinterpret_cast<double*>(out.data());
     const auto* q = reinterpret_cast<const double*>(wf.data());
     // A single pass in input order: the sums do not depend on any thread count.
+    if (k == 1) {
+        for (std::int64_t i = 0; i < idx.size(); ++i) {
+            o[p[i]] += q[i];
+        }
+        return out;
+    }
     for (std::int64_t i = 0; i < idx.size(); ++i) {
         for (std::int64_t c = 0; c < k; ++c) {
             o[p[i] * k + c] += q[i * k + c];

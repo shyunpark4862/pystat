@@ -159,4 +159,14 @@ std::vector<NDArray> nonzero(const NDArray& x);
 NDArray repeat(const NDArray& x, int axis, const std::int64_t* counts, std::int64_t uniform,
                std::int64_t total);
 
+/**
+ * The coordinates along `shape` of the n flat indices `flat` (row-major), axis d written to
+ * coords[d], n int64 values each. Blocks run in parallel.
+ *
+ * @return The position of the first index outside [0, size of shape), whose coordinates are
+ *         unspecified, or -1.
+ */
+std::int64_t unravel(const std::int64_t* flat, std::int64_t n, const Shape& shape,
+                     std::int64_t* const* coords);
+
 } // namespace pyst

@@ -1540,7 +1540,7 @@ void bind_array(nb::module_& m) {
             DType dtype =
                 dtype_value.is_none() ? DType::Float64 : dtype_arg(dtype_value, "zeros", "dtype");
             return to_python(
-                NDArray::allocate(dtype, shape_arg(shape, "zeros"), true, false, "zeros"));
+                NDArray::allocate(dtype, shape_arg(shape, "zeros"), true, true, "zeros"));
         },
         nb::arg("shape"), nb::kw_only(), nb::arg("dtype") = nb::none(),
         "Return an array of zeros.");
