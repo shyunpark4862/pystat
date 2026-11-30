@@ -1,26 +1,28 @@
 # Modules
 
-The namespace is flat: `pyst.<module>.<name>`. Modules are grouped by topic. A layer may depend only
-on lower layers; a test enforces this for C++ includes and Python imports. Inside L0 the modules are
-ordered too: base, array, strings, random, special, linalg, fft, sparse; each may depend only on
-those before it. Code that several modules share (double-double arithmetic, polynomial
-approximation) lives in base.
+- The namespace is flat: `pyst.<module>.<name>`. Modules are grouped by topic into layers.
+- A layer may depend only on lower layers; a test enforces this for C++ includes and Python
+  imports.
+- Inside L0 the modules are ordered too: base, array, strings, random, special, linalg, fft,
+  sparse; each may depend only on those before it.
+- Code that several modules share (double-double arithmetic, polynomial approximation) lives in
+  base.
 
 ## L0 Foundation
 
 | Module | Content |
 |---|---|
 | `pyst` | `ndarray`, dtypes, creation, indexing, views, broadcasting, element-wise mathematics, reductions, sorting and searching, set operations, cumulative operations and differences, `einsum`, basic descriptive statistics (`mean`, `var`, `std`, `median`, `quantile`) |
-| `pyst.strings.results` | the named-tuple results of `pyst.strings` (`Split`) |
 | `pyst.strings` | functions on `string` arrays |
+| `pyst.strings.results` | the named-tuple results of `pyst.strings` (`Split`) |
+| `pyst.random` | the Philox generator, basic sampling (uniform, integers, shuffling, choice), quasi-random sequences (Sobol, Halton, Latin hypercube) |
+| `pyst.special` | gamma, beta, error functions, incomplete functions, Bessel, hypergeometric and related functions; combinatorial and integer functions |
+| `pyst.special.results` | the named-tuple results of `pyst.special` (`Fresnel`, `JacobiElliptic`, `LogGamma`) |
 | `pyst.linalg` | solving, factorizations (LU, QR, Cholesky, SVD, eigenvalues), truncated decompositions (partial eigenvalues and singular values of dense and sparse matrices), norms, condition numbers, matrix functions, least squares, structured matrices (banded, Toeplitz, circulant) |
 | `pyst.linalg.results` | the named-tuple results of `pyst.linalg` |
-| `pyst.sparse.results` | the results of `pyst.sparse`: named tuples (`Coordinates`, iterative methods) and the `Factor` of a factorization |
-| `pyst.sparse` | CSR and CSC matrices, operations, direct and iterative solvers, matrix-free linear operators, the action of the matrix exponential |
-| `pyst.special.results` | the named-tuple results of `pyst.special` (`Fresnel`, `JacobiElliptic`, `LogGamma`) |
-| `pyst.special` | gamma, beta, error functions, incomplete functions, Bessel, hypergeometric and related functions; combinatorial and integer functions |
-| `pyst.random` | the Philox generator, basic sampling (uniform, integers, shuffling, choice), quasi-random sequences (Sobol, Halton, Latin hypercube) |
 | `pyst.fft` | complex and real FFT, DCT, DST |
+| `pyst.sparse` | CSR and CSC matrices, operations, direct and iterative solvers, matrix-free linear operators, the action of the matrix exponential |
+| `pyst.sparse.results` | the results of `pyst.sparse`: named tuples (`Coordinates`, iterative methods) and the `Factor` of a factorization |
 | `pyst.tqdm` | progress bars (the basis of `verbose=1`) |
 | `pyst.warnings` | warning classes and helpers |
 
