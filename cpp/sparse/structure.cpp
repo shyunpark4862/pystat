@@ -546,25 +546,50 @@ SparseMatrix triangle(const SparseMatrix& a, std::int64_t k, bool lower) {
                  });
 }
 
-NDArray diagonal(const SparseMatrix& a, std::int64_t k) {
-    std::int64_t len = k >= 0 ? std::max<std::int64_t>(0, std::min(a.rows, a.cols - k))
-                              : std::max<std::int64_t>(0, std::min(a.rows + k, a.cols));
-    NDArray out = NDArray::allocate(a.dtype(), {len}, true);
-    std::int64_t item = a.data.itemsize();
+namespace {
+
+/** The position in [first, last) of the sorted minor index `pos`, or -1: a branch-free count of
+ * the smaller entries for short lines (the common case, where a binary search mispredicts), a
+ * binary search for long ones. */
+inline std::int64_t find_minor(const std::int32_t* first, const std::int32_t* last,
+                               std::int32_t pos) {
+    constexpr std::int64_t kShort = 32;
+    std::int64_t len = last - first;
+    std::int64_t at = 0;
+    if (len <= kShort) {
+        for (std::int64_t t = 0; t < len; ++t) {
+            at += first[t] < pos ? 1 : 0;
+        }
+    } else {
+        at = std::lower_bound(first, last, pos) - first;
+    }
+    return at < len && first[at] == pos ? at : -1;
+}
+
+template <class W>
+void gather_diagonal(const SparseMatrix& a, std::int64_t k, std::int64_t len, W* out) {
     const std::int64_t* p = a.ptr();
     const std::int32_t* ix = a.idx();
-    parallel_lines(len, len, [&](std::int64_t s) {
+    const W* v = reinterpret_cast<const W*>(a.data.data());
+    parallel_lines(len, len + a.nnz(), [&](std::int64_t s) {
         std::int64_t i = k >= 0 ? s : s - k;
         std::int64_t j = k >= 0 ? s + k : s;
         std::int64_t line = a.csr ? i : j;
         auto pos = static_cast<std::int32_t>(a.csr ? j : i);
-        const std::int32_t* first = ix + p[line];
-        const std::int32_t* last = ix + p[line + 1];
-        const std::int32_t* it = std::lower_bound(first, last, pos);
-        if (it != last && *it == pos) {
-            std::memcpy(out.data() + s * item, a.data.data() + (it - ix) * item,
-                        static_cast<std::size_t>(item));
-        }
+        std::int64_t at = find_minor(ix + p[line], ix + p[line + 1], pos);
+        out[s] = at >= 0 ? v[p[line] + at] : W{};
+    });
+}
+
+} // namespace
+
+NDArray diagonal(const SparseMatrix& a, std::int64_t k) {
+    std::int64_t len = k >= 0 ? std::max<std::int64_t>(0, std::min(a.rows, a.cols - k))
+                              : std::max<std::int64_t>(0, std::min(a.rows + k, a.cols));
+    NDArray out = NDArray::allocate(a.dtype(), {len});
+    // Values are moved as words of their size: an unstored entry is the zero word.
+    with_item_word(a.data.itemsize(), [&]<class W>() {
+        gather_diagonal(a, k, len, reinterpret_cast<W*>(out.data()));
     });
     return out;
 }

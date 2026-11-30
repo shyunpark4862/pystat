@@ -8,6 +8,7 @@
 #include "sparse/matrix.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <numeric>
@@ -297,7 +298,12 @@ SparseMatrix from_components(const NDArray& values, const NDArray& indices_in,
                          ": values must be one-dimensional; pass the stored values as a flat "
                          "array");
     }
-    NDArray indices = int64_array(indices_in, function, "indices");
+    // int32 indices (the storage's own type) are checked and copied as they are; other integer
+    // types go through int64.
+    NDArray indices =
+        indices_in.dtype() == DType::Int32 && indices_in.ndim() == 1 && indices_in.c_contiguous()
+            ? indices_in
+            : int64_array(indices_in, function, "indices");
     NDArray indptr = int64_array(indptr_in, function, "indptr");
     std::int64_t lines = csr ? m : n;
     std::int64_t width = csr ? n : m;
@@ -308,7 +314,6 @@ SparseMatrix from_components(const NDArray& values, const NDArray& indices_in,
                          "; pass an indptr that matches the shape and format");
     }
     const std::int64_t* p = as<std::int64_t>(indptr);
-    const std::int64_t* ix = as<std::int64_t>(indices);
     std::int64_t nnz = values.size();
     if (indices.size() != nnz) {
         throw ValueError(std::string(function) +
@@ -321,16 +326,56 @@ SparseMatrix from_components(const NDArray& values, const NDArray& indices_in,
                          "indptr[0] = 0 and indptr[-1] = " +
                          std::to_string(nnz));
     }
+    bool monotone = true;
     for (std::int64_t i = 0; i < lines; ++i) {
-        if (p[i + 1] < p[i]) {
-            throw ValueError(std::string(function) + ": indptr must not decrease (at " +
-                             std::to_string(i) + "); pass offsets in non-decreasing order");
+        monotone &= p[i + 1] >= p[i];
+    }
+    if (!monotone) {
+        for (std::int64_t i = 0; i < lines; ++i) {
+            if (p[i + 1] < p[i]) {
+                throw ValueError(std::string(function) + ": indptr must not decrease (at " +
+                                 std::to_string(i) + "); pass offsets in non-decreasing order");
+            }
         }
     }
-    for (std::int64_t i = 0; i < lines; ++i) {
+    SparseMatrix out;
+    out.rows = m;
+    out.cols = n;
+    out.csr = csr;
+    out.data = values.c_contiguous() ? values : values.copy();
+    // indices and indptr are copied: the checked canonical form must not change when the
+    // caller's arrays do. Each line is copied and checked in one pass without branches; the
+    // first bad line is searched again for the message.
+    out.indices = NDArray::allocate(DType::Int32, {nnz});
+    auto* to = as<std::int32_t>(out.indices);
+    auto check = [&]<class I>(const I* ix) {
+        std::atomic<std::int64_t> bad{lines};
+        parallel_lines(lines, nnz, [&](std::int64_t i) {
+            std::int64_t t0 = p[i], t1 = p[i + 1];
+            if (t1 == t0) {
+                return;
+            }
+            // Strictly increasing indices are in range when the first and the last are.
+            bool ok = ix[t0] >= 0 && ix[t1 - 1] < width;
+            to[t0] = static_cast<std::int32_t>(ix[t0]);
+            for (std::int64_t t = t0 + 1; t < t1; ++t) {
+                to[t] = static_cast<std::int32_t>(ix[t]);
+                ok &= ix[t] > ix[t - 1];
+            }
+            if (!ok) {
+                std::int64_t seen = bad.load(std::memory_order_relaxed);
+                while (i < seen && !bad.compare_exchange_weak(seen, i, std::memory_order_relaxed)) {
+                }
+            }
+        });
+        std::int64_t i = bad.load();
+        if (i == lines) {
+            return;
+        }
         for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
-            if (ix[t] < 0 || ix[t] >= width) {
-                throw ValueError(std::string(function) + ": index " + std::to_string(ix[t]) +
+            auto j = static_cast<std::int64_t>(ix[t]);
+            if (j < 0 || j >= width) {
+                throw ValueError(std::string(function) + ": index " + std::to_string(j) +
                                  " at position " + std::to_string(t) + " is outside 0 .. " +
                                  std::to_string(width - 1) +
                                  "; pass indices within the shape, or a larger shape");
@@ -342,17 +387,12 @@ SparseMatrix from_components(const NDArray& values, const NDArray& indices_in,
                                  "from_coordinates to sort and sum duplicates");
             }
         }
+    };
+    if (indices.dtype() == DType::Int32) {
+        check(as<std::int32_t>(indices));
+    } else {
+        check(as<std::int64_t>(indices));
     }
-    SparseMatrix out;
-    out.rows = m;
-    out.cols = n;
-    out.csr = csr;
-    out.data = values.c_contiguous() ? values : values.copy();
-    WarningFlags ignored;
-    // indices and indptr are copied: the checked canonical form must not change when the
-    // caller's arrays do.
-    out.indices =
-        indices.dtype() == DType::Int32 ? indices.copy() : cast(indices, DType::Int32, ignored);
     out.indptr = indptr.copy();
     return out;
 }
@@ -493,35 +533,76 @@ SparseMatrix from_diagonals(const NDArray& diagonals_in, const NDArray& offsets_
                              std::to_string(length) + " columns");
         }
     }
-    SparseMatrix result = visit_numeric(diagonals.dtype(), [&]<class T>() {
-        const T* v = as<T>(diagonals);
-        std::vector<std::int64_t> count(static_cast<std::size_t>(m + 1), 0);
-        for (std::int64_t i = 0; i < m; ++i) {
-            std::int64_t c = 0;
-            for (std::int64_t t = 0; t < k; ++t) {
-                std::int64_t j = i + off[t];
-                c += j >= 0 && j < n ? 1 : 0;
-            }
-            count[static_cast<std::size_t>(i + 1)] = c;
+    // The diagonals in increasing order of offset (increasing columns within each row), each
+    // with a base pointer from which row i reads its entry at index i.
+    std::vector<std::int64_t> so(static_cast<std::size_t>(k));
+    std::vector<std::int64_t> src(static_cast<std::size_t>(k));
+    for (std::int64_t t = 0; t < k; ++t) {
+        std::int64_t at = order[static_cast<std::size_t>(t)];
+        so[static_cast<std::size_t>(t)] = off[at];
+        src[static_cast<std::size_t>(t)] = at * width + std::min<std::int64_t>(off[at], 0);
+    }
+    // Rows lo .. hi hold an entry of every diagonal.
+    std::int64_t lo = k == 0 ? 0 : std::max<std::int64_t>(0, -so.front());
+    std::int64_t hi = k == 0 ? m : std::min(m, n - so.back());
+    hi = std::max(hi, lo);
+    auto count = [&](std::int64_t i) {
+        if (i >= lo && i < hi) {
+            return k;
         }
-        std::partial_sum(count.begin(), count.end(), count.begin());
-        SparseMatrix out = allocate(m, n, true, diagonals.dtype(), count.back());
-        std::copy(count.begin(), count.end(), as<std::int64_t>(out.indptr));
-        T* data = as<T>(out.data);
-        auto* idx = as<std::int32_t>(out.indices);
-        parallel_lines(m, count.back(), [&](std::int64_t i) {
-            std::int64_t q = count[static_cast<std::size_t>(i)];
-            for (std::int64_t s = 0; s < k; ++s) {
-                std::int64_t t = order[static_cast<std::size_t>(s)];
-                std::int64_t j = i + off[t];
+        std::int64_t c = 0;
+        for (std::int64_t t = 0; t < k; ++t) {
+            std::int64_t j = i + so[static_cast<std::size_t>(t)];
+            c += j >= 0 && j < n ? 1 : 0;
+        }
+        return c;
+    };
+    std::int64_t before = 0;
+    for (std::int64_t i = 0; i < lo && i < m; ++i) {
+        before += count(i);
+    }
+    std::int64_t nnz = before + k * (hi - lo);
+    for (std::int64_t i = hi; i < m; ++i) {
+        nnz += count(i);
+    }
+    SparseMatrix result = allocate(m, n, true, diagonals.dtype(), nnz);
+    std::int64_t* ptr = as<std::int64_t>(result.indptr);
+    std::int64_t q = 0;
+    for (std::int64_t i = 0; i < std::min(lo, m); ++i) {
+        ptr[i] = q;
+        q += count(i);
+    }
+    for (std::int64_t i = lo; i < hi; ++i) {
+        ptr[i] = before + k * (i - lo);
+    }
+    q = before + k * (hi - lo);
+    for (std::int64_t i = std::max(hi, lo); i < m; ++i) {
+        ptr[i] = q;
+        q += count(i);
+    }
+    ptr[m] = q;
+    auto* idx = as<std::int32_t>(result.indices);
+    with_item_word(diagonals.itemsize(), [&]<class W>() {
+        const W* v = as<W>(diagonals);
+        W* data = as<W>(result.data);
+        parallel_lines(m, nnz, [&](std::int64_t i) {
+            std::int64_t at = ptr[i];
+            if (i >= lo && i < hi) {
+                for (std::int64_t t = 0; t < k; ++t) {
+                    data[at + t] = v[src[static_cast<std::size_t>(t)] + i];
+                    idx[at + t] = static_cast<std::int32_t>(i + so[static_cast<std::size_t>(t)]);
+                }
+                return;
+            }
+            for (std::int64_t t = 0; t < k; ++t) {
+                std::int64_t j = i + so[static_cast<std::size_t>(t)];
                 if (j >= 0 && j < n) {
-                    data[q] = v[t * width + (off[t] >= 0 ? i : j)];
-                    idx[q] = static_cast<std::int32_t>(j);
-                    ++q;
+                    data[at] = v[src[static_cast<std::size_t>(t)] + i];
+                    idx[at] = static_cast<std::int32_t>(j);
+                    ++at;
                 }
             }
         });
-        return out;
     });
     return csr ? result : asformat(result, false);
 }
