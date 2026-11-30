@@ -413,6 +413,17 @@ inline std::size_t byte_of(const char* s, std::size_t n, std::size_t k) {
     return at;
 }
 
+/** Byte offset of the start of code point `k` before byte `end` (at most the code points there). */
+inline std::size_t byte_back(const char* s, std::size_t end, std::size_t k) {
+    std::size_t at = end;
+    for (; k > 0 && at > 0; --k) {
+        do {
+            --at;
+        } while (at > 0 && (static_cast<std::uint8_t>(s[at]) & 0xC0) == 0x80);
+    }
+    return at;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------------------------
@@ -580,6 +591,24 @@ NDArray slice(const NDArray& x, std::optional<std::int64_t> start,
         const StringElement& e = col[i];
         const char* s = col.bytes(e);
         std::size_t len = e.length;
+        if (len <= kInlineBytes) {
+            std::uint64_t w0, w1;
+            inline_words(e, w0, w1);
+            if (((w0 | w1) & kHighBits) == 0) {
+                // Short ASCII: positions are bytes, and the result comes from the element by
+                // one table lookup, without a branch on the length.
+                auto n = static_cast<std::int64_t>(len);
+                auto clamp = [n](std::int64_t k) {
+                    return std::clamp<std::int64_t>(k < 0 ? k + n : k, 0, n);
+                };
+                std::int64_t lo = start ? clamp(*start) : 0;
+                std::int64_t hi = stop ? clamp(*stop) : n;
+                return inline_from_window(
+                    vld1q_u8(reinterpret_cast<const std::uint8_t*>(&e)),
+                    static_cast<std::size_t>(4 + lo),
+                    static_cast<std::size_t>(std::max<std::int64_t>(hi - lo, 0)));
+            }
+        }
         // With non-negative positions the bytes up to `stop` decide; otherwise the whole string.
         std::size_t scanned =
             negative || !stop ? len : std::min(len, static_cast<std::size_t>(*stop));
@@ -611,6 +640,17 @@ NDArray slice(const NDArray& x, std::optional<std::int64_t> start,
             z = hi == std::numeric_limits<std::int64_t>::max()
                     ? len
                     : std::min(len, static_cast<std::size_t>(hi));
+        } else if (negative) {
+            // n is the code point count: positions in the second half are found from the end,
+            // the start from the stop when that is nearer.
+            auto from_end = static_cast<std::size_t>(n - hi);
+            z = from_end <= static_cast<std::size_t>(hi)
+                    ? byte_back(s, len, from_end)
+                    : byte_of(s, len, static_cast<std::size_t>(hi));
+            auto span = static_cast<std::size_t>(hi - lo);
+            a = span <= static_cast<std::size_t>(lo)
+                    ? byte_back(s, z, span)
+                    : byte_of(s, len, static_cast<std::size_t>(lo));
         } else {
             a = byte_of(s, len, static_cast<std::size_t>(lo));
             z = hi == std::numeric_limits<std::int64_t>::max()

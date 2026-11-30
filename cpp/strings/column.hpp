@@ -15,11 +15,14 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <memory>
 #include <string_view>
 #include <vector>
+
+#include <arm_neon.h>
 
 #include "array/ndarray.hpp"
 #include "array/string_heap.hpp"
@@ -109,9 +112,47 @@ inline void copy_short(char* d, const char* s, std::size_t n) {
     }
 }
 
-/** An element for `length` bytes at `p`, which lie inside the long string `source`. */
+/**
+ * An inline element for the `length` <= kInlineBytes bytes at lane `at` of the 16 bytes
+ * `window`, by one table lookup: its length lanes and the lanes past the text are zero, as in an
+ * element built byte by byte.
+ */
+inline StringElement inline_from_window(uint8x16_t window, std::size_t at, std::size_t length) {
+    static constexpr std::uint8_t kLanes[16] = {0, 1, 2,  3,  4,  5,  6,  7,
+                                                8, 9, 10, 11, 12, 13, 14, 15};
+    uint8x16_t lane = vld1q_u8(kLanes);
+    // Lane j of the text (4 <= j < 4 + length) takes lane at + j - 4; other lanes take index
+    // 0xFF, which the lookup turns into zero.
+    uint8x16_t text = vandq_u8(vcgeq_u8(lane, vdupq_n_u8(4)),
+                               vcltq_u8(lane, vdupq_n_u8(static_cast<std::uint8_t>(4 + length))));
+    uint8x16_t from = vaddq_u8(lane, vdupq_n_u8(static_cast<std::uint8_t>(at - 4)));
+    StringElement e;
+    vst1q_u8(reinterpret_cast<std::uint8_t*>(&e), vqtbl1q_u8(window, vornq_u8(from, text)));
+    e.length = static_cast<std::uint32_t>(length);
+    return e;
+}
+
+/** An element for `length` bytes at `p`, which lie inside the string of element `source`. */
 inline StringElement substring_element(const StringElement& source, const char* source_bytes,
                                        const char* p, std::size_t length) {
+    if (length <= kInlineBytes) {
+        // Without a branch on the lengths: from the element itself, or from 16 bytes of a heap
+        // string (more than 12 bytes) that hold the substring, read as two words inside it.
+        auto at = static_cast<std::size_t>(p - source_bytes);
+        if (source.length <= kInlineBytes) {
+            return inline_from_window(vld1q_u8(reinterpret_cast<const std::uint8_t*>(&source)),
+                                      4 + at, length);
+        }
+        std::size_t n = source.length;
+        // Bytes [start, start + 16) of the string, those past its end zero.
+        std::size_t start = n >= 16 ? std::min<std::size_t>(at, n - 16) : 0;
+        std::size_t high = std::min(start + 8, n - 8);
+        std::uint64_t w0, w1;
+        std::memcpy(&w0, source_bytes + start, 8);
+        std::memcpy(&w1, source_bytes + high, 8);
+        w1 >>= 8 * (start + 8 - high);
+        return inline_from_window(vcombine_u8(vcreate_u8(w0), vcreate_u8(w1)), at - start, length);
+    }
     StringElement e{};
     e.length = static_cast<std::uint32_t>(length);
     if (length <= kInlineBytes) {
