@@ -63,3 +63,23 @@ reason = "dtype object: a constant, nothing is called"
 
 [string]
 reason = "dtype object: a constant, nothing is called"
+
+[diagonal]
+reason = "measured through another case"
+case = "array/slice view"
+
+[flip]
+reason = "measured through another case"
+case = "array/slice view"
+
+[broadcast_to]
+reason = "measured through another case"
+case = "array/slice view"
+
+["ndarray.T"]
+reason = "measured through another case"
+case = "array/slice view"
+
+["ndarray.item"]
+reason = "measured through another case"
+case = "array/element read"
