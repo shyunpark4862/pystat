@@ -167,30 +167,38 @@ LuParts LuParts::from_arrays(const std::vector<NDArray>& arrays, DType dtype) {
 }
 
 std::vector<NDArray> QrParts::to_arrays() const {
-    return {Vp,
-            Vi,
-            Vx,
-            beta,
-            Rp,
-            Ri,
-            Rx,
-            pinv,
-            one_element(m2, DType::Int64),
+    return {front,
+            cols_ptr,
+            cols,
+            rows_ptr,
+            rows,
+            h_ptr,
+            vlen,
+            tau,
+            v_ptr,
+            v,
+            r_ptr,
+            r,
+            one_element(m, DType::Int64),
             one_element(static_cast<std::uint8_t>(transposed ? 1 : 0), DType::UInt8)};
 }
 
 QrParts QrParts::from_arrays(const std::vector<NDArray>& arrays, DType dtype) {
-    Reader r(arrays, 10, "qr");
+    Reader r(arrays, 14, "qr");
     QrParts p;
-    p.Vp = r.next(DType::Int64);
-    p.Vi = r.next(DType::Int32);
-    p.Vx = r.next(dtype);
-    p.beta = r.next(dtype);
-    p.Rp = r.next(DType::Int64);
-    p.Ri = r.next(DType::Int32);
-    p.Rx = r.next(dtype);
-    p.pinv = r.next(DType::Int32);
-    p.m2 = r.scalar<std::int64_t>(DType::Int64);
+    p.front = r.next(DType::Int64);
+    p.cols_ptr = r.next(DType::Int64);
+    p.cols = r.next(DType::Int32);
+    p.rows_ptr = r.next(DType::Int64);
+    p.rows = r.next(DType::Int32);
+    p.h_ptr = r.next(DType::Int64);
+    p.vlen = r.next(DType::Int32);
+    p.tau = r.next(dtype);
+    p.v_ptr = r.next(DType::Int64);
+    p.v = r.next(dtype);
+    p.r_ptr = r.next(DType::Int64);
+    p.r = r.next(dtype);
+    p.m = r.scalar<std::int64_t>(DType::Int64);
     p.transposed = r.scalar<std::uint8_t>(DType::UInt8) != 0;
     return p;
 }

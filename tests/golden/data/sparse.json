@@ -2858,32 +2858,32 @@
    {
     "head": [
      {
-      "float": "0x1.b6981bd472b05p-2"
+      "float": "0x1.b6981bd472b0bp-2"
      },
      {
-      "float": "0x1.111310d5fb8e7p-1"
+      "float": "0x1.111310d5fb8eap-1"
      },
      {
-      "float": "0x1.89d1ba2a11b5ap-1"
+      "float": "0x1.89d1ba2a11b66p-1"
      },
      {
-      "float": "0x1.612e64eb44bfbp-1"
+      "float": "0x1.612e64eb44c03p-1"
      },
      {
-      "float": "0x1.bb915ebed81aep-1"
+      "float": "0x1.bb915ebed81c2p-1"
      },
      {
-      "float": "0x1.8d2d960e456adp-1"
+      "float": "0x1.8d2d960e456b8p-1"
      },
      {
-      "float": "0x1.596cc4d0b3069p-1"
+      "float": "0x1.596cc4d0b3077p-1"
      },
      {
-      "float": "0x1.43aa3889512a5p-1"
+      "float": "0x1.43aa3889512a9p-1"
      }
     ],
     "ndarray": "float64",
-    "sha256": "23083c82e3bc7bdb82ab03dc8ec03fd4ce4b6402c502815d1453f39b5e474c5c",
+    "sha256": "5daf2b17c9c3a2786de8b74ef7aef207709dfebd03d3ca279d9e0955314657c8",
     "shape": [
      14400,
      2
@@ -3740,32 +3740,32 @@
  "qr least squares": {
   "head": [
    {
-    "float": "0x1.b6981bd472b05p-2"
+    "float": "0x1.b6981bd472b0bp-2"
    },
    {
-    "float": "0x1.111310d5fb8e7p-1"
+    "float": "0x1.111310d5fb8eap-1"
    },
    {
-    "float": "0x1.89d1ba2a11b5ap-1"
+    "float": "0x1.89d1ba2a11b66p-1"
    },
    {
-    "float": "0x1.612e64eb44bfbp-1"
+    "float": "0x1.612e64eb44c03p-1"
    },
    {
-    "float": "0x1.bb915ebed81aep-1"
+    "float": "0x1.bb915ebed81c2p-1"
    },
    {
-    "float": "0x1.8d2d960e456adp-1"
+    "float": "0x1.8d2d960e456b8p-1"
    },
    {
-    "float": "0x1.596cc4d0b3069p-1"
+    "float": "0x1.596cc4d0b3077p-1"
    },
    {
-    "float": "0x1.43aa3889512a5p-1"
+    "float": "0x1.43aa3889512a9p-1"
    }
   ],
   "ndarray": "float64",
-  "sha256": "23083c82e3bc7bdb82ab03dc8ec03fd4ce4b6402c502815d1453f39b5e474c5c",
+  "sha256": "5daf2b17c9c3a2786de8b74ef7aef207709dfebd03d3ca279d9e0955314657c8",
   "shape": [
    14400,
    2
@@ -3774,32 +3774,32 @@
  "qr minimum norm": {
   "head": [
    {
-    "float": "0x1.3500c0c36ea78p-2"
+    "float": "0x1.3500c0c36ea72p-2"
    },
    {
-    "float": "0x1.1b189fbd06e05p-3"
+    "float": "0x1.1b189fbd06e09p-3"
    },
    {
-    "float": "0x1.4e87775526656p-2"
+    "float": "0x1.4e877755266d3p-2"
    },
    {
-    "float": "0x1.0f4c267320697p-2"
+    "float": "0x1.0f4c26732071fp-2"
    },
    {
-    "float": "0x1.04e3155c45bb0p-1"
+    "float": "0x1.04e3155c45b56p-1"
    },
    {
-    "float": "0x1.f96abcf8aa9b3p-3"
+    "float": "0x1.f96abcf8aa86ep-3"
    },
    {
-    "float": "0x1.d56183225d388p-2"
+    "float": "0x1.d56183225d311p-2"
    },
    {
-    "float": "0x1.36afffef1f6b5p-2"
+    "float": "0x1.36afffef1f650p-2"
    }
   ],
   "ndarray": "float64",
-  "sha256": "ffa246ac4e7d762f7bc3e6c1a8b7a13199e5f4ea2234f9cb11583ec7e6dad0b8",
+  "sha256": "ae110a863b3dece6e3ac3a383ec068842ab245ebd48ad25ffb8172b9189c4202",
   "shape": [
    17400,
    2

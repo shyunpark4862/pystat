@@ -45,13 +45,13 @@ tolerance = 1.0
 function = "pystat.sparse.factor_solve"
 kind = "qr"
 measure = "||a^H (a x - b)|| / (||a|| (||a|| ||x|| + ||b||) n eps) for tall a (the normal-equation residual of the least-squares solution)"
-tolerance = 1.0
+tolerance = 0.5
 
 [factor_solve_qr_minimum_norm]
 function = "pystat.sparse.factor_solve"
 kind = "qr"
 measure = "||a x - b|| / ((||a|| ||x|| + ||b||) n eps) and ||x - x_mn|| / (||x_mn|| n eps cond) for wide a, x_mn the dense minimum-norm solution"
-tolerance = 1.0
+tolerance = 0.5
 
 [iterative_solve]
 function = "pystat.sparse.iterative_solve"

@@ -85,10 +85,11 @@ struct LuParts {
     static LuParts from_arrays(const std::vector<NDArray>& arrays, DType dtype);
 };
 
-/** Householder vectors, R, the row permutation and the shape of the factored matrix (qr.cpp). */
+/** The fronts of a multifrontal QR: their columns and rows, Householder vectors and rows of R,
+ * and the shape of the factored matrix (qr.cpp). */
 struct QrParts {
-    NDArray Vp, Vi, Vx, beta, Rp, Ri, Rx, pinv;
-    std::int64_t m2 = 0;
+    NDArray front, cols_ptr, cols, rows_ptr, rows, h_ptr, vlen, tau, v_ptr, v, r_ptr, r;
+    std::int64_t m = 0;
     bool transposed = false;
 
     std::vector<NDArray> to_arrays() const;

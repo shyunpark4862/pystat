@@ -214,21 +214,58 @@ Sections are written when their group lands.
   smallest row index among ties). Its column ordering is minimum degree on the implicit pattern
   of aᵀa, with a's rows as the quotient graph's initial elements (COLAMD's idea, sharing the
   elimination core with AMD).
-- **QR** is a left-looking Householder factorization (Davis 2006, chapter 5): R's column k is
-  the reach of column q[k] in the elimination tree of aᴴa, rows are ordered by their leftmost
-  column (empty rows stand in when the structure is rank deficient), and the Householder
-  vectors are kept for applying Qᴴ. A tall or square matrix gives least-squares solutions; a
-  wide one is factored through aᴴ and gives minimum-norm solutions; `transpose=True` solves the
-  other problem with the same factor.
+- **QR** is multifrontal with dense fronts (the scheme of SuiteSparseQR, Davis 2011). The
+  column ordering (COLAMD by default) is postordered along the column elimination tree, the
+  elimination tree of aᴴa; column counts of R (Gilbert, Ng and Peyton in the form for aᴴa) give
+  fundamental supernodes, merged into their parents by CHOLMOD's relaxed amalgamation rule
+  (at most 4, 16, 48 columns with explicit zeros below 80%, 10%, 5% of R's rows, or any width
+  below 5%). Each front holds the rows of a whose leftmost column is one of its pivots and its
+  children's contribution blocks, sorted by leftmost column so that each reflection spans only
+  the rows up to the staircase, and is reduced completely to upper trapezoidal form: its pivot
+  rows are rows of R, the next min(rows, columns) − pivots rows go up as an upper trapezoidal
+  contribution block, the rest are zero. Reflections are I − τ v vᴴ with v₀ = 1 and τ real, so
+  Q is a product of Hermitian reflections. Fronts are reduced in panels of 8 reflections whose
+  block reflector (T from LAPACK larft's recurrence on VᴴV, applied as c −= (V Tᴴ)(Vᴴ c)) runs in
+  pystat's own register-tiled kernels; fronts of 256² entries or more use panels of 32 whose
+  block reflectors run through Accelerate (UT form, gemm and trsm). The analysis fixes every
+  front's place in the factor, so independent subtrees of the small fronts run as parallel
+  tasks (at most 2²² units of work each) and the fronts above them follow serially with
+  Accelerate; every kernel choice depends on the structure only, so the bits do not depend on
+  the thread count. The factor keeps each front's columns, row slots (rows of a carried up the
+  tree), Householder vectors and dense rows of R; a solve applies Qᴴ front by front on the
+  slots and back-substitutes with R front by front. A tall or square matrix gives
+  least-squares solutions; a wide one is factored through aᴴ and gives minimum-norm solutions;
+  `transpose=True` solves the other problem with the same factor. A zero on R's diagonal is
+  exact rank deficiency (structurally missing rows count as zero); the first such column in
+  column order among the parallel subtrees, else among the fronts above, is reported.
+- **QR speed** (bench/cases/sparse.py, 1 and 10 threads, against SuiteSparseQR): see the table
+  below, measured on the convection-diffusion grids of 10² to 200² unknowns and on the same
+  grids stacked on their discrete gradient (about 3n × n least squares). Bound: the 200² grid
+  needs 1.24 GFlop of useful reflection work (4 · span · columns summed over the reflections)
+  and writes 5.5 · 10⁶ factor entries (44 MB); at Accelerate's 420 GFlop/s (dgemm, one thread)
+  and about 100 GB/s that is about 3.5 ms. pystat reaches some 6% of it at one thread: most
+  fronts are too small (median 6 pivots, 60 columns) for BLAS-3 speed, and the ordering takes a
+  quarter of the time.
+
+  | case (grid side 10, 30, 100, 200) | pystat, ms | SPQR / pystat, 1 thread | 10 threads |
+  |---|---|---|---|
+  | factorize qr | 0.051, 0.67, 12.9, 54 | 0.90, 0.99, 1.03, 1.20 (1.03) | 0.94, 0.99, 1.78, 1.86 (1.32) |
+  | factor_solve qr | 0.003, 0.050, 0.76, 3.5 | 7.0, 5.1, 4.9, 4.9 (5.4) | (5.5) |
+  | factorize qr tall | 0.087, 1.5, 29, 136 | 0.86, 1.10, 1.13, 1.36 (1.10) | 0.86, 1.10, 2.05, 2.18 (1.44) |
+  | factor_solve qr tall | 0.008, 0.12, 2.1, 9.4 | 5.8, 5.4, 5.2, 5.5 (5.5) | (5.5) |
+  | least_squares tall | 0.096, 1.6, 31, 145 | 0.88, 1.06, 1.11, 1.31 (1.08) | 0.88, 1.10, 1.84, 2.03 (1.38) |
+
+  Geometric means in parentheses. At 10² unknowns pystat's COLAMD alone takes half the time.
 - `transpose=True` of `factor_solve` and of the one-shot `solve` solves with aᵀ, or aᴴ for complex
   input, as dense `solve` does: LU and ILU run their triangular solves with the conjugated factors,
   QR's two problems are a and aᴴ already, and a Hermitian factorization (Cholesky, LDLᴴ, IC) is its
   own aᴴ. A zero on R's diagonal is a `LinAlgError`.
-- QR applies its reflections one column at a time; a multifrontal QR with dense fronts would
-  change its results only by rounding, inside the contracts.
 - **Comparators** (bench/cases/sparse.py): SuperLU through scipy (`splu`) for LU, and in its
   symmetric mode (minimum degree on a + aᵀ, diagonal pivots) for Cholesky and LDLᵀ, since
-  Accelerate's Sparse Solvers have no widely used Python binding. QR has no benchmark case.
+  Accelerate's Sparse Solvers have no widely used Python binding. QR is compared with
+  SuiteSparseQR 4.3 (Accelerate BLAS) from the pyspqr wheel through its C interface
+  (bench/spqr.py, bench-only): factorization, solve with the kept factor (Qᴴb, then R), and the
+  one-shot backslash for `least_squares`.
 
 ## 8. One-shot solves under the dense names
 

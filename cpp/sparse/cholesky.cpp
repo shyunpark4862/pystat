@@ -27,6 +27,42 @@
 
 namespace pyst::sparse {
 
+namespace detail {
+
+std::vector<std::int32_t> postorder(const std::vector<std::int64_t>& parent) {
+    auto n = static_cast<std::int64_t>(parent.size());
+    std::vector<std::int64_t> head(u(n), -1), next(u(n), -1);
+    for (std::int64_t j = n - 1; j >= 0; --j) {
+        if (parent[u(j)] >= 0) {
+            next[u(j)] = head[u(parent[u(j)])];
+            head[u(parent[u(j)])] = j;
+        }
+    }
+    std::vector<std::int32_t> post;
+    post.reserve(u(n));
+    std::vector<std::int64_t> stack;
+    for (std::int64_t root = 0; root < n; ++root) {
+        if (parent[u(root)] != -1) {
+            continue;
+        }
+        stack.push_back(root);
+        while (!stack.empty()) {
+            std::int64_t x = stack.back();
+            if (head[u(x)] >= 0) {
+                std::int64_t c = head[u(x)];
+                head[u(x)] = next[u(c)];
+                stack.push_back(c);
+            } else {
+                stack.pop_back();
+                post.push_back(static_cast<std::int32_t>(x));
+            }
+        }
+    }
+    return post;
+}
+
+} // namespace detail
+
 namespace {
 
 using namespace detail;
@@ -111,39 +147,6 @@ std::vector<std::int64_t> etree(const Graph& g) {
         }
     }
     return parent;
-}
-
-/** A postorder of the forest (children in increasing order). */
-std::vector<std::int32_t> postorder(const std::vector<std::int64_t>& parent) {
-    auto n = static_cast<std::int64_t>(parent.size());
-    std::vector<std::int64_t> head(u(n), -1), next(u(n), -1);
-    for (std::int64_t j = n - 1; j >= 0; --j) {
-        if (parent[u(j)] >= 0) {
-            next[u(j)] = head[u(parent[u(j)])];
-            head[u(parent[u(j)])] = j;
-        }
-    }
-    std::vector<std::int32_t> post;
-    post.reserve(u(n));
-    std::vector<std::int64_t> stack;
-    for (std::int64_t root = 0; root < n; ++root) {
-        if (parent[u(root)] != -1) {
-            continue;
-        }
-        stack.push_back(root);
-        while (!stack.empty()) {
-            std::int64_t x = stack.back();
-            if (head[u(x)] >= 0) {
-                std::int64_t c = head[u(x)];
-                head[u(x)] = next[u(c)];
-                stack.push_back(c);
-            } else {
-                stack.pop_back();
-                post.push_back(static_cast<std::int32_t>(x));
-            }
-        }
-    }
-    return post;
 }
 
 std::vector<std::int32_t> inverse(const std::vector<std::int32_t>& perm) {

@@ -34,5 +34,5 @@ parity is the target. Each design note states its module's ratios.
 
 - Large-matrix decompositions that share the comparators' LAPACK routines (`qr`, `svd`, `eig`,
   `eig_tridiagonal`, `schur`, `sqrtm`) are 1.02 to 1.23 times faster: no clear margin.
-- Sparse QR applies its Householder reflections one column at a time and has no benchmark case;
-  a multifrontal QR with dense fronts is the remedy.
+- Sparse QR at about 100 unknowns is 0.86 to 0.94 of SuiteSparseQR's speed (the sweeps pass
+  overall): pystat's COLAMD takes half of that time; a faster minimum degree core is the remedy.

@@ -26,7 +26,8 @@ list records what was decided.
 - `factorize` returns `pyst.sparse.results.Factor`, a result object without methods (new general rule in
   conventions section 7); orderings "default", "amd", "colamd", "natural" (no nested dissection in
   v1); LDLᵀ uses delayed Bunch–Kaufman pivoting; speed comparators are scipy's SuperLU, in symmetric
-  mode for Cholesky and LDLᵀ; QR has no comparator.
+  mode for Cholesky and LDLᵀ, SuiteSparseQR (pyspqr wheel, C interface, bench-only) for QR;
+  QR is multifrontal with dense fronts, bit-identical across thread counts.
 - Iterative methods: ‖r‖ ≤ max(rtol ‖b‖, atol) with rtol = √ε of the dtype, atol = 0 and
   max_iter = max(1000, 10 n) by default; non-convergence returns converged=False with a
   ConvergenceWarning; results are the NamedTuple pyst.sparse.results.IterativeResult(x,

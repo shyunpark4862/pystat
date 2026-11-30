@@ -38,6 +38,10 @@ public:
  * (conventions section 7). */
 void check_finite(const NDArray& values, const char* function);
 
+/** A postorder of the forest given by parent (-1 at the roots), children in increasing order:
+ * post[k] is the k-th node. */
+std::vector<std::int32_t> postorder(const std::vector<std::int64_t>& parent);
+
 /** The multifrontal LDL^H factorization of out.symbolic's matrix `a` into out's arrays. */
 void ldlt_numeric(Factor& out, const SparseMatrix& a, const char* function);
 
@@ -73,10 +77,11 @@ void lu_logdet(const Factor& f, double& logabs, std::complex<double>& phase);
 /** Stored entries of L and U. */
 std::int64_t lu_nnz(const Factor& f);
 
-/** The column ordering of a QR factorization of a (or of a^H when a is wide). */
+/** The column ordering of a QR factorization of a (or of a^H when a is wide), postordered along
+ * the column elimination tree. */
 std::vector<std::int32_t> qr_ordering(const SparseMatrix& a, const std::string& ordering);
 
-/** Householder QR of a (tall or square) or a^H (wide). */
+/** Multifrontal Householder QR of a (tall or square) or a^H (wide). */
 void qr_numeric(Factor& out, const SparseMatrix& a, const char* function);
 
 /** The least-squares or minimum-norm solution of a x = b (a^H x = b), in dtype d. */
@@ -85,7 +90,7 @@ NDArray qr_solve(const Factor& f, const NDArray& b, DType d, bool transpose);
 /** log|det| and the phase of det for a square factored matrix. */
 void qr_logdet(const Factor& f, double& logabs, std::complex<double>& phase);
 
-/** Stored entries of V and R. */
+/** Stored entries of the Householder vectors and of R. */
 std::int64_t qr_nnz(const Factor& f);
 
 /** ILU(0) or IC(0) of a (out.kind IncompleteLu or IncompleteCholesky). */

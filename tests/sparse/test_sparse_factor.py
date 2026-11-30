@@ -361,6 +361,37 @@ def test_qr_complex_and_errors():
         S.factor_solve(f, pyst.asarray(np.ones(40)))
 
 
+def test_qr_many_fronts():
+    # A grid large enough for parallel subtrees, tiled panels and Accelerate fronts: least
+    # squares, minimum norm and a structurally missing column.
+    k = 60
+    one = ss.diags([-np.ones(k - 1), 4 * np.ones(k), -1.3 * np.ones(k - 1)], [-1, 0, 1])
+    grid = (ss.kron(one, ss.eye(k)) + ss.kron(ss.eye(k), one)).tocsc()
+    tall = ss.vstack([grid, ss.eye(k * k)]).tocsc()
+    rng = np.random.default_rng(31)
+    b = rng.standard_normal(tall.shape[0])
+    f = S.factorize(to_pyst(tall), kind="qr")
+    x = S.factor_solve(f, pyst.asarray(b)).to_numpy()
+    normal = tall.T @ (tall @ x - b)
+    assert np.linalg.norm(normal) <= 1e-12 * np.linalg.norm(tall.T @ b)
+    c = rng.standard_normal(k * k)
+    y = S.factor_solve(f, pyst.asarray(c), transpose=True).to_numpy()
+    assert np.allclose(tall.T @ y, c, atol=1e-10)
+    assert np.allclose(y, np.linalg.lstsq(tall.T.toarray(), c, rcond=None)[0], atol=1e-10)
+    for threads in (1, 3):
+        before = pyst.get_num_threads()
+        pyst.set_num_threads(threads)
+        try:
+            g = S.factorize(to_pyst(tall), kind="qr")
+        finally:
+            pyst.set_num_threads(before)
+        assert np.array_equal(S.factor_solve(g, pyst.asarray(b)).to_numpy(), x)
+    missing = grid.tolil()
+    missing[:, 7] = 0
+    with pytest.raises(pyst.LinAlgError, match="column 7 depends"):
+        S.factorize(to_pyst(ss.csc_matrix(missing)), kind="qr")
+
+
 @pytest.mark.parametrize("kind", ["cholesky", "ldlt", "lu", "qr"])
 def test_empty_matrix(kind):
     e = S.from_dense(pyst.zeros((0, 0)))
