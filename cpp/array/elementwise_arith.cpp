@@ -491,7 +491,7 @@ const BinaryLoop* arithmetic_for(Binary op) {
         case Binary::Multiply:
             return &kBinaryLoop<C, C, Multiply, 2>;
         case Binary::TrueDivide:
-            return &kBinaryLoop<C, C, TrueDivide, 32>;
+            return &kBinaryLoop<C, C, TrueDivide, 8>;
         case Binary::Power:
             return &kBinaryLoop<C, C, Power, 128>;
         default:
