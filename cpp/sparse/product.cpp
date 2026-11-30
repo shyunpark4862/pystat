@@ -127,15 +127,33 @@ void csc_times(const SparseMatrix& a, const C* v, const C* x, std::int64_t k, C*
     std::int64_t size = a.rows * k;
     std::vector<std::int64_t> bounds = scatter_blocks(p, a.cols, size);
     std::int64_t blocks = static_cast<std::int64_t>(bounds.size()) - 1;
-    // Uninitialized storage, each block clears its own buffer in parallel.
-    auto storage = std::make_unique<std::byte[]>(
-        static_cast<std::size_t>(std::max<std::int64_t>(blocks, 1) * size) * sizeof(C));
-    C* buf = reinterpret_cast<C*>(storage.get());
+    if (blocks == 0) {
+        std::fill(y, y + size, C{});
+        return;
+    }
+    // Uninitialized storage, each block clears its own buffer in parallel. A single block
+    // accumulates into y itself: its sums start from +0.0, as y's would.
+    std::unique_ptr<std::byte[]> storage;
+    if (blocks > 1) {
+        storage =
+            std::make_unique<std::byte[]>(static_cast<std::size_t>(blocks * size) * sizeof(C));
+    }
+    C* buf = blocks > 1 ? reinterpret_cast<C*>(storage.get()) : y;
     parallel_for(blocks, [&](std::int64_t b) {
         C* r = buf + b * size;
         std::fill(r, r + size, C{});
-        for (std::int64_t j = bounds[static_cast<std::size_t>(b)];
-             j < bounds[static_cast<std::size_t>(b + 1)]; ++j) {
+        std::int64_t first = bounds[static_cast<std::size_t>(b)];
+        std::int64_t last = bounds[static_cast<std::size_t>(b + 1)];
+        if (k == 1) {
+            for (std::int64_t j = first; j < last; ++j) {
+                C xj = x[j];
+                for (std::int64_t t = p[j]; t < p[j + 1]; ++t) {
+                    r[ix[t]] = madd(r[ix[t]], v[t], xj);
+                }
+            }
+            return;
+        }
+        for (std::int64_t j = first; j < last; ++j) {
             const C* xj = x + j * k;
             for (std::int64_t t = p[j]; t < p[j + 1]; ++t) {
                 C* out = r + static_cast<std::int64_t>(ix[t]) * k;
@@ -145,6 +163,9 @@ void csc_times(const SparseMatrix& a, const C* v, const C* x, std::int64_t k, C*
             }
         }
     });
+    if (blocks <= 1) {
+        return;
+    }
     parallel_lines(size, size * blocks, [&](std::int64_t e) {
         C s{};
         for (std::int64_t b = 0; b < blocks; ++b) {

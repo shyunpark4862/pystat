@@ -767,7 +767,9 @@ std::optional<NDArray> whole_extreme(const SparseMatrix& a, bool largest, NanPol
             block_extreme(v, b * kBlockElements, std::min(n, (b + 1) * kBlockElements), largest,
                           nan == NanPolicy::Omit);
     };
-    if (n < kSerialElements) {
+    // The vectorized comparisons take about 0.1 ns per value, so waking the pool (some 10 us)
+    // pays only from about 2^18 values.
+    if (n < 8 * kSerialElements) {
         for (std::int64_t b = 0; b < blocks; ++b) {
             run(b);
         }
