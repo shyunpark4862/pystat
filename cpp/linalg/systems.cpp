@@ -338,6 +338,71 @@ bool triangle_finite(const T* w, std::int64_t n, bool upper) {
 
 constexpr const char* kDependent = "check for linearly dependent rows or columns";
 
+/**
+ * The largest column sum (`columns`) or row sum of the magnitudes of a column-major n x n matrix,
+ * in memory order with independent accumulators; nan when an entry is not finite (or a sum
+ * overflows), so that the norm doubles as the finiteness check of the matrix. A complex
+ * magnitude is √(re² + im²), without hypot's scaling (several times faster): the caller
+ * recomputes the norm when this overflows on finite input.
+ */
+template <class T>
+double general_norm(const T* w, std::int64_t n, bool columns) {
+    using R = Real<T>;
+    auto mag = [](T x) {
+        if constexpr (is_complex_v<T>) {
+            return std::sqrt(std::norm(x));
+        } else {
+            return std::abs(x);
+        }
+    };
+    auto sums = row_sums<R>(n);
+    std::fill_n(sums.data(), std::max<std::int64_t>(n, 1), R(0));
+    for (std::int64_t j = 0; j < n; ++j) {
+        const T* col = w + j * n;
+        if (columns) {
+            R acc[8] = {};
+            std::int64_t i = 0;
+            for (; i + 8 <= n; i += 8) {
+                for (int l = 0; l < 8; ++l) {
+                    acc[l] += mag(col[i + l]);
+                }
+            }
+            R s = ((acc[0] + acc[1]) + (acc[2] + acc[3])) + ((acc[4] + acc[5]) + (acc[6] + acc[7]));
+            for (; i < n; ++i) {
+                s += mag(col[i]);
+            }
+            sums[static_cast<std::size_t>(j)] = s;
+        } else {
+            for (std::int64_t i = 0; i < n; ++i) {
+                sums[static_cast<std::size_t>(i)] += mag(col[i]);
+            }
+        }
+    }
+    double best = 0;
+    for (std::int64_t i = 0; i < n; ++i) {
+        auto v = static_cast<double>(sums[static_cast<std::size_t>(i)]);
+        if (!(v <= std::numeric_limits<double>::max())) {
+            return std::numeric_limits<double>::quiet_NaN();
+        }
+        best = std::max(best, v);
+    }
+    return best;
+}
+
+/**
+ * The columns of a block of k right-hand sides of order m, padded with zero columns to 8 where
+ * Accelerate's triangular solves take their faster path from 8 columns on: always for float64
+ * (three times faster at n = 1000), from order 512 for float32 and complex128, never for
+ * complex64 (measured with getrs; below those orders 8 columns cost more than 3, by 2.5 times
+ * for complex128 at n = 64).
+ */
+template <class T>
+Int padded_columns(std::int64_t m, std::int64_t k) {
+    bool pad = std::is_same_v<T, double> ||
+               ((std::is_same_v<T, float> || std::is_same_v<T, std::complex<double>>) && m >= 512);
+    return static_cast<Int>(pad ? std::max<std::int64_t>(k, 8) : k);
+}
+
 /** From this order on, positive definite solves factor the upper triangle of F = aᵀ in place
  * (faster than the transposed copy and the lower factor from about n = 1500, measured). */
 constexpr std::int64_t kUpperCholeskyOrder = 1024;
@@ -369,8 +434,8 @@ void solve_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_
     std::int64_t size = m * cols_all;
     bool whole = structure == Structure::General;
     bool triangular = structure == Structure::Lower || structure == Structure::Upper;
-    // Triangular solves check their triangle themselves.
-    if (!triangular && !(whole ? all_finite(src, m * m) : triangle_finite(src, m, true))) {
+    // Triangular solves check their triangle themselves, general ones with their norm.
+    if (!triangular && !whole && !triangle_finite(src, m, true)) {
         fail_not_finite(name, t, count);
     }
     auto finish = [&](bool, bool, double anorm, auto exact) {
@@ -379,27 +444,35 @@ void solve_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_
     };
     switch (structure) {
     case Structure::General: {
+        // wa holds F = aᵀ, the C-order a read column-major; `along` says whether the system is
+        // solved with F (aᵀ x = b) or with Fᵀ.
         load_transposed(a, t, m, wa);
-        // The 1-norm of the operator solved with: the infinity norm (Fᵀ) or the 1-norm (F) of F.
-        double anorm = static_cast<double>(transpose ? norm1(wa, m, false) : norm_inf(wa, m));
-        Int info = lapack::getrf<T>(m, m, wa.data(), m, ipiv.data());
-        if (info > 0) {
+        bool along = transpose;
+        // The 1-norm of the operator solved with: the 1-norm of the matrix in wa or of its
+        // transpose (its infinity norm). It is nan for non-finite input, which must be caught
+        // before the factorization.
+        double anorm = general_norm(wa.data(), m, along);
+        if (std::isnan(anorm)) {
             if (!all_finite(src, m * m)) {
                 fail_not_finite(name, t, count);
             }
+            anorm = static_cast<double>(along ? norm1(wa, m, false) : norm_inf(wa, m));
+        }
+        Int info = lapack::getrf<T>(m, m, wa.data(), m, ipiv.data());
+        if (info > 0) {
             fail_zero_pivot(name, t, count, "U", info, kDependent);
         }
+        // aᴴ x = b is F conj(x) = conj(b).
         bool flip = transpose && complex;
         if (flip) {
             conjugate(wb.data(), size);
         }
-        lapack::getrs<T>(transpose ? 'N' : 'T', m, cols_all, wa.data(), m, ipiv.data(), wb.data(),
-                         m);
+        lapack::getrs<T>(along ? 'N' : 'T', m, cols_all, wa.data(), m, ipiv.data(), wb.data(), m);
         if (flip) {
             conjugate(wb.data(), size);
         }
         finish(false, true, anorm, [&] {
-            return lapack::gecon<T>(transpose ? '1' : 'I', m, wa.data(), m,
+            return lapack::gecon<T>(along ? '1' : 'I', m, wa.data(), m,
                                     static_cast<Real<T>>(anorm));
         });
         return;
@@ -633,9 +706,7 @@ NDArray solve(const NDArray& a_in, const NDArray& b_in, Structure structure, boo
         return finish_rhs(out, batch, m, vector);
     }
     visit_float(d, [&]<class T>() {
-        // Accelerate's triangular solves take a much faster path from 8 right-hand sides on
-        // (three times faster at n = 1000), so the probes are padded with zero columns to 8.
-        Int cols_all = std::max<Int>(k + 2, 8);
+        Int cols_all = padded_columns<T>(m, k + 2);
         // The block size follows the larger side: Accelerate may thread a solve with many
         // right-hand sides, which must then not run inside a parallel batch.
         for_each_matrix(count, std::max(m, k), conditioning,
@@ -883,9 +954,7 @@ NDArray lu_solve(const NDArray& lu_in, const NDArray& perm_in, const NDArray& b_
     }
     visit_float(d, [&]<class T>() {
         for_each_matrix(count, std::max(m, k), [&](std::int64_t lo, std::int64_t hi) {
-            // Zero columns pad the right-hand sides to 8, where Accelerate's triangular solves
-            // take their faster path (as in solve).
-            Int kp = std::max<Int>(k, 8);
+            Int kp = padded_columns<T>(m, k);
             std::vector<T> wb;
             std::vector<T> wx(static_cast<std::size_t>(m * kp), T(0));
             std::vector<char> seen(static_cast<std::size_t>(m));

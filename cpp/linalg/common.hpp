@@ -150,18 +150,6 @@ inline Shape with_core(Shape batch, std::initializer_list<std::int64_t> core) {
     return batch;
 }
 
-/** A C-contiguous copy of `x` broadcast to `shape` in dtype `d` (no copy when already so). */
-inline NDArray contiguous(const NDArray& x, const Shape& shape, DType d) {
-    NDArray view = x.with_geometry(x.offset(), shape, broadcast_strides(x, shape));
-    if (view.dtype() == d && view.c_contiguous() && view.shape() == x.shape()) {
-        return view;
-    }
-    WarningFlags ignored;
-    NDArray out = NDArray::allocate(d, shape);
-    cast_into(view, out, ignored);
-    return out;
-}
-
 /** Matrices with more elements than this are transposed by several threads. */
 inline constexpr std::int64_t kParallelTransposeElements = std::int64_t{1} << 18;
 
@@ -236,6 +224,51 @@ void transpose_copy(const T* src, std::int64_t rows_, std::int64_t cols_, std::i
     for (std::int64_t p = 0; p < panels; ++p) {
         panel(p);
     }
+}
+
+/**
+ * A C-contiguous copy of `x` broadcast to `shape` in dtype `d` (no copy when already so). A stack
+ * of F-order matrices of dtype `d` (a transposed view, the matrices in C order of the batch) is
+ * copied by the tiled transpose, several times faster than the strided cast.
+ */
+inline NDArray contiguous(const NDArray& x, const Shape& shape, DType d) {
+    NDArray view = x.with_geometry(x.offset(), shape, broadcast_strides(x, shape));
+    if (view.dtype() == d && view.c_contiguous() && view.shape() == x.shape()) {
+        return view;
+    }
+    NDArray out = NDArray::allocate(d, shape);
+    int nd = x.ndim();
+    bool floating = d == DType::Float32 || d == DType::Float64 || d == DType::Complex64 ||
+                    d == DType::Complex128;
+    if (floating && x.dtype() == d && nd >= 2 && x.shape() == shape) {
+        std::int64_t item = info(d).itemsize;
+        std::int64_t m = shape[static_cast<std::size_t>(nd - 2)];
+        std::int64_t n = shape[static_cast<std::size_t>(nd - 1)];
+        const Shape& st = x.strides();
+        bool f_order = m > 1 && n > 1 && st[static_cast<std::size_t>(nd - 2)] == item &&
+                       st[static_cast<std::size_t>(nd - 1)] == m * item;
+        std::int64_t count = 1;
+        std::int64_t step = m * n * item;
+        for (int i = nd - 3; i >= 0 && f_order; --i) {
+            auto k = static_cast<std::size_t>(i);
+            f_order = shape[k] == 1 || st[k] == step * count;
+            count *= shape[k];
+        }
+        if (f_order) {
+            visit_float(d, [&]<class T>() {
+                // Matrix t read row-major is its transpose, n x m.
+                const T* src = reinterpret_cast<const T*>(x.data());
+                T* dst = reinterpret_cast<T*>(out.data());
+                for (std::int64_t t = 0; t < count; ++t) {
+                    transpose_copy(src + t * m * n, n, m, m, dst + t * m * n, n);
+                }
+            });
+            return out;
+        }
+    }
+    WarningFlags ignored;
+    cast_into(view, out, ignored);
+    return out;
 }
 
 /** Matrix t of a C-contiguous stack of m x n matrices, copied to a column-major buffer. */
