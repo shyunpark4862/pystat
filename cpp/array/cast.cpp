@@ -484,6 +484,23 @@ void store_value(char* p, T v) {
     std::memcpy(p, &v, sizeof(T));
 }
 
+/**
+ * Store integer `w`, read when `ok`, as an element of the integer dtype `to`; returns false when
+ * it was not read or does not fit (0 is stored then).
+ */
+bool store_integer(std::int64_t w, bool ok, DType to, char* out) {
+    if (to == DType::UInt8) {
+        ok = ok && w >= 0 && w <= 255;
+        store_value(out, static_cast<std::uint8_t>(ok ? w : 0));
+    } else if (to == DType::Int32) {
+        ok = ok && std::in_range<std::int32_t>(w);
+        store_value(out, static_cast<std::int32_t>(ok ? w : 0));
+    } else {
+        store_value(out, ok ? w : std::int64_t{0});
+    }
+    return ok;
+}
+
 /** Parse one string into an element of `to`; returns false when the text was unreadable. */
 bool parse_into(std::string_view text, DType to, char* out) {
     switch (to) {
@@ -497,18 +514,7 @@ bool parse_into(std::string_view text, DType to, char* out) {
     case DType::Int32:
     case DType::Int64: {
         auto v = parse_integer(text);
-        std::int64_t w = v.value_or(0);
-        bool ok = v.has_value();
-        if (to == DType::UInt8) {
-            ok = ok && w >= 0 && w <= 255;
-            store_value(out, static_cast<std::uint8_t>(ok ? w : 0));
-        } else if (to == DType::Int32) {
-            ok = ok && std::in_range<std::int32_t>(w);
-            store_value(out, static_cast<std::int32_t>(ok ? w : 0));
-        } else {
-            store_value(out, ok ? w : std::int64_t{0});
-        }
-        return ok;
+        return store_integer(v.value_or(0), v.has_value(), to, out);
     }
     case DType::Float32:
     case DType::Float64: {
@@ -620,15 +626,41 @@ void string_cast_into(const NDArray& source, const NDArray& target, WarningFlags
     }
     const StringHeap* heap = source.strings().get();
     std::vector<std::int64_t> failed(static_cast<std::size_t>(blocks), 0);
+    DType to = target.dtype();
+    bool integral = to == DType::Int64 || to == DType::Int32 || to == DType::UInt8;
     strided_loop<2>(
         target.shape(), base, strides,
         [&](std::int64_t block, std::array<char*, 2> p, std::array<std::int64_t, 2> s,
             std::int64_t n) {
+            // Locals, so that the stores of the results do not reload them.
+            const char* from = p[1];
+            char* to_bytes = p[0];
+            const std::int64_t from_step = s[1], to_step = s[0];
+            const DType type = to;
+            const bool whole = integral;
+            const bool real = to == DType::Float64 || to == DType::Float32;
             std::int64_t bad = 0;
             for (std::int64_t i = 0; i < n; ++i) {
-                StringElement e;
-                std::memcpy(&e, p[1] + i * s[1], sizeof(e));
-                bad += parse_into(string_of(e, heap), target.dtype(), p[0] + i * s[0]) ? 0 : 1;
+                // The element is read in place: an inline string has 12 readable bytes there, a
+                // heap string more than 12, as parse_short_integer needs.
+                const auto* e = reinterpret_cast<const StringElement*>(from + i * from_step);
+                std::string_view text = string_of(*e, heap);
+                char* out = to_bytes + i * to_step;
+                if (std::int64_t v = 0;
+                    whole && detail::parse_short_integer(text.data(), text.size(), v)) {
+                    bad += store_integer(v, true, type, out) ? 0 : 1;
+                    continue;
+                }
+                // Plain decimals, as parse_real reads them first.
+                if (double d = 0; real && detail::parse_decimal(text, d)) {
+                    if (type == DType::Float64) {
+                        store_value(out, d);
+                    } else {
+                        store_value(out, static_cast<float>(d));
+                    }
+                    continue;
+                }
+                bad += parse_into(text, type, out) ? 0 : 1;
             }
             failed[static_cast<std::size_t>(block)] += bad;
         },

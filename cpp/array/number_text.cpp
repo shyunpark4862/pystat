@@ -82,26 +82,6 @@ inline bool is_digit(char c) {
     return static_cast<unsigned char>(c - '0') < 10;
 }
 
-/** Whether the 8 bytes of `v` are all ASCII digits. */
-inline bool eight_digits(std::uint64_t v) {
-    return ((v & 0xF0F0F0F0F0F0F0F0ULL) |
-            (((v + 0x0606060606060606ULL) & 0xF0F0F0F0F0F0F0F0ULL) >> 4)) == 0x3333333333333333ULL;
-}
-
-/**
- * The value of 8 ASCII digits in `v` (first digit in the low byte), by three multiplications
- * that combine pairs, then quadruples (D. Lemire, "Number Parsing at a Gigabyte per Second",
- * 2021, section 7).
- */
-inline std::uint64_t eight_digit_value(std::uint64_t v) {
-    constexpr std::uint64_t kMask = 0x000000FF000000FFULL;
-    constexpr std::uint64_t kMul1 = 100 + (1000000ULL << 32);
-    constexpr std::uint64_t kMul2 = 1 + (10000ULL << 32);
-    v -= 0x3030303030303030ULL;
-    v = (v * 10) + (v >> 8);
-    return (((v & kMask) * kMul1) + (((v >> 16) & kMask) * kMul2)) >> 32;
-}
-
 /**
  * Add the decimal figures at p to w, skipping leading zeros while w has none yet; stops at the
  * first other byte. Returns false when more than 19 significant figures occur.

@@ -155,6 +155,31 @@ def test_comparisons_of_many_strings():
     ]
 
 
+def test_integer_text_reads_as_python_int():
+    rng = np.random.default_rng(6)
+    texts = [str(v) for v in rng.integers(-(10**18), 10**18, 3000).tolist()]
+    for n in range(1, 21):
+        texts += ["9" * n, "-" + "9" * n, "+" + "0" * n + "7", "1" * n + "x", "x" + "1" * n]
+    texts += ["", "-", "+", "+-5", " 12", "12 ", "1_000", "١٢", "9223372036854775807"]
+    texts += ["-9223372036854775808", "9223372036854775808", "00000000000000000000000000001"]
+
+    def expected(t):
+        body = t.strip()
+        body = body[1:] if body.startswith("+") else body
+        digits = body[1:] if body.startswith("-") else body
+        if not digits or not all("0" <= c <= "9" for c in digits):
+            return 0
+        v = int(body)
+        return v if -(2**63) <= v < 2**63 else 0
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        got = pyst.array(texts).astype(pyst.int64)
+        small = pyst.array(texts).astype(pyst.int32)
+    assert values(got) == [expected(t) for t in texts]
+    assert values(small) == [v if -(2**31) <= v < 2**31 else 0 for v in map(expected, texts)]
+
+
 def test_decimal_text_reads_correctly_rounded():
     rng = np.random.default_rng(4)
     texts = [repr(v) for v in rng.uniform(-1e6, 1e6, 2000).tolist()]

@@ -192,4 +192,54 @@ std::size_t format_real(F value, char* out) {
  */
 bool parse_decimal(std::string_view text, double& value);
 
+/** Whether the 8 bytes of `v` are all ASCII digits. */
+inline bool eight_digits(std::uint64_t v) {
+    return ((v & 0xF0F0F0F0F0F0F0F0ULL) |
+            (((v + 0x0606060606060606ULL) & 0xF0F0F0F0F0F0F0F0ULL) >> 4)) == 0x3333333333333333ULL;
+}
+
+/**
+ * The value of 8 ASCII digits in `v` (first digit in the low byte), by three multiplications
+ * that combine pairs, then quadruples (D. Lemire, "Number Parsing at a Gigabyte per Second",
+ * 2021, section 7).
+ */
+inline std::uint64_t eight_digit_value(std::uint64_t v) {
+    constexpr std::uint64_t kMask = 0x000000FF000000FFULL;
+    constexpr std::uint64_t kMul1 = 100 + (1000000ULL << 32);
+    constexpr std::uint64_t kMul2 = 1 + (10000ULL << 32);
+    v -= 0x3030303030303030ULL;
+    v = (v * 10) + (v >> 8);
+    return (((v & kMask) * kMul1) + (((v >> 16) & kMask) * kMul2)) >> 32;
+}
+
+/**
+ * Read the `n` bytes at `p` as [+-]digits with 1 to 18 digits, the value std::from_chars gives.
+ * Returns false for any other text, which callers then read the general way. The bytes
+ * p[0, max(n, 9)) must be readable: the figures are read in groups of eight from the end, the
+ * first group, with what is left, from the 8 bytes after the sign moved behind '0's.
+ */
+inline bool parse_short_integer(const char* p, std::size_t n, std::int64_t& value) {
+    std::size_t skip = n > 0 && (p[0] == '-' || p[0] == '+') ? 1 : 0;
+    std::size_t m = n - skip;
+    if (m == 0 || m > 18) {
+        return false;
+    }
+    const char* d = p + skip;
+    std::size_t head = (m - 1) % 8 + 1;
+    std::uint64_t g;
+    std::memcpy(&g, d, 8);
+    auto shift = static_cast<unsigned>(8 * (8 - head));
+    g = (g << shift) | (0x3030303030303030ULL & ((std::uint64_t{1} << shift) - 1));
+    bool ok = eight_digits(g);
+    std::uint64_t x = eight_digit_value(g);
+    for (std::size_t at = head; at < m; at += 8) {
+        std::memcpy(&g, d + at, 8);
+        ok = ok && eight_digits(g);
+        x = x * 100000000 + eight_digit_value(g);
+    }
+    // Negated as unsigned: x is below 10^18 when ok, any value otherwise.
+    value = static_cast<std::int64_t>(p[0] == '-' ? 0 - x : x);
+    return ok;
+}
+
 } // namespace pyst::detail
