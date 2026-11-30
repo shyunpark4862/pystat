@@ -554,3 +554,43 @@ def test_isin_against_reference(dtype):
         if a.dtype.kind == "f":
             want |= np.isnan(a) & np.isnan(b).any()
         assert np.array_equal(got, want)
+
+
+def _stable_sorted(a, descending):
+    """The stable sort of the conventions: nan last in input order, zeros of either sign equal."""
+    if a.dtype.kind == "f":
+        nan = np.isnan(a)
+        rest = a[~nan]
+        order = np.argsort(-rest if descending else rest, kind="stable")
+        return np.concatenate([rest[order], a[nan]])
+    key = a.astype(np.int64)
+    return a[np.argsort(-key if descending else key, kind="stable")]
+
+
+@pytest.mark.parametrize("threads", [1, 3, 10])
+@pytest.mark.parametrize("n", [2, 300, 5000, 300000])
+@pytest.mark.parametrize("dtype", ["float64", "float32", "int64", "uint8", "bool"])
+def test_sort_of_ordered_and_few_distinct_data(threads, n, dtype):
+    rng = np.random.default_rng(11)
+    few = rng.integers(-5, 6, n).astype(dtype)
+    data = {"few": few, "sorted": np.sort(few), "reversed": np.sort(few)[::-1].copy()}
+    if dtype.startswith("float"):
+        signed = few.copy()
+        zeros = signed == 0
+        signed[zeros] = np.where(rng.random(n) < 0.5, -0.0, 0.0)[zeros]
+        data["signed zeros"] = signed
+        data["sorted signed zeros"] = np.sort(signed)
+        data["reversed signed zeros"] = np.sort(signed)[::-1].copy()
+        with_nan = signed.copy()
+        with_nan[rng.random(n) < 0.05] = np.nan
+        data["with nan"] = with_nan
+    before = pyst.get_num_threads()
+    pyst.set_num_threads(threads)
+    try:
+        for name, a in data.items():
+            for descending in (False, True):
+                got = pyst.sort(pyst.asarray(a).copy(), descending=descending).to_numpy()
+                want = _stable_sorted(a, descending)
+                assert got.view(np.uint8).tolist() == want.view(np.uint8).tolist(), name
+    finally:
+        pyst.set_num_threads(before)

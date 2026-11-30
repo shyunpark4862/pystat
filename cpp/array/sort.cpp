@@ -10,6 +10,11 @@
  * first, each pass a stable counting scatter; a pass whose byte is the same in every key is
  * skipped. Large inputs count and scatter fixed blocks in parallel, with each block's offsets per
  * bucket taken in block order, which yields the same sorted sequence as the serial pass.
+ *
+ * Two cheaper paths come first. Values already in order, either way, are kept or reversed after
+ * one check that stops at the first chunk out of order. Keys that take at most a hundred-odd
+ * values are counted in a small hash table and written as runs, which stops at the first key
+ * beyond that number.
  */
 
 #include "array/sort.hpp"
@@ -154,7 +159,8 @@ void radix_serial(K* k, K* kt, std::int64_t* v, std::int64_t* vt, std::int64_t n
 template <class K, bool Pairs>
 void radix_parallel(K* k, K* kt, std::int64_t* v, std::int64_t* vt, std::int64_t n) {
     constexpr int kPasses = sizeof(K);
-    const std::int64_t blocks = (n + kSortBlock - 1) / kSortBlock;
+    constexpr std::int64_t block = kSortBlock;
+    const std::int64_t blocks = (n + block - 1) / block;
     std::vector<std::array<std::int64_t, 256>> count(static_cast<std::size_t>(blocks));
     K* src = k;
     K* dst = kt;
@@ -164,8 +170,8 @@ void radix_parallel(K* k, K* kt, std::int64_t* v, std::int64_t* vt, std::int64_t
         parallel_for(blocks, [&](std::int64_t b) {
             auto& c = count[static_cast<std::size_t>(b)];
             c.fill(0);
-            const std::int64_t last = std::min(n, (b + 1) * kSortBlock);
-            for (std::int64_t i = b * kSortBlock; i < last; ++i) {
+            const std::int64_t last = std::min(n, (b + 1) * block);
+            for (std::int64_t i = b * block; i < last; ++i) {
                 ++c[digit(src[i], d)];
             }
         });
@@ -187,8 +193,8 @@ void radix_parallel(K* k, K* kt, std::int64_t* v, std::int64_t* vt, std::int64_t
         }
         parallel_for(blocks, [&](std::int64_t b) {
             auto& offset = count[static_cast<std::size_t>(b)];
-            const std::int64_t last = std::min(n, (b + 1) * kSortBlock);
-            for (std::int64_t i = b * kSortBlock; i < last; ++i) {
+            const std::int64_t last = std::min(n, (b + 1) * block);
+            for (std::int64_t i = b * block; i < last; ++i) {
                 const K x = src[i];
                 const std::int64_t p = offset[digit(x, d)]++;
                 dst[p] = x;
@@ -202,8 +208,8 @@ void radix_parallel(K* k, K* kt, std::int64_t* v, std::int64_t* vt, std::int64_t
     }
     if (src != k) {
         parallel_for(blocks, [&](std::int64_t b) {
-            const std::int64_t first_key = b * kSortBlock;
-            const std::int64_t count_here = std::min(n, first_key + kSortBlock) - first_key;
+            const std::int64_t first_key = b * block;
+            const std::int64_t count_here = std::min(n, first_key + block) - first_key;
             std::memcpy(k + first_key, src + first_key,
                         static_cast<std::size_t>(count_here) * sizeof(K));
             if constexpr (Pairs) {
@@ -212,6 +218,103 @@ void radix_parallel(K* k, K* kt, std::int64_t* v, std::int64_t* vt, std::int64_t
             }
         });
     }
+}
+
+/** Most distinct keys the counting sort takes; with more, the radix sort runs. */
+constexpr std::int64_t kFewDistinct = 128;
+
+/** A small open-addressing table of distinct keys and their counts. */
+template <class K>
+struct KeyCounts {
+    static constexpr int kBits = 9; // four slots per key at most
+    std::array<K, std::size_t{1} << kBits> key{};
+    std::array<std::int64_t, std::size_t{1} << kBits> count{};
+    std::int64_t distinct = 0;
+
+    /** Count the keys [begin, end); false when they hold more than kFewDistinct. */
+    bool add(const K* k, std::int64_t begin, std::int64_t end) {
+        constexpr std::size_t mask = (std::size_t{1} << kBits) - 1;
+        for (std::int64_t i = begin; i < end; ++i) {
+            const K x = k[i];
+            // Fibonacci hashing: the high bits of the product mix every bit of the key.
+            std::size_t h = static_cast<std::size_t>(
+                (static_cast<std::uint64_t>(x) * 0x9E3779B97F4A7C15ULL) >> (64 - kBits));
+            while (count[h] != 0 && key[h] != x) {
+                h = (h + 1) & mask;
+            }
+            if (count[h] == 0) {
+                if (++distinct > kFewDistinct) {
+                    return false;
+                }
+                key[h] = x;
+            }
+            ++count[h];
+        }
+        return true;
+    }
+};
+
+/**
+ * Sort n keys that take at most kFewDistinct values by counting them; false, with the keys
+ * unchanged, when they take more. Blocks count in parallel for large n, and the runs of equal
+ * keys are written in parallel blocks of the output.
+ */
+template <class K>
+bool sort_few_distinct(K* k, std::int64_t n) {
+    const bool parallel = n >= kParallelSort && num_threads() > 1;
+    const std::int64_t per = parallel ? 4 * kSortBlock : n;
+    const std::int64_t blocks = (n + per - 1) / per;
+    std::vector<KeyCounts<K>> tables(static_cast<std::size_t>(blocks));
+    std::vector<char> fits(static_cast<std::size_t>(blocks), 0);
+    parallel_blocks(
+        n, per,
+        [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
+            fits[static_cast<std::size_t>(b)] =
+                tables[static_cast<std::size_t>(b)].add(k, begin, end);
+        },
+        parallel ? 0 : n + 1);
+    std::vector<std::pair<K, std::int64_t>> runs;
+    for (std::size_t b = 0; b < tables.size(); ++b) {
+        if (fits[b] == 0) {
+            return false;
+        }
+        for (std::size_t s = 0; s < tables[b].count.size(); ++s) {
+            if (tables[b].count[s] != 0) {
+                runs.emplace_back(tables[b].key[s], tables[b].count[s]);
+            }
+        }
+    }
+    std::sort(runs.begin(), runs.end());
+    // Equal keys of different blocks join into one run.
+    std::size_t m = 0;
+    for (std::size_t r = 0; r < runs.size(); ++r) {
+        if (m > 0 && runs[m - 1].first == runs[r].first) {
+            runs[m - 1].second += runs[r].second;
+        } else {
+            runs[m++] = runs[r];
+        }
+    }
+    if (static_cast<std::int64_t>(m) > kFewDistinct) {
+        return false;
+    }
+    runs.resize(m);
+    std::vector<std::int64_t> start(m + 1, 0);
+    for (std::size_t r = 0; r < m; ++r) {
+        start[r + 1] = start[r] + runs[r].second;
+    }
+    parallel_blocks(
+        n, per,
+        [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+            auto r = static_cast<std::size_t>(std::upper_bound(start.begin(), start.end(), begin) -
+                                              start.begin() - 1);
+            for (std::int64_t i = begin; i < end; ++r) {
+                const std::int64_t stop = std::min(end, start[r + 1]);
+                std::fill(k + i, k + stop, runs[r].first);
+                i = stop;
+            }
+        },
+        parallel ? 0 : n + 1);
+    return true;
 }
 
 /** Sort n keys, with their indices when Pairs; the order of equal keys is kept. */
@@ -239,6 +342,11 @@ void sort_keys(K* k, std::int64_t* v, std::int64_t n) {
         }
         return;
     }
+    if constexpr (!Pairs) {
+        if (sort_few_distinct(k, n)) {
+            return;
+        }
+    }
     std::vector<K> kt(static_cast<std::size_t>(n));
     std::vector<std::int64_t> vt(Pairs ? static_cast<std::size_t>(n) : 0);
     if (n >= kParallelSort && num_threads() > 1) {
@@ -248,9 +356,71 @@ void sort_keys(K* k, std::int64_t* v, std::int64_t n) {
     }
 }
 
+/** Elements per chunk of the order check, which stops after the first chunk out of order. */
+constexpr std::int64_t kOrderChunk = 1024;
+
+/**
+ * Whether the n values at p are non-decreasing (1), non-increasing (-1) or neither (0); a nan
+ * makes them neither. Chunks are checked in parallel for large n; the answer does not depend on
+ * the split.
+ */
+template <class T>
+int monotone(const T* p, std::int64_t n) {
+    // Bit 0: a decrease seen, bit 1: an increase seen, over pairs (i - 1, i) of [begin, end).
+    auto check = [p](std::int64_t begin, std::int64_t end) {
+        unsigned seen = 0;
+        for (std::int64_t c = std::max<std::int64_t>(begin, 1); c < end; c += kOrderChunk) {
+            const std::int64_t last = std::min(end, c + kOrderChunk);
+            bool up = true, down = true;
+            for (std::int64_t i = c; i < last; ++i) {
+                up &= p[i - 1] <= p[i];
+                down &= p[i - 1] >= p[i];
+            }
+            seen |= (up ? 0u : 1u) | (down ? 0u : 2u);
+            if (seen == 3) {
+                break;
+            }
+        }
+        return seen;
+    };
+    unsigned seen = check(0, std::min(n, kOrderChunk));
+    if (seen != 3 && n > kOrderChunk) {
+        const std::int64_t blocks = (n - kOrderChunk + kSortBlock - 1) / kSortBlock;
+        std::vector<unsigned> part(static_cast<std::size_t>(blocks), 0);
+        parallel_blocks(
+            n - kOrderChunk, kSortBlock, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
+                part[static_cast<std::size_t>(b)] = check(kOrderChunk + begin, kOrderChunk + end);
+            });
+        for (unsigned s : part) {
+            seen |= s;
+        }
+    }
+    return seen == 0 || seen == 2 ? 1 : seen == 1 ? -1 : 0;
+}
+
 template <class T>
 void sort_typed(T* data, std::int64_t n, bool descending) {
     using K = Key<T>;
+    if (const int order = monotone(data, n); order != 0) {
+        // Already in order: a stable sort keeps it, or reverses it except within runs of equal
+        // values. Equal values have the same bits apart from zeros of either sign, which form
+        // one run and are put back in their input order.
+        if ((order < 0) != descending) {
+            parallel_blocks(n / 2, kSortBlock,
+                            [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+                                for (std::int64_t i = begin; i < end; ++i) {
+                                    std::swap(data[i], data[n - 1 - i]);
+                                }
+                            });
+            if constexpr (std::is_floating_point_v<T>) {
+                auto [zeros, end] = std::equal_range(data, data + n, T{0}, [descending](T a, T b) {
+                    return descending ? a > b : a < b;
+                });
+                std::reverse(zeros, end);
+            }
+        }
+        return;
+    }
     std::int64_t m = n;
     // Zeros of either sign compare equal; they keep their input order, as a stable sort would.
     std::vector<bool> zero_signs;
