@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace pyst::sparse {
 
@@ -391,8 +392,8 @@ std::vector<std::int32_t> colamd(std::int64_t m, std::int64_t n,
     }
     Lists avar(n), aelem(n), evars(N);
     std::vector<std::int64_t> degree(u(n), 0), elemw(u(N), 0);
-    // Rows' columns (only columns still variables).
-    std::vector<std::vector<std::int32_t>> rows(u(m));
+    // Rows' columns (only columns still variables), in increasing order.
+    std::vector<std::int64_t> row_ptr(u(m + 1), 0);
     for (std::int64_t j = 0; j < n; ++j) {
         if (status[u(j)] != kVariable) {
             continue;
@@ -400,14 +401,34 @@ std::vector<std::int32_t> colamd(std::int64_t m, std::int64_t n,
         for (std::int64_t t = colptr[u(j)]; t < colptr[u(j + 1)]; ++t) {
             std::int64_t r = rowind[u(t)];
             if (status[u(n + r)] == kElement) {
-                rows[u(r)].push_back(static_cast<std::int32_t>(j));
+                ++row_ptr[u(r + 1)];
             }
         }
     }
     for (std::int64_t r = 0; r < m; ++r) {
-        evars.assign(n + r, rows[u(r)].data(), rows[u(r)].data() + rows[u(r)].size());
-        elemw[u(n + r)] = static_cast<std::int64_t>(rows[u(r)].size());
-        if (rows[u(r)].empty()) {
+        row_ptr[u(r + 1)] += row_ptr[u(r)];
+    }
+    std::vector<std::int32_t> row_cols(u(row_ptr[u(m)]));
+    {
+        std::vector<std::int64_t> next(row_ptr.begin(), row_ptr.end() - 1);
+        for (std::int64_t j = 0; j < n; ++j) {
+            if (status[u(j)] != kVariable) {
+                continue;
+            }
+            for (std::int64_t t = colptr[u(j)]; t < colptr[u(j + 1)]; ++t) {
+                std::int64_t r = rowind[u(t)];
+                if (status[u(n + r)] == kElement) {
+                    row_cols[u(next[u(r)]++)] = static_cast<std::int32_t>(j);
+                }
+            }
+        }
+    }
+    for (std::int64_t r = 0; r < m; ++r) {
+        const std::int32_t* first = row_cols.data() + row_ptr[u(r)];
+        const std::int32_t* last = row_cols.data() + row_ptr[u(r + 1)];
+        evars.assign(n + r, first, last);
+        elemw[u(n + r)] = last - first;
+        if (first == last) {
             status[u(n + r)] = kAbsorbed;
         }
     }
@@ -427,8 +448,10 @@ std::vector<std::int32_t> colamd(std::int64_t m, std::int64_t n,
                 d += elemw[u(n + r)] - 1;
             }
         }
-        std::sort(tmp.begin(), tmp.end());
-        tmp.erase(std::unique(tmp.begin(), tmp.end()), tmp.end());
+        if (std::adjacent_find(tmp.begin(), tmp.end(), std::greater_equal<>()) != tmp.end()) {
+            std::sort(tmp.begin(), tmp.end());
+            tmp.erase(std::unique(tmp.begin(), tmp.end()), tmp.end());
+        }
         aelem.assign(j, tmp.data(), tmp.data() + tmp.size());
         degree[u(j)] = d;
     }
