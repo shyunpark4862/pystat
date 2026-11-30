@@ -342,14 +342,19 @@ inline DD exp_ext_dd(DD a) {
     return {std::ldexp(to_double(y), static_cast<int>(n)), 0.0};
 }
 
+/** exp(t) = m 2^n as exp_inline forms it: m = 2^(j/64) e^r, rounded once, and n = k >> 6. */
+struct ExpParts {
+    double m;
+    std::int64_t n;
+};
+
 /**
- * exp(t) for |t| <= 708 within about 0.52 ULP, inline and without a branch, for kernels that
- * cannot afford a library call per element: t = k log 2 / 64 + r with log 2 / 64 in the three
+ * The parts of exp(t) for -746 <= t <= 708: t = k log 2 / 64 + r with log 2 / 64 in the three
  * parts of exp_ext_dd, e^r = 1 + q by Taylor's series to r^6 (|r| <= log 2 / 128, remainder
- * below 3e-20), 2^(j/64) as the double-double of exp_dd's table (its low part added with q, so
- * the result rounds about once) and 2^n, a normal number in this range, from its exponent bits.
+ * below 3e-20), and 2^(j/64) as the double-double of exp_dd's table, its low part added with q so
+ * that m rounds about once. Inline and without a branch.
  */
-inline double exp_inline(double t) {
+inline ExpParts exp_parts(double t) {
     double kd = std::nearbyint(t * kInvLn2x64);
     double r = std::fma(-kd, kLn2Over64A, t);
     r = std::fma(-kd, kLn2Over64B, r);
@@ -361,8 +366,33 @@ inline double exp_inline(double t) {
     auto k = static_cast<std::int64_t>(kd);
     auto j = static_cast<std::size_t>(k & 63);
     double table = kExp2CoarseHi[j];
-    double scale = std::bit_cast<double>(static_cast<std::uint64_t>((k >> 6) + 1023) << 52U);
-    return (table + std::fma(table, q, kExp2CoarseLo[j])) * scale;
+    return {table + std::fma(table, q, kExp2CoarseLo[j]), k >> 6};
+}
+
+/** 2^n for -1022 <= n <= 1023, from its exponent bits. */
+inline double pow2(std::int64_t n) {
+    return std::bit_cast<double>(static_cast<std::uint64_t>(n + 1023) << 52U);
+}
+
+/**
+ * exp(t) for |t| <= 708 within about 0.52 ULP, inline and without a branch, for kernels that
+ * cannot afford a library call per element: m 2^n of exp_parts, 2^n a normal number in this
+ * range.
+ */
+inline double exp_inline(double t) {
+    ExpParts p = exp_parts(t);
+    return p.m * pow2(p.n);
+}
+
+/**
+ * exp(t) f for -746 <= t <= 708 and f within [2^-200, 2^200], inline and without a branch: m f
+ * is scaled by 2^n in two halves, each a normal number, so that a result in the subnormal range
+ * rounds once. In the normal range it is exp_inline(t) f, bit for bit.
+ */
+inline double exp_inline_times(double t, double f) {
+    ExpParts p = exp_parts(t);
+    std::int64_t half = p.n / 2;
+    return p.m * f * pow2(half) * pow2(p.n - half);
 }
 
 /** log_ext of a double-double a > 0: the low part enters to first order. */

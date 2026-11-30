@@ -80,79 +80,75 @@ double erfcx_large(double x) {
 }
 
 // erf and erfc evaluate both of their forms and select one: with random arguments a branch on
-// |x| < 1/2 is mispredicted often enough to cost more than the short series. Their work runs
-// around one call of exp (detail::batch_two_pass): erf_pre forms the series, erfcx and the
-// factor 1 - l of exp(-x^2) = exp(-h) (1 - l), x^2 = h + l exactly, for b = max(|x|, 1/2).
+// |x| < 1/2 is mispredicted often enough to cost more than the short series. For b = |x| >= 1/2
+// the tail is exp(-b^2) erfcx(b) with b^2 = h + l split exactly and
+// exp(-b^2) erfcx(b) = exp(-h) (erfcx(b) (1 - l)); the exponential is exp_inline, which inlines
+// and overlaps the fit of erfcx, so one value takes about the latency of the fit.
 
-/** The argument -h of exp, the series at x and the fused factor erfcx(b) (1 - l). No member
- * initializers: the blocks of batch_two_pass hold them uninitialized until the first pass. */
-struct ErfState {
-    double h;
-    double small;
-    double factor;
-};
-
-/** erfcx(b) (1 - l) for b >= 1/2, with b^2 = h + l exactly. */
-double large_factor(double b) {
-    double l = std::fma(b, b, -(b * b));
-    double c = erfcx_large(b);
+/** erfcx(b) (1 - l) for b >= 1/2 with b^2 = h + l exactly. */
+[[gnu::always_inline]] inline double tail_factor(double b, double h, double c) {
+    double l = std::fma(b, b, -h);
     return std::fma(-c, l, c);
 }
 
-/** The state of erf and erfc at x. */
-ErfState erf_pre(double x) {
-    double b = std::fmax(std::fabs(x), 0.5);
-    return {-(b * b), erf_small(x), large_factor(b)};
+/** erf(x) for |x| >= 1/2 (a = |x|). For a > 6 the tail at 6, below 2^-55, leaves exactly 1. */
+[[gnu::always_inline]] inline double erf_large(double x, double a) {
+    double b = std::fmin(a, 6.0);
+    double h = b * b;
+    double c = detail::piecewise_indexed<kErfcx, true>(b);
+    double tail = detail::exp_inline(-h) * tail_factor(b, h, c);
+    return std::copysign(1.0 - tail, x);
 }
 
-double erf_post(double x, const ErfState& s, double e) {
+/** erf(x), both forms evaluated and one selected. A nan fails the comparison and takes the
+ * series, which is nan. */
+[[gnu::always_inline]] inline double erf_kernel(double x) {
     double a = std::fabs(x);
-    if (!(a <= 6.0)) {
-        return std::isnan(x) ? x : std::copysign(1.0, x);
-    }
-    double c = e * s.factor;
-    return a < 0.5 ? s.small : std::copysign(1.0 - c, x);
+    double small = erf_small(x);
+    double large = erf_large(x, std::fmax(a, 0.5));
+    return a >= 0.5 ? large : small;
 }
 
-double erfc_post(double x, const ErfState& s, double e) {
-    double a = std::fabs(x);
-    if (!(a <= 27.3)) {
-        return std::isnan(x) ? x : (x < 0 ? 2.0 : 0.0);
-    }
-    double large = e * s.factor;
-    large = x < 0 ? 2.0 - large : large;
-    return a < 0.5 ? 1.0 - s.small : large;
-}
-
-/** erf with a branch on |x| < 1/2: one value costs less this way than both forms, with the
- * same bits. */
+/** erf of one value with a branch on |x| < 1/2, the same bits: a single value costs less this
+ * way than both forms and the constants of both. */
 double erf_one(double x) {
     double a = std::fabs(x);
-    if (a < 0.5) {
-        return erf_small(x);
-    }
-    return erf_post(x, {0.0, 0.0, large_factor(a)}, std::exp(-a * a));
+    return a >= 0.5 ? erf_large(x, a) : erf_small(x);
 }
 
-/** erfc the same way. */
+/** erfc(x) for |x| >= 1/2 (a = |x|); beyond 27.3, where erfc is below the smallest subnormal,
+ * 0 and 2 exactly. The tail rounds once in the subnormal range (exp_inline_times). */
+[[gnu::always_inline]] inline double erfc_large(double x, double a) {
+    double b = std::fmin(a, 27.3);
+    double h = b * b;
+    double tail = detail::exp_inline_times(-h, tail_factor(b, h, erfcx_large(b)));
+    double large = x < 0 ? 2.0 - tail : tail;
+    double limit = x < 0 ? 2.0 : 0.0;
+    return a <= 27.3 ? large : limit;
+}
+
+/** erfc(x) the same way as erf_kernel. */
+[[gnu::always_inline]] inline double erfc_kernel(double x) {
+    double a = std::fabs(x);
+    double small = 1.0 - erf_small(x);
+    double large = erfc_large(x, std::fmax(a, 0.5));
+    return a >= 0.5 ? large : small;
+}
+
+/** erfc of one value with a branch, as erf_one. */
 double erfc_one(double x) {
     double a = std::fabs(x);
-    if (a < 0.5) {
-        return 1.0 - erf_small(x);
-    }
-    return erfc_post(x, {0.0, 0.0, large_factor(a)}, std::exp(-a * a));
+    return a >= 0.5 ? erfc_large(x, a) : 1.0 - erf_small(x);
 }
 
 } // namespace
 
 double erf(double x) {
-    ErfState s = erf_pre(x);
-    return erf_post(x, s, std::exp(s.h));
+    return erf_one(x);
 }
 
 double erfc(double x) {
-    ErfState s = erf_pre(x);
-    return erfc_post(x, s, std::exp(s.h));
+    return erfc_one(x);
 }
 
 double erfcx(double x) {
@@ -244,25 +240,15 @@ int erfc_inv_branch(double q) {
 
 namespace {
 
-// The passes over many elements are functions of their own: their blocks of states take a large
-// stack frame and most registers, which a call of one element would otherwise set up as well.
+// The loops over many elements are functions of their own: they hold the constants of both forms
+// in registers, which a call of one element would otherwise save and set up as well.
 
 [[gnu::noinline]] void erf_many(const double* x, double* y, std::int64_t n, DomainCount& count) {
-    detail::batch_two_pass<64, 1>(
-        kDomainErf, erf_pre,
-        [](const std::array<double, 1>& a, const ErfState& s) {
-            return erf_post(a[0], s, std::exp(s.h));
-        },
-        {x}, y, n, count);
+    detail::batch<1>(kDomainErf, [](double a) { return erf_kernel(a); }, {x}, y, n, count);
 }
 
 [[gnu::noinline]] void erfc_many(const double* x, double* y, std::int64_t n, DomainCount& count) {
-    detail::batch_two_pass<64, 1>(
-        kDomainErfc, erf_pre,
-        [](const std::array<double, 1>& a, const ErfState& s) {
-            return erfc_post(a[0], s, std::exp(s.h));
-        },
-        {x}, y, n, count);
+    detail::batch<1>(kDomainErfc, [](double a) { return erfc_kernel(a); }, {x}, y, n, count);
 }
 
 } // namespace
