@@ -35,10 +35,21 @@ implemented in C++ with nanobind and tuned for one machine (Apple M4 Pro, macOS 
 .venv/bin/python tools/bench_table.py    # shortfall table docs/status/bench-L0.md from the baselines
 .venv/bin/python tools/golden.py check MODULE  # bit-exact results at 1, 3 and 10 threads
 .venv/bin/python tools/status.py         # STATUS.md from docs/status/<module>.md (--check compares)
+.venv/bin/python tools/progress.py       # progress of every long run here and in the worktrees
 ```
 All tools build on tools/_cli.py and offer those of its options they support (`MODULE ...`,
 `--match`, `--jobs`, `--out FILE` for one module; see `--help`); exit status 0 success, 1 failure,
 2 usage or tool error; logs in `build/logs/<tool>/`.
+
+## Long runs
+- A run expected to take more than 30 minutes is reported on every 10 minutes by whoever started
+  it: what is done, what is left and the estimated end.
+- Long tools (bench, refs) keep `build/logs/<tool>/progress.txt` current whatever happens to their
+  output; a long script of your own writes one too, through `_cli.Progress`.
+- Follow a long run through that file (`tools/progress.py`), never through its piped output:
+  `| tail`, `| head` or a redirection shows nothing until the run ends. Start such runs in the
+  background with their full output in a log file.
+- Benchmarks take a lock shared by every worktree; only one runs on the machine at a time.
 
 ## Before each commit
 The done criteria in docs/process.md section 4. Commit small, to `main`, with an English message.

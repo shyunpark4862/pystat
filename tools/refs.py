@@ -690,12 +690,14 @@ def main() -> int:
     if not entries:
         print("no contract entries selected", file=sys.stderr)
         return 1
+    progress = _cli.Progress("refs", len(entries), " ".join(sys.argv[1:]) or "all modules")
     for entry in entries:
         if not args.force and is_current(entry, args.sweep):
-            print(f"{entry.ident}: current")
+            progress.step(f"{entry.ident}: current")
             continue
         path = generate(entry, args.sweep, args.jobs)
-        print(f"{entry.ident}: wrote {path.relative_to(_cli.ROOT)}")
+        progress.step(f"{entry.ident}: wrote {path.relative_to(_cli.ROOT)}")
+    progress.finish()
     return 0
 
 

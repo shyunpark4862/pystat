@@ -23,7 +23,6 @@ so in-place work on one side cannot change the input of the other.
 The table of shortfalls in docs/status/ is written from the baselines by tools/bench_table.py.
 """
 
-import fcntl
 import importlib.util
 import json
 import math
@@ -171,24 +170,24 @@ def main() -> int:
             )
         return check_results(args.modules or sorted(p.stem for p in CASES.glob("*.py")), args.match)
 
-    lock_path = _cli.ROOT / "build" / "bench.lock"
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    lock = lock_path.open("w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        print("another benchmark is running; wait for it to finish", file=sys.stderr)
+    lock = _cli.machine_lock("bench")
+    if lock is None:
+        print("another benchmark is running in some checkout; wait for it", file=sys.stderr)
         return 2
 
     modules = args.modules or sorted(p.stem for p in CASES.glob("*.py"))
+    selected = {
+        module: [c for c in load_cases(module) if _cli.matches(f"{module}/{c.name}", args.match)]
+        for module in modules
+    }
+    total = sum(len(cases) for cases in selected.values()) * len(CONDITIONS)
+    progress = _cli.Progress("bench", total, " ".join(sys.argv[1:]) or "all modules")
     status = 0
     log = _cli.log_path("bench")
     for module in modules:
         run: dict[str, dict] = {}
-        for case in load_cases(module):
+        for case in selected[module]:
             ident = f"{module}/{case.name}"
-            if not _cli.matches(ident, args.match):
-                continue
             for threads in CONDITIONS:
                 env = dict(os.environ, **{v: str(threads) for v in THREAD_VARIABLES})
                 output = _cli.call_worker(__file__, [module, case.name, args.rounds], env, log)
@@ -198,6 +197,7 @@ def main() -> int:
                     continue
                 rows = json.loads(output)
                 run[f"{ident} [{threads}t]"] = {"rows": rows, "ratios": ratios(rows)}
+                progress.step(f"{ident} [{threads}t]")
         baseline_path = BASELINES / f"{module}.json"
         baseline = json.loads(baseline_path.read_text()) if baseline_path.exists() else {}
         for key, record in run.items():
@@ -218,6 +218,7 @@ def main() -> int:
             BASELINES.mkdir(parents=True, exist_ok=True)
             baseline_path.write_text(json.dumps(run, indent=2) + "\n")
             print(f"baseline written: {baseline_path.relative_to(_cli.ROOT)}")
+    progress.finish()
     return status
 
 

@@ -110,6 +110,68 @@ def log_path(tool: str) -> pathlib.Path:
     return directory / f"{stamp}.log"
 
 
+class Progress:
+    """Progress of a long run, shown as one flushed line per step and kept in
+    ``build/logs/<tool>/progress.txt``, which another process can read at any time.
+
+    Each step reports how many of `total` are done, the last item, the elapsed time and an
+    estimate of the time left from the mean time per step so far.
+    """
+
+    def __init__(self, tool: str, total: int, what: str):
+        self.path = ROOT / "build" / "logs" / tool / "progress.txt"
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.total, self.what, self.done = total, what, 0
+        self.start = datetime.datetime.now()
+        self._write("running", "")
+
+    def step(self, item: str) -> None:
+        self.done += 1
+        print(self._write("running", item), flush=True)
+
+    def finish(self, state: str = "finished") -> None:
+        self._write(state, "")
+
+    def _write(self, state: str, item: str) -> str:
+        now = datetime.datetime.now()
+        elapsed = (now - self.start).total_seconds()
+        line = f"[{self.done}/{self.total}] {item}  elapsed {_clock(elapsed)}"
+        if self.done:
+            line += f"  left about {_clock(elapsed / self.done * (self.total - self.done))}"
+        self.path.write_text(
+            f"run: {self.what}\nstate: {state}\nstarted: {self.start:%Y-%m-%d %H:%M:%S}\n"
+            f"updated: {now:%Y-%m-%d %H:%M:%S}\n{line}\n"
+        )
+        return line
+
+
+def _clock(seconds: float) -> str:
+    minutes, seconds = divmod(int(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    return f"{hours}:{minutes:02d}:{seconds:02d}"
+
+
+def machine_lock(name: str):
+    """An exclusive lock shared by every checkout and worktree of the repository, or None when
+    another process holds it; benchmarks take it so that no two run at the same time."""
+    import fcntl
+
+    common = subprocess.run(
+        ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    path = pathlib.Path(common or ROOT / "build") / f"pystat-{name}.lock"
+    lock = path.open("w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.close()
+        return None
+    return lock
+
+
 def run_logged(command: list[str], log: pathlib.Path) -> int:
     """Run `command` in the project root, showing its output and appending it to `log`."""
     with log.open("a") as stream:
