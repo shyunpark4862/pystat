@@ -12,9 +12,9 @@
  * bucket taken in block order, which yields the same sorted sequence as the serial pass.
  *
  * Two cheaper paths come first. Values already in order, either way, are kept or reversed after
- * one check that stops at the first chunk out of order. Keys that take at most a hundred-odd
- * values are counted in a small hash table and written as runs, which stops at the first key
- * beyond that number.
+ * one check that stops at the first chunk out of order. Keys that take few values (at most a
+ * sixteenth of their number, and 2048) are counted in a hash table and written as runs; the table
+ * gives up at the first key beyond that number.
  */
 
 #include "array/sort.hpp"
@@ -220,51 +220,78 @@ void radix_parallel(K* k, K* kt, std::int64_t* v, std::int64_t* vt, std::int64_t
     }
 }
 
-/** Most distinct keys the counting sort takes; with more, the radix sort runs. */
-constexpr std::int64_t kFewDistinct = 128;
+/**
+ * Most distinct keys the counting sort takes, for n keys: a sixteenth of them, at most 2048.
+ * With more, the radix sort runs; the table gives up at the first key beyond the limit, so other
+ * data pays for a few thousand keys at most, well below what their sort costs.
+ */
+constexpr std::int64_t few_distinct(std::int64_t n) {
+    return std::min<std::int64_t>(2048, n / 16);
+}
 
-/** A small open-addressing table of distinct keys and their counts. */
+/** An open-addressing table of up to `limit` distinct keys and their counts. */
 template <class K>
 struct KeyCounts {
-    static constexpr int kBits = 9; // four slots per key at most
-    std::array<K, std::size_t{1} << kBits> key{};
-    std::array<std::int64_t, std::size_t{1} << kBits> count{};
+    int bits;
+    std::int64_t limit;
+    std::vector<K> key;
+    std::vector<std::int64_t> count;
     std::int64_t distinct = 0;
 
-    /** Count the keys [begin, end); false when they hold more than kFewDistinct. */
+    explicit KeyCounts(std::int64_t most) : limit(most) {
+        // At least four slots per key, so that probes stay short.
+        bits = 4;
+        while ((std::int64_t{1} << bits) < 4 * most) {
+            ++bits;
+        }
+        key.assign(std::size_t{1} << bits, K{});
+        count.assign(std::size_t{1} << bits, 0);
+    }
+
+    /** Count the keys [begin, end); false when they hold more than `limit`. */
     bool add(const K* k, std::int64_t begin, std::int64_t end) {
-        constexpr std::size_t mask = (std::size_t{1} << kBits) - 1;
+        const std::size_t mask = (std::size_t{1} << bits) - 1;
+        K* keys = key.data();
+        std::int64_t* counts = count.data();
         for (std::int64_t i = begin; i < end; ++i) {
             const K x = k[i];
             // Fibonacci hashing: the high bits of the product mix every bit of the key.
             std::size_t h = static_cast<std::size_t>(
-                (static_cast<std::uint64_t>(x) * 0x9E3779B97F4A7C15ULL) >> (64 - kBits));
-            while (count[h] != 0 && key[h] != x) {
+                (static_cast<std::uint64_t>(x) * 0x9E3779B97F4A7C15ULL) >> (64 - bits));
+            while (counts[h] != 0 && keys[h] != x) {
                 h = (h + 1) & mask;
             }
-            if (count[h] == 0) {
-                if (++distinct > kFewDistinct) {
+            if (counts[h] == 0) {
+                if (++distinct > limit) {
                     return false;
                 }
-                key[h] = x;
+                keys[h] = x;
             }
-            ++count[h];
+            ++counts[h];
         }
         return true;
     }
 };
 
 /**
- * Sort n keys that take at most kFewDistinct values by counting them; false, with the keys
+ * Sort n keys that take at most few_distinct(n) values by counting them; false, with the keys
  * unchanged, when they take more. Blocks count in parallel for large n, and the runs of equal
  * keys are written in parallel blocks of the output.
  */
 template <class K>
 bool sort_few_distinct(K* k, std::int64_t n) {
+    const std::int64_t most = few_distinct(n);
+    if (most < 1) {
+        return false;
+    }
     const bool parallel = n >= kParallelSort && num_threads() > 1;
     const std::int64_t per = parallel ? 4 * kSortBlock : n;
     const std::int64_t blocks = (n + per - 1) / per;
-    std::vector<KeyCounts<K>> tables(static_cast<std::size_t>(blocks));
+    std::vector<KeyCounts<K>> tables;
+    tables.reserve(static_cast<std::size_t>(blocks));
+    for (std::int64_t b = 0; b < blocks; ++b) {
+        tables.emplace_back(most);
+    }
     std::vector<char> fits(static_cast<std::size_t>(blocks), 0);
     parallel_blocks(
         n, per,
@@ -294,7 +321,7 @@ bool sort_few_distinct(K* k, std::int64_t n) {
             runs[m++] = runs[r];
         }
     }
-    if (static_cast<std::int64_t>(m) > kFewDistinct) {
+    if (static_cast<std::int64_t>(m) > most) {
         return false;
     }
     runs.resize(m);
