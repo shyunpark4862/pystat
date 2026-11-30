@@ -515,3 +515,17 @@ def test_partition_of_strings_names_partition():
     with pytest.raises(ValueError, match="^partition: k=5"):
         pyst.partition(s, 5)
     assert pyst.partition(s, 0).to_numpy().tolist()[0] == "a"
+
+
+@pytest.mark.parametrize("n", [1, 15, 16, 17, 100])
+def test_classification_of_float64_against_numpy(n):
+    g = np.random.default_rng(n)
+    a = g.uniform(-1, 1, n)
+    for value, p in ((np.inf, 0.2), (-np.inf, 0.1), (np.nan, 0.2), (-0.0, 0.1), (5e-324, 0.1)):
+        a[g.random(n) < p] = value
+    for ours, theirs in (
+        (pyst.isnan, np.isnan),
+        (pyst.isinf, np.isinf),
+        (pyst.isfinite, np.isfinite),
+    ):
+        assert ours(pyst.asarray(a)).to_numpy().tolist() == theirs(a).tolist()
