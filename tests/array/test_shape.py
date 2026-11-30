@@ -3,6 +3,7 @@
 
 import math
 
+import numpy as np
 import pytest
 
 import pystat as pyst
@@ -196,3 +197,21 @@ def test_result_dtype():
     assert pyst.result_dtype((pyst.zeros(1, dtype=pyst.float32), 1.0)) is pyst.float32
     assert pyst.result_dtype((pyst.zeros(1, dtype=pyst.int32), 1.5)) is pyst.float64
     assert pyst.result_dtype(("uint8", "int32")) is pyst.int32
+
+
+@pytest.mark.parametrize("inner", [1, 2, 3, 7, 1000, 2**20 + 1, 2**25 - 1, 2**49 + 3])
+def test_unravel_index_at_the_extremes_of_the_quotient(inner):
+    # Flat indices just below and at multiples of the inner extent, up to the largest total that
+    # takes the floating-point quotient (2^50), and a total beyond it.
+    for total_bits in (50, 51):
+        outer = max(1, 2**total_bits // inner)
+        top = outer * inner
+        g = np.random.default_rng(inner)
+        q = np.concatenate([g.integers(0, outer, 200), [0, 1, outer - 1, outer // 2]])
+        flat = np.concatenate(
+            [q * inner, q * inner + inner - 1, g.integers(0, top, 200), [top - 1]]
+        )
+        flat = flat[(flat >= 0) & (flat < top)]
+        i, j = pyst.unravel_index(pyst.asarray(flat), (outer, inner))
+        assert i.to_numpy().tolist() == (flat // inner).tolist()
+        assert j.to_numpy().tolist() == (flat % inner).tolist()

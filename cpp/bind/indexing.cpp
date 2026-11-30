@@ -6,8 +6,11 @@
 
 #include "bind/indexing.hpp"
 
+#include <array>
 #include <cstring>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "array/cast.hpp"
@@ -225,6 +228,39 @@ const NDArray* direct_mask(const NDArray& a, nb::handle key) {
     return mask;
 }
 
+/**
+ * The array `a` indexed at points: a key of one C-contiguous int64 array per axis, all of the
+ * same shape. Returns the result, or nothing when the key is not of that form or an index lies
+ * outside its axis (the general path then reports it).
+ */
+std::optional<NDArray> direct_points(const NDArray& a, nb::handle key) {
+    if (!PyTuple_Check(key.ptr()) || a.ndim() < 2 || a.ndim() > kPointAxes ||
+        PyTuple_GET_SIZE(key.ptr()) != a.ndim()) {
+        return std::nullopt;
+    }
+    std::array<const std::int64_t*, kPointAxes> index{};
+    const NDArray* first = nullptr;
+    for (int d = 0; d < a.ndim(); ++d) {
+        const NDArray* x = array_ptr(PyTuple_GET_ITEM(key.ptr(), d));
+        if (x == nullptr || x->dtype() != DType::Int64 || !x->c_contiguous() ||
+            (first != nullptr && x->shape() != first->shape())) {
+            return std::nullopt;
+        }
+        first = first == nullptr ? x : first;
+        index[static_cast<std::size_t>(d)] = reinterpret_cast<const std::int64_t*>(x->data());
+    }
+    NDArray out = NDArray::allocate(a.dtype(), first->shape());
+    out.share_strings(a);
+    const bool inside = maybe_without_gil(out.size(), [&] {
+        return gather_points(out.data(), a.data(), a.strides().data(), a.shape().data(),
+                             index.data(), a.ndim(), out.size(), a.itemsize());
+    });
+    if (!inside) {
+        return std::nullopt;
+    }
+    return out;
+}
+
 } // namespace
 
 bool has_array_index(nb::handle key) {
@@ -261,6 +297,9 @@ NDArray gather(const NDArray& a, nb::handle key) {
             }
         });
         return out;
+    }
+    if (std::optional<NDArray> points = direct_points(a, key)) {
+        return std::move(*points);
     }
     if (const NDArray* mask = direct_mask(a, key)) {
         const auto* m = reinterpret_cast<const unsigned char*>(mask->data());

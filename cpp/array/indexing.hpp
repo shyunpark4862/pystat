@@ -143,6 +143,20 @@ std::int64_t count_true(const unsigned char* mask, std::int64_t n);
 void select_masked(char* out, const char* src, std::int64_t stride, const unsigned char* mask,
                    std::int64_t n, std::int64_t count, std::int64_t itemsize);
 
+/** The most axes gather_points takes. */
+inline constexpr int kPointAxes = 4;
+
+/**
+ * out[t] = the element of the array at `base` (byte `strides`, `extents`) at the position
+ * (index[0][t], ..., index[axes - 1][t]), for t < count: one int64 index array per axis, all of
+ * `count` elements, negative values counting from the end. Blocks of points run in parallel.
+ *
+ * @return false, writing nothing, when an index lies outside its axis.
+ */
+bool gather_points(char* out, const char* base, const std::int64_t* strides,
+                   const std::int64_t* extents, const std::int64_t* const* index, int axes,
+                   std::int64_t count, std::int64_t itemsize);
+
 /**
  * take_along_axis: write into `out`, of the broadcast shape of `a` and `indices` outside `axis`
  * and the extent of `indices` along it, the elements of `a` at the positions `indices` along

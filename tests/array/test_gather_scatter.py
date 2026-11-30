@@ -298,3 +298,17 @@ def test_mask_select_and_assign_against_numpy(density, n, step, threads):
         expected = base[::step].copy()
         expected[m] = -1.0
         np.testing.assert_array_equal(b.to_numpy(), expected)
+
+
+@pytest.mark.parametrize("shape", [(7, 5), (4, 3, 6), (3, 2, 2, 5)])
+def test_points_gather_against_numpy(shape, threads):
+    g = np.random.default_rng(len(shape))
+    base = g.uniform(0.0, 1.0, shape)
+    keys = [g.integers(-e, e, (40, 3)) for e in shape]
+    for t in THREADS:
+        pyst.set_num_threads(t)
+        got = pyst.asarray(base)[tuple(pyst.asarray(k) for k in keys)]
+        np.testing.assert_array_equal(got.to_numpy(), base[tuple(keys)])
+    keys[-1][5, 1] = shape[-1]
+    with pytest.raises(IndexError, match=f"index {shape[-1]} is out of bounds"):
+        pyst.asarray(base)[tuple(pyst.asarray(k) for k in keys)]

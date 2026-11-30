@@ -594,6 +594,38 @@ std::int64_t mask_block_size(std::int64_t n, std::int64_t inner, std::int64_t pa
 
 } // namespace
 
+bool gather_points(char* out, const char* base, const std::int64_t* strides,
+                   const std::int64_t* extents, const std::int64_t* const* index, int axes,
+                   std::int64_t count, std::int64_t itemsize) {
+    // Every index in range first, so that nothing is written otherwise.
+    for (int d = 0; d < axes; ++d) {
+        const std::int64_t* x = index[d];
+        const std::int64_t extent = extents[d];
+        bool bad = false;
+        for (std::int64_t t = 0; t < count; ++t) {
+            bad |= x[t] < -extent || x[t] >= extent;
+        }
+        if (bad) {
+            return false;
+        }
+    }
+    with_item_word(itemsize, [&]<class T>() {
+        parallel_blocks(count, kBlockElements,
+                        [&](std::int64_t, std::int64_t first, std::int64_t last) {
+                            T* dst = reinterpret_cast<T*>(out);
+                            for (std::int64_t t = first; t < last; ++t) {
+                                std::int64_t offset = 0;
+                                for (int d = 0; d < axes; ++d) {
+                                    const std::int64_t i = index[d][t];
+                                    offset += (i < 0 ? i + extents[d] : i) * strides[d];
+                                }
+                                dst[t] = load<T>(base + offset);
+                            }
+                        });
+    });
+    return true;
+}
+
 void select_masked(char* out, const char* src, std::int64_t stride, const unsigned char* mask,
                    std::int64_t n, std::int64_t count, std::int64_t itemsize) {
     with_item_word(itemsize,
@@ -1388,6 +1420,39 @@ NDArray repeat(const NDArray& x, int axis, const std::int64_t* counts, std::int6
     return out;
 }
 
+namespace {
+
+/**
+ * c[k] = v % e and q[k] = v / e for v = from[k], k < n, with 0 <= v < 2^50: a vector form where
+ * integer division has none. v and e convert to float64 exactly. The quotient is the floor of
+ * (v + 1/2) / e, whose fraction lies in [1/(2e), 1 - 1/(2e)]; computed as one fused v (1/e) +
+ * 1/(2e) from the rounded constants, its relative error is below 2^-51, an absolute error below
+ * 2^50 / e 2^-51 = 1/(2e), so the floor is exact. The remainder v - q e is exact in one fused
+ * operation. `from` and `q` are the same array or do not overlap; each pair is read before its
+ * results are stored.
+ */
+void divide_exact(const std::int64_t* from, std::int64_t* c, std::int64_t* q, std::int64_t n,
+                  std::int64_t e) {
+    const auto ed = static_cast<double>(e);
+    const double inverse = 1.0 / ed, half = 0.5 / ed;
+    const float64x2_t ev = vdupq_n_f64(ed), iv = vdupq_n_f64(inverse), hv = vdupq_n_f64(half);
+    std::int64_t k = 0;
+    for (; k + 2 <= n; k += 2) {
+        const float64x2_t v = vcvtq_f64_s64(vld1q_s64(from + k));
+        const float64x2_t qd = vrndmq_f64(vfmaq_f64(hv, v, iv));
+        vst1q_s64(c + k, vcvtq_s64_f64(vfmsq_f64(v, qd, ev)));
+        vst1q_s64(q + k, vcvtq_s64_f64(qd));
+    }
+    for (; k < n; ++k) {
+        const auto v = static_cast<double>(from[k]);
+        const double qd = std::floor(std::fma(v, inverse, half));
+        c[k] = static_cast<std::int64_t>(std::fma(-qd, ed, v));
+        q[k] = static_cast<std::int64_t>(qd);
+    }
+}
+
+} // namespace
+
 std::int64_t unravel(const std::int64_t* flat, std::int64_t n, const Shape& shape,
                      std::int64_t* const* coords) {
     const std::size_t dims = shape.size();
@@ -1395,16 +1460,15 @@ std::int64_t unravel(const std::int64_t* flat, std::int64_t n, const Shape& shap
     for (std::int64_t e : shape) {
         total *= e;
     }
-    // Below 2^52, indices and extents convert to float64 exactly, and the index times the rounded
-    // reciprocal of the extent is within 1 of the quotient, which one step corrects: a vector
-    // form where integer division has none.
-    const bool exact = total <= (std::int64_t{1} << 52);
+    const bool exact = total <= (std::int64_t{1} << 50);
     const std::int64_t blocks = (n + kBlockElements - 1) / kBlockElements;
     std::vector<std::int64_t> first_bad(static_cast<std::size_t>(blocks), -1);
     parallel_blocks(n, kBlockElements, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
+        // One unsigned comparison finds negative indices too.
+        const auto limit = static_cast<std::uint64_t>(total);
         bool bad = false;
         for (std::int64_t k = begin; k < end; ++k) {
-            bad |= flat[k] < 0 || flat[k] >= total;
+            bad |= static_cast<std::uint64_t>(flat[k]) >= limit;
         }
         if (bad) {
             for (std::int64_t k = begin; k < end; ++k) {
@@ -1419,27 +1483,21 @@ std::int64_t unravel(const std::int64_t* flat, std::int64_t n, const Shape& shap
             return;
         }
         // From the last axis to the second; the quotients go to coords[0], the first axis.
-        std::int64_t* rest = coords[0];
+        std::int64_t* rest = coords[0] + begin;
+        const std::int64_t count = end - begin;
         for (std::size_t d = dims; d-- > 1;) {
-            std::int64_t* c = coords[d];
+            std::int64_t* c = coords[d] + begin;
             const std::int64_t e = shape[d];
-            const std::int64_t* from = d == dims - 1 ? flat : rest;
+            const bool first = d == dims - 1;
             if (exact) {
-                const double inverse = 1.0 / static_cast<double>(e);
-                for (std::int64_t k = begin; k < end; ++k) {
-                    const std::int64_t v = from[k];
-                    std::int64_t q = static_cast<std::int64_t>(static_cast<double>(v) * inverse);
-                    std::int64_t r = v - q * e;
-                    // The rounded product is within one of the quotient.
-                    q -= r < 0 ? 1 : 0;
-                    r += r < 0 ? e : 0;
-                    q += r >= e ? 1 : 0;
-                    r -= r >= e ? e : 0;
-                    c[k] = r;
-                    rest[k] = q;
+                if (first) {
+                    divide_exact(flat + begin, c, rest, count, e);
+                } else {
+                    divide_exact(rest, c, rest, count, e);
                 }
             } else {
-                for (std::int64_t k = begin; k < end; ++k) {
+                const std::int64_t* from = first ? flat + begin : rest;
+                for (std::int64_t k = 0; k < count; ++k) {
                     const std::int64_t v = from[k];
                     c[k] = v % e;
                     rest[k] = v / e;
