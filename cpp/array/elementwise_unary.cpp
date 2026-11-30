@@ -7,7 +7,10 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <type_traits>
+
+#include <arm_neon.h>
 
 #include "array/elementwise_ops.hpp"
 #include "array/real_lanes.hpp"
@@ -92,10 +95,57 @@ struct Angle {
     }
 };
 
+/** The kinds of float64 classification that classify_block computes. */
+enum class Kind { Nan, Inf, Finite };
+
+/**
+ * out[i] = whether x[i] is nan, infinite or finite, sixteen float64 at a time: one comparison
+ * per two lanes (of the magnitude, for infinite and finite), and the masks narrowed to one byte
+ * per element by taking their low halves.
+ */
+template <Kind K>
+void classify_block(const double* x, bool* out, std::int64_t n) {
+    const float64x2_t inf = vdupq_n_f64(std::numeric_limits<double>::infinity());
+    // All ones where the element is (Inf, Finite) or is not (Nan) of the kind.
+    auto mask = [&](std::int64_t at) {
+        const float64x2_t v = vld1q_f64(x + at);
+        if constexpr (K == Kind::Nan) {
+            return vreinterpretq_u32_u64(vceqq_f64(v, v));
+        } else if constexpr (K == Kind::Inf) {
+            return vreinterpretq_u32_u64(vcageq_f64(v, inf));
+        } else {
+            return vreinterpretq_u32_u64(vcaltq_f64(v, inf));
+        }
+    };
+    auto halves = [](uint32x4_t a, uint32x4_t b) {
+        return vreinterpretq_u16_u32(vuzp1q_u32(a, b));
+    };
+    const uint8x16_t one = vdupq_n_u8(1);
+    std::int64_t i = 0;
+    for (; i + 16 <= n; i += 16) {
+        const uint16x8_t q0 = halves(mask(i), mask(i + 2)), q1 = halves(mask(i + 4), mask(i + 6));
+        const uint16x8_t q2 = halves(mask(i + 8), mask(i + 10));
+        const uint16x8_t q3 = halves(mask(i + 12), mask(i + 14));
+        const uint8x16_t b0 = vreinterpretq_u8_u16(vuzp1q_u16(q0, q1));
+        const uint8x16_t b1 = vreinterpretq_u8_u16(vuzp1q_u16(q2, q3));
+        const uint8x16_t bytes = vuzp1q_u8(b0, b1);
+        const uint8x16_t r = K == Kind::Nan ? vbicq_u8(one, bytes) : vandq_u8(bytes, one);
+        vst1q_u8(reinterpret_cast<std::uint8_t*>(out + i), r);
+    }
+    for (; i < n; ++i) {
+        out[i] = K == Kind::Nan   ? std::isnan(x[i])
+                 : K == Kind::Inf ? std::isinf(x[i])
+                                  : std::isfinite(x[i]);
+    }
+}
+
 struct IsNan {
     template <class T>
     bool operator()(T v) const {
         return std::isnan(v);
+    }
+    void block(const double* x, bool* out, std::int64_t n) const {
+        classify_block<Kind::Nan>(x, out, n);
     }
 };
 
@@ -104,12 +154,18 @@ struct IsInf {
     bool operator()(T v) const {
         return std::isinf(v);
     }
+    void block(const double* x, bool* out, std::int64_t n) const {
+        classify_block<Kind::Inf>(x, out, n);
+    }
 };
 
 struct IsFinite {
     template <class T>
     bool operator()(T v) const {
         return std::isfinite(v);
+    }
+    void block(const double* x, bool* out, std::int64_t n) const {
+        classify_block<Kind::Finite>(x, out, n);
     }
 };
 
