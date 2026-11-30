@@ -13,7 +13,7 @@ from benchkit import Case, own, threads
 import pystat as pyst
 
 T = pyst.fft
-POWERS = [16, 1024, 2**16, 2**20]
+POWERS = [16, 1024, 2**16, 2**20, 2**23]
 SCIPY = "scipy.fft with workers matched to the condition, the fastest widely used FFT"
 NUMPY = "numpy.fft, the most widely used FFT interface"
 REASONS = {"scipy": SCIPY, "numpy": NUMPY}
@@ -170,11 +170,11 @@ def _long_cases():
 def _trigonometric_cases():
     w = threads()
     result = []
-    for kind in ("dct", "dst"):
+    for kind in ("dct", "dst", "idct", "idst"):
         for t in (1, 2, 3, 4):
             ours = getattr(T, kind)
             theirs = getattr(sf, kind)
-            sizes = [17, 1025, 2**16 + 1, 2**20 + 1] if t == 1 else POWERS
+            sizes = [17, 1025, 2**16 + 1, 2**20 + 1, 2**23 + 1] if t == 1 else POWERS
             result.append(
                 Case(
                     name=f"{kind} type {t}",
@@ -187,18 +187,6 @@ def _trigonometric_cases():
                     reasons={"scipy": SCIPY + "; NumPy has no DCT or DST"},
                 )
             )
-    result.append(
-        Case(
-            name="idct type 2",
-            sizes=POWERS,
-            setup=_real(),
-            impls={
-                "pystat": lambda d: lambda: T.idct(d[1]),
-                "scipy": lambda d: lambda: sf.idct(d[0], workers=w),
-            },
-            reasons={"scipy": SCIPY + "; NumPy has no DCT or DST"},
-        )
-    )
     result.append(
         Case(
             name="dct type 2 float32",
@@ -223,6 +211,7 @@ def _rows(n):
 
 
 SIDES = [16, 128, 1024, 2048]
+# Up to 8192 rows of 1024: 2**23 elements.
 ROWS = [4, 64, 1024, 8192]
 
 
@@ -303,6 +292,181 @@ def _multi_dimensional_cases():
             lambda d: lambda: sf.fftshift(d[0]),
             lambda d: lambda: np.fft.fftshift(d[0]),
         ),
+        _case(
+            "ifft_shift 2-D",
+            SIDES,
+            _complex(shape=_square),
+            lambda d: lambda: T.ifft_shift(d[1], axis=(0, 1)),
+            lambda d: lambda: sf.ifftshift(d[0]),
+            lambda d: lambda: np.fft.ifftshift(d[0]),
+        ),
+        _case(
+            "irfft float64 2-D",
+            SIDES,
+            _half_spectrum_2d,
+            lambda d: lambda: T.irfft(d[1], axis=(0, 1)),
+            lambda d: lambda: sf.irfft2(d[0], workers=w),
+            lambda d: lambda: np.fft.irfft2(d[0]),
+        ),
+    ]
+
+
+def _half_spectrum_2d(n):
+    a = np.fft.rfft2(_rng().standard_normal((n, n)))
+    return a, own(a)
+
+
+# Lengths whose prime factors are neither small nor a single large prime.
+MEDIUM_PRIMES = [437, 10403, 87381, 1398101]  # 19*23, 101*103, 3^2*7*19*73, 23*89*683
+PADDED = [2**10, 2**14, 2**17, 2**20]
+FREQUENCIES = [10, 10**3, 10**4, 10**5, 10**6, 10**7]
+# Inputs to next_fast_len that are not 11-smooth, so that both sides search.
+LENGTHS = [13, 1001, 100003, 10000019]
+NEXT_FAST_LEN = (
+    "scipy.fft.next_fast_len, the function scipy's own transforms use; it searches 11-smooth"
+    " lengths and pystat 7-smooth ones, which agree at these inputs"
+)
+NEXT_FAST_LEN_REAL = (
+    "scipy.fft.next_fast_len, the function scipy's own transforms use; with real=True it searches"
+    " 5-smooth lengths and pystat 7-smooth ones, so the results differ (1024 and 1008 for 1001)"
+    " while the searches cost about the same"
+)
+FREQUENCIES_REASON = "NumPy's fftfreq and rfftfreq, the most widely used functions"
+
+
+def _strided(n):
+    a, _ = _complex()(2 * n)
+    return a[::2], own(a)[::2]
+
+
+def _transposed(n):
+    a, o = _complex(shape=lambda n: (1024, n))(n)
+    return a.T, o.T
+
+
+def _padded(numerator, denominator):
+    def setup(m):
+        a, o = _complex()(m)
+        return a, o, m * numerator // denominator
+
+    return setup
+
+
+def _other_cases():
+    w = threads()
+    return [
+        _case(
+            "fft complex128 padded to 2m",
+            PADDED,
+            _padded(2, 1),
+            lambda d: lambda: T.fft(d[1], n=d[2]),
+            lambda d: lambda: sf.fft(d[0], n=d[2], workers=w),
+            lambda d: lambda: np.fft.fft(d[0], n=d[2]),
+        ),
+        _case(
+            "fft complex128 padded to 4m/3",
+            PADDED,
+            _padded(4, 3),
+            lambda d: lambda: T.fft(d[1], n=d[2]),
+            lambda d: lambda: sf.fft(d[0], n=d[2], workers=w),
+            lambda d: lambda: np.fft.fft(d[0], n=d[2]),
+        ),
+        _case(
+            "fft complex128 medium primes",
+            MEDIUM_PRIMES,
+            _complex(),
+            lambda d: lambda: T.fft(d[1]),
+            lambda d: lambda: sf.fft(d[0], workers=w),
+            lambda d: lambda: np.fft.fft(d[0]),
+        ),
+        _case(
+            "fft complex128 rows of 16",
+            [16, 1024, 2**16, 2**19],
+            _complex(shape=lambda n: (n, 16)),
+            lambda d: lambda: T.fft(d[1]),
+            lambda d: lambda: sf.fft(d[0], workers=w),
+            lambda d: lambda: np.fft.fft(d[0]),
+        ),
+        _case(
+            "rfft float64 rows of 64",
+            [16, 1024, 2**14, 2**17],
+            _real(shape=lambda n: (n, 64)),
+            lambda d: lambda: T.rfft(d[1]),
+            lambda d: lambda: sf.rfft(d[0], workers=w),
+            lambda d: lambda: np.fft.rfft(d[0]),
+        ),
+        _case(
+            "fft complex128 transposed",
+            ROWS,
+            _transposed,
+            lambda d: lambda: T.fft(d[1]),
+            lambda d: lambda: sf.fft(d[0], workers=w),
+            lambda d: lambda: np.fft.fft(d[0]),
+        ),
+        _case(
+            "fft complex128 strided",
+            POWERS,
+            _strided,
+            lambda d: lambda: T.fft(d[1]),
+            lambda d: lambda: sf.fft(d[0], workers=w),
+            lambda d: lambda: np.fft.fft(d[0]),
+        ),
+        _case(
+            "fft complex128 ortho",
+            POWERS,
+            _complex(),
+            lambda d: lambda: T.fft(d[1], norm="ortho"),
+            lambda d: lambda: sf.fft(d[0], norm="ortho", workers=w),
+            lambda d: lambda: np.fft.fft(d[0], norm="ortho"),
+        ),
+        _case(
+            "rfft float64 ortho",
+            POWERS,
+            _real(),
+            lambda d: lambda: T.rfft(d[1], norm="ortho"),
+            lambda d: lambda: sf.rfft(d[0], norm="ortho", workers=w),
+            lambda d: lambda: np.fft.rfft(d[0], norm="ortho"),
+        ),
+        Case(
+            name="fft_frequencies",
+            sizes=FREQUENCIES,
+            setup=lambda n: n,
+            impls={
+                "pystat": lambda n: lambda: T.fft_frequencies(n),
+                "numpy": lambda n: lambda: np.fft.fftfreq(n),
+            },
+            reasons={"numpy": FREQUENCIES_REASON},
+        ),
+        Case(
+            name="rfft_frequencies",
+            sizes=FREQUENCIES,
+            setup=lambda n: n,
+            impls={
+                "pystat": lambda n: lambda: T.rfft_frequencies(n),
+                "numpy": lambda n: lambda: np.fft.rfftfreq(n),
+            },
+            reasons={"numpy": FREQUENCIES_REASON},
+        ),
+        Case(
+            name="next_fast_len",
+            sizes=LENGTHS,
+            setup=lambda n: n,
+            impls={
+                "pystat": lambda n: lambda: T.next_fast_len(n),
+                "scipy": lambda n: lambda: sf.next_fast_len(n),
+            },
+            reasons={"scipy": NEXT_FAST_LEN},
+        ),
+        Case(
+            name="next_fast_len real",
+            sizes=LENGTHS,
+            setup=lambda n: n,
+            impls={
+                "pystat": lambda n: lambda: T.next_fast_len(n, real=True),
+                "scipy": lambda n: lambda: sf.next_fast_len(n, real=True),
+            },
+            reasons={"scipy": NEXT_FAST_LEN_REAL},
+        ),
     ]
 
 
@@ -312,4 +476,5 @@ def cases() -> list[Case]:
         + _long_cases()
         + _trigonometric_cases()
         + _multi_dimensional_cases()
+        + _other_cases()
     )
