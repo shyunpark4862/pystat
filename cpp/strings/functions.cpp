@@ -1001,6 +1001,95 @@ NDArray concat(const std::vector<NDArray>& args, std::string_view separator) {
 
 namespace {
 
+/** Four bits per byte of v (lane j at bits 4j to 4j + 3), all set where `m` is set. */
+inline std::uint64_t nibbles(uint8x16_t m) {
+    return vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(m), 4)), 0);
+}
+
+/** The bytes of v that are ASCII white space (as ascii_space). */
+inline uint8x16_t ascii_spaces(uint8x16_t v) {
+    uint8x16_t space = vceqq_u8(v, vdupq_n_u8(0x20));
+    space = vorrq_u8(space, vcltq_u8(vsubq_u8(v, vdupq_n_u8(0x09)), vdupq_n_u8(5)));
+    return vorrq_u8(space, vcltq_u8(vsubq_u8(v, vdupq_n_u8(0x1C)), vdupq_n_u8(4)));
+}
+
+/** Whether v holds a lead byte of a white-space code point outside ASCII (U+0085 and U+00A0
+ * start with C2, the others with E1, E2 or E3). */
+inline bool may_hold_wide_space(uint8x16_t v) {
+    uint8x16_t lead = vorrq_u8(vceqq_u8(v, vdupq_n_u8(0xC2)),
+                               vcltq_u8(vsubq_u8(v, vdupq_n_u8(0xE1)), vdupq_n_u8(3)));
+    return vmaxvq_u8(lead) != 0;
+}
+
+/**
+ * The white-space split of the string of element `e` (bytes at s) by blocks of 16 bytes, when
+ * none of its bytes can start a white-space code point outside ASCII: calls part(begin, end)
+ * for each part and sets `parts` to their number. Returns false, having called nothing, for any
+ * other string.
+ */
+template <class Part>
+bool split_ascii_space(const StringElement& e, const char* s, std::size_t n, std::int64_t& parts,
+                       Part&& part) {
+    auto block = [&](std::size_t at) {
+        return vld1q_u8(reinterpret_cast<const std::uint8_t*>(s + at));
+    };
+    // The blocks: from `at`, with the first `skip` bytes already seen (the last block of a
+    // string that is not a multiple of 16 overlaps the one before).
+    if (n <= 16) {
+        if (may_hold_wide_space(first16(e, s))) {
+            return false;
+        }
+    } else {
+        for (std::size_t at = 0; at < n; at += 16) {
+            if (may_hold_wide_space(block(std::min(at, n - 16)))) {
+                return false;
+            }
+        }
+    }
+    parts = 0;
+    std::uint64_t carry = 0; // whether the byte before the block is part of a word
+    std::size_t begin = 0;
+    // Words are the runs of non-space bytes: each change between space and non-space starts
+    // or ends one.
+    auto feed = [&](uint8x16_t v, std::size_t base, std::size_t skip, std::size_t count) {
+        std::uint64_t word = ~nibbles(ascii_spaces(v)) >> (4 * skip);
+        std::uint64_t valid =
+            count == 16 ? ~std::uint64_t{0} : (std::uint64_t{1} << (4 * count)) - 1;
+        word &= valid;
+        std::uint64_t change = (word ^ ((word << 4) | carry)) & valid & 0x1111111111111111ULL;
+        while (change != 0) {
+            int bit = std::countr_zero(change);
+            std::size_t at = base + static_cast<std::size_t>(bit / 4);
+            if (((word >> bit) & 1) != 0) {
+                begin = at;
+            } else {
+                part(begin, at);
+                ++parts;
+            }
+            change &= change - 1;
+        }
+        carry = (word >> (4 * (count - 1))) & 0xF;
+    };
+    if (n <= 16) {
+        if (n > 0) {
+            feed(first16(e, s), 0, 0, n);
+        }
+    } else {
+        std::size_t at = 0;
+        for (; at + 16 <= n; at += 16) {
+            feed(block(at), at, 0, 16);
+        }
+        if (at < n) {
+            feed(block(n - 16), at, 16 - (n - at), n - at);
+        }
+    }
+    if (carry != 0) {
+        part(begin, n);
+        ++parts;
+    }
+    return true;
+}
+
 /**
  * Call `part(begin, end)` for the parts of [s, s + n) split as split() describes, and return
  * their number.
@@ -1114,8 +1203,14 @@ std::pair<NDArray, NDArray> split(const NDArray& x, const std::optional<std::str
                 off[i + 1] = 1 + (limit >= 0 ? std::min(k, limit) : k);
                 continue;
             }
-            off[i + 1] =
-                split_one(col.bytes(e), e.length, sep, limit, [](std::size_t, std::size_t) {});
+            std::int64_t parts = 0;
+            auto none = [](std::size_t, std::size_t) {
+            };
+            if (!sep && limit < 0 && split_ascii_space(e, col.bytes(e), e.length, parts, none)) {
+                off[i + 1] = parts;
+                continue;
+            }
+            off[i + 1] = split_one(col.bytes(e), e.length, sep, limit, none);
         }
     });
     for (std::int64_t i = 0; i < n; ++i) {
@@ -1134,9 +1229,14 @@ std::pair<NDArray, NDArray> split(const NDArray& x, const std::optional<std::str
             const StringElement& e = col[i];
             const char* s = col.bytes(e);
             StringElement* w = o + off[i];
-            split_one(s, e.length, sep, limit, [&](std::size_t a, std::size_t z) {
+            auto put = [&](std::size_t a, std::size_t z) {
                 *w++ = keep_substring(app, b, e, s, s + a, z - a, adopt != nullptr);
-            });
+            };
+            std::int64_t parts = 0;
+            if (!sep && limit < 0 && split_ascii_space(e, s, e.length, parts, put)) {
+                continue;
+            }
+            split_one(s, e.length, sep, limit, put);
         }
     });
     app.publish();
