@@ -402,16 +402,73 @@ def test_large_calls_from_several_threads():
 @pytest.mark.parametrize(
     "source, dtype, text",
     [
-        (np.array([1.5, 2.0]), "int32", "1 of 2 values had a fractional part"),
-        (np.array([1e300, 1.0]), "float32", "1 of 2 values were outside the range"),
-        (np.array([2**62 + 1]), "float64", "1 of 1 integers had more digits"),
-        (np.array([300, 1]), "uint8", "1 of 2 values were out of range and wrapped"),
-        (np.array([1 + 1j]), "float64", "1 of 1 values had a nonzero imaginary part"),
+        (
+            np.array([1.5, 2.0]),
+            "int32",
+            "1 of 2 values had a fractional part and were truncated toward zero",
+        ),
+        (
+            np.array([1e10, -2.0]),
+            "uint8",
+            "2 of 2 values were outside the range of the integer dtype and were saturated to its "
+            "nearest bound",
+        ),
+        (
+            np.array([np.nan, np.inf, 1.0], dtype=np.float32),
+            "int64",
+            "2 of 3 values were nan or infinite and became 0 for nan and the nearest bound for inf",
+        ),
+        (
+            np.array([1.5, 1e300, 1.0]),
+            "int32",
+            "2 of 3 values had a fractional part or were outside the range of the integer dtype "
+            "and were truncated toward zero or saturated to its nearest bound",
+        ),
+        (
+            np.array([1.5, 1e300, np.nan]),
+            "int64",
+            "3 of 3 values had a fractional part, were outside the range of the integer dtype or "
+            "were nan or infinite and were truncated toward zero, saturated to its nearest bound, "
+            "or became 0 for nan",
+        ),
+        (
+            np.array([1e300, 1.0]),
+            "float32",
+            "1 of 2 values were outside the range of the narrower dtype and became infinite or "
+            "zero",
+        ),
+        (
+            np.array([2**62 + 1]),
+            "float64",
+            "1 of 1 integers had more digits than the floating-point dtype holds and were rounded "
+            "to the nearest value",
+        ),
+        (
+            np.array([300, 1]),
+            "uint8",
+            "1 of 2 values were out of range and wrapped around (two's complement)",
+        ),
+        (
+            np.array([1 + 1j]),
+            "float64",
+            "1 of 1 values had a nonzero imaginary part and it was dropped",
+        ),
     ],
 )
 def test_cast_warnings_name_the_kind_of_loss(source, dtype, text):
-    with pytest.warns(pyst.warnings.CastWarning, match=f"^astype: {re.escape(text)}"):
+    with pytest.warns(pyst.warnings.CastWarning, match=f"^astype: {re.escape(text)}$"):
         pyst.asarray(source).astype(dtype)
+
+
+def test_scalar_cast_warnings_name_the_kind_of_loss():
+    x = pyst.zeros((2,), dtype=pyst.int32)
+    with pytest.warns(
+        pyst.warnings.CastWarning,
+        match="^assignment: 1 of 1 values had a fractional part and were truncated toward zero$",
+    ):
+        x[0] = 2.5
+    with pytest.warns(pyst.warnings.CastWarning, match="^assignment: 1 of 1 values were nan"):
+        x[0] = float("nan")
 
 
 def test_text_cast_warnings_name_the_result():

@@ -255,9 +255,10 @@ tests/test_conventions.py against tools/layers.py).
 - Kernels never call into Python. They return a `WarningFlags` record (a count per warning class
   and the total) which the binding turns into at most one warning per class after the kernel
   returns and the GIL is held again. Casts also record the kind of loss of their dtype pair
-  (`cast_loss`), so that a `CastWarning` with one kind of loss states it ("had a fractional part,
-  were out of range or were not finite and were truncated toward zero, ..."); several kinds in
-  one call give the general text.
+  (`cast_loss`), so that a `CastWarning` states it ("had a fractional part and were truncated
+  toward zero"). A real-to-integer cast has three kinds (a fraction, a value out of range, nan or
+  inf); when values changed, a scan of the source finds which occurred and the message names
+  exactly those. Kinds of different dtype pairs in one call give the general text.
 - `AccuracyWarning` checks are fused into kernels: one comparison against the domain bounds per
   element, counted into the flags. A family whose check costs more than 1% (measured) leaves it
   off by default, as the conventions allow.

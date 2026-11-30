@@ -69,7 +69,9 @@ inline constexpr std::int64_t kCastCost = 1;
 enum class CastLoss : std::uint8_t {
     Range,     ///< Between floating-point dtypes: a value outside the narrower range.
     Precision, ///< Integer to floating point: an integer beyond the exactly representable ones.
-    Fraction,  ///< Real to integer: a fraction, a value out of range, nan or inf.
+    Fraction,  ///< Real to integer: a finite value in range with a fractional part.
+    Saturated, ///< Real to integer: a finite value outside the integer range.
+    NonFinite, ///< Real to integer: nan or inf.
     Wrap,      ///< Integer to a narrower integer: a value out of range.
     Imaginary, ///< Complex to real: a nonzero imaginary part.
     TextNan,   ///< Text to a real or complex dtype: unreadable text.
@@ -77,14 +79,34 @@ enum class CastLoss : std::uint8_t {
     TextFalse, ///< Text to bool: text other than "true" and "false".
 };
 
-/** The kind of loss of a cast from `from` to `to`, if a cast between them has a single kind. */
+/**
+ * The kind of loss of a cast from `from` to `to`, if a cast between them has a single kind. A
+ * real-to-integer cast has three, which real_to_int_losses tells apart.
+ */
 std::optional<CastLoss> cast_loss(DType from, DType to);
 
 /** Record in `flags` that values changed by a loss of kind `loss`. */
 void note_cast_loss(WarningFlags& flags, CastLoss loss);
 
-/** Record in `flags` that values changed by the cast from `from` to `to` (see cast_loss). */
+/**
+ * Record in `flags` that values changed by the cast from `from` to `to`, the kind of cast_loss.
+ * A real-to-integer cast records nothing here: it needs the values (the overloads below).
+ */
 void note_cast_loss(WarningFlags& flags, DType from, DType to);
+
+/**
+ * Record in `flags` that values of `source` changed by the cast to `to`: the kind of cast_loss,
+ * or for a real-to-integer cast the kinds its elements show, found by a scan that runs only when
+ * values changed.
+ */
+void note_cast_loss(WarningFlags& flags, const NDArray& source, DType to);
+
+/**
+ * The bits (1 << CastLoss) of the kinds of loss among the `n` real values of dtype `from` at
+ * `data` with byte stride `stride` cast to the integer dtype `to`.
+ */
+std::uint16_t real_to_int_losses(const char* data, std::int64_t n, std::int64_t stride, DType from,
+                                 DType to);
 
 /**
  * The text of a CastWarning, for emit_warnings: what the affected values are and how they were

@@ -146,7 +146,12 @@ void scalar_element(nb::handle value, DType d, WarningFlags& flags, const char* 
     std::int64_t changed = cast_loop(out.dtype, d)(converted, 0, out.bytes, 0, 1);
     if (changed != 0) {
         flags.add(Warning::Cast, changed);
-        note_cast_loss(flags, out.dtype, d);
+        const char to = info(d).kind;
+        if (info(out.dtype).kind == 'f' && (to == 'i' || to == 'u')) {
+            flags.cast_losses |= real_to_int_losses(out.bytes, 1, 0, out.dtype, d);
+        } else {
+            note_cast_loss(flags, out.dtype, d);
+        }
     }
     std::memcpy(out.bytes, converted, sizeof(converted));
     out.dtype = d;

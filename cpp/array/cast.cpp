@@ -700,13 +700,13 @@ std::optional<CastLoss> cast_loss(DType from, DType to) {
                    : std::nullopt;
     }
     if (f == 'f') {
-        return to_int ? CastLoss::Fraction : CastLoss::Range;
+        return to_int ? std::nullopt : std::optional<CastLoss>(CastLoss::Range);
     }
     return to_int ? CastLoss::Wrap : CastLoss::Precision;
 }
 
 void note_cast_loss(WarningFlags& flags, CastLoss loss) {
-    flags.cast_losses |= static_cast<std::uint8_t>(1u << static_cast<unsigned>(loss));
+    flags.cast_losses |= static_cast<std::uint16_t>(1u << static_cast<unsigned>(loss));
 }
 
 void note_cast_loss(WarningFlags& flags, DType from, DType to) {
@@ -715,7 +715,83 @@ void note_cast_loss(WarningFlags& flags, DType from, DType to) {
     }
 }
 
+namespace {
+
+template <class T>
+std::uint16_t real_to_int_losses_typed(const char* data, std::int64_t n, std::int64_t stride,
+                                       DType to) {
+    // The integers of `to` are those t with low <= t < high, both powers of two (or zero), so
+    // the bounds are exact in T.
+    const int bits = static_cast<int>(info(to).bits);
+    const bool is_signed = info(to).kind == 'i';
+    const T low = is_signed ? -std::ldexp(T{1}, bits - 1) : T{0};
+    const T high = std::ldexp(T{1}, is_signed ? bits - 1 : bits);
+    constexpr auto bit = [](CastLoss loss) {
+        return static_cast<std::uint16_t>(1u << static_cast<unsigned>(loss));
+    };
+    constexpr std::uint16_t all =
+        bit(CastLoss::Fraction) | bit(CastLoss::Saturated) | bit(CastLoss::NonFinite);
+    std::uint16_t found = 0;
+    for (std::int64_t i = 0; i < n && found != all; ++i) {
+        T v;
+        std::memcpy(&v, data + i * stride, sizeof(T));
+        if (!std::isfinite(v)) {
+            found |= bit(CastLoss::NonFinite);
+        } else if (const T t = std::trunc(v); t < low || t >= high) {
+            found |= bit(CastLoss::Saturated);
+        } else if (t != v) {
+            found |= bit(CastLoss::Fraction);
+        }
+    }
+    return found;
+}
+
+} // namespace
+
+std::uint16_t real_to_int_losses(const char* data, std::int64_t n, std::int64_t stride, DType from,
+                                 DType to) {
+    return from == DType::Float32 ? real_to_int_losses_typed<float>(data, n, stride, to)
+                                  : real_to_int_losses_typed<double>(data, n, stride, to);
+}
+
+void note_cast_loss(WarningFlags& flags, const NDArray& source, DType to) {
+    const char t = info(to).kind;
+    if (info(source.dtype()).kind != 'f' || (t != 'i' && t != 'u')) {
+        note_cast_loss(flags, source.dtype(), to);
+        return;
+    }
+    // Values changed, so the warning will be emitted: the scan is part of its cost.
+    const NDArray flat = source.c_contiguous() ? source : source.copy();
+    flags.cast_losses |=
+        real_to_int_losses(flat.data(), flat.size(), flat.itemsize(), source.dtype(), to);
+}
+
 std::pair<const char*, const char*> cast_warning_text(const WarningFlags& flags) {
+    constexpr auto bit = [](CastLoss loss) {
+        return static_cast<unsigned>(1u << static_cast<unsigned>(loss));
+    };
+    constexpr unsigned fraction = bit(CastLoss::Fraction), saturated = bit(CastLoss::Saturated),
+                       non_finite = bit(CastLoss::NonFinite);
+    // Several kinds of a real-to-integer cast, named together.
+    switch (flags.cast_losses) {
+    case fraction | saturated:
+        return {"values had a fractional part or were outside the range of the integer dtype",
+                "and were truncated toward zero or saturated to its nearest bound"};
+    case fraction | non_finite:
+        return {"values had a fractional part or were nan or infinite",
+                "and were truncated toward zero, or became 0 for nan and the nearest bound for "
+                "inf"};
+    case saturated | non_finite:
+        return {"values were outside the range of the integer dtype or were nan or infinite",
+                "and were saturated to its nearest bound, or became 0 for nan"};
+    case fraction | saturated | non_finite:
+        return {"values had a fractional part, were outside the range of the integer dtype or "
+                "were nan or infinite",
+                "and were truncated toward zero, saturated to its nearest bound, or became 0 for "
+                "nan"};
+    default:
+        break;
+    }
     if (std::popcount(flags.cast_losses) != 1) {
         return {kCastWhat, kCastHandled};
     }
@@ -727,8 +803,13 @@ std::pair<const char*, const char*> cast_warning_text(const WarningFlags& flags)
         return {"integers had more digits than the floating-point dtype holds",
                 "and were rounded to the nearest value"};
     case CastLoss::Fraction:
-        return {"values had a fractional part, were out of range or were not finite",
-                "and were truncated toward zero, saturated, or set to 0 for nan"};
+        return {"values had a fractional part", "and were truncated toward zero"};
+    case CastLoss::Saturated:
+        return {"values were outside the range of the integer dtype",
+                "and were saturated to its nearest bound"};
+    case CastLoss::NonFinite:
+        return {"values were nan or infinite",
+                "and became 0 for nan and the nearest bound for inf"};
     case CastLoss::Wrap:
         return {"values were out of range", "and wrapped around (two's complement)"};
     case CastLoss::Imaginary:
@@ -874,7 +955,7 @@ void cast_into(const NDArray& source, const NDArray& target, WarningFlags& flags
         [&] { return broadcast_strides(source, target.shape()); },
         source.shape() == target.shape() && source.c_contiguous(), flags);
     if (flags.count(Warning::Cast) > before) {
-        note_cast_loss(flags, source.dtype(), target.dtype());
+        note_cast_loss(flags, source, target.dtype());
     }
 }
 
