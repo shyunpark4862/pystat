@@ -322,12 +322,16 @@ PADDED = [2**10, 2**14, 2**17, 2**20]
 FREQUENCIES = [10, 10**3, 10**4, 10**5, 10**6, 10**7]
 # Inputs to next_fast_len that are not 11-smooth, so that both sides search.
 LENGTHS = [13, 1001, 100003, 10000019]
+# scipy.fft.next_fast_len caches its results; the function it wraps does the search every call,
+# as pystat's does.
+_GOOD_SIZE = sf.next_fast_len.__wrapped__
 NEXT_FAST_LEN = (
-    "scipy.fft.next_fast_len, the function scipy's own transforms use; it searches 11-smooth"
+    "scipy.fft.next_fast_len without its result cache, so that both sides search on every call;"
+    " it searches 11-smooth"
     " lengths and pystat 7-smooth ones, which agree at these inputs"
 )
 NEXT_FAST_LEN_REAL = (
-    "scipy.fft.next_fast_len, the function scipy's own transforms use; with real=True it searches"
+    "scipy.fft.next_fast_len without its result cache; with real=True it searches"
     " 5-smooth lengths and pystat 7-smooth ones, so the results differ (1024 and 1008 for 1001)"
     " while the searches cost about the same"
 )
@@ -453,7 +457,7 @@ def _other_cases():
             setup=lambda n: n,
             impls={
                 "pystat": lambda n: lambda: T.next_fast_len(n),
-                "scipy": lambda n: lambda: sf.next_fast_len(n),
+                "scipy": lambda n: lambda: _GOOD_SIZE(n),
             },
             reasons={"scipy": NEXT_FAST_LEN},
         ),
@@ -463,7 +467,7 @@ def _other_cases():
             setup=lambda n: n,
             impls={
                 "pystat": lambda n: lambda: T.next_fast_len(n, real=True),
-                "scipy": lambda n: lambda: sf.next_fast_len(n, real=True),
+                "scipy": lambda n: lambda: _GOOD_SIZE(n, True),
             },
             reasons={"scipy": NEXT_FAST_LEN_REAL},
         ),
