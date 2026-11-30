@@ -323,8 +323,13 @@ void product_rows(std::int64_t batches, std::int64_t m, std::int64_t n, std::int
     }
 }
 
+/**
+ * C = A B for row-major C (m x n), with A (m x k) and B (k x n) each stored row-major or as the
+ * transpose of a row-major matrix (`ta`, `tb`), which BLAS reads in place.
+ */
 template <class T>
-void gemm(std::int64_t m, std::int64_t n, std::int64_t k, const T* a, const T* b, T* c) {
+void gemm(std::int64_t m, std::int64_t n, std::int64_t k, const T* a, const T* b, T* c,
+          bool ta = false, bool tb = false) {
     if (m == 0 || n == 0) {
         return;
     }
@@ -333,20 +338,20 @@ void gemm(std::int64_t m, std::int64_t n, std::int64_t k, const T* a, const T* b
         std::fill(c, c + m * n, T{});
         return;
     }
+    const CBLAS_TRANSPOSE oa = ta ? CblasTrans : CblasNoTrans, ob = tb ? CblasTrans : CblasNoTrans;
+    const std::int64_t lda = ta ? m : k, ldb = tb ? k : n;
     if constexpr (std::is_same_v<T, double>) {
-        cblas_dgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, m, n, k, 1.0, a, k, b, n, 0.0, c, n);
+        cblas_dgemm(CblasRowMajor, oa, ob, m, n, k, 1.0, a, lda, b, ldb, 0.0, c, n);
     } else if constexpr (std::is_same_v<T, float>) {
-        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, m, n, k, 1.0F, a, k, b, n, 0.0F, c,
-                    n);
+        cblas_sgemm(CblasRowMajor, oa, ob, m, n, k, 1.0F, a, lda, b, ldb, 0.0F, c, n);
     } else if constexpr (std::is_same_v<T, std::complex<double>>) {
         std::complex<double> one(1.0, 0.0), zero(0.0, 0.0);
-        cblas_zgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, m, n, k, &one, a, k, b, n, &zero, c,
-                    n);
+        cblas_zgemm(CblasRowMajor, oa, ob, m, n, k, &one, a, lda, b, ldb, &zero, c, n);
     } else if constexpr (std::is_same_v<T, std::complex<float>>) {
         std::complex<float> one(1.0F, 0.0F), zero(0.0F, 0.0F);
-        cblas_cgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, m, n, k, &one, a, k, b, n, &zero, c,
-                    n);
+        cblas_cgemm(CblasRowMajor, oa, ob, m, n, k, &one, a, lda, b, ldb, &zero, c, n);
     } else {
+        PYST_ASSERT(!ta && !tb);
         product_rows<T>(1, m, n, k, a, b, c);
     }
 }
@@ -429,6 +434,30 @@ NDArray matmul(const NDArray& a_in, const NDArray& b_in) {
         NDArray out = NDArray::allocate(compute, {m, n});
         products(compute, a_in, b_in, out, 1, m, n, k);
         return out;
+    }
+    if (a_in.ndim() == 2 && b_in.ndim() == 2 && a_in.dtype() == compute &&
+        b_in.dtype() == compute && (info(compute).kind == 'f' || info(compute).kind == 'c')) {
+        // Matrices that are row-major or transposed row-major go to BLAS in place.
+        auto transposed = [](const NDArray& x) {
+            return x.strides()[0] == x.itemsize() && x.strides()[1] == x.shape()[0] * x.itemsize();
+        };
+        const bool ta = !a_in.c_contiguous() && transposed(a_in);
+        const bool tb = !b_in.c_contiguous() && transposed(b_in);
+        const std::int64_t m = a_in.shape()[0], k = a_in.shape()[1];
+        const std::int64_t k2 = b_in.shape()[0], n = b_in.shape()[1];
+        if (k != k2) {
+            inner_mismatch(k, k2);
+        }
+        if ((ta || a_in.c_contiguous()) && (tb || b_in.c_contiguous()) && m * n * k >= kBlasWork &&
+            k > 0) {
+            NDArray out = NDArray::allocate(compute, {m, n});
+            visit_float(compute, [&]<class T>() {
+                gemm<T>(m, n, k, reinterpret_cast<const T*>(a_in.data()),
+                        reinterpret_cast<const T*>(b_in.data()), reinterpret_cast<T*>(out.data()),
+                        ta, tb);
+            });
+            return out;
+        }
     }
     bool vector_a = a_in.ndim() == 1, vector_b = b_in.ndim() == 1;
     NDArray a = vector_a ? a_in.reshaped({1, a_in.shape()[0]}) : a_in;
