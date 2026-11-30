@@ -33,6 +33,26 @@ NDArray bincount(const NDArray& x, const NDArray* weights, std::int64_t length, 
  */
 std::vector<double> histogram_edges(const NDArray& column, std::int64_t count, const double* range);
 
+/** The bin-width rules of histogram. */
+enum class BinRule {
+    Sturges,          ///< h = span / (log2(n) + 1) (Sturges, JASA 21, 1926).
+    Scott,            ///< h = (24 sqrt(pi) / n)^(1/3) s (Scott, Biometrika 66(3), 1979).
+    FreedmanDiaconis, ///< h = 2 IQR n^(-1/3) (Freedman and Diaconis, Z. Wahrsch. 57, 1981).
+};
+
+/**
+ * The edges of equal-width bins over `range`, or over the data as for histogram_edges, whose
+ * width `rule` estimates from the n values of `column` that are not nan (and inside range when
+ * it is given): span the largest minus the smallest of them, s their standard deviation with
+ * divisor n, IQR the difference of their quartiles by linear interpolation (Hyndman-Fan
+ * definition 7). The count is ceil((high - low) / h) bins, or one bin when h is 0 or no value
+ * is left. Serial apart from the deterministic reductions, so the same at every thread count.
+ *
+ * @throws ValueError naming histogram when the span is not finite, or when the count is too
+ *         large for the span to hold distinct float64 edges.
+ */
+std::vector<double> histogram_rule_edges(const NDArray& column, BinRule rule, const double* range);
+
 /**
  * The counts of the n points whose coordinates are the float64 contiguous `columns` in the cells
  * that `edges` (increasing, one list per coordinate) bound, int64 without weights or density.

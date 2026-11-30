@@ -1240,6 +1240,13 @@ def _statistics_cases():
             lambda d: lambda: np.histogram(d[0], bins=100),
         ),
         _numpy_case(
+            "histogram fd",
+            SWEEP,
+            _vector(),
+            lambda d: lambda: pyst.histogram(d[1], bins="fd"),
+            lambda d: lambda: np.histogram(d[0], bins="fd"),
+        ),
+        _numpy_case(
             "histogram 100 bins range",
             SWEEP,
             _vector(),

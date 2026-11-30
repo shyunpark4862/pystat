@@ -105,6 +105,76 @@ def test_histogram():
     assert values(joint) == [[0, 1], [1, 0]]
 
 
+RULES = ["sturges", "fd", "scott"]
+
+
+@pytest.mark.parametrize("rule", RULES)
+@pytest.mark.parametrize("bounds", [None, (-1.0, 2.0)])
+def test_histogram_bin_rules_match_numpy(rule, bounds):
+    g = np.random.default_rng(11)
+    samples = [
+        g.standard_normal(1000),
+        g.exponential(size=37),
+        g.standard_cauchy(500),
+        g.integers(0, 5, 200) * 1.0,
+        np.array([3.0]),
+    ]
+    for a in samples:
+        expected = np.histogram_bin_edges(a, bins=rule, range=bounds)
+        counts, edges = pyst.histogram(pyst.asarray(a), bins=rule, range=bounds)
+        e = edges.to_numpy()
+        assert e.shape == expected.shape
+        assert np.allclose(e, expected, rtol=0, atol=1e-14 * (expected[-1] - expected[0]))
+        assert values(counts) == np.histogram(a, bins=expected)[0].tolist()
+
+
+def test_histogram_bin_rule_edges():
+    # Sturges: ceil(log2(8) + 1) = 4 bins over the data.
+    _, edges = pyst.histogram(pyst.arange(0, 8.0), bins="sturges")
+    assert values(edges) == [0.0, 1.75, 3.5, 5.25, 7.0]
+    # Constant data and a zero spread give one bin; nan is not part of the sample.
+    _, edges = pyst.histogram(pyst.array([2.0, 2.0, math.nan]), bins="scott")
+    assert values(edges) == [1.5, 2.5]
+    _, edges = pyst.histogram(pyst.array([0.0, 1.0, 1.0, 1.0, 1.0, 2.0]), bins="fd")
+    assert values(edges) == [0.0, 2.0]
+    # No value inside range: one bin over range.
+    counts, edges = pyst.histogram(pyst.array([5.0, 6.0]), bins="fd", range=(0.0, 1.0))
+    assert values(edges) == [0.0, 1.0] and values(counts) == [0]
+    # A joint histogram applies a rule per coordinate; rules and counts mix.
+    g = np.random.default_rng(2)
+    a = np.stack((g.standard_normal(400), g.uniform(size=400)), axis=1)
+    counts, (ex, ey) = pyst.histogram(pyst.asarray(a), bins=("fd", 3))
+    assert ex.shape == np.histogram_bin_edges(a[:, 0], bins="fd").shape and ey.shape == (4,)
+    _, (sx, sy) = pyst.histogram(pyst.asarray(a), bins="scott")
+    assert sy.shape == np.histogram_bin_edges(a[:, 1], bins="scott").shape
+    assert pyst.sum(counts) == 400
+
+
+def test_histogram_bin_rule_errors():
+    x = pyst.array([0.0, 1.0, 2.0])
+    with pytest.raises(
+        ValueError, match='^histogram: bins must be "sturges", "fd" or "scott", got "auto"'
+    ):
+        pyst.histogram(x, bins="auto")
+    with pytest.raises(ValueError, match="^histogram: a bin rule estimates the width"):
+        pyst.histogram(x, bins="fd", weights=pyst.array([1.0, 1.0, 2.0]))
+    with pytest.raises(ValueError, match="^histogram: the data span inf"):
+        pyst.histogram(pyst.array([0.0, math.inf]), bins="sturges")
+
+
+def test_histogram_bin_rules_are_thread_independent():
+    a = pyst.asarray(np.random.default_rng(4).standard_normal(300_001))
+    before = pyst.get_num_threads()
+    try:
+        results = []
+        for threads in (1, 3, 10):
+            pyst.set_num_threads(threads)
+            results.append([pyst.histogram(a, bins=r)[1].to_numpy().tobytes() for r in RULES])
+    finally:
+        pyst.set_num_threads(before)
+    assert results[0] == results[1] == results[2]
+
+
 @pytest.mark.parametrize("method", METHODS)
 def test_quantile_methods_on_known_sample(method):
     expected = {

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -114,13 +115,22 @@ nb::object quantile_impl(nb::handle x, nb::handle q, nb::handle axis, nb::handle
 }
 
 /**
- * The bin edges of each coordinate of `histogram`: given edges (an array, checked) or a count of
- * equal-width bins over `range` or the data.
+ * The bin edges of each coordinate of `histogram`: given edges (an array, checked), a count of
+ * equal-width bins over `range` or the data, or a rule that chooses the count (unweighted only).
  */
 std::vector<std::vector<double>> histogram_bins(const std::vector<NDArray>& data, nb::handle bins,
-                                                nb::handle range) {
+                                                nb::handle range, bool weighted) {
     const std::size_t dims = data.size();
     std::vector<std::vector<double>> edges(dims);
+    // Equal-width bins of each coordinate without given edges, made after the arguments are read.
+    struct Equal {
+        std::size_t dim;
+        std::optional<BinRule> rule;
+        std::int64_t count;
+        bool ranged;
+        double bounds[2];
+    };
+    std::vector<Equal> equal;
     for (std::size_t d = 0; d < dims; ++d) {
         nb::handle b = bins;
         nb::tuple per_column;
@@ -147,9 +157,22 @@ std::vector<std::vector<double>> histogram_bins(const std::vector<NDArray>& data
             }
             continue;
         }
-        std::int64_t count = index_arg(b, "histogram", "bins");
-        if (count < 1) {
-            throw ValueError("histogram: bins must be positive; pass bins=1 or more");
+        std::optional<BinRule> rule;
+        std::int64_t count = 0;
+        if (PyUnicode_Check(b.ptr())) {
+            std::string name = choice_arg(b, "histogram", "bins", {"sturges", "fd", "scott"});
+            rule = name == "sturges" ? BinRule::Sturges
+                   : name == "fd"    ? BinRule::FreedmanDiaconis
+                                     : BinRule::Scott;
+            if (weighted) {
+                throw ValueError("histogram: a bin rule estimates the width from an unweighted "
+                                 "sample; with weights, pass a bin count or bin edges");
+            }
+        } else {
+            count = index_arg(b, "histogram", "bins");
+            if (count < 1) {
+                throw ValueError("histogram: bins must be positive; pass bins=1 or more");
+            }
         }
         double bounds[2] = {0.0, 0.0};
         if (!range.is_none()) {
@@ -174,8 +197,17 @@ std::vector<std::vector<double>> histogram_bins(const std::vector<NDArray>& data
                                  "high; pass range=(low, high), for example (0, 1)");
             }
         }
-        edges[d] = histogram_edges(data[d], count, range.is_none() ? nullptr : bounds);
+        equal.push_back({d, rule, count, !range.is_none(), {bounds[0], bounds[1]}});
     }
+    // The rules read every value, so they run without the GIL for large samples.
+    std::int64_t work = equal.empty() ? 0 : data.front().size() * static_cast<std::int64_t>(dims);
+    maybe_without_gil(work, [&] {
+        for (const Equal& e : equal) {
+            const double* r = e.ranged ? e.bounds : nullptr;
+            edges[e.dim] = e.rule ? histogram_rule_edges(data[e.dim], *e.rule, r)
+                                  : histogram_edges(data[e.dim], e.count, r);
+        }
+    });
     return edges;
 }
 
@@ -475,7 +507,8 @@ void bind_sort(nb::module_& m) {
             }
             const std::int64_t n = data.front().size();
             bool density = bool_arg(density_value, "histogram", "density");
-            std::vector<std::vector<double>> edges = histogram_bins(data, bins, range);
+            std::vector<std::vector<double>> edges =
+                histogram_bins(data, bins, range, !weights.is_none());
             std::vector<double> w;
             if (!weights.is_none()) {
                 w = float64_values(array_arg(weights, "histogram", "weights"));
@@ -500,8 +533,10 @@ void bind_sort(nb::module_& m) {
         nb::arg("x"), nb::kw_only(), nb::arg("bins") = 10, nb::arg("range") = nb::none(),
         nb::arg("weights") = nb::none(), nb::arg("density") = false,
         "Counts of observations per bin, and the bin edges. x of shape (n, d) gives a joint "
-        "histogram of n points in d coordinates. Bins are [a, b) except the last, which includes "
-        "its right edge.");
+        "histogram of n points in d coordinates. bins is a count, an edge array or a rule that "
+        "chooses the count of equal-width bins (\"sturges\", \"fd\", \"scott\"), one per "
+        "coordinate or one for all. Bins are [a, b) except the last, which includes its right "
+        "edge.");
 
     def(
         m, "quantile",

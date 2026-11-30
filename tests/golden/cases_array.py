@@ -166,6 +166,15 @@ def sort_cases():
     yield "hash", lambda: pyst.hash_values((pyst.arange(0, 4), x[:4]))
     yield "bincount weights", lambda: pyst.bincount(pyst.array([0, 3, 3]), weights=x[:3])
     yield "histogram", lambda: pyst.histogram(pyst.linspace(0.0, 1.0, 11), bins=3)
+    # Large enough for the standard deviation and the quartiles to run in parallel blocks.
+    sample = pyst.sin(pyst.arange(0, 200_000) * 0.618) * pyst.arange(0, 200_000) ** 0.5
+    for rule in ("sturges", "fd", "scott"):
+        yield f"histogram {rule}", lambda rule=rule: pyst.histogram(sample, bins=rule)
+    points = pyst.stack((sample, pyst.cos(sample)), axis=1)
+    yield (
+        "histogram rules joint",
+        lambda: pyst.histogram(points, bins=("fd", "scott"), range=((-100.0, 100.0), (0.0, 1.0))),
+    )
     yield "quantiles", lambda: pyst.quantile(pyst.arange(0, 10.0), pyst.linspace(0.0, 1.0, 5))
     yield "median axis", lambda: pyst.median(pyst.arange(0, 12.0).reshape((3, 4)), axis=1)
     yield "isclose", lambda: pyst.isclose(x, x + 1e-12, equal_nan=True)

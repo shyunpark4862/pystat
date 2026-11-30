@@ -9,11 +9,15 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <limits>
+#include <numbers>
 #include <numeric>
 #include <string>
 
 #include "array/cast.hpp"
+#include "array/quantile.hpp"
+#include "array/reduce.hpp"
 #include "array/spacing.hpp"
 #include "base/error.hpp"
 #include "base/thread_pool.hpp"
@@ -146,23 +150,34 @@ NDArray bincount(const NDArray& x, const NDArray* weights, std::int64_t length, 
     return out;
 }
 
-std::vector<double> histogram_edges(const NDArray& column, std::int64_t count,
-                                    const double* range) {
-    double lo = 0, hi = 0;
+namespace {
+
+/** The smallest and largest values of `p` that are not nan; false when every value is nan. */
+bool extremes(const double* p, std::int64_t n, double& lo, double& hi) {
+    bool first = true;
+    for (std::int64_t i = 0; i < n; ++i) {
+        if (std::isnan(p[i])) {
+            continue;
+        }
+        lo = first ? p[i] : std::min(lo, p[i]);
+        hi = first ? p[i] : std::max(hi, p[i]);
+        first = false;
+    }
+    return !first;
+}
+
+/**
+ * The outer edges of equal-width bins: `range`, or the extremes of `column`; a span of one value
+ * is widened by 0.5 on each side.
+ */
+void outer_edges(const NDArray& column, const double* range, double& lo, double& hi) {
+    lo = 0;
+    hi = 0;
     if (range != nullptr) {
         lo = range[0];
         hi = range[1];
     } else {
-        const double* p = reinterpret_cast<const double*>(column.data());
-        bool first = true;
-        for (std::int64_t i = 0; i < column.size(); ++i) {
-            if (std::isnan(p[i])) {
-                continue;
-            }
-            lo = first ? p[i] : std::min(lo, p[i]);
-            hi = first ? p[i] : std::max(hi, p[i]);
-            first = false;
-        }
+        extremes(reinterpret_cast<const double*>(column.data()), column.size(), lo, hi);
     }
     if (!std::isfinite(lo) || !std::isfinite(hi) || !std::isfinite(hi - lo)) {
         throw ValueError("histogram: the data span inf or more than the float64 range, "
@@ -173,9 +188,84 @@ std::vector<double> histogram_edges(const NDArray& column, std::int64_t count,
         lo -= 0.5;
         hi += 0.5;
     }
-    // The points of linspace(lo, hi, count + 1).
+}
+
+/** The points of linspace(lo, hi, count + 1). */
+std::vector<double> equal_edges(double lo, double hi, std::int64_t count) {
     std::vector<double> edges(static_cast<std::size_t>(count) + 1);
     linspace_fill(lo, hi, count + 1, true, edges.data());
+    return edges;
+}
+
+/** The bin width of `rule` for the n values `s` (not nan, n > 0). */
+double rule_width(BinRule rule, const std::vector<double>& s) {
+    const double n = static_cast<double>(s.size());
+    NDArray values = NDArray::allocate(DType::Float64, {static_cast<std::int64_t>(s.size())});
+    std::memcpy(values.data(), s.data(), s.size() * sizeof(double));
+    switch (rule) {
+    case BinRule::Sturges: {
+        double lo = 0, hi = 0;
+        extremes(s.data(), static_cast<std::int64_t>(s.size()), lo, hi);
+        return (hi - lo) / (std::log2(n) + 1.0);
+    }
+    case BinRule::Scott: {
+        ReduceOptions o;
+        NDArray sd = reduce(Reduce::Std, values, o, "histogram");
+        return std::pow(24.0 * std::sqrt(std::numbers::pi) / n, 1.0 / 3.0) *
+               *reinterpret_cast<const double*>(sd.data());
+    }
+    case BinRule::FreedmanDiaconis:
+        break;
+    }
+    const double ps[2] = {0.25, 0.75};
+    const int all[1] = {0};
+    Shape two;
+    two.push_back(2);
+    NDArray q = quantile(values, ps, two, all, 7, nullptr, false, NanPolicy::Propagate, nullptr,
+                         "histogram");
+    const double* qp = reinterpret_cast<const double*>(q.data());
+    return 2.0 * (qp[1] - qp[0]) * std::pow(n, -1.0 / 3.0);
+}
+
+} // namespace
+
+std::vector<double> histogram_edges(const NDArray& column, std::int64_t count,
+                                    const double* range) {
+    double lo, hi;
+    outer_edges(column, range, lo, hi);
+    return equal_edges(lo, hi, count);
+}
+
+std::vector<double> histogram_rule_edges(const NDArray& column, BinRule rule, const double* range) {
+    double lo, hi;
+    outer_edges(column, range, lo, hi);
+    // The sample the rule sees: the values that are not nan, and inside range when it is given.
+    const double* p = reinterpret_cast<const double*>(column.data());
+    std::vector<double> s;
+    s.reserve(static_cast<std::size_t>(column.size()));
+    for (std::int64_t i = 0; i < column.size(); ++i) {
+        if (range == nullptr ? !std::isnan(p[i]) : p[i] >= range[0] && p[i] <= range[1]) {
+            s.push_back(p[i]);
+        }
+    }
+    std::int64_t count = 1;
+    double width = s.empty() ? 0.0 : rule_width(rule, s);
+    // A width of zero (all values equal, or a zero spread) leaves one bin.
+    if (width > 0) {
+        double bins = std::ceil((hi - lo) / width);
+        if (!(bins <= 0x1p53)) {
+            throw ValueError("histogram: the bin rule gives too many bins for the data span; "
+                             "pass a bin count or bin edges instead");
+        }
+        count = std::max<std::int64_t>(1, static_cast<std::int64_t>(bins));
+    }
+    std::vector<double> edges = equal_edges(lo, hi, count);
+    if (std::adjacent_find(edges.begin(), edges.end(), std::greater_equal<double>()) !=
+        edges.end()) {
+        throw ValueError("histogram: the bin rule gives " + std::to_string(count) +
+                         " bins, more than the data span can separate in float64; pass a bin "
+                         "count or bin edges instead");
+    }
     return edges;
 }
 
