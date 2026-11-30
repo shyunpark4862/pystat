@@ -43,8 +43,19 @@ constexpr std::int64_t kSmallSort = 256;
 /** From this many keys on, the radix passes run in parallel blocks. */
 constexpr std::int64_t kParallelSort = std::int64_t{1} << 17;
 
+/** From this many keys on, with more than one thread, the keys are sorted by sample_sort. */
+constexpr std::int64_t kSampleSort = std::int64_t{1} << 15;
+
 /** Keys per block of a parallel pass. */
 constexpr std::int64_t kSortBlock = std::int64_t{1} << 16;
+
+/**
+ * Keys per block of the element passes around a parallel sort: at least 64 blocks, so that every
+ * thread takes part, and at least 4096 keys each. The blocks depend on n alone.
+ */
+constexpr std::int64_t pass_block(std::int64_t n) {
+    return std::max<std::int64_t>(4096, (n + 63) / 64);
+}
 
 template <class T>
 using Key = std::conditional_t<sizeof(T) == 1, std::uint8_t,
@@ -344,6 +355,147 @@ bool sort_few_distinct(K* k, std::int64_t n) {
     return true;
 }
 
+/** Sort a short run of keys, with their indices when Pairs, stably; for sample_sort's buckets. */
+template <class K, bool Pairs>
+void sort_short(K* k, std::int64_t* v, std::int64_t n) {
+    if constexpr (Pairs) {
+        for (std::int64_t i = 1; i < n; ++i) {
+            const K x = k[i];
+            const std::int64_t y = v[i];
+            std::int64_t j = i;
+            for (; j > 0 && k[j - 1] > x; --j) {
+                k[j] = k[j - 1];
+                v[j] = v[j - 1];
+            }
+            k[j] = x;
+            v[j] = y;
+        }
+    } else {
+        std::sort(k, k + n);
+    }
+}
+
+/** Keys per bucket that sample_sort aims at: a bucket's radix sort stays in the core's cache. */
+constexpr std::int64_t kBucketKeys = 4096;
+
+/**
+ * Sort n keys, with their indices when Pairs, by splitting them into buckets in parallel and then
+ * sorting the buckets in parallel: the splitters are every 16th key of a sorted sample at fixed
+ * positions, a key goes to the bucket of the splitters at or below it (so equal keys share one),
+ * and fixed blocks count and then place their keys stably, in bucket order. The result is the
+ * stable order, whatever the split.
+ */
+template <class K, bool Pairs>
+void sample_sort(K* k, std::int64_t* v, std::int64_t n) {
+    const std::int64_t buckets = std::clamp<std::int64_t>(n / kBucketKeys, 2, 4096);
+    const std::int64_t picks = 16 * buckets;
+    std::vector<K> sample(static_cast<std::size_t>(picks));
+    for (std::int64_t i = 0; i < picks; ++i) {
+        sample[static_cast<std::size_t>(i)] = k[i * n / picks + n / (2 * picks)];
+    }
+    std::sort(sample.begin(), sample.end());
+    // Splitters padded with the largest key to a power of two, for a search without branches.
+    const auto width =
+        static_cast<std::int64_t>(std::bit_ceil(static_cast<std::uint64_t>(buckets)));
+    std::vector<K> splitter(static_cast<std::size_t>(width), std::numeric_limits<K>::max());
+    for (std::int64_t j = 0; j + 1 < buckets; ++j) {
+        splitter[static_cast<std::size_t>(j)] = sample[static_cast<std::size_t>(16 * (j + 1))];
+    }
+    const K* sp = splitter.data();
+    // The bucket of x: the number of splitters at or below it, among the first buckets - 1.
+    auto bucket_of = [sp, width, buckets](K x) {
+        std::int64_t pos = 0;
+        for (std::int64_t step = width / 2; step > 0; step /= 2) {
+            pos += sp[pos + step - 1] <= x ? step : 0;
+        }
+        pos += sp[pos] <= x ? 1 : 0;
+        return std::min(pos, buckets - 1);
+    };
+    const std::int64_t per = pass_block(n);
+    const std::int64_t blocks = (n + per - 1) / per;
+    auto id = std::make_unique_for_overwrite<std::uint16_t[]>(static_cast<std::size_t>(n));
+    std::vector<std::int64_t> count(static_cast<std::size_t>(blocks * buckets), 0);
+    parallel_blocks(
+        n, per,
+        [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
+            std::int64_t* c = count.data() + b * buckets;
+            std::int64_t i = begin;
+            // Eight searches side by side, whose loads do not wait on each other.
+            for (; i + 8 <= end; i += 8) {
+                std::array<std::int64_t, 8> pos{};
+                std::array<K, 8> x;
+                for (int u = 0; u < 8; ++u) {
+                    x[static_cast<std::size_t>(u)] = k[i + u];
+                }
+                for (std::int64_t step = width / 2; step > 0; step /= 2) {
+                    for (int u = 0; u < 8; ++u) {
+                        auto& p = pos[static_cast<std::size_t>(u)];
+                        p += sp[p + step - 1] <= x[static_cast<std::size_t>(u)] ? step : 0;
+                    }
+                }
+                for (int u = 0; u < 8; ++u) {
+                    auto& p = pos[static_cast<std::size_t>(u)];
+                    p += sp[p] <= x[static_cast<std::size_t>(u)] ? 1 : 0;
+                    const std::int64_t j = std::min(p, buckets - 1);
+                    id[static_cast<std::size_t>(i + u)] = static_cast<std::uint16_t>(j);
+                    ++c[j];
+                }
+            }
+            for (; i < end; ++i) {
+                const std::int64_t j = bucket_of(k[i]);
+                id[static_cast<std::size_t>(i)] = static_cast<std::uint16_t>(j);
+                ++c[j];
+            }
+        },
+        0);
+    // Bucket-major offsets: bucket j of block b follows bucket j of the blocks before it.
+    std::vector<std::int64_t> start(static_cast<std::size_t>(buckets) + 1, 0);
+    std::int64_t running = 0;
+    for (std::int64_t j = 0; j < buckets; ++j) {
+        start[static_cast<std::size_t>(j)] = running;
+        for (std::int64_t b = 0; b < blocks; ++b) {
+            std::int64_t& c = count[static_cast<std::size_t>(b * buckets + j)];
+            const std::int64_t here = c;
+            c = running;
+            running += here;
+        }
+    }
+    start[static_cast<std::size_t>(buckets)] = n;
+    auto kt = std::make_unique_for_overwrite<K[]>(static_cast<std::size_t>(n));
+    auto vt =
+        std::make_unique_for_overwrite<std::int64_t[]>(Pairs ? static_cast<std::size_t>(n) : 0);
+    parallel_blocks(
+        n, per,
+        [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
+            std::int64_t* offset = count.data() + b * buckets;
+            for (std::int64_t i = begin; i < end; ++i) {
+                const std::int64_t p = offset[id[static_cast<std::size_t>(i)]]++;
+                kt[static_cast<std::size_t>(p)] = k[i];
+                if constexpr (Pairs) {
+                    vt[static_cast<std::size_t>(p)] = v[i];
+                }
+            }
+        },
+        0);
+    // Each bucket is sorted in the scratch arrays, with its range of k and v as scratch space,
+    // and copied back.
+    parallel_for(buckets, [&](std::int64_t j) {
+        const std::int64_t first = start[static_cast<std::size_t>(j)];
+        const std::int64_t m = start[static_cast<std::size_t>(j) + 1] - first;
+        K* bk = kt.get() + first;
+        std::int64_t* bv = Pairs ? vt.get() + first : nullptr;
+        if (m < kSmallSort) {
+            sort_short<K, Pairs>(bk, bv, m);
+        } else {
+            radix_serial<K, Pairs>(bk, k + first, bv, Pairs ? v + first : nullptr, m);
+        }
+        std::memcpy(k + first, bk, static_cast<std::size_t>(m) * sizeof(K));
+        if constexpr (Pairs) {
+            std::memcpy(v + first, bv, static_cast<std::size_t>(m) * sizeof(std::int64_t));
+        }
+    });
+}
+
 /** Sort n keys, with their indices when Pairs; the order of equal keys is kept. */
 template <class K, bool Pairs>
 void sort_keys(K* k, std::int64_t* v, std::int64_t n) {
@@ -373,6 +525,10 @@ void sort_keys(K* k, std::int64_t* v, std::int64_t n) {
         if (sort_few_distinct(k, n)) {
             return;
         }
+    }
+    if (n >= kSampleSort && num_threads() > 1) {
+        sample_sort<K, Pairs>(k, v, n);
+        return;
     }
     std::vector<K> kt(static_cast<std::size_t>(n));
     std::vector<std::int64_t> vt(Pairs ? static_cast<std::size_t>(n) : 0);
@@ -454,11 +610,28 @@ void sort_typed(T* data, std::int64_t n, bool descending) {
     std::int64_t negative_zeros = 0;
     if constexpr (std::is_floating_point_v<T>) {
         // nan values go last in their input order; the rest is sorted.
+        // Counted in fixed blocks, in parallel for long inputs.
+        const std::int64_t per = pass_block(n);
+        const std::int64_t blocks = (n + per - 1) / per;
+        std::vector<std::array<std::int64_t, 3>> tally(static_cast<std::size_t>(blocks));
+        parallel_blocks(
+            n, per,
+            [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
+                std::int64_t nan = 0, zero = 0, negative = 0;
+                for (std::int64_t i = begin; i < end; ++i) {
+                    const T x = data[i];
+                    nan += x != x ? 1 : 0;
+                    zero += x == T{0} ? 1 : 0;
+                    negative += x == T{0} && std::signbit(x) ? 1 : 0;
+                }
+                tally[static_cast<std::size_t>(b)] = {nan, zero, negative};
+            },
+            kSampleSort);
         std::int64_t nans = 0, zeros = 0;
-        for (std::int64_t i = 0; i < n; ++i) {
-            nans += std::isnan(data[i]) ? 1 : 0;
-            zeros += data[i] == T{0} ? 1 : 0;
-            negative_zeros += data[i] == T{0} && std::signbit(data[i]) ? 1 : 0;
+        for (const auto& t : tally) {
+            nans += t[0];
+            zeros += t[1];
+            negative_zeros += t[2];
         }
         if (negative_zeros > 0 && negative_zeros < zeros) {
             for (std::int64_t i = 0; i < n; ++i) {
@@ -474,16 +647,26 @@ void sort_typed(T* data, std::int64_t n, bool descending) {
     }
     // The keys take the place of the values in the same memory and turn back afterwards.
     auto* keys = reinterpret_cast<K*>(data);
-    for (std::int64_t i = 0; i < m; ++i) {
-        T x;
-        std::memcpy(&x, keys + i, sizeof(T));
-        keys[i] = encode(x);
-    }
+    parallel_blocks(
+        m, pass_block(m),
+        [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+            for (std::int64_t i = begin; i < end; ++i) {
+                T x;
+                std::memcpy(&x, keys + i, sizeof(T));
+                keys[i] = encode(x);
+            }
+        },
+        kSampleSort);
     sort_keys<K, false>(keys, nullptr, m);
-    for (std::int64_t i = 0; i < m; ++i) {
-        T x = decode<T>(keys[i]);
-        std::memcpy(keys + i, &x, sizeof(T));
-    }
+    parallel_blocks(
+        m, pass_block(m),
+        [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+            for (std::int64_t i = begin; i < end; ++i) {
+                T x = decode<T>(keys[i]);
+                std::memcpy(keys + i, &x, sizeof(T));
+            }
+        },
+        kSampleSort);
     if (descending) {
         std::reverse(data, data + m);
     }

@@ -641,3 +641,52 @@ def test_partition_near_the_ends_is_the_stable_split(n, values):
         got = pyst.argpartition(pyst.asarray(x), k).to_numpy().tolist()
         assert got == expected
         np.testing.assert_array_equal(pyst.partition(pyst.asarray(x), k).to_numpy(), x[expected])
+
+
+@pytest.mark.parametrize("threads", [1, 3, 10])
+@pytest.mark.parametrize("n", [40000, 140000, 1100000])
+@pytest.mark.parametrize("dtype", ["float64", "float32", "int64", "int32"])
+def test_sort_and_argsort_of_many_distinct_values(threads, n, dtype):
+    # Sizes of the bucketed parallel sort, with clusters of equal keys around the splitters.
+    rng = np.random.default_rng(n)
+    a = rng.standard_normal(n) * 1e6
+    a[rng.random(n) < 0.1] = 7.0
+    a = a.astype(dtype)
+    if dtype.startswith("float"):
+        a[rng.random(n) < 0.01] = np.nan
+        a[rng.random(n) < 0.01] = -0.0
+    before = pyst.get_num_threads()
+    pyst.set_num_threads(threads)
+    try:
+        for descending in (False, True):
+            got = pyst.sort(pyst.asarray(a), descending=descending).to_numpy()
+            want = _stable_sorted(a, descending)
+            assert got.view(np.uint8).tolist() == want.view(np.uint8).tolist()
+        order = pyst.argsort(pyst.asarray(a)).to_numpy()
+        key = np.where(np.isnan(a), np.inf, a) if dtype.startswith("float") else a
+        nan = np.isnan(a) if dtype.startswith("float") else np.zeros(n, bool)
+        assert order.tolist() == np.lexsort((np.arange(n), key, nan)).tolist()
+    finally:
+        pyst.set_num_threads(before)
+
+
+@pytest.mark.parametrize("bounds", [(-1.0, 1.0), (1e6, 1e6 + 1.0), (-3e-300, 7e-300), (0.1, 0.7)])
+@pytest.mark.parametrize("bins", [1, 7, 100, 1000])
+def test_histogram_counts_values_at_and_beside_edges(bounds, bins):
+    # Values on every edge and one ulp to either side, among random ones: each must land in the
+    # bin a binary search over the returned edges gives.
+    g = np.random.default_rng(bins)
+    lo, hi = bounds
+    _, edges = pyst.histogram(pyst.asarray(np.array([lo, hi])), bins=bins)
+    e = edges.to_numpy()
+    x = np.concatenate(
+        [e, np.nextafter(e, -np.inf), np.nextafter(e, np.inf), g.uniform(lo, hi, 5000)]
+    )
+    x = np.clip(x, lo, hi)
+    x = np.concatenate([x, [lo, hi]])
+    counts, edges2 = pyst.histogram(pyst.asarray(x), bins=bins)
+    assert edges2.to_numpy().tolist() == e.tolist()
+    expected = np.bincount(
+        np.minimum(np.searchsorted(e, x, side="right") - 1, bins - 1), minlength=bins
+    )
+    assert counts.to_numpy().tolist() == expected.tolist()
