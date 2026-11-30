@@ -155,6 +155,29 @@ def test_integers_full_range_and_dtypes():
         R.integers(3, 3)
 
 
+def test_32_bit_outputs_take_half_a_word():
+    # Element i takes the low (even i) or high (odd i) half of word 0 of 64-bit element i // 2;
+    # a scalar draw is element 0 of the array.
+    gen = g(11)
+    _, _, key0, key1, position = gen.__getstate__()
+    n = 37
+    halves = []
+    for i in range(n):
+        e = i >> 1
+        word = CORE._philox([0, e >> 2, position, 0], [key0, key1])[e & 3]
+        halves.append((word >> (32 * (i & 1))) & 0xFFFFFFFF)
+    x = values(R.uniform(shape=n, dtype=pyst.float32, rng=copy.copy(gen)))
+    assert x == [float(np.float32((h >> 8) * 2.0**-24)) for h in halves]
+    assert R.uniform(dtype=pyst.float32, rng=copy.copy(gen)) == x[0]
+    y = values(R.integers(-(2**31), 2**31, shape=n, dtype=pyst.int32, rng=copy.copy(gen)))
+    assert y == [h - 2**31 for h in halves]
+    z = values(R.integers(0, 1000, shape=n, dtype=pyst.int32, rng=copy.copy(gen)))
+    threshold = 2**32 % 1000
+    kept = [i for i, h in enumerate(halves) if (h * 1000) & 0xFFFFFFFF >= threshold]
+    assert len(kept) == n and [z[i] for i in kept] == [(halves[i] * 1000) >> 32 for i in kept]
+    assert R.integers(0, 1000, dtype=pyst.int32, rng=copy.copy(gen)) == z[0]
+
+
 def test_integers_with_array_bounds():
     low = pyst.array([0, 100, 1000])
     x = np.asarray(R.integers(low, low + 2, shape=(4, 3), rng=g()))

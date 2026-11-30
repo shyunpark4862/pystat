@@ -185,9 +185,9 @@ nb::object uniform(nb::handle shape, nb::handle dtype, nb::handle rng) {
     std::optional<Shape> s = out_shape(shape, name);
     Draws draws = generator_arg(rng, name).reserve();
     if (!s) {
-        std::uint64_t w = draws.first(0);
-        return d == DType::Float64 ? nb::cast(random::unit_double(w))
-                                   : nb::cast(static_cast<double>(random::unit_float(w)));
+        return d == DType::Float64
+                   ? nb::cast(random::unit_double(draws.first(0)))
+                   : nb::cast(static_cast<double>(random::unit_float(draws.half(0))));
     }
     NDArray out = NDArray::allocate(d, *s, false, false, name);
     maybe_without_gil(out.size(), [&] {
@@ -252,8 +252,10 @@ nb::object integers(nb::handle low, nb::handle high, nb::handle shape, nb::handl
     if (!s) {
         auto base = static_cast<std::uint64_t>(*lp);
         std::uint64_t range = static_cast<std::uint64_t>(*hp) - base;
-        return nb::int_(
-            static_cast<std::int64_t>(base + random::bounded(draws, 0, draws.first(0), range)));
+        // As element 0 of an array of dtype d: int32 draws from half a word.
+        std::uint64_t v = d == DType::Int32 ? random::bounded32(draws, 0, draws.half(0), range)
+                                            : random::bounded(draws, 0, draws.first(0), range);
+        return nb::int_(static_cast<std::int64_t>(base + v));
     }
     NDArray out = NDArray::allocate(d, *s, false, false, name);
     maybe_without_gil(n, [&] {

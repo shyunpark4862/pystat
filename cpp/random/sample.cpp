@@ -215,13 +215,11 @@ constexpr Ziggurat kExponentialZiggurat{kZigguratExponentialX, kZigguratExponent
 
 template <class T>
 void fill_uniform(const Draws& d, std::int64_t n, T* out) {
-    each_element(d, 0, n, [&](std::int64_t i, std::uint64_t w) {
-        if constexpr (std::is_same_v<T, float>) {
-            out[i] = unit_float(w);
-        } else {
-            out[i] = unit_double(w);
-        }
-    });
+    if constexpr (std::is_same_v<T, float>) {
+        each_half(d, n, [&](std::int64_t i, std::uint32_t h) { out[i] = unit_float(h); });
+    } else {
+        each_element(d, 0, n, [&](std::int64_t i, std::uint64_t w) { out[i] = unit_double(w); });
+    }
 }
 
 template void fill_uniform(const Draws&, std::int64_t, double*);
@@ -241,24 +239,52 @@ std::uint64_t bounded(const Draws& d, std::uint64_t i, std::uint64_t word0, std:
     return static_cast<std::uint64_t>(m >> 64U);
 }
 
+std::uint32_t bounded32(const Draws& d, std::uint64_t i, std::uint32_t half0, std::uint64_t range) {
+    std::uint64_t m = static_cast<std::uint64_t>(half0) * range;
+    auto low = static_cast<std::uint32_t>(m);
+    if (low < range) {
+        std::uint64_t threshold = ((std::uint64_t{1} << 32U) - range) % range;
+        std::uint64_t k = 1;
+        while (low < threshold) {
+            m = static_cast<std::uint64_t>(d.half_extra(i, k++)) * range;
+            low = static_cast<std::uint32_t>(m);
+        }
+    }
+    return static_cast<std::uint32_t>(m >> 32U);
+}
+
 template <class T>
 void fill_integers(const Draws& d, std::int64_t n, const std::int64_t* low, std::int64_t low_step,
                    const std::int64_t* high, std::int64_t high_step, T* out) {
+    // 32-bit outputs take half a word per element (docs/design/random.md section 2).
+    constexpr bool half = sizeof(T) == 4;
+    auto each = [&](auto body) {
+        if constexpr (half) {
+            each_half(d, n, body);
+        } else {
+            each_element(d, 0, n, body);
+        }
+    };
+    auto draw = [&](std::int64_t i, auto w, std::uint64_t range) -> std::uint64_t {
+        if constexpr (half) {
+            return bounded32(d, static_cast<std::uint64_t>(i), w, range);
+        } else {
+            return bounded(d, static_cast<std::uint64_t>(i), w, range);
+        }
+    };
     if (low_step == 0 && high_step == 0) {
         // One range for every element: the bounds stay in registers.
         auto lo = static_cast<std::uint64_t>(*low);
         std::uint64_t range = static_cast<std::uint64_t>(*high) - lo;
-        each_element(d, 0, n, [&](std::int64_t i, std::uint64_t w) {
-            out[i] = static_cast<T>(static_cast<std::int64_t>(
-                lo + bounded(d, static_cast<std::uint64_t>(i), w, range)));
+        each([&](std::int64_t i, auto w) {
+            out[i] = static_cast<T>(static_cast<std::int64_t>(lo + draw(i, w, range)));
         });
         return;
     }
-    each_element(d, 0, n, [&](std::int64_t i, std::uint64_t w) {
+    each([&](std::int64_t i, auto w) {
         auto lo = static_cast<std::uint64_t>(low[i * low_step]);
         std::uint64_t range = static_cast<std::uint64_t>(high[i * high_step]) - lo;
-        out[i] = static_cast<T>(
-            static_cast<std::int64_t>(lo + bounded(d, static_cast<std::uint64_t>(i), w, range)));
+        out[i] = static_cast<T>(static_cast<std::int64_t>(lo + draw(i, w, range)));
     });
 }
 

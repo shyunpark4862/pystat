@@ -114,6 +114,20 @@ struct Draws {
         return block(1 + ((k - 1) >> 2U), i)[(k - 1) & 3U];
     }
 
+    /**
+     * The 32-bit word 0 of element `i` of a 32-bit output: two elements share word 0 of 64-bit
+     * element i div 2, the low half for even i and the high half for odd i.
+     */
+    [[nodiscard]] std::uint32_t half(std::uint64_t i) const {
+        return static_cast<std::uint32_t>(first(i >> 1U) >> (32U * (i & 1U)));
+    }
+
+    /** The 32-bit word `k >= 1` of element `i` of a 32-bit output: the halves of element i's
+     * words 1, 2, ... in order, the low half first. */
+    [[nodiscard]] std::uint32_t half_extra(std::uint64_t i, std::uint64_t k) const {
+        return static_cast<std::uint32_t>(extra(i, 1 + ((k - 1) >> 1U)) >> (32U * ((k - 1) & 1U)));
+    }
+
     /** Fill `out[0, n)` with word 0 of elements `start .. start + n`. */
     void fill_first(std::uint64_t start, std::int64_t n, std::uint64_t* out) const {
         std::int64_t k = 0;
@@ -167,9 +181,9 @@ inline double unit_double_open_low(std::uint64_t w) {
     return static_cast<double>((w >> 11U) + 1) * 0x1.0p-53;
 }
 
-/** A float32 in [0, 1): a multiple of 2^-24. */
-inline float unit_float(std::uint64_t w) {
-    return static_cast<float>(w >> 40U) * 0x1.0p-24F;
+/** A float32 in [0, 1) from a 32-bit word: a multiple of 2^-24. */
+inline float unit_float(std::uint32_t h) {
+    return static_cast<float>(h >> 8U) * 0x1.0p-24F;
 }
 
 } // namespace pyst::random

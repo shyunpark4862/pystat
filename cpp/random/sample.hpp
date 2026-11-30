@@ -40,6 +40,27 @@ void each_element(const Draws& d, std::uint64_t first, std::int64_t n, Body body
     });
 }
 
+/**
+ * Run `body(i, half0)` for i in [0, n), with half0 the 32-bit word 0 of element i of a 32-bit
+ * output of `d` (Draws::half: two elements to a 64-bit word), in parallel blocks.
+ */
+template <class Body>
+void each_half(const Draws& d, std::int64_t n, Body body) {
+    parallel_blocks(n, kBlockElements, [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+        // One word more than a chunk's pairs, for a chunk that starts on an odd element.
+        std::array<std::uint64_t, kWordChunk + 1> words{};
+        for (std::int64_t s = begin; s < end; s += 2 * kWordChunk) {
+            std::int64_t e = std::min(end, s + 2 * kWordChunk);
+            std::int64_t w0 = s >> 1;
+            d.fill_first(static_cast<std::uint64_t>(w0), ((e + 1) >> 1) - w0, words.data());
+            for (std::int64_t i = s; i < e; ++i) {
+                std::uint64_t w = words[static_cast<std::size_t>((i >> 1) - w0)];
+                body(i, static_cast<std::uint32_t>(w >> (32 * (i & 1))));
+            }
+        }
+    });
+}
+
 /** Neumaier's compensated sum of v[0 .. n) in index order. */
 inline double compensated_sum(const double* v, std::size_t n) {
     double sum = 0;
@@ -53,12 +74,13 @@ inline double compensated_sum(const double* v, std::size_t n) {
     return sum + carry;
 }
 
-/** Uniform values in [0, 1) for elements 0 .. n, as T (float64 or float32). */
+/** Uniform values in [0, 1) for elements 0 .. n, as T (float64, or float32 from half words). */
 template <class T>
 void fill_uniform(const Draws& d, std::int64_t n, T* out);
 
 /**
- * Integers in [low, high) for elements 0 .. n, written as T (int64, int32 or uint8);
+ * Integers in [low, high) for elements 0 .. n, written as T (int64, int32 or uint8; int32 from
+ * half words, with bounded32);
  * `low[i * low_step]` and `high[i * high_step]` give element i's bounds (steps are 0 or 1). The
  * caller checks that low < high everywhere and that the values fit in T.
  */
@@ -68,6 +90,13 @@ void fill_integers(const Draws& d, std::int64_t n, const std::int64_t* low, std:
 
 /** An unbiased integer in [0, range) for element i whose word 0 is `word0` (range >= 1). */
 std::uint64_t bounded(const Draws& d, std::uint64_t i, std::uint64_t word0, std::uint64_t range);
+
+/**
+ * An unbiased integer in [0, range) for element i of a 32-bit output whose 32-bit word 0 is
+ * `half0` (1 <= range <= 2^32): Lemire's method on 32-bit words, further words from
+ * Draws::half_extra.
+ */
+std::uint32_t bounded32(const Draws& d, std::uint64_t i, std::uint32_t half0, std::uint64_t range);
 
 /** The order of elements start .. start + n by their random keys: out[k] in [0, n). */
 void random_order(const Draws& d, std::uint64_t start, std::int64_t n, std::int64_t* out);

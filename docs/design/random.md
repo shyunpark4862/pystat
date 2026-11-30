@@ -24,6 +24,12 @@ Element `i` of a stream gets an unbounded sequence of 64-bit words:
   word share blocks, four to a block;
 - word `k ≥ 1` is word `(k - 1) mod 4` of the block `(1 + (k - 1) div 4, i, position, stream)`.
 
+Outputs of 32 bits (`int32` integers, `float32` uniforms) take half a word per element: element
+`i`'s 32-bit word 0 is the low half (even `i`) or the high half (odd `i`) of word 0 of 64-bit
+element `i div 2` as above, so two elements share a word and eight a block; its 32-bit word
+`k ≥ 1` is half `(k - 1) mod 2` (low first) of its own 64-bit word `1 + (k - 1) div 2`. Other
+outputs (64-bit and `uint8` integers, `float64`, the samplers of section 5) take whole words.
+
 Rejection samplers take further words from their own element only, so a rejection never shifts
 another element. Element `i`'s value therefore depends on the key, the position, the stream and
 `i` alone, and parallel filling in blocks of any size gives the same bits at every thread count.
@@ -41,11 +47,14 @@ another element. Element `i`'s value therefore depends on the key, the position,
 
 ## 4. Conversions
 
-- `float64` in `[0, 1)`: `(w >> 11) · 2⁻⁵³`. `float32`: `(w >> 40) · 2⁻²⁴`. Every value is an exact
-  multiple of the grid step and every grid point has the same probability.
+- `float64` in `[0, 1)`: `(w >> 11) · 2⁻⁵³`. `float32`: `(h >> 8) · 2⁻²⁴` from the element's
+  32-bit word h. Every value is an exact multiple of the grid step and every grid point has the
+  same probability.
 - Bounded integers in `[low, high)`: Lemire's multiply-and-reject with the 64-bit range
   `r = high − low`: `m = w · r` (128 bits); reject while `low64(m) < 2⁶⁴ mod r`; the value is
-  `low + high64(m)`. Unbiased for every range.
+  `low + high64(m)`. `int32` output does the same on 32-bit words (`r ≤ 2³²`, `m = h · r` in 64
+  bits, reject while `low32(m) < 2³² mod r`, value `low + high32(m)`). Unbiased for every range;
+  a scalar draw is element 0 of an array of its dtype.
 - Random order (`permutation`, `latin_hypercube`, the digit permutations
   of `halton`): element `j` gets the key word 0, and elements are ordered by `(key, j)`. The order
   is total, so any sorting algorithm and any thread count give the same result. The keys are
@@ -111,7 +120,7 @@ L2 modules, exposed to Python only as underscore names in `pystat._core.random` 
 
 Against numpy's Generator with PCG64 and SFC64, and scipy.stats.qmc for the point sets
 (bench/cases/random.py; ratios of comparator time over pystat time against the faster
-comparator, baselines in bench/baselines/random.json): uniform, integers and scalar draws 1.3 to
+comparator, baselines in bench/baselines/random.json): uniform, integers and scalar draws 1.2 to
 2.9 at one thread and 2.4 to 4.4 at ten; `permutation` 1.35 and 2.1; `choice` 3 to 6.7 and 3 to
 7.7 (weighted with replacement the most); `sobol`, `halton` and `latin_hypercube` 3.1 to 4.7 and
 4.4 to 12.5; `discrepancy` 1.8 and 6.

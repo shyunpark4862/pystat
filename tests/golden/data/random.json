@@ -553,32 +553,32 @@
  "uniform float32": {
   "head": [
    {
+    "float": "0x1.18bc980000000p-1"
+   },
+   {
     "float": "0x1.30cf1c0000000p-2"
+   },
+   {
+    "float": "0x1.831efa0000000p-1"
    },
    {
     "float": "0x1.78cc6c0000000p-2"
    },
    {
+    "float": "0x1.4266c60000000p-1"
+   },
+   {
     "float": "0x1.9e2d600000000p-1"
    },
    {
+    "float": "0x1.8c4d480000000p-1"
+   },
+   {
     "float": "0x1.0a93500000000p-2"
-   },
-   {
-    "float": "0x1.fac6d40000000p-2"
-   },
-   {
-    "float": "0x1.a3c9f00000000p-1"
-   },
-   {
-    "float": "0x1.f42d800000000p-2"
-   },
-   {
-    "float": "0x1.d151380000000p-3"
    }
   ],
   "ndarray": "float32",
-  "sha256": "977f1648d293bf4aee0e4b1c4f9026e85214dab5099469d532dce6c55d8cdf2d",
+  "sha256": "ed3c7388dd458b2dc4db055491cd01c9c43fa068491f33779fe9d1237247ccda",
   "shape": [
    200000
   ]

@@ -3951,86 +3951,86 @@
     {
      "complex": [
       {
+       "float": "0x1.e4878e0000000p-1"
+      },
+      {
        "float": "0x1.6416680000000p-2"
-      },
-      {
-       "float": "0x1.5d52800000000p-7"
       }
      ]
     },
     {
      "complex": [
       {
-       "float": "0x1.857d360000000p-1"
+       "float": "0x1.006a0e0000000p-1"
       },
       {
-       "float": "0x1.366b3a0000000p-1"
+       "float": "0x1.5d15ec0000000p-2"
       }
      ]
     },
     {
      "complex": [
       {
-       "float": "0x1.a2a2300000000p-4"
+       "float": "0x1.f802000000000p-7"
       },
       {
-       "float": "0x1.95a0640000000p-1"
+       "float": "0x1.5d4b620000000p-1"
       }
      ]
     },
     {
      "complex": [
       {
-       "float": "0x1.62c9c80000000p-3"
+       "float": "0x1.c80eee0000000p-1"
       },
       {
-       "float": "0x1.029c700000000p-3"
+       "float": "0x1.5697a20000000p-1"
       }
      ]
     },
     {
      "complex": [
       {
-       "float": "0x1.55f6e80000000p-1"
+       "float": "0x1.7c32800000000p-6"
       },
       {
-       "float": "0x1.df85ea0000000p-1"
+       "float": "0x1.253d8c0000000p-1"
       }
      ]
     },
     {
      "complex": [
       {
-       "float": "0x1.5efdf00000000p-2"
+       "float": "0x1.9f3b500000000p-2"
       },
       {
-       "float": "0x1.1705480000000p-1"
+       "float": "0x1.bc6d940000000p-2"
       }
      ]
     },
     {
      "complex": [
       {
-       "float": "0x1.0e8e3c0000000p-2"
+       "float": "0x1.28eb600000000p-2"
       },
       {
-       "float": "0x1.9730820000000p-1"
+       "float": "0x1.28d6c60000000p-1"
       }
      ]
     },
     {
      "complex": [
       {
-       "float": "0x1.2824900000000p-2"
+       "float": "0x1.0d134a0000000p-1"
       },
       {
-       "float": "0x1.27b7a00000000p-4"
+       "float": "0x1.6666280000000p-3"
       }
      ]
     }
    ],
    "ndarray": "complex64",
-   "sha256": "d687773de3197324057ae84d78aafbacc8ac98039228547bce0fb5e2cecdbbd9",
+   "sha256": "0065f955a91a17461ceb2e24c05d684ad9611f2e06e979a6ab2a8ae29f0bbb92",
    "shape": [
     6000
    ]
