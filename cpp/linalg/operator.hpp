@@ -72,6 +72,10 @@ struct Operator {
     DType dtype = DType::Float64;
     bool has_adjoint = false;
     std::function<LinearMap(DType compute, bool adjoint)> realize;
+    /** The matrix itself when the operator is a two-dimensional dense array, for methods that
+     * multiply blocks of vectors at once (one gemm instead of a product per vector); empty
+     * otherwise. */
+    NDArray dense;
 };
 
 /**

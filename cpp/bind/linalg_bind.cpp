@@ -969,6 +969,9 @@ void bind_linalg(nb::module_& parent) {
                     o.draws = generator_arg(rng, name).reserve();
                     o.precision = precision_of(m);
                     la::Operator op = operator_arg(m, name, "a", false);
+                    if (const NDArray* given = array_ptr(m)) {
+                        op.dense = *given;
+                    }
                     la::PartialResult r =
                         without_gil([&] { return la::partial_svd(op, o, method, over, power); });
                     WarningFlags ignored;

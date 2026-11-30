@@ -22,6 +22,7 @@
 #include <limits>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <vector>
 
 #include "array/cast.hpp"
@@ -843,7 +844,53 @@ PartialResult partial_svd(const Operator& a, const PartialOptions& o, const std:
                          "pass values >= 0");
     }
     auto run = [&]<class T>() {
-        Apply<T> op(a, true);
+        // A dense matrix (C order, in T) is applied to all l vectors by one gemm; other
+        // operators one vector at a time.
+        NDArray dense;
+        std::optional<Apply<T>> op;
+        if (a.dense.buffer()) {
+            dense = contiguous(a.dense, a.dense.shape(), dtype_of<T>());
+        } else {
+            op.emplace(a, true);
+        }
+        const T* da = dense.buffer() ? reinterpret_cast<const T*>(dense.data()) : nullptr;
+        // y (rows x l) = a x, x (cols x l), both column-major.
+        auto forward = [&](const T* x, T* y) {
+            if (da == nullptr) {
+                for (std::int64_t c = 0; c < l; ++c) {
+                    op->forward(x + c * cols, y + c * rows);
+                }
+                return;
+            }
+            // a in C order is aᵀ column-major (cols x rows).
+            blas::gemm(CblasColMajor, CblasTrans, CblasNoTrans, rows, l, cols, T(1), da, cols, x,
+                       cols, T(0), y, rows);
+        };
+        // x (cols x l) = aᴴ y; for complex aᴴ y = conj(aᵀ conj(y)), aᵀ being a column-major.
+        std::vector<T> conj_y;
+        auto adjoint = [&](const T* y, T* x) {
+            if (da == nullptr) {
+                for (std::int64_t c = 0; c < l; ++c) {
+                    op->adjoint(y + c * rows, x + c * cols);
+                }
+                return;
+            }
+            const T* src = y;
+            if constexpr (is_complex_v<T>) {
+                conj_y.resize(u(rows * l));
+                for (std::int64_t i = 0; i < rows * l; ++i) {
+                    conj_y[u(i)] = std::conj(y[i]);
+                }
+                src = conj_y.data();
+            }
+            blas::gemm(CblasColMajor, CblasNoTrans, CblasNoTrans, cols, l, rows, T(1), da, cols,
+                       src, rows, T(0), x, cols);
+            if constexpr (is_complex_v<T>) {
+                for (std::int64_t i = 0; i < cols * l; ++i) {
+                    x[i] = std::conj(x[i]);
+                }
+            }
+        };
         auto qr_in_place = [](std::int64_t m, std::int64_t c, std::vector<T>& y) {
             std::vector<T> tau(u(c));
             lapack::geqrf(m, c, y.data(), m, tau.data());
@@ -860,24 +907,16 @@ PartialResult partial_svd(const Operator& a, const PartialOptions& o, const std:
             }
         }
         std::vector<T> y(u(rows * l)), w(u(cols * l));
-        for (std::int64_t c = 0; c < l; ++c) {
-            op.forward(omega.data() + c * cols, y.data() + c * rows);
-        }
+        forward(omega.data(), y.data());
         qr_in_place(rows, l, y);
         for (std::int64_t it = 0; it < power_iterations; ++it) {
-            for (std::int64_t c = 0; c < l; ++c) {
-                op.adjoint(y.data() + c * rows, w.data() + c * cols);
-            }
+            adjoint(y.data(), w.data());
             qr_in_place(cols, l, w);
-            for (std::int64_t c = 0; c < l; ++c) {
-                op.forward(w.data() + c * cols, y.data() + c * rows);
-            }
+            forward(w.data(), y.data());
             qr_in_place(rows, l, y);
         }
         // B^H = a^H Q (cols x l); svd of B^H = W S Z^H gives a ~ Q Z S W^H.
-        for (std::int64_t c = 0; c < l; ++c) {
-            op.adjoint(y.data() + c * rows, w.data() + c * cols);
-        }
+        adjoint(y.data(), w.data());
         std::vector<double> s(u(l));
         std::vector<T> uw(u(cols * l)), vz(u(l * l));
         Int info =
