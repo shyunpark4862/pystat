@@ -616,47 +616,47 @@
    {
     "complex": [
      {
-      "float": "-0x1.bb1ed62fee43fp+0"
+      "float": "-0x1.bb1ed62fee43ep+0"
      },
      {
-      "float": "-0x1.96748769b2ae7p+0"
+      "float": "-0x1.96748769b2aedp+0"
      }
     ]
    },
    {
     "complex": [
      {
-      "float": "0x1.7e974f1a7b583p+1"
+      "float": "0x1.7e974f1a7b582p+1"
      },
      {
-      "float": "-0x1.599a82ef88652p-1"
+      "float": "-0x1.599a82ef88656p-1"
      }
     ]
    },
    {
     "complex": [
      {
-      "float": "-0x1.36ae83d7bebd2p+0"
+      "float": "-0x1.36ae83d7bebc9p+0"
      },
      {
-      "float": "-0x1.a270c8cf02a3bp+0"
+      "float": "-0x1.a270c8cf02a3cp+0"
      }
     ]
    },
    {
     "complex": [
      {
-      "float": "-0x1.a8f4d522d7ca7p-1"
+      "float": "-0x1.a8f4d522d7caep-1"
      },
      {
-      "float": "-0x1.5dd1868f23f6cp-1"
+      "float": "-0x1.5dd1868f23f72p-1"
      }
     ]
    },
    {
     "complex": [
      {
-      "float": "0x1.9616467e64333p+1"
+      "float": "0x1.9616467e64334p+1"
      },
      {
       "float": "0x1.6a2bb9514bf93p+1"
@@ -666,36 +666,36 @@
    {
     "complex": [
      {
-      "float": "0x1.62a1af9480a05p+1"
+      "float": "0x1.62a1af9480a04p+1"
      },
      {
-      "float": "0x1.1040a7550a491p+1"
+      "float": "0x1.1040a7550a48ap+1"
      }
     ]
    },
    {
     "complex": [
      {
-      "float": "-0x1.09c09123e010cp+1"
+      "float": "-0x1.09c09123e010dp+1"
      },
      {
-      "float": "-0x1.72b7019f1424dp-3"
+      "float": "-0x1.72b7019f14258p-3"
      }
     ]
    },
    {
     "complex": [
      {
-      "float": "0x1.06886ee4a889ap+2"
+      "float": "0x1.06886ee4a889cp+2"
      },
      {
-      "float": "-0x1.71d4e7b813837p+0"
+      "float": "-0x1.71d4e7b81383ap+0"
      }
     ]
    }
   ],
   "ndarray": "complex128",
-  "sha256": "4405abc277c818068ab81a8b5af64b5c07844bcc35c34b87a3c4ce40deb6aabc",
+  "sha256": "7a626371368ffab10790a36f4bf141fa34f8379d17e853335624a1fa6269779d",
   "shape": [
    97,
    1000
@@ -2272,32 +2272,32 @@
  "irfft axis 0": {
   "head": [
    {
-    "float": "-0x1.d0844163ae912p-6"
+    "float": "-0x1.d0844163ae916p-6"
    },
    {
-    "float": "0x1.9dff0c39780fdp-5"
+    "float": "0x1.9dff0c39780fbp-5"
    },
    {
-    "float": "-0x1.1b3507d3c2cbcp-6"
+    "float": "-0x1.1b3507d3c2cb9p-6"
    },
    {
-    "float": "-0x1.ea8063a0a3f94p-7"
+    "float": "-0x1.ea8063a0a3f9ap-7"
    },
    {
-    "float": "0x1.7f2224f51761fp-5"
+    "float": "0x1.7f2224f517622p-5"
    },
    {
-    "float": "0x1.67232c8cdbc24p-5"
+    "float": "0x1.67232c8cdbc21p-5"
    },
    {
-    "float": "-0x1.df2460f73aef6p-6"
+    "float": "-0x1.df2460f73aef8p-6"
    },
    {
-    "float": "0x1.0e1e9d7eadb28p-4"
+    "float": "0x1.0e1e9d7eadb27p-4"
    }
   ],
   "ndarray": "float64",
-  "sha256": "f0c75869f90abe17e17f3e1707fa71df8ed3976b650687aff183b80e201a6893",
+  "sha256": "b83a03fd30da4ec307fb79e6f0c1263237d648abd1184a8fa88dffe2ea4133fd",
   "shape": [
    127,
    1000

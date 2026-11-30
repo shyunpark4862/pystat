@@ -43,8 +43,9 @@ std::int64_t split_width(std::int64_t groups, std::int64_t cap) {
 constexpr int kPlanSlot = 4;
 
 // Prime factors above this go to Bluestein's algorithm, whose cost is three transforms of a
-// length of at least 2n - 1 points with factors 2, 3 and 5.
-constexpr std::int64_t kLargestRadix = 61;
+// length of at least 2n - 1 points with factors 2, 3 and 5; prime factors from 17 to this one
+// take a generic stage or Bluestein's algorithm, whichever is estimated cheaper (bluestein_wins).
+constexpr std::int64_t kLargestRadix = 127;
 
 std::vector<int> factorize(std::int64_t n, bool& large_prime) {
     std::vector<int> f;
@@ -131,6 +132,29 @@ std::int64_t smooth_length(std::int64_t n) {
         }
     }
     return best;
+}
+
+/** Whether Bluestein's algorithm is estimated cheaper than the stages of `factors` for length n,
+ * in the units of stockham_cost (the time per point of a radix-2 pass). A generic or odd stage of
+ * radix p costs about p / 4 per point (generic stages measured at 31 to 127 on the reference
+ * machine); Bluestein's algorithm costs its two transforms of length m and about 1.3 per point
+ * of each of its five elementwise passes (three over m points, two over n). */
+bool bluestein_wins(std::int64_t n, const std::vector<int>& factors) {
+    double stages = 0;
+    bool generic = false;
+    for (int r : factors) {
+        double c = stockham_cost(r);
+        stages += c > 0 ? c : 0.25 * r;
+        generic = generic || r > 13;
+    }
+    if (!generic) {
+        return false;
+    }
+    std::int64_t m = smooth_length(2 * n - 1);
+    auto md = static_cast<double>(m);
+    auto nd = static_cast<double>(n);
+    double bluestein = 2 * md * stockham_cost(m) + 1.3 * (3 * md + 2 * nd);
+    return bluestein < stages * nd;
 }
 
 template <class T>
@@ -562,15 +586,36 @@ void stage_generic(const C* __restrict src, C* __restrict dst, int r, std::int64
                     total += sum[k - 1];
                 }
                 store(out + q, output<Sc>(total, sc));
-                for (int u = 1; u <= h; ++u) {
+                // Four outputs at a time: each sums its terms in the order of k, and the four
+                // independent chains of multiply-adds overlap their latencies.
+                int u = 1;
+                for (; u + 3 <= h; u += 4) {
+                    V re[4] = {a0, a0, a0, a0};
+                    V im[4] = {};
+                    int idx[4] = {0, 0, 0, 0};
+                    for (int k = 1; k <= h; ++k) {
+                        for (int j = 0; j < 4; ++j) {
+                            idx[j] += u + j;
+                            idx[j] -= idx[j] >= r ? r : 0;
+                            re[j] += sum[k - 1] * cs[idx[j]];
+                            im[j] += dif[k - 1] * sn[idx[j]];
+                        }
+                    }
+                    for (int j = 0; j < 4; ++j) {
+                        V rot = rotate(im[j], sign);
+                        store(out + q + (u + j) * so,
+                              output<Tw, Sc>(re[j] + rot, w[u + j - 1], sc));
+                        store(out + q + (r - u - j) * so,
+                              output<Tw, Sc>(re[j] - rot, w[r - u - j - 1], sc));
+                    }
+                }
+                for (; u <= h; ++u) {
                     V re = a0;
                     V im{};
                     int idx = 0;
                     for (int k = 1; k <= h; ++k) {
                         idx += u;
-                        if (idx >= r) {
-                            idx -= r;
-                        }
+                        idx -= idx >= r ? r : 0;
                         re += sum[k - 1] * cs[idx];
                         im += dif[k - 1] * sn[idx];
                     }
@@ -610,7 +655,7 @@ Plan<T>::Plan(std::int64_t n) : n_(n) {
     }
     bool large = false;
     std::vector<int> factors = factorize(n, large);
-    if (large) {
+    if (large || bluestein_wins(n, factors)) {
         bluestein_ = true;
         m_ = smooth_length(2 * n - 1);
         inner_ = plan<T>(m_);

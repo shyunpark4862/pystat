@@ -2,7 +2,7 @@
 /**
  * @file
  * One-dimensional complex FFT plans (docs/design/fft.md): Stockham autosort with radices 2, 3, 4,
- * 5, 7, 8, 11 and 13 and a generic odd radix up to 61, Bluestein's algorithm for lengths with a
+ * 5, 7, 8, 11 and 13 and a generic odd radix up to 127, Bluestein's algorithm for lengths with a
  * larger prime factor.
  * Plans are cached per length and precision. A long single row runs in parallel blocks (on the
  * calling thread inside another parallel loop), so batches can run inside parallel loops.

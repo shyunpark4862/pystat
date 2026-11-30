@@ -62,7 +62,9 @@ transforms and the algorithm of each kernel.
 - **Radices.** Hard-coded butterflies for 2, 3, 4, 5, 7 and 8 (radix 8 is two radix-4 butterflies
   joined by the eighth roots of unity); 11 and 13 by a butterfly generated at compile time from
   the symmetric pairs a_t ± a_(r−t), which needs about r²/2 real multiplications per point instead
-  of 2r²; other primes up to 61 by the same pairs at run time. The power of two 2^e is taken as
+  of 2r²; other primes up to 127 by the same pairs at run time, four outputs at a time so that
+  their chains of multiply-adds overlap (each output still sums its terms in order: twice as fast
+  as one output at a time from radix 31 on). The power of two 2^e is taken as
   8s and then a 4 or a 2, except that a trailing 8 · 2 becomes 4 · 4 with one radix-4 stage
   first (4 · 8^(e/3 − 1) · 4: 7 to 16 % faster at 128, 1024, 8192 and 2¹⁹ points, up to 27 % for
   the real transform of 2¹⁷; moving the 4 first for e mod 3 = 2 gave 0 to 10 % at short lengths
@@ -87,8 +89,11 @@ transforms and the algorithm of each kernel.
   pass over the result without the pass; this holds for rows, strided lines and the real
   transforms, whose separation (forward) or packed inverse carries it. Bluestein's lengths
   multiply by it in their last pass over the chirp, after the division by the inner length.
-- **Bluestein.** A length with a prime factor above 61 becomes a cyclic convolution with the chirp
-  w_k = exp(−πi k²/n) (k² reduced modulo 2n exactly): three transforms of a length m ≥ 2n − 1 with
+- **Bluestein.** A length with a prime factor above 127, or with a factor from 17 to 127 whose
+  stages are estimated slower than Bluestein's algorithm (a generic stage of radix p costs about
+  p/4 radix-2 passes per point; Bluestein's two transforms of length m and five elementwise
+  passes, in the units of the per-radix pass times below), becomes a cyclic convolution with the
+  chirp w_k = exp(−πi k²/n) (k² reduced modulo 2n exactly): three transforms of a length m ≥ 2n − 1 with
   factors 2, 3 and 5 only, chosen by an estimated cost per radix pass (relative pass times
   measured on the reference machine), with the power of two at or above 2n − 1 as the upper
   bound. The transform of the conjugate chirp is part of the plan.
@@ -157,8 +162,8 @@ The contracts (contracts/fft.toml) bound the normwise error ‖y − y_ref‖₂
 ε log₂(2n), against the defining sums in double-double arithmetic with twiddles from mpmath,
 summed pairwise (tests/fft/test_fft_accuracy.py), for the three norms (the scale and the
 orthonormal end weights applied in double-double), over every length up to 33, the primes 37 to
-61 and 67, powers of 2, 3, 5, 7, 11 and 13, mixed radices and the primes 127, 509 and 1031
-(Bluestein), in single and double precision; the deep tier adds 2048, 3375, 4096, 4199 and 8191,
+61 and 67, powers of 2, 3, 5, 7, 11 and 13, mixed radices and the primes 127 (generic
+stage), 509 and 1031 (Bluestein), in single and double precision; the deep tier adds 2048, 3375, 4096, 4199 and 8191,
 and lengths from 59049 to 100003 against a double-double FFT (radix 2, or Bluestein's convolution
 for other lengths) that agrees with the defining sum to about 1e-31. The measured maximum is
 0.35 for the complex and real FFTs (0.2 at the long lengths) and 1.07 for DCT and DST (length 1
