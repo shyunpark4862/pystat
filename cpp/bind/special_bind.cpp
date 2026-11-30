@@ -179,12 +179,12 @@ nb::object as_result(std::array<NDArray, K>& r, nb::handle out, Result which = R
  * promoted float dtype. `f(x, y, n, count)` evaluates n elements of contiguous float64 runs;
  * `cost` is its typical work per element in units of one addition (sp::evaluate). K > 1 results
  * come as the named tuple `which`. `f32`, when given, is the float32 kernel of the same function,
- * for calls whose arguments and results are all float32.
+ * for calls whose arguments and results are all float32, with `cost32` its work per element.
  */
 template <std::size_t N, std::size_t K, class F, class G = std::nullptr_t>
 nb::object real_call(const char* name, const std::array<nb::handle, N>& args,
                      const std::array<const char*, N>& params, nb::handle out, std::int64_t cost,
-                     F f, Result which = Result::None, G f32 = nullptr) {
+                     F f, Result which = Result::None, G f32 = nullptr, std::int64_t cost32 = 0) {
     bool any_array = false;
     DType promoted = DType::Bool;
     std::array<const NDArray*, N> arrays{};
@@ -266,8 +266,8 @@ nb::object real_call(const char* name, const std::array<nb::handle, N>& args,
     if constexpr (!std::is_same_v<G, std::nullptr_t>) {
         kernel32 = f32;
     }
-    flags.merge(maybe_without_gil(r[0].size(),
-                                  [&] { return sp::evaluate(kernel, kernel32, ops, r, cost); }));
+    flags.merge(maybe_without_gil(
+        r[0].size(), [&] { return sp::evaluate(kernel, kernel32, ops, r, cost, cost32); }));
     emit_warnings(name, flags, special_warning_text());
     return as_result<K>(r, out, which);
 }
@@ -311,16 +311,17 @@ nb::object complex_call(const char* name, nb::handle z, nb::handle out, std::int
 /**
  * A function of one argument x with a real and a complex kernel: complex x (a Python complex or an
  * array of a complex dtype) goes to complex_call, every other x to real_call (with the float32
- * kernel `real32` when given).
+ * kernel `real32` when given, of cost `real32_cost`).
  */
 template <class R, class C, class R32 = std::nullptr_t>
 nb::object real_or_complex_call(const char* name, nb::handle x, nb::handle out,
                                 std::int64_t real_cost, R real, std::int64_t complex_cost,
-                                C complex, R32 real32 = nullptr) {
+                                C complex, R32 real32 = nullptr, std::int64_t real32_cost = 0) {
     if (is_complex_argument(x)) {
         return complex_call(name, x, out, complex_cost, complex);
     }
-    return real_call<1, 1>(name, {x}, {"x"}, out, real_cost, real, Result::None, real32);
+    return real_call<1, 1>(name, {x}, {"x"}, out, real_cost, real, Result::None, real32,
+                           real32_cost);
 }
 
 /**
@@ -458,7 +459,7 @@ void bind_special(nb::module_& parent) {
         def(m, #fn, f, nb::arg(p), nb::kw_only(), out, doc);                                       \
     }
     // The same for a function with a float32 kernel of its own.
-#define PYST_UNARY_FLOAT32(fn, p, cost, doc)                                                       \
+#define PYST_UNARY_FLOAT32(fn, p, cost, cost32, doc)                                               \
     {                                                                                              \
         static constexpr auto f = +[](nb::handle x, nb::handle o) {                                \
             return real_call<1, 1>(                                                                \
@@ -469,7 +470,8 @@ void bind_special(nb::module_& parent) {
                 Result::None,                                                                      \
                 [](const float* const* a, float* const* y, std::int64_t n, DomainCount& c) {       \
                     sp::fn(a[0], y[0], n, c);                                                      \
-                });                                                                                \
+                },                                                                                 \
+                cost32);                                                                           \
         };                                                                                         \
         def(m, #fn, f, nb::arg(p), nb::kw_only(), out, doc);                                       \
     }
@@ -492,9 +494,10 @@ void bind_special(nb::module_& parent) {
         def(m, #fn, f, nb::arg(p), nb::arg(q), nb::arg(s), nb::kw_only(), out, doc);               \
     }
 
-    PYST_UNARY_FLOAT32(logistic, "x", 30, "Return the logistic function 1 / (1 + exp(-x)).");
-    PYST_UNARY_FLOAT32(logit, "p", 45, "Return the log-odds log(p / (1 - p)); nan outside [0, 1].");
-    PYST_UNARY_FLOAT32(softplus, "x", 50, "Return log(1 + exp(x)) without overflow.");
+    PYST_UNARY_FLOAT32(logistic, "x", 30, 7, "Return the logistic function 1 / (1 + exp(-x)).");
+    PYST_UNARY_FLOAT32(logit, "p", 45, 8,
+                       "Return the log-odds log(p / (1 - p)); nan outside [0, 1].");
+    PYST_UNARY_FLOAT32(softplus, "x", 50, 14, "Return log(1 + exp(x)) without overflow.");
     PYST_BINARY(log_add_exp, "x", "y", 40, "Return log(exp(x) + exp(y)).");
     PYST_BINARY(log_sub_exp, "x", "y", 40, "Return log(exp(x) - exp(y)); nan where x < y.");
     PYST_BINARY(x_log_y, "x", "y", 15, "Return x * log(y), with 0 where x is 0.");
@@ -535,7 +538,8 @@ void bind_special(nb::module_& parent) {
                 },
                 [](const float* const* a, float* const* y, std::int64_t n, DomainCount& c) {
                     sp::gamma(a[0], y[0], n, c);
-                });
+                },
+                25);
         };
         def(m, "gamma", f, nb::arg("x"), nb::kw_only(), out,
             "Return the gamma function of real or complex x; nan at the poles 0, -1, -2, ...");
@@ -574,7 +578,8 @@ void bind_special(nb::module_& parent) {
                 },
                 [](const float* const* a, float* const* y, std::int64_t n, DomainCount& c) {
                     sp::log_gamma(a[0], y[0], n, c);
-                });
+                },
+                22);
         }
         if (is_complex_argument(x)) {
             throw TypeError("log_gamma: return_sign=True needs real x, because "

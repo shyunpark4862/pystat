@@ -384,7 +384,7 @@ WarningFlags evaluate_typed(const Kernel& kernel, std::span<const NDArray* const
 template <std::size_t N, std::size_t K>
 WarningFlags evaluate_real(const RealBatch& kernel, const Real32Batch& kernel32,
                            std::span<const NDArray* const> args, std::span<const NDArray> results,
-                           std::int64_t cost) {
+                           std::int64_t cost, std::int64_t cost32) {
     if (kernel32) {
         bool narrow = true;
         for (const NDArray* a : args) {
@@ -394,7 +394,7 @@ WarningFlags evaluate_real(const RealBatch& kernel, const Real32Batch& kernel32,
             narrow = narrow && r.dtype() == DType::Float32;
         }
         if (narrow) {
-            return evaluate_typed<float, N, K>(kernel32, args, results, cost);
+            return evaluate_typed<float, N, K>(kernel32, args, results, cost32);
         }
     }
     return evaluate_typed<double, N, K>(kernel, args, results, cost);
@@ -403,14 +403,15 @@ WarningFlags evaluate_real(const RealBatch& kernel, const Real32Batch& kernel32,
 template <std::size_t N>
 WarningFlags evaluate_arguments(const RealBatch& kernel, const Real32Batch& kernel32,
                                 std::span<const NDArray* const> args,
-                                std::span<const NDArray> results, std::int64_t cost) {
+                                std::span<const NDArray> results, std::int64_t cost,
+                                std::int64_t cost32) {
     switch (results.size()) {
     case 1:
-        return evaluate_real<N, 1>(kernel, kernel32, args, results, cost);
+        return evaluate_real<N, 1>(kernel, kernel32, args, results, cost, cost32);
     case 2:
-        return evaluate_real<N, 2>(kernel, kernel32, args, results, cost);
+        return evaluate_real<N, 2>(kernel, kernel32, args, results, cost, cost32);
     default:
-        return evaluate_real<N, 3>(kernel, kernel32, args, results, cost);
+        return evaluate_real<N, 3>(kernel, kernel32, args, results, cost, cost32);
     }
 }
 
@@ -418,22 +419,22 @@ WarningFlags evaluate_arguments(const RealBatch& kernel, const Real32Batch& kern
 
 WarningFlags evaluate(const RealBatch& kernel, const Real32Batch& kernel32,
                       std::span<const NDArray* const> args, std::span<const NDArray> results,
-                      std::int64_t cost) {
+                      std::int64_t cost, std::int64_t cost32) {
     switch (args.size()) {
     case 1:
-        return evaluate_arguments<1>(kernel, kernel32, args, results, cost);
+        return evaluate_arguments<1>(kernel, kernel32, args, results, cost, cost32);
     case 2:
-        return evaluate_arguments<2>(kernel, kernel32, args, results, cost);
+        return evaluate_arguments<2>(kernel, kernel32, args, results, cost, cost32);
     case 3:
-        return evaluate_arguments<3>(kernel, kernel32, args, results, cost);
+        return evaluate_arguments<3>(kernel, kernel32, args, results, cost, cost32);
     default:
-        return evaluate_arguments<4>(kernel, kernel32, args, results, cost);
+        return evaluate_arguments<4>(kernel, kernel32, args, results, cost, cost32);
     }
 }
 
 WarningFlags evaluate(const RealBatch& kernel, std::span<const NDArray* const> args,
                       std::span<const NDArray> results, std::int64_t cost) {
-    return evaluate(kernel, Real32Batch{}, args, results, cost);
+    return evaluate(kernel, Real32Batch{}, args, results, cost, cost);
 }
 
 WarningFlags evaluate(const ComplexBatch& kernel, const NDArray& z, const NDArray& result,

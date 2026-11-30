@@ -66,11 +66,12 @@ WarningFlags evaluate(const RealBatch& kernel, std::span<const NDArray* const> a
 
 /**
  * The same with a float32 kernel: when `kernel32` is not empty and every argument and result is
- * float32, the elements go to it in their own dtype; otherwise to `kernel`.
+ * float32, the elements go to it in their own dtype, with `cost32` the work of one of its
+ * elements; otherwise to `kernel`.
  */
 WarningFlags evaluate(const RealBatch& kernel, const Real32Batch& kernel32,
                       std::span<const NDArray* const> args, std::span<const NDArray> results,
-                      std::int64_t cost);
+                      std::int64_t cost, std::int64_t cost32);
 
 /**
  * The same for a complex kernel: `z` is complex64 or complex128 (converted to complex128 on load)
