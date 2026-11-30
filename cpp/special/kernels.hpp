@@ -88,24 +88,59 @@ constexpr PieceGrid<K, N> piece_grid(const Piecewise<K, N>& f) {
     return g;
 }
 
+/** Whether the breaks of a grid are uniform from 0 with a power-of-two reciprocal width: then
+ * t / width is exact and its integer part is the piece. */
+template <std::size_t K, std::size_t N>
+constexpr bool uniform_from_zero(const Piecewise<K, N>& f, const PieceGrid<K, N>& g) {
+    if (f.breaks[0] != 0 || g.cells != K || !(g.inv_step >= 1)) {
+        return false;
+    }
+    double p = 1;
+    while (p < g.inv_step) {
+        p *= 2;
+    }
+    return p == g.inv_step;
+}
+
 /**
- * piecewise(F, t) with the piece read from a grid instead of counting the K - 1 break points:
- * the grid cell of t (rounded, so possibly a neighbour) gives a piece that one comparison with
- * each of its two break points corrects. The same piece, so the same bits, as piecewise.
+ * The piece of t in F, as piecewise counts it, read from a grid instead of counting the K - 1
+ * break points: the grid cell of t (rounded, so possibly a neighbour) gives a piece that one
+ * comparison with each of its two break points corrects. Breaks uniform from 0 with a
+ * power-of-two width need no table and no correction, so that loops of them vectorize.
  */
 template <const auto& F>
-[[nodiscard]] inline double piecewise_indexed(double t) {
+[[nodiscard]] inline std::size_t piece_index(double t) {
     static constexpr auto kGrid = piece_grid(F);
     constexpr std::size_t K = F.pieces.size();
+    static_assert(kGrid.cells != 0);
+    double u = (t - F.breaks[0]) * kGrid.inv_step;
+    u = std::fmin(std::fmax(u, 0.0), static_cast<double>(kGrid.cells - 1));
+    if constexpr (uniform_from_zero(F, kGrid)) {
+        return static_cast<std::size_t>(u);
+    } else {
+        std::size_t k = kGrid.piece[static_cast<std::size_t>(u)];
+        // Both comparisons are evaluated (& instead of &&; both break points exist), so that the
+        // test of k compiles to no branch: mixed pieces would mispredict it.
+        k -= static_cast<std::size_t>((k > 0) & (t < F.breaks[k]));
+        k += static_cast<std::size_t>((k + 1 < K) & (t >= F.breaks[k + 1]));
+        return k;
+    }
+}
+
+/**
+ * piecewise(F, t) with the piece from piece_index: the same piece, so the same bits. With
+ * `Estrin` the polynomial is evaluated by Estrin's scheme, whose shorter dependency chain lets
+ * the elements of a loop overlap, for kernels whose error budget has room for its roundings.
+ */
+template <const auto& F, bool Estrin = false>
+[[nodiscard]] inline double piecewise_indexed(double t) {
+    static constexpr auto kGrid = piece_grid(F);
     if constexpr (kGrid.cells == 0) {
+        static_assert(!Estrin);
         return piecewise(F, t);
     } else {
-        double u = (t - F.breaks[0]) * kGrid.inv_step;
-        u = std::fmin(std::fmax(u, 0.0), static_cast<double>(kGrid.cells - 1));
-        std::size_t k = kGrid.piece[static_cast<std::size_t>(u)];
-        k -= k > 0 && t < F.breaks[k] ? 1U : 0U;
-        k += k + 1 < K && t >= F.breaks[k + 1] ? 1U : 0U;
-        return F.pieces[k](t);
+        std::size_t k = piece_index<F>(t);
+        return Estrin ? F.pieces[k].estrin(t) : F.pieces[k](t);
     }
 }
 
@@ -150,11 +185,11 @@ inline void sincos_quadrant(double k, double sr, double cr, double& s, double& c
  * of k. The shift is part of the reduction, so it never rounds. Larger arguments use the
  * library's sincos of x and the angle-difference formulas.
  */
-inline void sincos_shifted(double x, int m, double& s, double& c) {
-    if (!(std::fabs(x) < kSincosReductionLimit)) {
-        sincos_shifted_large(x, m, s, c);
-        return;
-    }
+inline void sincos_shifted(double x, int m, double& s, double& c);
+
+/** sincos_shifted for |x| < kSincosReductionLimit, without a branch, so that loops of it
+ * vectorize. */
+inline void sincos_reduced(double x, int m, double& s, double& c) {
     auto shift = static_cast<double>(m);
     double k = std::nearbyint((x * kFourOverPi - shift) * 0.5);
     double j = 2.0 * k + shift;
@@ -170,6 +205,42 @@ inline void sincos_shifted(double x, int m, double& s, double& c) {
     double sr = h + std::fma(h * h2, kSinTail.pieces[0].estrin(h2), std::fma(-0.5 * h2, l, l));
     double cr = 1.0 + std::fma(h2, kCosTail.pieces[0].estrin(h2), -h * l);
     sincos_quadrant(k, sr, cr, s, c);
+}
+
+inline void sincos_shifted(double x, int m, double& s, double& c) {
+    if (!(std::fabs(x) < kSincosReductionLimit)) {
+        sincos_shifted_large(x, m, s, c);
+        return;
+    }
+    sincos_reduced(x, m, s, c);
+}
+
+/**
+ * sin(x - m pi/4) and cos(x - m pi/4) for pi/2 <= x < kSincosReductionLimit (m = `shift`, a
+ * small integer) with an absolute error of about one ulp of 1, enough where the result is
+ * measured against a modulus or added to larger terms: Cody and Waite's reduction to
+ * h = x - (2k + m) pi/4 with pi/4 in the three parts of sincos_shifted (the first short enough
+ * that 2k + m times it is exact, so x minus that product is exact too), the later parts applied by
+ * one fused multiply-add each, and its polynomials; the quadrant of k. No branch, so that loops
+ * of it vectorize.
+ */
+inline void sincos_modulus_reduced(double x, double shift, double& s, double& c) {
+    double k = std::nearbyint((x * kFourOverPi - shift) * 0.5);
+    double j = 2.0 * k + shift;
+    double h = std::fma(-j, kPiOver4C, std::fma(-j, kPiOver4B, x - j * kPiOver4A));
+    double h2 = h * h;
+    double sr = std::fma(h * h2, kSinTail.pieces[0].estrin(h2), h);
+    double cr = std::fma(h2, kCosTail.pieces[0].estrin(h2), 1.0);
+    sincos_quadrant(k, sr, cr, s, c);
+}
+
+/** sincos_modulus_reduced for x >= pi/2, larger x by sincos_shifted. */
+inline void sincos_modulus(double x, int m, double& s, double& c) {
+    if (!(x < kSincosReductionLimit)) {
+        sincos_shifted(x, m, s, c);
+        return;
+    }
+    sincos_modulus_reduced(x, static_cast<double>(m), s, c);
 }
 
 /** sin x and cos x for finite x, within about one ULP (sincos_shifted with m = 0). */
@@ -269,6 +340,26 @@ inline DD exp_ext_dd(DD a) {
         return {y.hi * scale, y.lo * scale};
     }
     return {std::ldexp(to_double(y), static_cast<int>(n)), 0.0};
+}
+
+/**
+ * exp(t) for |t| <= 708 within about one ULP, inline and without a branch, for kernels whose
+ * error budget has room for it: t = k log 2 / 64 + r with log 2 / 64 in the three parts of
+ * exp_ext_dd, e^r = 1 + q by Taylor's series to r^5 (|r| <= log 2 / 128, remainder below
+ * 4e-17), 2^(j/64) from the table of exp_dd and 2^n, a normal number in this range, from its
+ * exponent bits.
+ */
+inline double exp_inline(double t) {
+    double kd = std::nearbyint(t * kInvLn2x64);
+    double r = std::fma(-kd, kLn2Over64A, t);
+    r = std::fma(-kd, kLn2Over64B, r);
+    r = std::fma(-kd, kLn2Over64C, r);
+    double poly = std::fma(r, std::fma(r, std::fma(r, 1.0 / 120.0, 1.0 / 24.0), 1.0 / 6.0), 0.5);
+    double q = std::fma(r * r, poly, r);
+    auto k = static_cast<std::int64_t>(kd);
+    double table = kExp2CoarseHi[static_cast<std::size_t>(k & 63)];
+    double scale = std::bit_cast<double>(static_cast<std::uint64_t>((k >> 6) + 1023) << 52U);
+    return std::fma(table, q, table) * scale;
 }
 
 /** log_ext of a double-double a > 0: the low part enters to first order. */

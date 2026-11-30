@@ -27,7 +27,8 @@ inline constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
 
 /** True when the arguments lie in some box. */
 template <std::size_t N, std::size_t M>
-bool inside(const std::array<Box<N>, M>& boxes, const std::array<double, N>& args) {
+[[gnu::always_inline]] inline bool inside(const std::array<Box<N>, M>& boxes,
+                                          const std::array<double, N>& args) {
     for (const Box<N>& box : boxes) {
         bool in = true;
         for (std::size_t i = 0; i < N && in; ++i) {
@@ -44,11 +45,13 @@ bool inside(const std::array<Box<N>, M>& boxes, const std::array<double, N>& arg
  * True when an element counts for AccuracyWarning: every argument is finite, the result is not
  * nan (nan marks the outside of the mathematical domain, which never warns), and the arguments lie
  * in no box. An infinite result counts like a finite one, so an overflow outside the guaranteed
- * domain warns; exact poles and limits are boxes of their own in the contract.
+ * domain warns; exact poles and limits are boxes of their own in the contract. Always inlined
+ * into the kernel loops: a call per element would cost more than the test.
  */
 template <std::size_t N, std::size_t M>
-bool counts_outside(const std::array<Box<N>, M>& boxes, const std::array<double, N>& args,
-                    double result) {
+[[gnu::always_inline]] inline bool counts_outside(const std::array<Box<N>, M>& boxes,
+                                                  const std::array<double, N>& args,
+                                                  double result) {
     for (double a : args) {
         if (!std::isfinite(a)) {
             return false;
@@ -123,7 +126,8 @@ constexpr BoxIndex<N, B> box_index(const std::array<Box<N>, M>& boxes) {
 
 /** True when the finite arguments lie in some box of the index. */
 template <std::size_t N, std::size_t B>
-bool inside(const BoxIndex<N, B>& index, const std::array<double, N>& args) {
+[[gnu::always_inline]] inline bool inside(const BoxIndex<N, B>& index,
+                                          const std::array<double, N>& args) {
     static_assert((B & (B - 1)) == 0, "B is a power of two");
     std::uint64_t in = ~std::uint64_t{0};
     for (std::size_t i = 0; i < N; ++i) {
@@ -145,7 +149,8 @@ bool inside(const BoxIndex<N, B>& index, const std::array<double, N>& args) {
 
 /** counts_outside for a domain given as a BoxIndex. */
 template <std::size_t N, std::size_t B>
-bool counts_outside(const BoxIndex<N, B>& index, const std::array<double, N>& args, double result) {
+[[gnu::always_inline]] inline bool
+counts_outside(const BoxIndex<N, B>& index, const std::array<double, N>& args, double result) {
     for (double a : args) {
         if (!std::isfinite(a)) {
             return false;

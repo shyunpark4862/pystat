@@ -75,10 +75,23 @@ def _namespace(**values: object) -> _Namespace:
 
 
 def _evaluate(expression: str, **values: object) -> flint.arb:
-    result = eval(expression, {"__builtins__": {}}, _namespace(**values))
-    if not result.is_finite() or result.rel_accuracy_bits() < 120:
-        raise ArithmeticError(f"{expression} at {values} is not accurate enough")
-    return result
+    # Some functions lose most of the working precision in parts of their range (arb's K_nu
+    # between its series and its asymptotic expansion): those points are evaluated again at up to
+    # eight times the precision, at the midpoints of their arguments (whose radii, far below the
+    # tolerance of any fit, would otherwise make the result unbounded).
+    previous = flint.ctx.prec
+    try:
+        for _ in range(4):
+            result = eval(expression, {"__builtins__": {}}, _namespace(**values))
+            if result.is_finite() and result.rel_accuracy_bits() >= 120:
+                return result
+            flint.ctx.prec *= 2
+            values = {
+                k: flint.arb(v.mid()) if isinstance(v, flint.arb) else v for k, v in values.items()
+            }
+    finally:
+        flint.ctx.prec = previous
+    raise ArithmeticError(f"{expression} at {values} is not accurate enough")
 
 
 def _chebyshev_to_monomial(coefficients: list[flint.arb]) -> list[flint.arb]:

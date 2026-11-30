@@ -280,17 +280,31 @@ tolerance = 1e-18
 value = "arb('0.6165054856207162337971104041001727475394958981816653305721207211247531597749540339561645616903403013')"
 split = true
 
-# The auxiliary functions of Si and Ci for 2 <= x < 64 (from 2 on, so that the zero of Ci at 3.38
-# is not inside the cancelling small-x form): Si = pi/2 - f cos x - g sin x,
-# Ci = f sin x - g cos x, with x f(x) and x^2 g(x) fitted; beyond, their asymptotic series.
+# The auxiliary functions of Si and Ci from x = 2 on (so that the zero of Ci at 3.38 is not
+# inside the cancelling small-x form): Si = pi/2 - f cos x - g sin x, Ci = f sin x - g cos x,
+# with x f(x) and x^2 g(x) fitted in t = 1/x, up to x = inf.
 [sici_f]
 f = "x * (ci(x) * sin(x) + (pi / 2 - si(x)) * cos(x))"
-breaks = [2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0, 64.0]
+x = "1 / t"
+breaks = [
+    0.0, 0.015625, 0.03125, 0.046875, 0.0625, 0.078125, 0.09375, 0.109375,
+    0.125, 0.140625, 0.15625, 0.171875, 0.1875, 0.203125, 0.21875, 0.234375,
+    0.25, 0.265625, 0.28125, 0.296875, 0.3125, 0.328125, 0.34375, 0.359375,
+    0.375, 0.390625, 0.40625, 0.421875, 0.4375, 0.453125, 0.46875, 0.484375,
+    0.5,
+]
 tolerance = 1e-18
 
 [sici_g]
 f = "x * x * (-ci(x) * cos(x) + (pi / 2 - si(x)) * sin(x))"
-breaks = [2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0, 64.0]
+x = "1 / t"
+breaks = [
+    0.0, 0.015625, 0.03125, 0.046875, 0.0625, 0.078125, 0.09375, 0.109375,
+    0.125, 0.140625, 0.15625, 0.171875, 0.1875, 0.203125, 0.21875, 0.234375,
+    0.25, 0.265625, 0.28125, 0.296875, 0.3125, 0.328125, 0.34375, 0.359375,
+    0.375, 0.390625, 0.40625, 0.421875, 0.4375, 0.453125, 0.46875, 0.484375,
+    0.5,
+]
 tolerance = 1e-18
 
 # Fresnel S(x) = x^3 P(x^4) and C(x) = x P(x^4) for |x| < 2.
@@ -317,15 +331,6 @@ tolerance = 1e-18
 f = "x * x * x * (-(fresnel_c(x) - 0.5) * cos(pi * x * x / 2) - (fresnel_s(x) - 0.5) * sin(pi * x * x / 2))"
 breaks = [2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 24.0, 32.0, 48.0, 64.0]
 tolerance = 1e-18
-
-# (2k)! and (2k + 1)! for the asymptotic series of the sine and cosine integrals.
-[even_factorials]
-values = "gamma(2 * k + 1)"
-k = [0, 20]
-
-[odd_factorials]
-values = "gamma(2 * k + 2)"
-k = [0, 20]
 
 # 1 / e as a double-double, for the branch point of Lambert W.
 [inv_e]
@@ -438,6 +443,21 @@ breaks = [0.0, 0.04, 0.08, 0.12, 0.16, 0.2]
 tolerance = 1e-18
 precision = 1000
 
+# Y_0(x) = 2/pi log(x) J_0(x) + R(x^2) and Y_1(x) = 2/pi (log(x) J_1(x) - 1/x) + x R(x^2) for
+# x < 5, R entire. R has zeros there, so the entries are R + 1/2, which keeps its absolute
+# accuracy, enough against the modulus sqrt(J^2 + Y^2) > 0.35 of the contract.
+[bessel_y0_small]
+f = "bessel_y(x, 0) - 2 / pi * log(x) * bessel_j(x, 0) + 0.5"
+x = "sqrt(t)"
+breaks = [0.0, 6.25, 12.5, 18.75, 25.0]
+tolerance = 1e-18
+
+[bessel_y1_small]
+f = "(bessel_y(x, 1) - 2 / pi * (log(x) * bessel_j(x, 1) - 1 / x)) / x + 0.5"
+x = "sqrt(t)"
+breaks = [0.0, 6.25, 12.5, 18.75, 25.0]
+tolerance = 1e-18
+
 # Temme's Gamma_1(mu) = (1/Gamma(1 - mu) - 1/Gamma(1 + mu)) / (2 mu) and
 # Gamma_2(mu) = (1/Gamma(1 - mu) + 1/Gamma(1 + mu)) / 2 for |mu| <= 1/2.
 [temme_gamma1]
@@ -455,20 +475,222 @@ tolerance = 1e-18
 kind = "debye"
 terms = 13
 
+# Orders 0 and 1 of I and K in float64. I_0(x) = P(x) and I_1(x) = x P(x) for x < 8 (fitted in x
+# itself: a rounded x^2 would cost up to 2 ULP near 8), likewise e^-x I_0(x) and e^-x I_1(x) for
+# the scaled values, and from 8 on
+# e^-x I_n(x) = P(1/x) / sqrt(x).
+[bessel_i0_small]
+f = "bessel_i(x, 0)"
+breaks = [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0]
+tolerance = 1e-18
+
+[bessel_i1_small]
+f = "bessel_i(x, 1) / x"
+breaks = [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0]
+tolerance = 1e-18
+
+[bessel_i0_scaled]
+f = "bessel_i(x, 0, True)"
+breaks = [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0]
+tolerance = 1e-18
+
+[bessel_i1_scaled]
+f = "bessel_i(x, 1, True) / x"
+breaks = [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0]
+tolerance = 1e-18
+
+[bessel_i0_large]
+f = "sqrt(x) * bessel_i(x, 0, True)"
+x = "1 / t"
+breaks = [0.0, 0.015625, 0.03125, 0.046875, 0.0625, 0.078125, 0.09375, 0.109375, 0.125]
+tolerance = 1e-18
+
+[bessel_i1_large]
+f = "sqrt(x) * bessel_i(x, 1, True)"
+x = "1 / t"
+breaks = [0.0, 0.015625, 0.03125, 0.046875, 0.0625, 0.078125, 0.09375, 0.109375, 0.125]
+tolerance = 1e-18
+
+# K_0(x) = x^2/4 P(x^2) - (log(x/2) + euler) I_0(x) and
+# K_1(x) = 1/x + (log(x/2) + euler) I_1(x) - x/4 P(x^2) for x < 1/2, where P has positive
+# coefficients (harmonic numbers) and the terms do not cancel; from 1/2 on
+# e^x K_n(x) = P(1/x) / sqrt(x).
+[bessel_k0_small]
+f = "(bessel_k(x, 0) + (log(x / 2) + euler) * bessel_i(x, 0)) / (x * x / 4)"
+x = "sqrt(t)"
+breaks = [0.0, 0.25]
+tolerance = 1e-18
+
+[bessel_k1_small]
+f = "(1 / x + (log(x / 2) + euler) * bessel_i(x, 1) - bessel_k(x, 1)) / (x / 4)"
+x = "sqrt(t)"
+breaks = [0.0, 0.25]
+tolerance = 1e-18
+
+[bessel_k0_large]
+f = "sqrt(x) * bessel_k(x, 0, True)"
+x = "1 / t"
+breaks = [
+    0.0, 0.03125, 0.0625, 0.09375, 0.125, 0.15625, 0.1875, 0.21875, 0.25, 0.28125,
+    0.3125, 0.34375, 0.375, 0.40625, 0.4375, 0.46875, 0.5, 0.53125, 0.5625, 0.59375,
+    0.625, 0.65625, 0.6875, 0.71875, 0.75, 0.78125, 0.8125, 0.84375, 0.875, 0.90625,
+    0.9375, 0.96875, 1.0, 1.03125, 1.0625, 1.09375, 1.125, 1.15625, 1.1875, 1.21875,
+    1.25, 1.28125, 1.3125, 1.34375, 1.375, 1.40625, 1.4375, 1.46875, 1.5, 1.53125,
+    1.5625, 1.59375, 1.625, 1.65625, 1.6875, 1.71875, 1.75, 1.78125, 1.8125, 1.84375,
+    1.875, 1.90625, 1.9375, 1.96875, 2.0,
+]
+tolerance = 1e-18
+
+[bessel_k1_large]
+f = "sqrt(x) * bessel_k(x, 1, True)"
+x = "1 / t"
+breaks = [
+    0.0, 0.03125, 0.0625, 0.09375, 0.125, 0.15625, 0.1875, 0.21875, 0.25, 0.28125,
+    0.3125, 0.34375, 0.375, 0.40625, 0.4375, 0.46875, 0.5, 0.53125, 0.5625, 0.59375,
+    0.625, 0.65625, 0.6875, 0.71875, 0.75, 0.78125, 0.8125, 0.84375, 0.875, 0.90625,
+    0.9375, 0.96875, 1.0, 1.03125, 1.0625, 1.09375, 1.125, 1.15625, 1.1875, 1.21875,
+    1.25, 1.28125, 1.3125, 1.34375, 1.375, 1.40625, 1.4375, 1.46875, 1.5, 1.53125,
+    1.5625, 1.59375, 1.625, 1.65625, 1.6875, 1.71875, 1.75, 1.78125, 1.8125, 1.84375,
+    1.875, 1.90625, 1.9375, 1.96875, 2.0,
+]
+tolerance = 1e-18
+
+# euler - log 2, the constant of log(x/2) + euler = log x + (euler - log 2).
+[euler_minus_ln2]
+value = "euler - log(arb(2))"
+split = true
+
 # --- Airy functions -----------------------------------------------------------------------------
 
-# Ai(0) = 1 / (3^(2/3) Gamma(2/3)) and -Ai'(0) = 1 / (3^(1/3) Gamma(1/3)).
-[airy_ai0]
-value = "1 / (arb(3) ** (arb(2) / 3) * gamma(arb(2) / 3))"
+# The first zeros of Ai' and Bi (arb's airy_ai_zero and airy_bi_zero at 400 bits).
+[airy_aip_root]
+value = "arb('-1.0187929716474710890173247833997438242182054412544345638708614139828016467236204034147155097140122307814975857895361406')"
 split = true
 
-[airy_ai0_slope]
-value = "1 / (arb(3) ** (arb(1) / 3) * gamma(arb(1) / 3))"
+[airy_bi_root]
+value = "arb('-1.1737132227091279249199799624739021045436463891757030975792076115042953062602149540163543371086597696312193071699864955')"
 split = true
 
-[sqrt3]
-value = "sqrt(3)"
-split = true
+# Ai, Ai' / (x - a'1), Bi / (x - b1) and Bi' for |x| <= 2, fitted in x itself: with the zeros
+# factored out every fit keeps its relative accuracy.
+[airy_ai_mid]
+f = "airy_ai(x)"
+breaks = [
+    -2.0, -1.75, -1.5, -1.25, -1.0, -0.75, -0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5,
+    1.75, 2.0,
+]
+tolerance = 1e-18
+
+[airy_aip_mid]
+f = "airy_ai(x, 1) / (x - arb('-1.0187929716474710890173247833997438242182054412544345638708614139828016467236204034147155097140122307814975857895361406'))"
+breaks = [
+    -2.0, -1.75, -1.5, -1.25, -1.0, -0.75, -0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5,
+    1.75, 2.0,
+]
+tolerance = 1e-18
+
+[airy_bi_mid]
+f = "airy_bi(x) / (x - arb('-1.1737132227091279249199799624739021045436463891757030975792076115042953062602149540163543371086597696312193071699864955'))"
+breaks = [
+    -2.0, -1.75, -1.5, -1.25, -1.0, -0.75, -0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5,
+    1.75, 2.0,
+]
+tolerance = 1e-18
+
+[airy_bip_mid]
+f = "airy_bi(x, 1)"
+breaks = [
+    -2.0, -1.75, -1.5, -1.25, -1.0, -0.75, -0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5,
+    1.75, 2.0,
+]
+tolerance = 1e-18
+
+# For x > 2 with zeta = (2/3) x^(3/2) and t = 1/zeta < 0.53: Ai = e^-zeta x^(-1/4) A(t),
+# Ai' = -e^-zeta x^(1/4) A'(t), Bi = e^zeta x^(-1/4) B(t), Bi' = e^zeta x^(1/4) B'(t).
+[airy_ai_large]
+f = "airy_ai(x) * exp(2 * x * sqrt(x) / 3) * sqrt(sqrt(x))"
+x = "(3 / (2 * t)) ** (arb(2) / 3)"
+breaks = [
+    0.0, 0.03125, 0.0625, 0.09375, 0.125, 0.15625, 0.1875, 0.21875,
+    0.25, 0.28125, 0.3125, 0.34375, 0.375, 0.40625, 0.4375, 0.46875,
+    0.5, 0.53125,
+]
+tolerance = 1e-18
+
+[airy_aip_large]
+f = "-airy_ai(x, 1) * exp(2 * x * sqrt(x) / 3) / sqrt(sqrt(x))"
+x = "(3 / (2 * t)) ** (arb(2) / 3)"
+breaks = [
+    0.0, 0.03125, 0.0625, 0.09375, 0.125, 0.15625, 0.1875, 0.21875,
+    0.25, 0.28125, 0.3125, 0.34375, 0.375, 0.40625, 0.4375, 0.46875,
+    0.5, 0.53125,
+]
+tolerance = 1e-18
+
+[airy_bi_large]
+f = "airy_bi(x) * exp(-2 * x * sqrt(x) / 3) * sqrt(sqrt(x))"
+x = "(3 / (2 * t)) ** (arb(2) / 3)"
+breaks = [
+    0.0, 0.03125, 0.0625, 0.09375, 0.125, 0.15625, 0.1875, 0.21875,
+    0.25, 0.28125, 0.3125, 0.34375, 0.375, 0.40625, 0.4375, 0.46875,
+    0.5, 0.53125,
+]
+tolerance = 1e-18
+
+[airy_bip_large]
+f = "airy_bi(x, 1) * exp(-2 * x * sqrt(x) / 3) / sqrt(sqrt(x))"
+x = "(3 / (2 * t)) ** (arb(2) / 3)"
+breaks = [
+    0.0, 0.03125, 0.0625, 0.09375, 0.125, 0.15625, 0.1875, 0.21875,
+    0.25, 0.28125, 0.3125, 0.34375, 0.375, 0.40625, 0.4375, 0.46875,
+    0.5, 0.53125,
+]
+tolerance = 1e-18
+
+# For x = -z < -2 with chi = zeta - pi/4, zeta = (2/3) z^(3/2) and t = 1/zeta, the modulus and
+# phase parts of sqrt(pi) z^(1/4) Ai(-z) = P cos chi + Q sin chi,
+# sqrt(pi) z^(1/4) Bi(-z) = Q cos chi - P sin chi, sqrt(pi) z^(-1/4) Ai'(-z) = R sin chi - S cos chi
+# and sqrt(pi) z^(-1/4) Bi'(-z) = R cos chi + S sin chi; the entries are P, Q / t, R and S / t,
+# smooth and free of zeros.
+[airy_p]
+f = "sqrt(pi) * sqrt(sqrt(x)) * (airy_ai(-x) * cos(2 * x * sqrt(x) / 3 - pi / 4) - airy_bi(-x) * sin(2 * x * sqrt(x) / 3 - pi / 4))"
+x = "(3 / (2 * t)) ** (arb(2) / 3)"
+breaks = [
+    0.0, 0.03125, 0.0625, 0.09375, 0.125, 0.15625, 0.1875, 0.21875,
+    0.25, 0.28125, 0.3125, 0.34375, 0.375, 0.40625, 0.4375, 0.46875,
+    0.5, 0.53125,
+]
+tolerance = 1e-18
+
+[airy_q]
+f = "sqrt(pi) * sqrt(sqrt(x)) * (airy_ai(-x) * sin(2 * x * sqrt(x) / 3 - pi / 4) + airy_bi(-x) * cos(2 * x * sqrt(x) / 3 - pi / 4)) * 2 * x * sqrt(x) / 3"
+x = "(3 / (2 * t)) ** (arb(2) / 3)"
+breaks = [
+    0.0, 0.03125, 0.0625, 0.09375, 0.125, 0.15625, 0.1875, 0.21875,
+    0.25, 0.28125, 0.3125, 0.34375, 0.375, 0.40625, 0.4375, 0.46875,
+    0.5, 0.53125,
+]
+tolerance = 1e-18
+
+[airy_r]
+f = "sqrt(pi) / sqrt(sqrt(x)) * (airy_ai(-x, 1) * sin(2 * x * sqrt(x) / 3 - pi / 4) + airy_bi(-x, 1) * cos(2 * x * sqrt(x) / 3 - pi / 4))"
+x = "(3 / (2 * t)) ** (arb(2) / 3)"
+breaks = [
+    0.0, 0.03125, 0.0625, 0.09375, 0.125, 0.15625, 0.1875, 0.21875,
+    0.25, 0.28125, 0.3125, 0.34375, 0.375, 0.40625, 0.4375, 0.46875,
+    0.5, 0.53125,
+]
+tolerance = 1e-18
+
+[airy_s]
+f = "sqrt(pi) / sqrt(sqrt(x)) * (airy_bi(-x, 1) * sin(2 * x * sqrt(x) / 3 - pi / 4) - airy_ai(-x, 1) * cos(2 * x * sqrt(x) / 3 - pi / 4)) * 2 * x * sqrt(x) / 3"
+x = "(3 / (2 * t)) ** (arb(2) / 3)"
+breaks = [
+    0.0, 0.03125, 0.0625, 0.09375, 0.125, 0.15625, 0.1875, 0.21875,
+    0.25, 0.28125, 0.3125, 0.34375, 0.375, 0.40625, 0.4375, 0.46875,
+    0.5, 0.53125,
+]
+tolerance = 1e-18
 
 [inv_pi_dd]
 value = "1 / pi"

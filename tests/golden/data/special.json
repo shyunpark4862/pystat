@@ -2,7 +2,7 @@
  "airy_ai": {
   "head": [
    {
-    "float": "0x1.3a4aabf328cd4p-3"
+    "float": "0x1.3a4aabf328cd3p-3"
    },
    {
     "float": "0x1.3c2d00cb09819p-3"
@@ -11,23 +11,23 @@
     "float": "0x1.3e0b68499b769p-3"
    },
    {
-    "float": "0x1.3fe5dc81910d3p-3"
+    "float": "0x1.3fe5dc81910d1p-3"
    },
    {
-    "float": "0x1.41bc579237cfcp-3"
+    "float": "0x1.41bc579237cfap-3"
    },
    {
-    "float": "0x1.438ed3a78afdfp-3"
+    "float": "0x1.438ed3a78afdep-3"
    },
    {
-    "float": "0x1.455d4afa45eeep-3"
+    "float": "0x1.455d4afa45eebp-3"
    },
    {
-    "float": "0x1.4727b7cff64aep-3"
+    "float": "0x1.4727b7cff64adp-3"
    }
   ],
   "ndarray": "float64",
-  "sha256": "1c3c3bb1bc6b1752f0b54c7b3e30182842080b530225b5a7e01e64b2418e941d",
+  "sha256": "443a67375fd4d54078e0f54601ff7361ee56b9bb93eaca57331f9d63b6735b6d",
   "shape": [
    200000
   ]
@@ -50,7 +50,7 @@
     "float": "-0x1.08d9a01956114p-2"
    },
    {
-    "float": "-0x1.08d850dfe9d7bp-2"
+    "float": "-0x1.08d850dfe9d7cp-2"
    },
    {
     "float": "-0x1.08d6fd0e32376p-2"
@@ -60,7 +60,7 @@
    }
   ],
   "ndarray": "float64",
-  "sha256": "798a00ed137485bf75e79559d5890e8ab071597a0cf9802ddfe6d999824ac1d3",
+  "sha256": "1d368892e09a8333b05ebff59c4b683f39961e6ecab46f722cccad4c0dec8045",
   "shape": [
    200000
   ]
@@ -68,32 +68,32 @@
  "airy_bi": {
   "head": [
    {
-    "float": "-0x1.c6aef7e0a2241p-3"
+    "float": "-0x1.c6aef7e0a2240p-3"
    },
    {
-    "float": "-0x1.c74b806113f09p-3"
+    "float": "-0x1.c74b806113f07p-3"
    },
    {
-    "float": "-0x1.c7e7904ca8cd9p-3"
+    "float": "-0x1.c7e7904ca8cd6p-3"
    },
    {
     "float": "-0x1.c883277abe041p-3"
    },
    {
-    "float": "-0x1.c91e45c2d1507p-3"
+    "float": "-0x1.c91e45c2d1508p-3"
    },
    {
-    "float": "-0x1.c9b8eafc80edfp-3"
+    "float": "-0x1.c9b8eafc80ee0p-3"
    },
    {
-    "float": "-0x1.ca5316ff8b9f2p-3"
+    "float": "-0x1.ca5316ff8b9f0p-3"
    },
    {
-    "float": "-0x1.caecc9a3d0b8fp-3"
+    "float": "-0x1.caecc9a3d0b8ep-3"
    }
   ],
   "ndarray": "float64",
-  "sha256": "61a153bbe82a882761b5e507d0742086379b6415f102b9cbc92ba1074cf49ba8",
+  "sha256": "60c6df05384863183c1f543952692760e1137e5500178452e4b492ae9faec78b",
   "shape": [
    200000
   ]
@@ -104,29 +104,29 @@
     "float": "0x1.8cb02b89f5eacp+85"
    },
    {
-    "float": "0x1.8a0939daecca9p+85"
+    "float": "0x1.8a0939daecca7p+85"
    },
    {
     "float": "0x1.8766d8a1fe270p+85"
    },
    {
-    "float": "0x1.84c8fff95dc51p+85"
+    "float": "0x1.84c8fff95dc50p+85"
    },
    {
-    "float": "0x1.822fa808fc3c7p+85"
+    "float": "0x1.822fa808fc3c6p+85"
    },
    {
-    "float": "0x1.7f9ac9066ef9cp+85"
+    "float": "0x1.7f9ac9066ef9dp+85"
    },
    {
     "float": "0x1.7d0a5b34d8643p+85"
    },
    {
-    "float": "0x1.7a7e56e4d0324p+85"
+    "float": "0x1.7a7e56e4d0325p+85"
    }
   ],
   "ndarray": "float64",
-  "sha256": "3fd64baa0f0c38c4f52abf68fe4b7473c55c01dc772c083b574efe9956bbc09a",
+  "sha256": "debe657eb2af8e043043a776c2cab858cd35c56c459305a87d8132990994ed36",
   "shape": [
    200000
   ]
@@ -724,7 +724,7 @@
    }
   ],
   "ndarray": "float64",
-  "sha256": "6fd532709afd7fa287acc9087e0f9f706bf0b63282044b98fa6f006fe4041f5f",
+  "sha256": "76138f43ceacbc43edf22002d9680de8f3c3d8a8deac0c7a807ed8a5dd75ce85",
   "shape": [
    200000
   ]
@@ -2519,10 +2519,10 @@
     "float": "-0x1.8fee0219444edp+0"
    },
    {
-    "float": "-0x1.8fee57203ce2dp+0"
+    "float": "-0x1.8fee57203ce2cp+0"
    },
    {
-    "float": "-0x1.8feeac4c7125fp+0"
+    "float": "-0x1.8feeac4c71260p+0"
    },
    {
     "float": "-0x1.8fef019ddbb45p+0"
@@ -2531,17 +2531,17 @@
     "float": "-0x1.8fef571477270p+0"
    },
    {
-    "float": "-0x1.8fefacb03e150p+0"
+    "float": "-0x1.8fefacb03e151p+0"
    },
    {
     "float": "-0x1.8ff002712b12dp+0"
    },
    {
-    "float": "-0x1.8ff0585738b25p+0"
+    "float": "-0x1.8ff0585738b24p+0"
    }
   ],
   "ndarray": "float64",
-  "sha256": "c53aeb6c025041a9d144cdb0383a2f348589fbfb7095eaa2bb13591f01596429",
+  "sha256": "04ba97b6a156b6bbc2a8a02a8a59c05775ce1b84ab5614852f2b62fc55b44420",
   "shape": [
    200000
   ]

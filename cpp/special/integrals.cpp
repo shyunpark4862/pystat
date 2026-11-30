@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <numbers>
 
@@ -143,26 +144,6 @@ double en_fraction(double n, double x) {
     return x < 700.0 ? to_double(exp_dd(DD{-x, 0.0}) * h) : to_double(exp_dd(log_dd(h) - x));
 }
 
-/** The auxiliary functions f, g of Si and Ci for x >= 2. */
-void sici_auxiliary(double x, double& f, double& g) {
-    if (x < 64.0) {
-        f = detail::piecewise_indexed<kSiciF>(x) / x;
-        g = detail::piecewise_indexed<kSiciG>(x) / (x * x);
-        return;
-    }
-    // f ~ (1/x) sum (-1)^n (2n)! / x^2n, g ~ (1/x^2) sum (-1)^n (2n + 1)! / x^2n; at x = 64 the
-    // 21st terms are below 1e-24.
-    double w = -1.0 / (x * x);
-    double sf = kEvenFactorials[kEvenFactorials.size() - 1];
-    double sg = kOddFactorials[kOddFactorials.size() - 1];
-    for (std::size_t n = kEvenFactorials.size() - 1; n-- > 0;) {
-        sf = std::fma(sf, w, kEvenFactorials[n]);
-        sg = std::fma(sg, w, kOddFactorials[n]);
-    }
-    f = sf / x;
-    g = -sg * w;
-}
-
 /** The auxiliary functions f, g of the Fresnel integrals for x >= 2. */
 void fresnel_auxiliary(double x, double& f, double& g) {
     if (x < 64.0) {
@@ -270,40 +251,104 @@ double en(double n, double x) {
     return x <= 1.0 ? en_series(n, x) : en_fraction(n, x);
 }
 
-double si(double x) {
-    if (std::isnan(x)) {
-        return x;
-    }
+namespace {
+
+static_assert(kSiciF.breaks == kSiciG.breaks);
+
+/**
+ * The branch-free part of Si and Ci for 2 <= |x| < kSincosReductionLimit: t = 1/|x|, the piece of
+ * t in the fits of x f and x^2 g (uniform, so found without loads) and sin |x|, cos |x| with an
+ * absolute error of about one ulp of 1 (sincos_modulus_reduced), below the rounding of the terms
+ * they multiply against pi/2 in Si and against the envelope of Ci. batch_two_pass forms it for a
+ * block of elements in a loop that vectorizes; other arguments are replaced by 2 so that every
+ * operation stays defined, and take their own path when the value is finished.
+ */
+struct SiciPlan {
+    double t;
+    double s;
+    double c;
+    std::uint64_t k;
+};
+
+[[gnu::always_inline]] inline SiciPlan sici_plan(double x) {
     double a = std::fabs(x);
-    if (a == kInf) {
-        return std::copysign(kHalfPi, x);
+    double r = a >= 2.0 && a < detail::kSincosReductionLimit ? a : 2.0;
+    SiciPlan p{};
+    p.t = 1.0 / r;
+    p.k = detail::piece_index<kSiciF>(p.t);
+    detail::sincos_modulus_reduced(r, 0.0, p.s, p.c);
+    return p;
+}
+
+/** f and g of Si and Ci at |x| >= 2 from the plan: x f and x^2 g fitted in t on pieces of width
+ * 1/64, which hold up to x = inf. */
+[[gnu::always_inline]] inline void sici_auxiliary(const SiciPlan& p, double& f, double& g) {
+    f = p.t * kSiciF.pieces[p.k].estrin(p.t);
+    g = p.t * p.t * kSiciG.pieces[p.k].estrin(p.t);
+}
+
+/** Si or Ci (`second`) for arguments outside the plan: nan, infinities and |x| from the reduction
+ * limit on, with the library's sine and cosine; out of line, to keep the loops short. */
+[[gnu::noinline]] double sici_rest(double x, bool second) {
+    double a = std::fabs(x);
+    if (std::isnan(x) || (second && x < 0)) {
+        return second ? kNan : x;
     }
+    if (a == kInf) {
+        return second ? 0.0 : std::copysign(kHalfPi, x);
+    }
+    SiciPlan p{};
+    p.t = 1.0 / a;
+    p.k = detail::piece_index<kSiciF>(p.t);
+    detail::sincos_shifted(a, 0, p.s, p.c);
+    double f = 0;
+    double g = 0;
+    sici_auxiliary(p, f, g);
+    return second ? std::fma(f, p.s, -g * p.c)
+                  : std::copysign(kHalfPi - std::fma(f, p.c, g * p.s), x);
+}
+
+[[gnu::always_inline]] inline double si_finish(double x, const SiciPlan& p) {
+    double a = std::fabs(x);
     if (a < 2.0) {
         return x * detail::piecewise(kSiSmall, x * x);
     }
+    if (!(a < detail::kSincosReductionLimit)) {
+        return sici_rest(x, false);
+    }
     double f = 0;
     double g = 0;
-    sici_auxiliary(a, f, g);
-    return std::copysign(kHalfPi - f * std::cos(a) - g * std::sin(a), x);
+    sici_auxiliary(p, f, g);
+    return std::copysign(kHalfPi - std::fma(f, p.c, g * p.s), x);
 }
 
-double ci(double x) {
-    if (std::isnan(x) || x < 0) {
-        return kNan;
-    }
+[[gnu::always_inline]] inline double ci_finish(double x, const SiciPlan& p) {
     if (x == 0) {
         return -kInf;
     }
-    if (x == kInf) {
-        return 0.0;
-    }
-    if (x < 2.0) {
+    if (x > 0 && x < 2.0) {
         return kEuler + std::log(x) + x * x * detail::piecewise(kCiSmall, x * x);
+    }
+    if (!(x >= 2.0 && x < detail::kSincosReductionLimit)) {
+        return sici_rest(x, true);
     }
     double f = 0;
     double g = 0;
-    sici_auxiliary(x, f, g);
-    return f * std::sin(x) - g * std::cos(x);
+    sici_auxiliary(p, f, g);
+    return std::fma(f, p.s, -g * p.c);
+}
+
+/** Elements per block of the two passes of Si and Ci. */
+constexpr std::size_t kSiciBlock = 64;
+
+} // namespace
+
+double si(double x) {
+    return si_finish(x, sici_plan(x));
+}
+
+double ci(double x) {
+    return ci_finish(x, sici_plan(x));
 }
 
 void fresnel(double x, double& s, double& c) {
@@ -411,11 +456,17 @@ void en(const double* order, const double* x, double* y, std::int64_t n, DomainC
 }
 
 void si(const double* x, double* y, std::int64_t n, DomainCount& count) {
-    detail::batch<1>(kDomainSi, [](double a) { return si(a); }, {x}, y, n, count);
+    detail::batch_two_pass<kSiciBlock, 1>(
+        kDomainSi, sici_plan,
+        [](const std::array<double, 1>& a, const SiciPlan& p) { return si_finish(a[0], p); }, {x},
+        y, n, count);
 }
 
 void ci(const double* x, double* y, std::int64_t n, DomainCount& count) {
-    detail::batch<1>(kDomainCi, [](double a) { return ci(a); }, {x}, y, n, count);
+    detail::batch_two_pass<kSiciBlock, 1>(
+        kDomainCi, sici_plan,
+        [](const std::array<double, 1>& a, const SiciPlan& p) { return ci_finish(a[0], p); }, {x},
+        y, n, count);
 }
 
 void fresnel(const double* x, double* s, double* c, std::int64_t n, DomainCount& count) {
