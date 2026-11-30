@@ -69,6 +69,35 @@ def test_float_floor_division_and_remainder_match_python(a, b):
     assert r == expected_r and math.copysign(1, r) == math.copysign(1, expected_r)
 
 
+@pytest.mark.parametrize("dtype", ["float64", "float32"])
+def test_float_floor_division_of_long_arrays_matches_python(dtype):
+    # Quotients next to integers, in chunks without unusual values, where the kernel takes its
+    # fast path, and the same with a zero divisor, nan and inf mixed in.
+    np = pytest.importorskip("numpy")
+    rng = np.random.default_rng(4)
+    n = 3000
+    y = (
+        np.ldexp(rng.uniform(0.5, 1, n), rng.integers(-60, 60, n)) * rng.choice([-1, 1], n)
+    ).astype(dtype)
+    k = np.floor(np.ldexp(rng.uniform(0, 1, n), rng.integers(0, 20, n))) * rng.choice([-1, 1], n)
+    x = (k * y).astype(dtype)
+    step = rng.integers(-2, 3, n)
+    x = np.where(step > 0, np.nextafter(x, np.inf), np.where(step < 0, np.nextafter(x, -np.inf), x))
+    for xs, ys in ((x, y), (np.append(x, [1.0, np.nan, np.inf]), np.append(y, [0.0, 1.0, 2.0]))):
+        xs, ys = xs.astype(dtype), ys.astype(dtype)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            q = (pyst.asarray(xs) // pyst.asarray(ys)).to_numpy()
+            r = (pyst.asarray(xs) % pyst.asarray(ys)).to_numpy()
+        for i in range(xs.size):
+            a, b = float(xs[i]), float(ys[i])
+            if b == 0 or not math.isfinite(a):
+                continue
+            want_q, want_r = np.array([a // b, a % b], dtype=dtype)
+            assert q[i] == want_q and math.copysign(1, q[i]) == math.copysign(1, want_q)
+            assert r[i] == want_r and math.copysign(1, r[i]) == math.copysign(1, want_r)
+
+
 def test_integer_edge_cases():
     big = pyst.array([-(2**63)])
     assert (big // -1).item() == -(2**63)

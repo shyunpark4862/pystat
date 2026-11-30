@@ -310,8 +310,60 @@ void floor_division_block(const T* a, std::int64_t a_step, const T* b, std::int6
     loops::for_block_steps(a_step, b_step, n, kChunk, run);
 }
 
+/**
+ * Floor quotients (Remainder false) or floor remainders of float32 and float64 over n elements,
+ * with the values of float_floor_div and float_mod, without their fmod. With f = floor(x / y),
+ * rounded, the floor quotient is f or f - 1, the latter when x / y lies just below the integer it
+ * rounded up to; r = fma(-f, y, x) has the sign of x - f y exactly, which tells the two apart,
+ * and is that difference rounded once, so r or r + y is the floor remainder rounded once, as
+ * fmod (exact) plus y is. Quotients of 2^(digits - 1) or more, infinities, nan and a zero divisor
+ * send their chunk to the scalar functions.
+ */
+template <bool Modulo, class T>
+void float_floor_division_block(const T* a, std::int64_t a_step, const T* b, std::int64_t b_step,
+                                T* out, std::int64_t n) {
+    constexpr std::int64_t kChunk = 256;
+    constexpr T kLarge = T(1) / std::numeric_limits<T>::epsilon() / T(2);
+    auto run = [&]<int A, int B>(std::int64_t start, std::int64_t m) {
+        const T* x = a + start * A;
+        const T* y = b + start * B;
+        // Results go through a buffer when out is an operand, which the scalar path reads again.
+        std::array<T, kChunk> buffer;
+        T* o = out + start;
+        const bool aliased = o == x || o == y;
+        T* r = aliased ? buffer.data() : o;
+        bool usual = true;
+        for (std::int64_t i = 0; i < m; ++i) {
+            const T xi = x[i * A], yi = y[i * B];
+            const T q = xi / yi;
+            usual &= std::abs(q) < kLarge && yi != T(0);
+            const T f = std::floor(q);
+            const T rem = std::fma(-f, yi, xi);
+            const bool down = rem != T(0) && (std::signbit(rem) != std::signbit(yi));
+            if constexpr (Modulo) {
+                const T mod = down ? rem + yi : rem;
+                r[i] = mod == T(0) ? std::copysign(T(0), yi) : mod;
+            } else {
+                const T d = down ? f - T(1) : f;
+                r[i] = d == T(0) ? std::copysign(T(0), q) : d;
+            }
+        }
+        if (!usual) {
+            for (std::int64_t i = 0; i < m; ++i) {
+                o[i] = Modulo ? float_mod(x[i * A], y[i * B]) : float_floor_div(x[i * A], y[i * B]);
+            }
+        } else if (aliased) {
+            std::copy_n(buffer.data(), m, o);
+        }
+    };
+    loops::for_block_steps(a_step, b_step, n, kChunk, run);
+}
+
 template <class T>
 concept DivisionWord = std::is_same_v<T, std::int32_t> || std::is_same_v<T, std::int64_t>;
+
+template <class T>
+concept FloatDivisionWord = std::is_same_v<T, float> || std::is_same_v<T, double>;
 
 struct FloorDivide {
     template <class T>
@@ -327,6 +379,12 @@ struct FloorDivide {
     void block(const T* a, std::int64_t a_step, const T* b, std::int64_t b_step, T* out,
                std::int64_t n) const {
         floor_division_block<false>(a, a_step, b, b_step, out, n);
+    }
+
+    template <FloatDivisionWord T>
+    void block(const T* a, std::int64_t a_step, const T* b, std::int64_t b_step, T* out,
+               std::int64_t n) const {
+        float_floor_division_block<false>(a, a_step, b, b_step, out, n);
     }
 };
 
@@ -344,6 +402,12 @@ struct Remainder {
     void block(const T* a, std::int64_t a_step, const T* b, std::int64_t b_step, T* out,
                std::int64_t n) const {
         floor_division_block<true>(a, a_step, b, b_step, out, n);
+    }
+
+    template <FloatDivisionWord T>
+    void block(const T* a, std::int64_t a_step, const T* b, std::int64_t b_step, T* out,
+               std::int64_t n) const {
+        float_floor_division_block<true>(a, a_step, b, b_step, out, n);
     }
 };
 
