@@ -135,17 +135,21 @@ O(n) twiddles:
 
 - `fft_frequencies(n, spacing=, dtype=)` returns k / (n · spacing) correctly rounded (ties to
   even) to `dtype` (k = 0 .. ⌈n/2⌉ − 1, then −⌊n/2⌋ .. −1), `rfft_frequencies` the values for
-  k ≤ n/2: n · spacing is split exactly into two doubles by a fused multiply-add, the quotient is
-  corrected by its exact remainder, and a quotient next to a midpoint is settled by the exact sign
+  k ≤ n/2: n · spacing is split exactly into two doubles by a fused multiply-add; when the second is zero
+  the division by the first is the correctly rounded quotient (vectorized, in parallel blocks from
+  2¹⁸ values; for float32 a quotient on a float midpoint goes the exact way), otherwise the
+  quotient is corrected by its exact remainder, and a quotient next to a midpoint is settled by the exact sign
   of the residual at that midpoint (an expansion sum). `spacing` must be positive and finite;
   `dtype` is float32 or float64 (another dtype is a `ValueError`, as a value outside the option's
   set).
 - `fft_shift` and `ifft_shift` move each axis by ⌊n/2⌋ and n − ⌊n/2⌋ in one pass: every
   combination of the two blocks per axis is one strided copy.
 - `next_fast_len(n, real=)` is the smallest length ≥ n with prime factors 2, 3, 5 and 7 (even for
-  `real=True`; 1 for n = 1): each of the about 4000 products 3^b 5^c 7^d below 2⁶³ is raised to the
-  least sufficient power of two, so any n takes microseconds. An n whose answer would not fit in
-  int64 is a `ValueError` that names the largest accepted n.
+  `real=True`, twice the answer for ⌈n/2⌉; 1 for n = 1): a table of all about 80000 such lengths
+  below 2⁶³, built on first use and indexed by bit width, is searched by a branchless binary
+  search within the bit width of n − 1 (the power of two at or above n bounds the answer), so a
+  call costs tens of nanoseconds. An n whose answer would not fit in int64 is a `ValueError` that
+  names the largest accepted n.
 
 ## 6. Accuracy
 

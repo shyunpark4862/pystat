@@ -939,43 +939,59 @@ void Plan<T>::execute_strided(const C* in, std::int64_t in_stride, C* out, std::
         return;
     }
     // Bluestein: X_j = w_j sum_k (x_k w_k) conj(w_(j-k)), a circular convolution of m points.
+    // The elementwise passes over a single row run in parallel ranges (each value alone).
     std::int64_t m = m_;
     C* a = work;
     C* fa = work + m * count;
     C* inner_work = work + 2 * m * count;
-    for (std::int64_t k = 0; k < n; ++k) {
-        C w = chirp_[static_cast<std::size_t>(k)];
-        const C* x = in + k * in_stride;
-        C* to = a + k * count;
-        for (std::int64_t b = 0; b < count; ++b) {
-            C xk = inverse ? std::conj(x[b]) : x[b];
-            to[b] = mul(xk, w);
+    auto ranges = [&](std::int64_t length, auto f) {
+        if (count == 1) {
+            detail::each_range(length, f);
+        } else {
+            f(std::int64_t{0}, length);
         }
-    }
-    std::fill(a + n * count, a + m * count, C(0));
+    };
+    ranges(m, [&](std::int64_t k0, std::int64_t k1) {
+        for (std::int64_t k = k0; k < std::min(k1, n); ++k) {
+            C w = chirp_[static_cast<std::size_t>(k)];
+            const C* x = in + k * in_stride;
+            C* to = a + k * count;
+            for (std::int64_t b = 0; b < count; ++b) {
+                C xk = inverse ? std::conj(x[b]) : x[b];
+                to[b] = mul(xk, w);
+            }
+        }
+        if (k1 > n) {
+            std::fill(a + std::max(k0, n) * count, a + k1 * count, C(0));
+        }
+    });
     inner_->execute(a, fa, false, inner_work, count);
-    for (std::int64_t k = 0; k < m; ++k) {
-        C w = kernel_[static_cast<std::size_t>(k)];
-        for (std::int64_t b = k * count; b < (k + 1) * count; ++b) {
-            fa[b] = mul(fa[b], w);
+    ranges(m, [&](std::int64_t k0, std::int64_t k1) {
+        for (std::int64_t k = k0; k < k1; ++k) {
+            C w = kernel_[static_cast<std::size_t>(k)];
+            for (std::int64_t b = k * count; b < (k + 1) * count; ++b) {
+                fa[b] = mul(fa[b], w);
+            }
         }
-    }
+    });
     inner_->execute(fa, a, true, inner_work, count);
     // The inverse of length m divided by m, then the caller's scale: two roundings, as by a
     // pass over the result.
     T unscale = T(1) / static_cast<T>(m);
-    for (std::int64_t j = 0; j < n; ++j) {
-        C w = chirp_[static_cast<std::size_t>(j)];
-        const C* from = a + j * count;
-        C* y = out + j * out_stride;
-        for (std::int64_t b = 0; b < count; ++b) {
-            C v = mul(from[b], w) * unscale;
-            if (scale != T(1)) {
-                v *= scale;
+    ranges(n, [&](std::int64_t j0, std::int64_t j1) {
+        for (std::int64_t j = j0; j < j1; ++j) {
+            C w = chirp_[static_cast<std::size_t>(j)];
+            const C* from = a + j * count;
+            C* y = out + j * out_stride;
+            for (std::int64_t b = 0; b < count; ++b) {
+                C v = mul(from[b], w) * unscale;
+                if (scale != T(1)) {
+                    v *= scale;
+                }
+                y[b] = inverse ? std::conj(v) : v;
             }
-            y[b] = inverse ? std::conj(v) : v;
         }
-    }
+    });
 }
 
 template <class T>
