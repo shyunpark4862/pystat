@@ -760,8 +760,69 @@ K select_all(K* work, std::int64_t n, std::int64_t r, std::int64_t& equal_before
  * counted there. When rank r falls outside the bracket, every key takes part instead. The result
  * depends on the keys alone.
  */
+/** Ranks this close to an end are selected by keeping the keys beyond them (select_near_end). */
+constexpr std::int64_t kNearEnd = 16;
+
+/**
+ * select_key for a rank r within kNearEnd of the first (Low) or last rank: one pass keeps the
+ * r + 1 smallest (or n - r largest) keys in a short sorted list, into which a key enters only
+ * when it lies beyond the list's last, rarely on most data. Near the last rank a second pass
+ * counts the keys equal to the result.
+ */
+template <class K, bool Low, class KeyAt>
+K select_near_end(KeyAt key_at, std::int64_t n, std::int64_t r, std::int64_t& equal_before) {
+    const std::int64_t m = Low ? r + 1 : n - r;
+    // Ordered so that best[m - 1] is the key of rank r: ascending for Low, descending otherwise.
+    auto before = [](K a, K b) {
+        return Low ? a < b : a > b;
+    };
+    std::array<K, kNearEnd + 1> best;
+    for (std::int64_t i = 0; i < m; ++i) {
+        best[static_cast<std::size_t>(i)] = key_at(i);
+    }
+    std::sort(best.begin(), best.begin() + m, before);
+    for (std::int64_t i = m; i < n; ++i) {
+        const K x = key_at(i);
+        if (before(x, best[static_cast<std::size_t>(m - 1)])) [[unlikely]] {
+            std::int64_t j = m - 1;
+            while (j > 0 && before(x, best[static_cast<std::size_t>(j - 1)])) {
+                best[static_cast<std::size_t>(j)] = best[static_cast<std::size_t>(j - 1)];
+                --j;
+            }
+            best[static_cast<std::size_t>(j)] = x;
+        }
+    }
+    const K key = best[static_cast<std::size_t>(m - 1)];
+    if constexpr (Low) {
+        // The keys equal to the result among the r smallest rank below it.
+        std::int64_t listed = 0;
+        for (std::int64_t i = 0; i + 1 < m; ++i) {
+            listed += best[static_cast<std::size_t>(i)] == key;
+        }
+        equal_before = listed;
+    } else {
+        // The list holds ranks r to n - 1; equal keys outside it rank below r.
+        std::int64_t equal = 0;
+        for (std::int64_t i = 0; i < n; ++i) {
+            equal += key_at(i) == key;
+        }
+        std::int64_t listed = 0;
+        for (std::int64_t i = 0; i < m; ++i) {
+            listed += best[static_cast<std::size_t>(i)] == key;
+        }
+        equal_before = equal - listed;
+    }
+    return key;
+}
+
 template <class K, class KeyAt>
 K select_key(KeyAt key_at, std::int64_t n, std::int64_t r, std::int64_t& equal_before) {
+    if (r < kNearEnd) {
+        return select_near_end<K, true>(key_at, n, r, equal_before);
+    }
+    if (n - 1 - r < kNearEnd) {
+        return select_near_end<K, false>(key_at, n, r, equal_before);
+    }
     constexpr std::int64_t kSampled = 2048;
     auto all = [&] {
         auto work = std::make_unique_for_overwrite<K[]>(static_cast<std::size_t>(n));
@@ -784,8 +845,12 @@ K select_key(KeyAt key_at, std::int64_t n, std::int64_t r, std::int64_t& equal_b
     const auto rs = static_cast<std::int64_t>(static_cast<double>(r) * static_cast<double>(s) /
                                               static_cast<double>(n));
     const auto margin = static_cast<std::int64_t>(3.0 * std::sqrt(static_cast<double>(s))) + 1;
-    const K low = sample[static_cast<std::size_t>(std::max<std::int64_t>(0, rs - margin))];
-    const K high = sample[static_cast<std::size_t>(std::min<std::int64_t>(s - 1, rs + margin))];
+    // A bracket that reaches past an end of the sample is open there: keys beyond the sample's
+    // extreme would otherwise fall outside it, often enough near the ends to force a second pass.
+    const K low = rs - margin < 0 ? std::numeric_limits<K>::min()
+                                  : sample[static_cast<std::size_t>(rs - margin)];
+    const K high = rs + margin >= s ? std::numeric_limits<K>::max()
+                                    : sample[static_cast<std::size_t>(rs + margin)];
     auto inside = std::make_unique_for_overwrite<K[]>(static_cast<std::size_t>(n));
     std::int64_t below = 0, m = 0;
     for (std::int64_t i = 0; i < n; ++i) {

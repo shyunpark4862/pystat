@@ -613,3 +613,31 @@ def test_quantiles_against_sorted_values(n, values):
     ours = pyst.quantile(pyst.asarray(x), pyst.asarray(q), method="inverted_cdf")
     np.testing.assert_array_equal(ours.to_numpy(), expected)
     assert pyst.median(pyst.asarray(x)) == np.median(x)
+
+
+@pytest.mark.parametrize("n", [300, 3000, 70000])
+@pytest.mark.parametrize("values", ["distinct", "few", "equal", "nan"])
+def test_partition_near_the_ends_is_the_stable_split(n, values):
+    # Ranks within the near-end lists and just beyond them; above the short sorts, the
+    # arrangement is the stable split around the element of rank k in the order (value,
+    # position), nan last.
+    g = np.random.default_rng(n)
+    if values == "distinct":
+        x = g.standard_normal(n)
+    elif values == "few":
+        x = g.integers(0, 3, n).astype(np.float64)
+    elif values == "equal":
+        x = np.full(n, -0.0)
+    else:
+        x = np.where(g.random(n) < 0.3, np.nan, g.standard_normal(n))
+    order = np.lexsort((np.arange(n), np.where(np.isnan(x), np.inf, x), np.isnan(x)))
+    for k in sorted({0, 3, 15, 16, 17, n - 18, n - 17, n - 16, n - 4, n - 1}):
+        if not 0 <= k < n:
+            continue
+        pivot = order[k]
+        before = [i for i in order[:k]]
+        after = [i for i in order[k + 1 :]]
+        expected = sorted(before) + [pivot] + sorted(after)
+        got = pyst.argpartition(pyst.asarray(x), k).to_numpy().tolist()
+        assert got == expected
+        np.testing.assert_array_equal(pyst.partition(pyst.asarray(x), k).to_numpy(), x[expected])
