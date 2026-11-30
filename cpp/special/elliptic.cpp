@@ -898,6 +898,55 @@ double elliptic_f(double phi, double m) {
     return k == 0 ? value : value + 2.0 * k * complete_accurate(m, true);
 }
 
+namespace {
+
+/**
+ * s R_F(x, y, 1) - m s^3 R_D(x, y, 1) / 3 for x = c^2 and y = c^2 + (1 - m) s^2 as in
+ * elliptic_e_incomplete: both duplication sequences have the same arguments, so one loop serves
+ * them, running until both series hold (DLMF 19.36.1 for R_F, as carlson_rf and carlson_rd).
+ * Positive finite x, y and z = 1 only (not both x and y zero).
+ */
+double incomplete_e_terms(double x, double y, double s, double m) {
+    double z = 1.0;
+    double af = (x + y + z) / 3.0;
+    double ad = (x + y + 3.0 * z) / 5.0;
+    const double af0 = af;
+    const double ad0 = ad;
+    const double x0 = x;
+    const double y0 = y;
+    double qf = std::max({std::fabs(af0 - x), std::fabs(af0 - y), std::fabs(af0 - z)}) / kDeviation;
+    double qd = std::max({std::fabs(ad0 - x), std::fabs(ad0 - y), std::fabs(ad0 - z)}) / kDeviation;
+    double power = 1.0;
+    double sum = 0;
+    for (int i = 0; i < 200 && (power * qf >= af || power * qd >= ad); ++i) {
+        double sx = std::sqrt(x);
+        double sy = std::sqrt(y);
+        double sz = std::sqrt(z);
+        double lambda = sx * sy + sx * sz + sy * sz;
+        sum += power / (sz * (z + lambda));
+        x = 0.25 * (x + lambda);
+        y = 0.25 * (y + lambda);
+        z = 0.25 * (z + lambda);
+        af = 0.25 * (af + lambda);
+        ad = 0.25 * (ad + lambda);
+        power *= 0.25;
+    }
+    double fx = (af0 - x0) * power / af;
+    double fy = (af0 - y0) * power / af;
+    double fz = -(fx + fy);
+    double e2 = fx * fy - fz * fz;
+    double e3 = fx * fy * fz;
+    double rf =
+        (1.0 - e2 / 10.0 + e3 / 14.0 + e2 * e2 / 24.0 - 3.0 * e2 * e3 / 44.0) / std::sqrt(af);
+    double dx = (ad0 - x0) * power / ad;
+    double dy = (ad0 - y0) * power / ad;
+    double dz = -(dx + dy) / 3.0;
+    double rd = power / (ad * std::sqrt(ad)) * series_rdj({dx, dy, dz, dz, dz}) + 3.0 * sum;
+    return s * rf - m * s * s * s * rd / 3.0;
+}
+
+} // namespace
+
 double elliptic_e_incomplete(double phi, double m) {
     if (std::isnan(phi) || std::isnan(m) || std::isinf(phi)) {
         return kNan;
@@ -921,6 +970,8 @@ double elliptic_e_incomplete(double phi, double m) {
         double m1 = to_double(two_sum(1.0, -m));
         value = m1 * s * carlson_rf(c * c, y, 1.0) +
                 m * m1 * s * s * s * carlson_rd(c * c, 1.0, y) / 3.0 + m * s * c / std::sqrt(y);
+    } else if (std::isfinite(y) && (c != 0 || y != 0)) {
+        value = incomplete_e_terms(c * c, y, s, m);
     } else {
         value = s * carlson_rf(c * c, y, 1.0) - m * s * s * s * carlson_rd(c * c, y, 1.0) / 3.0;
     }
