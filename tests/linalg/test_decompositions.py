@@ -2,6 +2,11 @@
 """pystat.linalg: QR, SVD, eigenvalues, least squares, rank, pinv, norms, cond."""
 
 import math
+import os
+import pathlib
+import subprocess
+import sys
+import sysconfig
 
 import numpy as np
 import pytest
@@ -9,6 +14,8 @@ import pytest
 import pystat as pyst
 
 L = pyst.linalg
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+GUARD_MALLOC = "/usr/lib/libgmalloc.dylib"
 
 
 def arr(x):
@@ -43,6 +50,64 @@ def test_qr_modes(rng):
     assert isinstance(L.qr(arr(a[0]), mode="r", pivoting=True), pyst.linalg.results.RPivoted)
     with pytest.raises(ValueError, match="mode"):
         L.qr(arr(a), mode="economic")
+
+
+# Shapes where Accelerate's sgeqrf or dgeqrf would write past its own scratch buffer
+# (lapack::geqrf_overruns), with the dtype: tall, wide and square.
+OVERRUN_SHAPES = [
+    ("float64", 600, 300),
+    ("float64", 300, 600),
+    ("float64", 768, 1024),
+    ("float32", 600, 600),
+    ("float32", 1200, 448),
+]
+
+OVERRUN_SCRIPT = """
+import numpy as np
+import pystat as pyst
+rng = np.random.default_rng(0)
+for dtype, m, n in {shapes}:
+    a = pyst.asarray(rng.standard_normal((m, n)).astype(dtype))
+    pyst.linalg.qr(a)
+    pyst.linalg.qr(a, mode="complete")
+    pyst.linalg.qr(a.T)
+print("done")
+"""
+
+
+@pytest.mark.parametrize("dtype, m, n", OVERRUN_SHAPES)
+def test_qr_in_accelerate_overrun_band(dtype, m, n):
+    # Under ASan these shapes faulted inside Accelerate before the workaround; here the results
+    # are checked as at any other shape.
+    a = np.random.default_rng(1).standard_normal((m, n)).astype(dtype)
+    eps = np.finfo(dtype).eps
+    for mode in ("reduced", "complete"):
+        q, r = (x.to_numpy().astype(np.float64) for x in L.qr(arr(a), mode=mode))
+        assert np.array_equal(r, np.triu(r))
+        assert np.abs(q @ r - a).max() <= 4 * max(m, n) * eps * np.abs(a).max()
+        assert np.abs(q.T @ q - np.eye(q.shape[1])).max() <= 4 * max(m, n) * eps
+    r = L.qr(arr(a), mode="r").to_numpy()
+    assert np.array_equal(r, L.qr(arr(a)).r.to_numpy())
+
+
+@pytest.mark.skipif(
+    os.environ.get("PYSTAT_BUILD") == "asan",
+    reason="guard-page malloc cannot replace the sanitizer's allocator",
+)
+@pytest.mark.skipif(not os.path.exists(GUARD_MALLOC), reason="libgmalloc is not installed")
+def test_qr_writes_no_byte_past_any_allocation():
+    # libgmalloc ends every allocation at a guard page, so a write past the end of any block,
+    # including the scratch buffers Accelerate allocates for itself, stops the child with
+    # SIGSEGV instead of corrupting the heap silently.
+    env = dict(os.environ, DYLD_INSERT_LIBRARIES=GUARD_MALLOC)
+    env["PYTHONPATH"] = os.pathsep.join([str(ROOT / "src"), sysconfig.get_paths()["purelib"]])
+    # The framework launcher re-executes the interpreter without the preload.
+    python = pathlib.Path(sys.base_prefix) / "Resources/Python.app/Contents/MacOS/Python"
+    script = OVERRUN_SCRIPT.format(shapes=OVERRUN_SHAPES)
+    result = subprocess.run(
+        [str(python), "-c", script], env=env, capture_output=True, text=True, timeout=600
+    )
+    assert result.returncode == 0 and "done" in result.stdout, (result.returncode, result.stderr)
 
 
 def test_svd(rng):

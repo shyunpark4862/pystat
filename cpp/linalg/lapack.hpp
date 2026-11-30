@@ -259,10 +259,75 @@ Int query_size(T query) {
     return std::max<Int>(1, static_cast<Int>(std::real(query)));
 }
 
-/** Householder QR; tau has min(m, n) entries. */
+/**
+ * The widest column block that Accelerate's sgeqrf and dgeqrf keep in their internal scratch
+ * buffer: 160 columns of double, 320 of float (the buffer they allocate holds about m times
+ * min(n, width) elements).
+ */
+template <class T>
+inline constexpr Int kGeqrfWidth = std::is_same_v<T, double> ? 160 : 320;
+
+/**
+ * Whether Accelerate's sgeqrf or dgeqrf would write past the end of its own scratch buffer for an
+ * m x n matrix, corrupting the heap (an Accelerate defect; the complex routines, gelqf, geqp3,
+ * orgqr and gesdd do not have it). The overrun, up to hundreds of kilobytes, needs n above
+ * kGeqrfWidth, where the buffer stops growing, and m in a band above that width. Measured by
+ * placing every allocation of Accelerate against a guard page (libgmalloc) and by canary bytes
+ * after its blocks, over m and n up to 2048 (double) and 1800 (float): the faults lie in
+ * 160 <= m <= 926 for double and 322 <= m <= 1246 for float, never with n at or below the
+ * width. The band reaches down to half the width and up to the next multiple of 256 above the
+ * largest faulting m, with room to spare.
+ */
+template <class T>
+bool geqrf_overruns(Int m, Int n) {
+    if constexpr (is_complex_v<T>) {
+        return false;
+    } else {
+        constexpr Int top = std::is_same_v<T, double> ? 1024 : 1536;
+        return n > kGeqrfWidth<T> && m > kGeqrfWidth<T> / 2 && m < top;
+    }
+}
+
+/**
+ * Householder QR; tau has min(m, n) entries.
+ *
+ * Where Accelerate's geqrf would overrun its scratch (geqrf_overruns), the factorization runs by
+ * blocks of 128 columns, below kGeqrfWidth: geqrf factors each panel, larft forms its block
+ * reflector and larfb applies that to the columns on the right (the blocked algorithm of
+ * LAPACK's reference geqrf). The reflectors and tau have geqrf's form; the panels round
+ * differently from one call on the whole matrix. Measured in the band at 0.86 to 1.1 times the
+ * speed of the single call. The triangular factor and larfb's work lie in workspace 2 (the real
+ * workspace of the complex routines, free for real T).
+ */
 template <class T>
 Int geqrf(Int m, Int n, T* a, Int lda, T* tau) {
     Int info = 0;
+    if (geqrf_overruns<T>(m, n)) {
+        constexpr Int nb = 128;
+        static_assert(nb < kGeqrfWidth<T>);
+        Int k = std::min(m, n);
+        auto scratch = workspace<T, 2>(nb * nb + n * nb);
+        T* t = scratch.data();
+        T* work = t + nb * nb;
+        char side = 'L';
+        char trans = 'T';
+        char direct = 'F';
+        char store = 'C';
+        Int ldt = nb;
+        for (Int j = 0; j < k; j += nb) {
+            Int jb = std::min(nb, k - j);
+            Int rows = m - j;
+            T* panel = a + j + j * lda;
+            geqrf<T>(rows, jb, panel, lda, tau + j);
+            Int rest = n - j - jb;
+            if (rest > 0) {
+                PYST_LAPACK(larft, &direct, &store, &rows, &jb, panel, &lda, tau + j, t, &ldt);
+                PYST_LAPACK(larfb, &side, &trans, &direct, &store, &rows, &rest, &jb, panel, &lda,
+                            t, &ldt, panel + jb * lda, &lda, work, &rest);
+            }
+        }
+        return info;
+    }
     Int lwork = -1;
     T q{};
     PYST_LAPACK(geqrf, &m, &n, a, &lda, tau, &q, &lwork, &info);

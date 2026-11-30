@@ -158,6 +158,17 @@ lands.
 - `qr(a, *, mode, pivoting)`: `geqrf` (or `geqp3` with pivoting, `a[:, permutation] = q @ r`) and
   `orgqr`/`ungqr` for the thin (`"reduced"`) or square (`"complete"`) Q; `mode="r"` returns r,
   or `RPivoted(r, permutation)` with pivoting. LAPACK's signs of the diagonal of r are kept.
+  Accelerate's real `sgeqrf`/`dgeqrf` write up to hundreds of kilobytes past the end of their
+  own scratch buffer when n exceeds its 160 (double) or 320 (float) columns and m lies in a band
+  above that width (faults measured with guard pages at 160 ≤ m ≤ 926 for double and
+  322 ≤ m ≤ 1246 for float); the heap corruption crashed the process later at unrelated places.
+  No fault was found with n at or below the width. In the band (`lapack::geqrf_overruns`: n
+  above the width, m from half the width to 1024 or 1536) every geqrf call (`qr`,
+  `solve_riccati`, `partial_svd`'s range finder) runs blocked by 128 columns instead: geqrf on
+  each panel, `larft` and `larfb` on the columns to its right (0.86 to 1.1 times the speed of
+  one geqrf call there; other bits than the single call). The complex routines, `geqp3`,
+  `gelqf`, `orgqr` and `gesdd` showed no overrun. `test_qr_writes_no_byte_past_any_allocation`
+  runs shapes of the band under libgmalloc, where an overrun stops the process.
 - `svd(a, *, full=None, vectors=True)`: `full` applies with vectors only; divide and conquer (`gesdd`), QR iteration (`gesvd`) if it does
   not converge; real matrices whose sides are at most 8 and 16 by one-sided Jacobi rotations
   (Hestenes) with the vectors (the values alone when the smaller side is at most 6, beyond which
