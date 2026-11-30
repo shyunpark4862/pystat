@@ -449,6 +449,41 @@ NDArray frequencies(std::int64_t n, double spacing, DType d, bool real) {
 
 NDArray shift(const NDArray& x, const std::vector<int>& axes, bool inverse) {
     NDArray out = NDArray::allocate(x.dtype(), x.shape());
+    int d = x.ndim();
+    auto item = static_cast<std::size_t>(x.itemsize());
+    if (d >= 1 && x.size() > 0 && x.strides().back() == x.itemsize()) {
+        // Rows along the last axis are contiguous: each row of the result is one or two copies
+        // of a row of x, whose other indices are moved by the shift of their axis.
+        Shape moved(static_cast<std::size_t>(d), 0);
+        for (int a : axes) {
+            std::int64_t n = x.shape()[static_cast<std::size_t>(a)];
+            moved[static_cast<std::size_t>(a)] = inverse ? n - n / 2 : n / 2;
+        }
+        std::int64_t len = x.shape().back();
+        std::int64_t rows = x.size() / len;
+        std::int64_t s = moved.back();
+        const char* in = x.data();
+        char* to = out.data();
+        parallel_lines(rows, x.size(), [&](std::int64_t r) {
+            // The source row of result row r: index i of each axis comes from i - shift.
+            const char* from = in;
+            std::int64_t rest = r;
+            for (int a = d - 2; a >= 0; --a) {
+                auto ua = static_cast<std::size_t>(a);
+                std::int64_t n = x.shape()[ua];
+                std::int64_t i = rest % n;
+                rest /= n;
+                std::int64_t j = i - moved[ua];
+                from += (j < 0 ? j + n : j) * x.strides()[ua];
+            }
+            char* row = to + static_cast<std::size_t>(r * len) * item;
+            std::memcpy(row, from + static_cast<std::size_t>(len - s) * item,
+                        static_cast<std::size_t>(s) * item);
+            std::memcpy(row + static_cast<std::size_t>(s) * item, from,
+                        static_cast<std::size_t>(len - s) * item);
+        });
+        return out;
+    }
     // Each axis splits into two blocks: out[s:] = x[:n-s] and out[:s] = x[n-s:], with s = n/2 for
     // fftshift and n - n/2 for ifftshift; every combination of blocks is one strided copy.
     std::size_t k = axes.size();

@@ -153,8 +153,10 @@ O(n) twiddles:
   of the residual at that midpoint (an expansion sum). `spacing` must be positive and finite;
   `dtype` is float32 or float64 (another dtype is a `ValueError`, as a value outside the option's
   set).
-- `fft_shift` and `ifft_shift` move each axis by ⌊n/2⌋ and n − ⌊n/2⌋ in one pass: every
-  combination of the two blocks per axis is one strided copy.
+- `fft_shift` and `ifft_shift` move each axis by ⌊n/2⌋ and n − ⌊n/2⌋ in one pass: when the
+  last axis is contiguous every row of the result is one or two copies of a row of the input
+  (in parallel blocks of rows), otherwise every combination of the two blocks per axis is one
+  strided copy.
 - `next_fast_len(n, real=)` is the smallest length ≥ n with prime factors 2, 3, 5 and 7 (even for
   `real=True`, twice the answer for ⌈n/2⌉; 1 for n = 1): a table of all about 80000 such lengths
   below 2⁶³, built on first use and indexed by bit width, is searched by a branchless binary
