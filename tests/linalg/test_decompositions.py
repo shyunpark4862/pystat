@@ -125,6 +125,25 @@ def test_svd(rng):
         L.svd(arr(np.array([[1.0, np.nan], [0.0, 1.0]])))
 
 
+@pytest.mark.parametrize("shape", [(9, 9), (16, 16), (11, 24), (32, 13), (16, 32), (17, 17)])
+def test_svd_small_jacobi(rng, shape):
+    # Smaller sides 9 to 16 run Jacobi rotations in parallel order (odd sides pair one column
+    # with nothing each round); (17, 17) is the first size past them.
+    m, n = shape
+    k = min(m, n)
+    a = rng.standard_normal(shape)
+    low = rng.standard_normal((m, 3)) @ rng.standard_normal((3, n))
+    for x in (a, np.asfortranarray(a), low):
+        for full in (False, True):
+            u, s, vh = (y.to_numpy() for y in L.svd(arr(x), full=full))
+            assert np.all(np.diff(s) <= 0)
+            assert np.allclose((u[:, :k] * s) @ vh[:k], x, atol=1e-13 * np.abs(x).max())
+            assert np.allclose(u.T @ u, np.eye(u.shape[1]), atol=1e-13)
+            assert np.allclose(vh @ vh.T, np.eye(vh.shape[0]), atol=1e-13)
+            assert np.allclose(s, np.linalg.svd(x, compute_uv=False), atol=1e-13 * s[0])
+            largest_is_positive(u)
+
+
 def test_eig_hermitian(rng):
     m = rng.standard_normal((6, 6))
     a = m + m.T

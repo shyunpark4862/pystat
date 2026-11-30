@@ -50,6 +50,18 @@ constexpr std::int64_t kJacobiEighValues = 5;
  * bidiagonal reduction of LAPACK is faster without the vectors. */
 constexpr std::int64_t kSmallJacobiValues = 6;
 
+/** The largest smaller side of the singular value problems with vectors solved by small_svd
+ * (whose larger side is at most twice that); from kSmallJacobi on, its rotations run in
+ * parallel order. */
+constexpr std::int64_t kSmallSvd = 16;
+
+/** Whether a real m x n SVD with job 'N', 'S' or 'A' goes to small_svd. */
+inline bool small_svd_applies(std::int64_t m, std::int64_t n, char job) {
+    std::int64_t k = std::min(m, n), big = std::max(m, n);
+    return job == 'N' ? k <= kSmallJacobiValues && big <= 2 * kSmallJacobi
+                      : k <= kSmallSvd && big <= 2 * kSmallSvd;
+}
+
 /**
  * Eigenvalues (ascending, into w) and, when z is not null, eigenvectors (the columns of the
  * column-major n x n z) of the real symmetric matrix in the lower triangle of the column-major
@@ -190,21 +202,24 @@ void fix_phase_columns(T* u, std::int64_t m, std::int64_t ld, std::int64_t c, T*
 }
 
 /**
- * SVD of a real m x n matrix (m >= n, n <= kSmallJacobi, m <= 2 kSmallJacobi), entry (i, j) at
+ * SVD of a real m x n matrix (m >= n, n <= kSmallSvd, m <= 2 kSmallSvd), entry (i, j) at
  * a[i ra + j ca], by one-sided Jacobi rotations (Hestenes): columns are rotated until every pair
- * is orthogonal to working precision relative to their norms; the singular values are the
- * column norms (descending), u the normalized columns (C order, m x ku with ku = n or m), vh the
- * transposed rotations (C order, n x n). The matrix is first scaled by a power of two so that
- * its largest entry is near 1. A column of u without a column of a (a vanishing one, or one
+ * is orthogonal to working precision relative to their norms, pair after pair in row-cyclic
+ * order up to kSmallJacobi columns, and beyond in parallel (round-robin) order, where each round
+ * rotates n / 2 disjoint pairs whose products and rotations are independent of one another, so
+ * that they overlap instead of waiting on one another's divisions and roots; the singular values
+ * are the column norms (descending), u the normalized columns (C order, m x ku with ku = n or m),
+ * vh the transposed rotations (C order, n x n). The matrix is first scaled by a power of two so
+ * that its largest entry is near 1. A column of u without a column of a (a vanishing one, or one
  * past n) is the coordinate direction least in the span of the others, orthogonalized twice. u
  * and vh may be null for the values only.
  */
 template <class T>
 void small_svd(const T* a, std::int64_t m, std::int64_t n, std::int64_t ra, std::int64_t ca, T* s,
                T* u, std::int64_t ku, T* vh) {
-    constexpr std::int64_t kRows = 2 * kSmallJacobi;
-    T g[kRows][kRows];               // g[j][i]: entry i of column j
-    T v[kSmallJacobi][kSmallJacobi]; // v[j][i]: entry i of column j of the rotations
+    constexpr std::int64_t kRows = 2 * kSmallSvd;
+    T g[kSmallSvd][kRows];     // g[j][i]: entry i of column j
+    T v[kSmallSvd][kSmallSvd]; // v[j][i]: entry i of column j of the rotations
     T top = 0;
     for (std::int64_t i = 0; i < m; ++i) {
         for (std::int64_t j = 0; j < n; ++j) {
@@ -227,7 +242,14 @@ void small_svd(const T* a, std::int64_t m, std::int64_t n, std::int64_t ra, std:
     T eps = std::numeric_limits<T>::epsilon();
     // Squared column norms, computed at the start of each sweep and updated by the rotations
     // within it.
-    T sq[kSmallJacobi];
+    T sq[kSmallSvd];
+    // The rounds of the parallel order: positions 0 .. even - 1 (one past n for odd n, a column
+    // that pairs with nothing), position 0 fixed and the others turning by one each round.
+    std::int64_t even = n + (n % 2);
+    std::int64_t ring[kSmallSvd];
+    for (std::int64_t j = 0; j < even; ++j) {
+        ring[j] = j;
+    }
     for (int sweep = 0; sweep < 64; ++sweep) {
         bool rotated = false;
         for (std::int64_t j = 0; j < n; ++j) {
@@ -236,6 +258,70 @@ void small_svd(const T* a, std::int64_t m, std::int64_t n, std::int64_t ra, std:
                 sum += g[j][i] * g[j][i];
             }
             sq[j] = sum;
+        }
+        if (n > kSmallJacobi) {
+            for (std::int64_t round = 0; round + 1 < even; ++round) {
+                std::int64_t ps[kSmallSvd / 2], qs[kSmallSvd / 2];
+                std::int64_t pairs = 0;
+                for (std::int64_t t = 0; t < even / 2; ++t) {
+                    std::int64_t x = ring[t], y = ring[even - 1 - t];
+                    if (x < n && y < n) {
+                        ps[pairs] = std::min(x, y);
+                        qs[pairs] = std::max(x, y);
+                        ++pairs;
+                    }
+                }
+                T cs[kSmallSvd / 2], sns[kSmallSvd / 2];
+                bool turn[kSmallSvd / 2];
+                for (std::int64_t t = 0; t < pairs; ++t) {
+                    std::int64_t pp = ps[t], qq = qs[t];
+                    T alpha = sq[pp], beta = sq[qq], gamma = 0;
+                    for (std::int64_t i = 0; i < m; ++i) {
+                        gamma += g[pp][i] * g[qq][i];
+                    }
+                    turn[t] = std::abs(gamma) > eps * std::sqrt(alpha * beta);
+                    T zeta = (beta - alpha) / (T(2) * gamma);
+                    T tan = T(1) / (std::abs(zeta) + std::sqrt(T(1) + zeta * zeta));
+                    if (zeta < T(0)) {
+                        tan = -tan;
+                    }
+                    cs[t] = T(1) / std::sqrt(T(1) + tan * tan);
+                    sns[t] = cs[t] * tan;
+                    if (turn[t]) {
+                        sq[pp] = std::max(T(0), alpha - tan * gamma);
+                        sq[qq] = beta + tan * gamma;
+                    }
+                }
+                for (std::int64_t t = 0; t < pairs; ++t) {
+                    if (!turn[t]) {
+                        continue;
+                    }
+                    rotated = true;
+                    std::int64_t pp = ps[t], qq = qs[t];
+                    T c = cs[t], sn = sns[t];
+                    for (std::int64_t i = 0; i < m; ++i) {
+                        T x = g[pp][i], y = g[qq][i];
+                        g[pp][i] = c * x - sn * y;
+                        g[qq][i] = sn * x + c * y;
+                    }
+                    if (vectors) {
+                        for (std::int64_t i = 0; i < n; ++i) {
+                            T x = v[pp][i], y = v[qq][i];
+                            v[pp][i] = c * x - sn * y;
+                            v[qq][i] = sn * x + c * y;
+                        }
+                    }
+                }
+                std::int64_t last = ring[even - 1];
+                for (std::int64_t j = even - 1; j > 1; --j) {
+                    ring[j] = ring[j - 1];
+                }
+                ring[1] = last;
+            }
+            if (!rotated) {
+                break;
+            }
+            continue;
         }
         for (std::int64_t p = 0; p < n - 1; ++p) {
             for (std::int64_t q = p + 1; q < n; ++q) {
@@ -274,8 +360,8 @@ void small_svd(const T* a, std::int64_t m, std::int64_t n, std::int64_t ra, std:
             break;
         }
     }
-    T norm[kSmallJacobi];
-    std::int64_t order[kSmallJacobi];
+    T norm[kSmallSvd];
+    std::int64_t order[kSmallSvd];
     for (std::int64_t j = 0; j < n; ++j) {
         T sum = 0;
         for (std::int64_t i = 0; i < m; ++i) {
@@ -406,14 +492,14 @@ void svd_one(const T* a, std::int64_t m, std::int64_t n, char job, Real<T>* s, T
         fail_not_finite(function, t, count);
     }
     if constexpr (!is_complex_v<T>) {
-        if (k <= kSmallJacobiValues && std::max(m, n) <= 2 * kSmallJacobi) {
-            if (job == 'N') {
+        if (job == 'N' && small_svd_applies(m, n, job)) {
+            {
                 small_svd<T>(a, std::max(m, n), k, wide ? 1 : n, wide ? n : 1, s, nullptr, 0,
                              nullptr);
                 return;
             }
         }
-        if (job != 'N' && k <= kSmallJacobi && std::max(m, n) <= 2 * kSmallJacobi) {
+        if (job != 'N' && small_svd_applies(m, n, job)) {
             std::int64_t ku = job == 'A' ? m : k;
             std::int64_t kv = job == 'A' ? n : k;
             if (!wide) {
@@ -902,11 +988,11 @@ void svd(const NDArray& a_in, bool full, bool vectors, NDArray& u, NDArray& s, N
     Shape batch = batch_of(a_in, 2);
     // A tall column-major stack beyond the sizes of the Jacobi kernels is the column-major copy
     // that gesdd factors (the same bits as from C order): it is copied as it lies.
-    bool columns =
-        m > n && std::max(m, n) > 2 * kSmallJacobi && column_major(a_in, a_in.shape(), d);
+    char job = !vectors ? 'N' : (full ? 'A' : 'S');
+    bool columns = m > n && (is_complex(d) || !small_svd_applies(m, n, job)) &&
+                   column_major(a_in, a_in.shape(), d);
     NDArray a = columns ? a_in : contiguous(a_in, a_in.shape(), d);
     s = NDArray::allocate(real_dtype(d), with_core(batch, {k}));
-    char job = !vectors ? 'N' : (full ? 'A' : 'S');
     std::int64_t ku = full ? m : k;
     std::int64_t kv = full ? n : k;
     if (vectors) {

@@ -170,10 +170,13 @@ lands.
   `gelqf`, `orgqr` and `gesdd` showed no overrun. `test_qr_writes_no_byte_past_any_allocation`
   runs shapes of the band under libgmalloc, where an overrun stops the process.
 - `svd(a, *, full=None, vectors=True)`: `full` applies with vectors only; divide and conquer (`gesdd`), QR iteration (`gesvd`) if it does
-  not converge; real matrices whose sides are at most 8 and 16 by one-sided Jacobi rotations
-  (Hestenes) with the vectors (the values alone when the smaller side is at most 6, beyond which
+  not converge; real matrices whose sides are at most 16 and 32 by one-sided Jacobi rotations
+  (Hestenes) with the vectors (the values alone when the sides are at most 6 and 16, beyond which
   the bidiagonal reduction is faster), whose reconstruction error there is at most 2.8 n ε
-  against 12.7 n ε for `gesdd`: 4.2 times faster on batches of 4 x 4, 1.9 times on 16 x 8. Accelerate is about 10% faster on tall matrices, so the tall orientation is
+  against 12.7 n ε for `gesdd`: 4.2 times faster on batches of 4 x 4, 1.9 times on 16 x 8. Up
+  to 8 columns the pairs are rotated in row-cyclic order; from 9 in parallel (round-robin)
+  order, n / 2 disjoint pairs per round whose products, rotation angles and updates are
+  independent and overlap: 2.0 to 2.8 times faster than `gesdd` on batches of 16 x 16 to 9 x 9. Accelerate is about 10% faster on tall matrices, so the tall orientation is
   factored: a wide matrix through `aᵀ`, which is its C-order data read column-major and whose
   factors read back in C order are vh and u. The workspace size is reused for a batch of equal
   shapes. Non-finite input is a `LinAlgError`.
