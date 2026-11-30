@@ -15,6 +15,8 @@ not a one-off choice for a single function.
 
 - Every feature has exactly one public path. There are no aliases, no re-exports from a second
   module, and no alternative parameter names. If `pyst.mean` exists, `pyst.stats.mean` does not.
+  `pyst.DataFrame` and `pyst.Series` live at the top level only. Frame-specific functions live in
+  `pyst.frame` only. File readers and writers live in `pyst.io` only.
 - Operators (`x + y`, `x @ y`, `x[i]`, `x == y`) are syntax, not names. There is no function that
   duplicates an operator (`pyst.add`, `pyst.matmul`). Python built-ins that dispatch to special
   methods count as operators: `abs(x)` and `round(x, ndigits)` work, and there is no `pyst.abs` or
@@ -22,13 +24,15 @@ not a one-off choice for a single function.
 - A special case of a general function is not a second name: `full(shape, 1)`, not `ones`;
   `polygamma(0, x)`, not `digamma`. A separate function exists only when its implementation
   differs in substance (`zeros` uses memory the operating system already cleared).
-- Compound names separate words with underscores (`log_sum_exp`, `set_union`).
+- Names are formed as in section 7.1: standard mathematical abbreviations, everything else
+  spelled out, words separated by underscores.
 - Data arguments are positional; options are keyword-only: `pyst.sum(x, axis=0)`, never
-  `pyst.sum(x, 0)`. A reader can then tell data from settings at every call site. Data arguments
-  are the inputs operated on and the required values without a default that fix the size or
-  content of the result (`k` of a partial decomposition, `shape`, `density`); an argument with a
-  default, one that chooses a method, or one that describes how the data is laid out (an axis,
-  band widths), even when required, is an option.
+  `pyst.sum(x, 0)`. A reader can then tell data from settings at every call site.
+  - Data arguments are the inputs operated on and the required values without a default that fix
+    the size or content of the result (`k` of a partial decomposition, `shape`, `density`).
+  - An argument with a default, one that chooses a method, or one that describes how the data is
+    laid out (an axis, band widths), even when required, is an option.
+  - What a data argument accepts is in section 7.4.
 - One function serves every container on which its operation is defined. A function that exists
   for dense arrays accepts a sparse matrix under the same name when the operation is defined for
   sparse input; there is no sparse-only copy of it. Functions that need only matrix products also
@@ -41,8 +45,6 @@ not a one-off choice for a single function.
     joining, grouping, reshaping, windows, `astype`, `to_array`. Numerical and statistical work is
     done by functions: `pyst.mean(df)` returns one value per column, labelled by column name.
     Group aggregation takes function objects: `df.groupby("g").agg({"x": pyst.mean})`.
-  - `pyst.DataFrame` and `pyst.Series` live at the top level only. Frame-specific functions live in
-    `pyst.frame` only. File readers and writers live in `pyst.io` only.
 
 ## 2. Data types
 
@@ -63,9 +65,9 @@ not a one-off choice for a single function.
 - Integer input to a function that computes real values is widened to `float64`.
 - Complex input is accepted by top-level element-wise mathematics, linear algebra, Fourier
   transforms, signal processing and polynomial roots; in `pyst.special` only where the scope file
-  says so. Statistics, distributions, tests, regression and
-  learning reject it with `TypeError`. Sorting, `min` and `max` order complex values by real part,
-  then imaginary part. `var` of complex input is real.
+  says so. Statistics, distributions, tests, regression and learning reject it with `TypeError`.
+  Sorting, `min` and `max` order complex values by real part, then imaginary part. `var` of
+  complex input is real.
 - `string` never enters numerical functions (section 9).
 - External dtypes without a pystat counterpart are converted on input (section 4.3).
 
@@ -77,23 +79,23 @@ not a one-off choice for a single function.
   Promotion never warns. Numbers and strings do not promote to each other (`TypeError`).
 - **Python scalars promote weakly** within their kind: `float32_array * 2.0` stays `float32`.
   An integer array with a Python float gives `float64`.
-- A Python integer that does not fit the array's dtype (`uint8_array + 300`) wraps and raises a
+- A Python integer that does not fit the array's dtype (`uint8_array + 300`) wraps and emits a
   `CastWarning`.
 - **Integer overflow wraps** (two's complement) and is not checked: `uint8(3) - uint8(5) == 254`.
   Widen with `astype` first when negative values are needed.
 - **Integer sums and products** of `uint8` and `int32` input accumulate in and return `int64`.
-- `//` rounds toward negative infinity; the sign of `%` follows the divisor.
-  `INT64_MIN // -1` is `INT64_MIN` and `INT64_MIN % -1` is `0`.
-- Integer `/` integer gives `float64`.
-- Integer division by zero raises `ZeroDivisionError`. Floating-point division by zero follows
-  IEEE 754 (`±inf`, `nan`) without a warning.
-- Element-wise mathematics outside the domain (for example `log` of a negative number) returns
-  `nan` without a warning.
+  Products of integers (`@`, `einsum`) accumulate in int64 like sums and return int64.
 - `bool` arrays compute `+`, `-`, `*` and sums in `int64`; `&`, `|`, `^`, `~` stay `bool`. Every
   other unary function reads `bool` as the integers 0 and 1: `abs`, `-`, `floor`, `sign` and the
   other integer-valued ones give `int64`, real-valued ones (`exp`) give `float64`.
 - Integer functions that are not operators (`gcd`, `lcm`) promote and cast their arguments like
   the arithmetic operators, including Python ints and `bool`.
+- **Division**: `//` rounds toward negative infinity; the sign of `%` follows the divisor.
+  `INT64_MIN // -1` is `INT64_MIN` and `INT64_MIN % -1` is `0`. Integer `/` integer gives
+  `float64`. Integer division by zero raises `ZeroDivisionError`. Floating-point division by zero
+  follows IEEE 754 (`±inf`, `nan`) without a warning.
+- Element-wise mathematics outside the domain (for example `log` of a negative number) returns
+  `nan` without a warning.
 - **Empty input**: reductions with an identity return it (`sum` 0, `prod` 1, `any` False,
   `all` True). Reductions without one (`min`, `max`, `argmin`, `mean`, `var`, `median`,
   `quantile`) raise `ValueError`. Statistical procedures given too few observations raise
@@ -160,9 +162,10 @@ external arrays are taken in, and in promotion.
 **Accepted**
 - `pyst.ndarray` for every data argument.
 - `pyst.Series` and `pyst.DataFrame`, only by functions whose results carry the input's labels
-  (column names). This includes every element-wise function (top level, `pyst.special`, `pyst.strings`) and
-  every top-level reduction and cumulative operation; their results keep the column names. Each such function is marked in its module's
-  scope file, and the consistency checks verify that no other function accepts frames.
+  (column names). This includes every element-wise function (top level, `pyst.special`,
+  `pyst.strings`) and every top-level reduction and cumulative operation; their results keep the
+  column names. Each such function is marked in its module's scope file, and the consistency
+  checks verify that no other function accepts frames.
 - Python scalars as operands of arithmetic and as input to element-wise functions. A scalar in
   gives a scalar out.
 - Broadcasting, because it is a documented rule of the operation.
@@ -193,35 +196,107 @@ result type never depends on input shape: scalars give scalars, arrays give arra
 
 ## 7. Other common rules
 
-| Topic | Rule |
-|---|---|
-| Missing values in arrays | Arrays have no missing values; `nan` is a value. Statistical functions take `nan="propagate" \| "omit" \| "raise"` under that name everywhere |
-| Missing values in frames | A validity bitmap marks NA, separate from `nan` (section 10) |
-| Results | Numerical functions return arrays or tuples; factorizations and every other function with several results return named tuples with documented fields. A computation state that later calls reuse (a sparse factorization with its symbolic analysis) is a result object with read-only attributes and no methods; the functions that use it take it as their first argument. Statistical procedures (tests, models, clusterings) return result objects with read-only attributes, `summary()`, `to_dict()`, and the state protocol (section 12). Result classes live in `pyst.<module>.results` |
-| Distributions | Objects with fixed parameters and vectorized methods: `pyst.dist.Normal(0, 1).cdf(x)` |
-| ANOVA | One-way and two-way tests in `pyst.test`; model-based ANOVA tables are methods of regression results |
-| Views | Array indexing returns views where possible. Frames are copy-on-write |
-| Threads | The default is the number of performance cores (10). Efficiency cores are not used by default |
-| Random numbers | Every function with randomness takes `rng=`. Without it, fresh entropy is used. `pyst.random.seed(value)` fixes the process-wide default (`None` returns to fresh entropy); pass `rng=` when calling from several threads |
-| Probabilities | An argument that holds probabilities (`p=`) must be finite and non-negative and sum to 1 within `sqrt(eps)` (about 1.5e-8); it is then divided by its sum. Unnormalized weights are an error: divide them by their sum first |
-| `verbose` | `0` (default) prints nothing, `1` shows a progress bar, `2` prints a line per step. Long-running functions use this name and these meanings. Output goes to stderr |
-| Names | Standard mathematical abbreviations stay: function names `mean`, `var`, `std`, `det`, `inv`, `svd`, `qr`, `lu`, `fft`, `ifft`, `rfft`, `irfft`, `dct`, `dst`, `logdet`, `expm`, `sqrtm`, `logm`, `kron`, `cond`, `eig`, `pinv`, `ldl`, `qz`, `erf`, `erfc`, `exp`, `log`, `sqrt` and the other names of the mathematical functions; option names `keepdims`, `ddof`, `ord`, `max_iter`; standard mathematical symbols as names of matrices and vectors (`vh`, `v0`, `lu`, `ab`). Everything else is spelled out, and compound names separate words with underscores (`t_test(a, b, paired=True)`, `erf_inv`, `fft_frequencies`, `separator`, `count`) |
-| Errors | Standard exceptions (`TypeError`, `ValueError`, `ZeroDivisionError`, `MemoryError`). Linear-algebra failures raise `pyst.LinAlgError`, a subclass of `ValueError`. Message format: `<function>: <what is wrong and why>; <how to fix it>` |
-| GIL | Kernels above a size threshold release the GIL. Calls from several Python threads at once are safe |
-| Matrix structure | The assumed structure of a matrix argument is `structure="general" \| "symmetric" \| "hermitian" \| "positive_definite" \| "lower" \| "upper"` (each function accepts the subset it uses); there are no booleans per structure (`hermitian=`) |
-| Axes | `axis` is an int or a tuple of ints everywhere (`axes=` does not exist). Functions that keep the axis they work along (cumulative operations, `roll`, `repeat`, `flip`, `sort`, transforms) default to `axis=-1`; functions that join, stack or split whole arrays (`concat`, `stack`, `split`) default to `axis=0`; only reductions read `axis=None` as all axes, and functions of the set of all values (`unique`) read it as the flattened array |
-| Data arguments | A data argument accepts one kind of value: an int is never read as `range(n)` (write `pyst.arange(0, n)`), and a parameter's meaning never depends on how many arguments are given |
-| `out=` | Element-wise functions, reductions and cumulative operations take `out=`; other functions do not, nor do functions with string results, whose lengths are not known in advance. An `out` that overlaps an input gives the same result as a separate array. A call with `out` returns that `out` object |
-| Defaults and dtypes | Every default is valid for every accepted dtype (`output=None` follows the input). An option value that conflicts with the input's dtype is a `TypeError`; a value outside the option's set is a `ValueError` |
-| Several arrays | A data argument holding several arrays is one list or tuple (`concat(arrays)`, `block_diag(arrays)`); there are no variadic array arguments |
-| Singular problems | An exactly singular matrix or equation (solve, inverses, Sylvester, Lyapunov, Riccati) raises `pyst.LinAlgError`; a nearly singular one gives a `ConditioningWarning` |
-| nan and inf in linear algebra | Functions that factor or decompose a matrix (solve, inv, cholesky, eig, sqrtm, ...) raise `pyst.LinAlgError` when it holds nan or inf; solves with a given factorization, products, builders and norms propagate nan like element-wise functions |
-| Discrete choices from float arguments | Where a float argument chooses among discrete outcomes through a computed position (discontinuous quantile methods choose an order statistic by n·p), the position is the float64-rounded value of the formula, so that a decimal argument behaves as the decimal it is written as (`quantile(x, 0.1)` with n = 10 picks the first value). Continuous results (interpolation) are computed accurately from the exact argument |
-| Bounds | A Python scalar that bounds values (`clip(low=, high=)`) saturates to the dtype's range instead of wrapping, without a warning. Products of integers (`@`, `einsum`) accumulate in int64 like sums and return int64 |
-| Tolerances | `rtol` is always a tolerance relative to a stated reference and `atol` always an absolute one; a second relative tolerance names its reference (`normal_rtol`). One name per concept across modules |
-| Counts | An option that limits a count (`max_splits`, `max_replacements`) is `None` for no limit or an int of at least 0; a negative count is a `ValueError` |
-| Options of one mode | An option that applies only to some values of another option (a method, a shift) defaults to `None`; giving it where it does not apply is a `ValueError` |
-| Sparse input | An option value that is valid for dense input but not supported for sparse input is a `TypeError` naming `pyst.sparse.to_dense` |
+### 7.1 Names
+- Standard mathematical abbreviations stay:
+  - function names `mean`, `var`, `std`, `det`, `inv`, `svd`, `qr`, `lu`, `fft`, `ifft`, `rfft`,
+    `irfft`, `dct`, `dst`, `logdet`, `expm`, `sqrtm`, `logm`, `kron`, `cond`, `eig`, `pinv`, `ldl`,
+    `qz`, `erf`, `erfc`, `exp`, `log`, `sqrt` and the other names of the mathematical functions;
+  - option names `keepdims`, `ddof`, `ord`, `max_iter`;
+  - standard mathematical symbols as names of matrices and vectors (`vh`, `v0`, `lu`, `ab`).
+- Everything else is spelled out, and compound names separate words with underscores
+  (`log_sum_exp`, `set_union`, `t_test(a, b, paired=True)`, `erf_inv`, `fft_frequencies`,
+  `separator`, `count`).
+
+### 7.2 Results
+- Numerical functions return arrays or tuples; factorizations and every other function with
+  several results return named tuples with documented fields.
+- A computation state that later calls reuse (a sparse factorization with its symbolic analysis)
+  is a result object with read-only attributes and no methods; the functions that use it take it
+  as their first argument.
+- Statistical procedures (tests, models, clusterings) return result objects with read-only
+  attributes, `summary()`, `to_dict()`, and the state protocol (section 12).
+- Result classes live in `pyst.<module>.results`.
+- A result of shape `()` is a Python scalar (section 6).
+- **Distributions** are objects with fixed parameters and vectorized methods:
+  `pyst.dist.Normal(0, 1).cdf(x)`.
+- **ANOVA**: one-way and two-way tests are in `pyst.test`; model-based ANOVA tables are methods of
+  regression results.
+- **Views**: array indexing returns views where possible. Frames are copy-on-write (section 10).
+
+### 7.3 Errors
+- Standard exceptions (`TypeError`, `ValueError`, `ZeroDivisionError`, `MemoryError`).
+  Linear-algebra failures raise `pyst.LinAlgError`, a subclass of `ValueError`.
+- Message format: `<function>: <what is wrong and why>; <how to fix it>`. Warnings follow
+  section 5.
+
+### 7.4 Data arguments, axes and `out=`
+- **Data arguments**: a data argument accepts one kind of value: an int is never read as
+  `range(n)` (write `pyst.arange(0, n)`), and a parameter's meaning never depends on how many
+  arguments are given. Section 1 says which arguments are data arguments.
+- **Several arrays**: a data argument holding several arrays is one list or tuple
+  (`concat(arrays)`, `block_diag(arrays)`); there are no variadic array arguments.
+- **Axes**: `axis` is an int or a tuple of ints everywhere (`axes=` does not exist).
+  - Functions that keep the axis they work along (cumulative operations, `roll`, `repeat`, `flip`,
+    `sort`, transforms) default to `axis=-1`.
+  - Functions that join, stack or split whole arrays (`concat`, `stack`, `split`) default to
+    `axis=0`.
+  - Only reductions read `axis=None` as all axes, and functions of the set of all values
+    (`unique`) read it as the flattened array.
+- **`out=`**: element-wise functions, reductions and cumulative operations take `out=`; other
+  functions do not, nor do functions with string results, whose lengths are not known in advance.
+  An `out` that overlaps an input gives the same result as a separate array. A call with `out`
+  returns that `out` object.
+
+### 7.5 Defaults and options
+- **Defaults and dtypes**: every default is valid for every accepted dtype (`output=None` follows
+  the input). An option value that conflicts with the input's dtype is a `TypeError`; a value
+  outside the option's set is a `ValueError`.
+- **Options of one mode**: an option that applies only to some values of another option (a
+  method, a shift) defaults to `None`; giving it where it does not apply is a `ValueError`.
+- **Counts**: an option that limits a count (`max_splits`, `max_replacements`) is `None` for no
+  limit or an int of at least 0; a negative count is a `ValueError`.
+- **Bounds**: a Python scalar that bounds values (`clip(low=, high=)`) saturates to the dtype's
+  range instead of wrapping, without a warning.
+- **Discrete choices from float arguments**: where a float argument chooses among discrete
+  outcomes through a computed position (discontinuous quantile methods choose an order statistic
+  by n·p), the position is the float64-rounded value of the formula, so that a decimal argument
+  behaves as the decimal it is written as (`quantile(x, 0.1)` with n = 10 picks the first value).
+  Continuous results (interpolation) are computed accurately from the exact argument.
+- **Probabilities**: an argument that holds probabilities (`p=`) must be finite and non-negative
+  and sum to 1 within `sqrt(eps)` (about 1.5e-8); it is then divided by its sum. Unnormalized
+  weights are an error: divide them by their sum first.
+- **Random numbers**: every function with randomness takes `rng=`. Without it, fresh entropy is
+  used. `pyst.random.seed(value)` fixes the process-wide default (`None` returns to fresh
+  entropy); pass `rng=` when calling from several threads.
+- **`verbose`**: `0` (default) prints nothing, `1` shows a progress bar, `2` prints a line per
+  step. Long-running functions use this name and these meanings. Output goes to stderr.
+
+### 7.6 Tolerances
+- `rtol` is always a tolerance relative to a stated reference and `atol` always an absolute one;
+  a second relative tolerance names its reference (`normal_rtol`). One name per concept across
+  modules.
+
+### 7.7 Linear algebra and sparse input
+- **Matrix structure**: the assumed structure of a matrix argument is
+  `structure="general" | "symmetric" | "hermitian" | "positive_definite" | "lower" | "upper"`
+  (each function accepts the subset it uses); there are no booleans per structure (`hermitian=`).
+- **Singular problems**: an exactly singular matrix or equation (solve, inverses, Sylvester,
+  Lyapunov, Riccati) raises `pyst.LinAlgError`; a nearly singular one gives a
+  `ConditioningWarning`.
+- **nan and inf in linear algebra**: functions that factor or decompose a matrix (solve, inv,
+  cholesky, eig, sqrtm, ...) raise `pyst.LinAlgError` when it holds nan or inf; solves with a
+  given factorization, products, builders and norms propagate nan like element-wise functions.
+- **Sparse input**: an option value that is valid for dense input but not supported for sparse
+  input is a `TypeError` naming `pyst.sparse.to_dense`.
+
+### 7.8 Missing values, threads and the GIL
+- **Missing values in arrays**: arrays have no missing values; `nan` is a value. Statistical
+  functions take `nan="propagate" | "omit" | "raise"` under that name everywhere.
+- **Missing values in frames**: a validity bitmap marks NA, separate from `nan` (section 10).
+- **Threads**: the default is the number of performance cores (10). Efficiency cores are not used
+  by default.
+- **GIL**: kernels above a size threshold release the GIL. Calls from several Python threads at
+  once are safe.
 
 ## 8. Reproducibility
 
@@ -285,20 +360,29 @@ result type never depends on input shape: scalars give scalars, arrays give arra
 |---|---|---|---|
 | CSV, TSV (also gzip) | yes | yes | |
 | JSON, NDJSON | yes | yes | |
-| Arrow IPC (Feather v2) | yes | yes | the binary frame format; `read_arrow`, `write_arrow`, `.arrow` and `.feather`; memory-mapped zero-copy reads of uncompressed files; codecs: none and LZ4_FRAME (ZSTD-compressed files are rejected with an explanation); strings are written as string views, with an option for plain UTF-8 strings |
+| Arrow IPC (Feather v2) | yes | yes | the binary frame format (below) |
 | xlsx | yes | no | values only: no formulas, no styles |
 | `.npy`, `.npz` | yes | yes | n-dimensional arrays |
 | Matrix Market `.mtx` | yes | yes | sparse matrices |
 | `.pyst` | yes | yes | pystat objects (section 12) |
-| Images | yes | yes | through ImageIO: PNG, JPEG, GIF, TIFF, BMP, HEIC/HEIF, AVIF, JPEG 2000, TGA, OpenEXR, PSD, PBM, ICO; reading also WebP, JPEG XL, DICOM and camera raw |
-| Audio | yes | yes | through AudioToolbox: WAV (RF64, W64), AIFF, CAF, MP3, AAC/M4A, ALAC, FLAC, Ogg Opus, AC-3; the writable codecs are listed in the function documentation |
+| Images | yes | yes | through ImageIO (below) |
+| Audio | yes | yes | through AudioToolbox (below) |
 
-- The Arrow C data interface exchanges frames with other libraries in memory without copying.
-- Images are `(height, width, channels)` with 1, 3 or 4 channels: 8-bit images as `uint8`, 16-bit
-  and floating-point images as `float32` scaled to [0, 1]. Audio is `(frames, channels)` `float32`
-  in [-1, 1] plus the sample rate.
-- Files are read as stored: EXIF orientation and colour profiles are not applied; they are returned
-  as metadata, and `pyst.image` applies orientation explicitly. Multi-frame images take `frame=`.
+- **Arrow IPC**: `read_arrow` and `write_arrow`, files `.arrow` and `.feather`.
+  - Reads of uncompressed files are memory-mapped and zero-copy.
+  - Codecs: none and LZ4_FRAME. ZSTD-compressed files are rejected with an explanation.
+  - Strings are written as string views, with an option for plain UTF-8 strings.
+  - The Arrow C data interface exchanges frames with other libraries in memory without copying.
+- **Images**: PNG, JPEG, GIF, TIFF, BMP, HEIC/HEIF, AVIF, JPEG 2000, TGA, OpenEXR, PSD, PBM, ICO;
+  reading also WebP, JPEG XL, DICOM and camera raw.
+  - Images are `(height, width, channels)` with 1, 3 or 4 channels: 8-bit images as `uint8`,
+    16-bit and floating-point images as `float32` scaled to [0, 1].
+  - Files are read as stored: EXIF orientation and colour profiles are not applied; they are
+    returned as metadata, and `pyst.image` applies orientation explicitly.
+  - Multi-frame images take `frame=`.
+- **Audio**: WAV (RF64, W64), AIFF, CAF, MP3, AAC/M4A, ALAC, FLAC, Ogg Opus, AC-3; the writable
+  codecs are listed in the function documentation. Audio is `(frames, channels)` `float32` in
+  [-1, 1] plus the sample rate.
 
 ## 12. Saving objects
 

@@ -414,7 +414,7 @@ void products(DType compute, const NDArray& ab, const NDArray& bb, const NDArray
 NDArray matmul(const NDArray& a_in, const NDArray& b_in) {
     DType compute, result;
     binary_dtypes(Binary::Multiply, a_in.dtype(), b_in.dtype(), "__matmul__", compute, result);
-    // Integer products accumulate in int64 like sums (conventions section 7, Bounds).
+    // Integer products accumulate in int64 like sums (conventions section 3).
     if (compute == DType::Bool || compute == DType::UInt8 || compute == DType::Int32) {
         compute = result = DType::Int64;
     }
