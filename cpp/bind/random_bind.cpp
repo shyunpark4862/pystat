@@ -313,9 +313,8 @@ NDArray permutation(nb::handle x, nb::handle axis, nb::handle independent, nb::h
     Draws draws = generator_arg(rng, name).reserve();
     maybe_without_gil(a.size(), [&] {
         if (!each) {
-            std::vector<std::int64_t> idx(static_cast<std::size_t>(n));
-            random::random_order(draws, 0, n, idx.data());
-            gather_units(out.data(), moved.data(), idx.data(), n, lanes * item);
+            // One order for the slices: a single lane whose items are the slices.
+            random::shuffle_lanes(draws, 1, n, lanes * item, moved.data(), out.data());
             return;
         }
         random::shuffle_lanes(draws, lanes, n, item, moved.data(), out.data());

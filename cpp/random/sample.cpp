@@ -269,7 +269,14 @@ template void fill_integers(const Draws&, std::int64_t, const std::int64_t*, std
 template void fill_integers(const Draws&, std::int64_t, const std::int64_t*, std::int64_t,
                             const std::int64_t*, std::int64_t, std::uint8_t*);
 
-void random_order(const Draws& d, std::uint64_t start, std::int64_t n, std::int64_t* out) {
+namespace {
+
+/**
+ * `emit(t, i)` for every place t of the order of elements start .. start + n by their keys,
+ * with i in [0, n): calls for different places may run on different threads.
+ */
+template <class Emit>
+void ordered(const Draws& d, std::uint64_t start, std::int64_t n, Emit emit) {
     if (n <= 0) {
         return;
     }
@@ -283,7 +290,7 @@ void random_order(const Draws& d, std::uint64_t start, std::int64_t n, std::int6
         std::vector<std::uint32_t> count;
         bucket_order(
             n, 0, [&](std::int64_t t) { return Keyed{keys[static_cast<std::size_t>(t)], t}; },
-            sorted.get(), [&](std::int64_t t, std::int64_t i) { out[t] = i; }, count);
+            sorted.get(), emit, count);
         return;
     }
     // Large orders: the leading kTopBits bits split the items into independent parts (per-block
@@ -303,8 +310,14 @@ void random_order(const Draws& d, std::uint64_t start, std::int64_t n, std::int6
         std::vector<std::uint32_t> count;
         bucket_order(
             m, kTopBits, [&](std::int64_t t) { return split[static_cast<std::size_t>(lo + t)]; },
-            sorted.get() + lo, [&](std::int64_t t, std::int64_t i) { out[lo + t] = i; }, count);
+            sorted.get() + lo, [&](std::int64_t t, std::int64_t i) { emit(lo + t, i); }, count);
     });
+}
+
+} // namespace
+
+void random_order(const Draws& d, std::uint64_t start, std::int64_t n, std::int64_t* out) {
+    ordered(d, start, n, [out](std::int64_t t, std::int64_t i) { out[t] = i; });
 }
 
 void shuffle_lanes(const Draws& d, std::int64_t lanes, std::int64_t n, std::int64_t size,
@@ -336,17 +349,10 @@ void shuffle_lanes(const Draws& d, std::int64_t lanes, std::int64_t n, std::int6
             };
         };
         if (n >= 2 * kBlockElements) {
-            // Lanes this long are ordered one after the other, each in parallel.
-            std::vector<std::int64_t> idx(static_cast<std::size_t>(n));
+            // Lanes this long are ordered one after the other, each in parallel, the items moved
+            // as their places are found.
             for (std::int64_t lane = 0; lane < lanes; ++lane) {
-                random_order(d, static_cast<std::uint64_t>(lane * n), n, idx.data());
-                auto move = mover(lane);
-                parallel_blocks(n, kBlockElements,
-                                [&](std::int64_t, std::int64_t begin, std::int64_t end) {
-                                    for (std::int64_t t = begin; t < end; ++t) {
-                                        move(t, idx[static_cast<std::size_t>(t)]);
-                                    }
-                                });
+                ordered(d, static_cast<std::uint64_t>(lane * n), n, mover(lane));
             }
             return;
         }
