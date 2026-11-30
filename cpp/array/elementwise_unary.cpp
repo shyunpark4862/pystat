@@ -209,6 +209,9 @@ struct Atanh {
 // Costs are work per element in units of one addition (iterate.hpp).
 constexpr std::int32_t kCheap = 1;
 constexpr std::int32_t kLibm = 16;
+// float32 functions evaluate four lanes per vector, at about half the cost of float64 ones.
+template <class C>
+constexpr std::int32_t kLibmOf = std::is_same_v<C, float> ? kLibm / 2 : kLibm;
 constexpr std::int32_t kAtan2 = 64;
 
 template <class C>
@@ -234,61 +237,61 @@ const UnaryLoop* float_unary(Unary op) {
     case Unary::IsFinite:
         return &kUnaryLoop<C, bool, IsFinite, kCheap>;
     case Unary::Exp:
-        return &kUnaryLoop<C, C, Exp, kLibm>;
+        return &kUnaryLoop<C, C, Exp, kLibmOf<C>>;
     case Unary::Expm1:
-        return &kUnaryLoop<C, C, Expm1, kLibm>;
+        return &kUnaryLoop<C, C, Expm1, kLibmOf<C>>;
     case Unary::Log:
-        return &kUnaryLoop<C, C, Log, kLibm>;
+        return &kUnaryLoop<C, C, Log, kLibmOf<C>>;
     case Unary::Log1p:
-        return &kUnaryLoop<C, C, Log1p, kLibm>;
+        return &kUnaryLoop<C, C, Log1p, kLibmOf<C>>;
     case Unary::Log2:
-        return &kUnaryLoop<C, C, Log2, kLibm>;
+        return &kUnaryLoop<C, C, Log2, kLibmOf<C>>;
     case Unary::Log10:
-        return &kUnaryLoop<C, C, Log10, kLibm>;
+        return &kUnaryLoop<C, C, Log10, kLibmOf<C>>;
     case Unary::Sqrt:
         return &kUnaryLoop<C, C, Sqrt, kCheap>;
     case Unary::Cbrt:
-        return &kUnaryLoop<C, C, Cbrt, kLibm>;
+        return &kUnaryLoop<C, C, Cbrt, kLibmOf<C>>;
     case Unary::Sin:
         if constexpr (std::is_same_v<C, float>) {
-            return &kUnaryLoop<C, C, SinF32, kLibm>;
+            return &kUnaryLoop<C, C, SinF32, kLibmOf<C>>;
         } else {
-            return &kUnaryLoop<C, C, Sin, kLibm>;
+            return &kUnaryLoop<C, C, Sin, kLibmOf<C>>;
         }
     case Unary::Cos:
         if constexpr (std::is_same_v<C, float>) {
-            return &kUnaryLoop<C, C, CosF32, kLibm>;
+            return &kUnaryLoop<C, C, CosF32, kLibmOf<C>>;
         } else {
-            return &kUnaryLoop<C, C, Cos, kLibm>;
+            return &kUnaryLoop<C, C, Cos, kLibmOf<C>>;
         }
     case Unary::Tan:
         if constexpr (std::is_same_v<C, double>) {
-            return &kUnaryLoop<C, C, TanF64, kLibm>;
+            return &kUnaryLoop<C, C, TanF64, kLibmOf<C>>;
         } else {
-            return &kUnaryLoop<C, C, Tan, kLibm>;
+            return &kUnaryLoop<C, C, Tan, kLibmOf<C>>;
         }
     case Unary::Asin:
-        return &kUnaryLoop<C, C, Asin, kLibm>;
+        return &kUnaryLoop<C, C, Asin, kLibmOf<C>>;
     case Unary::Acos:
-        return &kUnaryLoop<C, C, Acos, kLibm>;
+        return &kUnaryLoop<C, C, Acos, kLibmOf<C>>;
     case Unary::Atan:
-        return &kUnaryLoop<C, C, Atan, kLibm>;
+        return &kUnaryLoop<C, C, Atan, kLibmOf<C>>;
     case Unary::Sinh:
-        return &kUnaryLoop<C, C, Sinh, kLibm>;
+        return &kUnaryLoop<C, C, Sinh, kLibmOf<C>>;
     case Unary::Cosh:
-        return &kUnaryLoop<C, C, Cosh, kLibm>;
+        return &kUnaryLoop<C, C, Cosh, kLibmOf<C>>;
     case Unary::Tanh:
         if constexpr (std::is_same_v<C, float>) {
-            return &kUnaryLoop<C, C, TanhF32, kLibm>;
+            return &kUnaryLoop<C, C, TanhF32, kLibmOf<C>>;
         } else {
-            return &kUnaryLoop<C, C, TanhF64, kLibm>;
+            return &kUnaryLoop<C, C, TanhF64, kLibmOf<C>>;
         }
     case Unary::Asinh:
-        return &kUnaryLoop<C, C, Asinh, kLibm>;
+        return &kUnaryLoop<C, C, Asinh, kLibmOf<C>>;
     case Unary::Acosh:
-        return &kUnaryLoop<C, C, Acosh, kLibm>;
+        return &kUnaryLoop<C, C, Acosh, kLibmOf<C>>;
     case Unary::Atanh:
-        return &kUnaryLoop<C, C, Atanh, kLibm>;
+        return &kUnaryLoop<C, C, Atanh, kLibmOf<C>>;
     case Unary::Floor:
         return &kUnaryLoop<C, C, Floor, kCheap>;
     case Unary::Ceil:
