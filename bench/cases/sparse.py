@@ -15,6 +15,7 @@ tolerances. Grids of direct solvers sweep to 400 x 400 (a 3-D grid to 30 per sid
 SuperLU factorization takes about a second.
 """
 
+import functools
 import importlib.util
 import pathlib
 
@@ -40,7 +41,10 @@ SPQR = (
 )
 
 
-def _load_spqr():
+@functools.cache
+def _spqr():
+    """bench/spqr.py, loaded only by the QR cases: its OpenMP runtime and R's cannot share a
+    process, and the CHOLMOD cases load R."""
     path = pathlib.Path(__file__).resolve().parent.parent / "spqr.py"
     spec = importlib.util.spec_from_file_location("_bench_spqr", path)
     module = importlib.util.module_from_spec(spec)
@@ -48,7 +52,6 @@ def _load_spqr():
     return module
 
 
-spqr = _load_spqr()
 SHARED_INDICES = (
     SCIPY + "; scipy copies indices and indptr into the result, pystat shares its read-only "
     "index arrays with the operand (the saving is pystat's design)"
@@ -467,7 +470,7 @@ def _qr_system(tall):
         b = np.random.default_rng(53).standard_normal(a.shape[0])
         d = {"csc": csc, "p": _to_pystat(csc), "b": b, "pb": own(b)}
         d["factor"] = S.factorize(d["p"], kind="qr")
-        d["spqr"] = spqr.Factor(csc)
+        d["spqr"] = _spqr().Factor(csc)
         return d
 
     return setup
@@ -484,7 +487,7 @@ def _qr_case(name, setup, ours, theirs):
 
 
 def _qr_cases():
-    if not spqr.available():
+    if importlib.util.find_spec("pyspqr") is None:
         return []
     square, tall = _qr_system(False), _qr_system(True)
     return [
@@ -492,7 +495,7 @@ def _qr_cases():
             "factorize qr",
             square,
             lambda d: lambda: S.factorize(d["p"], kind="qr"),
-            lambda d: lambda: spqr.Factor(d["csc"]),
+            lambda d: lambda: _spqr().Factor(d["csc"]),
         ),
         _qr_case(
             "factor_solve qr",
@@ -504,7 +507,7 @@ def _qr_cases():
             "factorize qr tall",
             tall,
             lambda d: lambda: S.factorize(d["p"], kind="qr"),
-            lambda d: lambda: spqr.Factor(d["csc"]),
+            lambda d: lambda: _spqr().Factor(d["csc"]),
         ),
         _qr_case(
             "factor_solve qr tall",
@@ -515,8 +518,9 @@ def _qr_cases():
         _qr_case(
             "least_squares tall",
             tall,
-            lambda d: lambda: pyst.linalg.least_squares(d["p"], d["pb"]),
-            lambda d: lambda: spqr.least_squares(d["csc"], d["b"]),
+            # The solution field: SPQR's backslash returns the solution alone.
+            lambda d: lambda: pyst.linalg.least_squares(d["p"], d["pb"]).x,
+            lambda d: lambda: _spqr().least_squares(d["csc"], d["b"]),
         ),
     ]
 

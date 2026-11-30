@@ -82,8 +82,13 @@ def time_callable(function, rounds: int) -> tuple[float, float]:
     return min(samples), statistics.median(samples)
 
 
-def worker(module: str, name: str, rounds: int) -> int:
+def worker(module: str, name: str, rounds: int | str) -> int:
     case = next(c for c in load_cases(module) if c.name == name)
+    if rounds == "check":
+        # Each case is checked in a process of its own, as it is timed: comparators that load
+        # their own runtimes (R, OpenMP) cannot share one process.
+        json.dump(check_case(case), sys.stdout)
+        return 0
     rows = []
     for size in case.sizes:
         data = case.setup(size)
@@ -138,6 +143,7 @@ def check_case(case) -> list[str]:
 
 
 def check_results(modules: list[str], patterns: list[str]) -> int:
+    log = _cli.log_path("bench")
     status = 0
     checked = unchecked = 0
     for module in modules:
@@ -149,7 +155,9 @@ def check_results(modules: list[str], patterns: list[str]) -> int:
                 unchecked += 1
                 continue
             checked += 1
-            for problem in check_case(case):
+            output = _cli.call_worker(__file__, [module, case.name, "check"], dict(os.environ), log)
+            problems = json.loads(output) if output is not None else [f"worker failed, see {log}"]
+            for problem in problems:
                 print(f"{ident}: {problem}", flush=True)
                 status = 1
     print(f"{checked} cases checked, {unchecked} not compared by their own choice")

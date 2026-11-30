@@ -127,10 +127,6 @@ def test_cases_run_at_their_smallest_size(traced):
     assert not errors, "\n".join(errors)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="benchmark cases for these functions are being written (docs/process.md 5.4, rule 1)",
-)
 def test_every_public_name_has_a_case(traced):
     seen, every, _ = traced
     missing = sorted(every - set(seen) - set(_exempt()))
