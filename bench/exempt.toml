@@ -83,3 +83,23 @@ case = "array/slice view"
 ["ndarray.item"]
 reason = "measured through another case"
 case = "array/element read"
+
+["linalg.hankel"]
+reason = "measured through another case"
+case = "linalg/toeplitz"
+
+["linalg.circulant"]
+reason = "measured through another case"
+case = "linalg/toeplitz"
+
+["linalg.column_space"]
+reason = "measured through another case"
+case = "linalg/null_space"
+
+["linalg.rank"]
+reason = "measured through another case"
+case = "linalg/svd values"
+
+["sparse.factor_logdet"]
+reason = "measured through another case"
+case = "sparse/logdet"
