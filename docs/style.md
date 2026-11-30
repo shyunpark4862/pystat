@@ -83,8 +83,9 @@ Two kinds of comments, with the same sections in both languages:
 - History ("previously", "changed from"), dates, decision or review numbers.
 - Comparisons with other libraries as justification ("same as ...").
 - Commented-out code.
-- TODO without context. The only allowed form is `TODO: <what and why>`, and all TODOs are resolved
-  before the API freeze. `FIXME`, `XXX` and `HACK` are not allowed.
+- TODO in library code (`cpp/`, `src/pystat`), where a missing part is an open item of the
+  module's status file instead ([process](process.md) section 4). Elsewhere (tests, tools) the only
+  allowed form is `TODO: <what and why>`, and all TODOs are resolved before the API freeze. `FIXME`, `XXX` and `HACK` are not allowed.
 
 ### Form
 - `/* */` is used only for documentation comments (`/** */`).

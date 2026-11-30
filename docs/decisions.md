@@ -17,7 +17,7 @@ review that decided it.
 - Layers L0 foundation, L1 data, L2 numerical analysis, L3 statistics, L4 learning, run one after
   another.
 - Each layer: scope, design, implementation and tests, review, accuracy, benchmarks, final review,
-  soft freeze.
+  documents and cleanup, soft freeze.
 - Benchmark comparators are chosen per function.
 
 ## API and behaviour

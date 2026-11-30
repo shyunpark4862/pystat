@@ -87,7 +87,8 @@ Two parts, in order (the cases themselves are written in step 3):
 2. Optimization, slowest ratios first; continue while there is room.
 
 Optimization is aggressive: the goal is to beat the fastest comparator by a clear margin, not to
-reach parity, and structural changes are in scope.
+reach parity (except where both reach the same floor, section 5.4), and structural changes are in
+scope.
 
 ### 3.7 Review 2 (final)
 The whole layer, for its structure rather than its speed:
@@ -254,7 +255,8 @@ Commits are small, go to `main`, and have English messages.
 - One main session plans, scopes, designs, integrates and freezes. L0 is built by the main session
   in order.
 - After L0, modules can be built by parallel sessions, each in its own worktree, branch and build
-  directory. Only work that has passed review 2 is merged into `main`.
+  directory. Such a session's branch is merged into `main` only after its module has passed
+  review 2; the main session itself commits to `main` (section 4).
 - Status is kept in one line per module in `docs/status/<module>.md`; `STATUS.md` is generated from
   those files. Binding registration and `__all__` stay inside each module so that parallel work does
   not conflict.
@@ -263,4 +265,6 @@ Commits are small, go to `main`, and have English messages.
 
 Scope tables, the L0 foundation design, review findings that change the design, API decisions not
 covered by the conventions, accuracy or speed compromises, new external code or data outside the
-delegated categories, the end of each layer, and the API freeze.
+delegated categories, the end of each layer, and the API freeze. Delegated, without asking:
+development and benchmark-only packages that are not shipped (build tools, test tools,
+comparators) and reference data for tests and accuracy sweeps.
