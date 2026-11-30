@@ -16,6 +16,8 @@
 #include <numeric>
 #include <string>
 
+#include <arm_neon.h>
+
 #include "array/cast.hpp"
 #include "array/quantile.hpp"
 #include "array/reduce.hpp"
@@ -174,22 +176,29 @@ bool extremes(const double* p, std::int64_t n, double& lo, double& hi) {
     std::vector<double> lows(static_cast<std::size_t>(blocks), kInf);
     std::vector<double> highs(static_cast<std::size_t>(blocks), -kInf);
     parallel_blocks(n, kBlockElements, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
-        // Four running extremes, so that the comparisons do not wait on each other.
-        std::array<double, 4> l{kInf, kInf, kInf, kInf}, h{-kInf, -kInf, -kInf, -kInf};
+        // Four running extremes of two lanes, so that the operations do not wait on each other;
+        // the number-preferring minimum and maximum pass over nan.
+        float64x2_t l[4], h[4];
+        for (int k = 0; k < 4; ++k) {
+            l[k] = vdupq_n_f64(kInf);
+            h[k] = vdupq_n_f64(-kInf);
+        }
         std::int64_t i = begin;
-        for (; i + 4 <= end; i += 4) {
-            for (std::size_t k = 0; k < 4; ++k) {
-                const double v = p[i + static_cast<std::int64_t>(k)];
-                l[k] = v < l[k] ? v : l[k];
-                h[k] = v > h[k] ? v : h[k];
+        for (; i + 8 <= end; i += 8) {
+            for (int k = 0; k < 4; ++k) {
+                const float64x2_t v = vld1q_f64(p + i + 2 * k);
+                l[k] = vminnmq_f64(l[k], v);
+                h[k] = vmaxnmq_f64(h[k], v);
             }
         }
+        double lw = vminnmvq_f64(vminnmq_f64(vminnmq_f64(l[0], l[1]), vminnmq_f64(l[2], l[3])));
+        double hg = vmaxnmvq_f64(vmaxnmq_f64(vmaxnmq_f64(h[0], h[1]), vmaxnmq_f64(h[2], h[3])));
         for (; i < end; ++i) {
-            l[0] = p[i] < l[0] ? p[i] : l[0];
-            h[0] = p[i] > h[0] ? p[i] : h[0];
+            lw = p[i] < lw ? p[i] : lw;
+            hg = p[i] > hg ? p[i] : hg;
         }
-        lows[static_cast<std::size_t>(b)] = std::min({l[0], l[1], l[2], l[3]});
-        highs[static_cast<std::size_t>(b)] = std::max({h[0], h[1], h[2], h[3]});
+        lows[static_cast<std::size_t>(b)] = lw;
+        highs[static_cast<std::size_t>(b)] = hg;
     });
     double l = kInf, h = -kInf;
     for (std::size_t b = 0; b < lows.size(); ++b) {
@@ -229,9 +238,55 @@ public:
         equal_ = std::isfinite(scale_) && scale_ > 0;
         // Equal enough when every edge lies within a quarter bin of its equal-spacing place, so
         // a guess is at most one bin off.
+        double deviation = 0;
         for (std::int64_t i = 0; equal_ && i <= bins_; ++i) {
-            equal_ = std::abs((e_[i] - lo) * scale_ - static_cast<double>(i)) < 0.25;
+            const double d = std::abs((e_[i] - lo) * scale_ - static_cast<double>(i));
+            equal_ = d < 0.25;
+            deviation = std::max(deviation, d);
         }
+        // A position (v - lo) scale whose fraction lies more than `margin` from a whole number
+        // is in the bin of its integer part: the edges lie within `deviation` of their places,
+        // and the rounding of the position and of that deviation stays within the second term.
+        const double eps = std::numeric_limits<double>::epsilon();
+        margin_ =
+            deviation +
+            16 * eps * (std::max(std::abs(lo), std::abs(hi)) * scale_ + static_cast<double>(bins_));
+        clear_ = equal_ && margin_ < 0.25;
+    }
+
+    /** Whether positions away from the edges give their bin without the edges (clear_bins). */
+    bool clear() const { return clear_; }
+
+    /**
+     * The bins of the n values `v` into `at`, and true; or false when some value is outside the
+     * edges, nan, or too near an edge for its position alone, and `at` is then incomplete.
+     */
+    bool clear_bins(const double* v, std::int64_t n, std::int64_t* at) const {
+        const float64x2_t lo = vdupq_n_f64(lo_), scale = vdupq_n_f64(scale_);
+        const float64x2_t low = vdupq_n_f64(margin_), high = vdupq_n_f64(1.0 - margin_);
+        const float64x2_t top = vdupq_n_f64(static_cast<double>(bins_));
+        uint64x2_t near = vdupq_n_u64(0);
+        std::int64_t j = 0;
+        for (; j + 2 <= n; j += 2) {
+            const float64x2_t t = vmulq_f64(vsubq_f64(vld1q_f64(v + j), lo), scale);
+            const float64x2_t g = vrndq_f64(t);
+            const float64x2_t f = vsubq_f64(t, g);
+            // Comparisons with nan fail, so nan is flagged by the range test.
+            const uint64x2_t inside = vandq_u64(vcgeq_f64(t, vdupq_n_f64(0.0)), vcltq_f64(t, top));
+            const uint64x2_t clear = vandq_u64(vcgtq_f64(f, low), vcltq_f64(f, high));
+            near = vorrq_u64(near, vreinterpretq_u64_u32(
+                                       vmvnq_u32(vreinterpretq_u32_u64(vandq_u64(inside, clear)))));
+            vst1q_s64(at + j, vcvtq_s64_f64(g));
+        }
+        bool ok = (vgetq_lane_u64(near, 0) | vgetq_lane_u64(near, 1)) == 0;
+        for (; j < n && ok; ++j) {
+            const double t = (v[j] - lo_) * scale_;
+            const double g = std::trunc(t);
+            const double f = t - g;
+            ok = t >= 0 && t < static_cast<double>(bins_) && f > margin_ && f < 1.0 - margin_;
+            at[j] = static_cast<std::int64_t>(g);
+        }
+        return ok;
     }
 
     std::int64_t operator()(double v) const {
@@ -249,8 +304,8 @@ public:
 private:
     const double* e_;
     std::int64_t bins_;
-    double lo_ = 0, scale_ = 0;
-    bool equal_ = false;
+    double lo_ = 0, scale_ = 0, margin_ = 1;
+    bool equal_ = false, clear_ = false;
 };
 
 /** Values per part, at least, of a count split over threads. */
@@ -271,15 +326,33 @@ void count_bins(const double* p, std::int64_t n, const std::vector<double>& edge
     auto count = [&, bin](std::int64_t begin, std::int64_t end, std::int64_t* h) {
         constexpr std::int64_t kBatch = 256;
         std::array<std::int64_t, kBatch> at;
+        // Alternate elements count into a second histogram when it is short beside the values,
+        // so that increments of one bin do not wait on each other.
+        const bool twice = 16 * (bins + 1) <= end - begin;
+        std::vector<std::int64_t> second(twice ? static_cast<std::size_t>(bins + 1) : 0, 0);
+        std::int64_t* h2 = twice ? second.data() : h;
         for (std::int64_t i = begin; i < end; i += kBatch) {
             const std::int64_t m = std::min(kBatch, end - i);
-            for (std::int64_t j = 0; j < m; ++j) {
-                const double v = p[i + j];
-                const bool inside = v >= first && v <= last; // false for nan
-                at[static_cast<std::size_t>(j)] = inside ? bin(inside ? v : first) : bins;
+            // Most batches are placed by position alone; the others value by value.
+            if (!bin.clear() || !bin.clear_bins(p + i, m, at.data())) {
+                for (std::int64_t j = 0; j < m; ++j) {
+                    const double v = p[i + j];
+                    const bool inside = v >= first && v <= last; // false for nan
+                    at[static_cast<std::size_t>(j)] = inside ? bin(inside ? v : first) : bins;
+                }
             }
-            for (std::int64_t j = 0; j < m; ++j) {
+            std::int64_t j = 0;
+            for (; j + 2 <= m; j += 2) {
                 ++h[at[static_cast<std::size_t>(j)]];
+                ++h2[at[static_cast<std::size_t>(j + 1)]];
+            }
+            for (; j < m; ++j) {
+                ++h[at[static_cast<std::size_t>(j)]];
+            }
+        }
+        if (twice) {
+            for (std::int64_t b = 0; b <= bins; ++b) {
+                h[b] += second[static_cast<std::size_t>(b)];
             }
         }
     };
