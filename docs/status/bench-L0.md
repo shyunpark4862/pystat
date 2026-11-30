@@ -20,13 +20,13 @@ exceed the 8-ULP limit of docs/process.md 5.2 inside the guaranteed domain.
 
 | Module | Cases | Below 1.0 in a condition | 1.0 to 1.2 at worst | After review 2 | After pass 6 | After pass 5 | After passes 2 to 4 | After pass 1 | Before |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| array | 212 | 4 | 7 | 5 / 5 | 4 / 7 | 4 / 7 | 5 / 24 | 23 / 44 | 64 / 43 |
+| array | 213 | 5 | 6 | 5 / 5 | 4 / 7 | 4 / 7 | 5 / 24 | 23 / 44 | 64 / 43 |
 | fft | 31 | 0 | 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 2 | 5 / 3 |
-| linalg | 40 | 0 | 7 | 0 / 8 | 0 / 8 | 0 / 8 | 0 / 8 | 2 / 12 | 3 / 10 |
+| linalg | 40 | 0 | 6 | 0 / 8 | 0 / 8 | 0 / 8 | 0 / 8 | 2 / 12 | 3 / 10 |
 | random | 16 | 0 | 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 4 / 4 |
 | sparse | 40 | 0 | 2 | 0 / 2 | 0 / 2 | 0 / 2 | 0 / 2 | 2 / 4 | 10 / 4 |
 | special | 59 | 2 | 13 | 2 / 12 | 2 / 12 | 7 / 10 | 15 / 9 | 36 / 7 | 41 / 3 |
-| strings | 31 | 0 | 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 2 | 21 / 3 |
+| strings | 32 | 0 | 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 2 | 21 / 3 |
 
 ## Below 1.0 (10 rows), slowest first
 
@@ -36,54 +36,52 @@ exceed the 8-ULP limit of docs/process.md 5.2 inside the guaranteed domain.
 | 2 | special | erf scalar against math | 1 thread | 0.91 | math |
 | 3 | special | erf scalar against math | 10 threads | 0.93 | math |
 | 4 | array | astype float64 to int32 | 1 thread | 0.94 | numpy |
-| 5 | array | scalar exp | 10 threads | 0.95 | math |
-| 6 | array | scalar exp | 1 thread | 0.96 | math |
-| 7 | array | scalar sin | 1 thread | 0.98 | math |
-| 8 | array | to_numpy | 10 threads | 0.98 | numpy |
-| 9 | array | scalar sin | 10 threads | 0.99 | math |
-| 10 | array | to_numpy | 1 thread | 0.99 | numpy |
+| 5 | array | scalar exp | 10 threads | 0.94 | math |
+| 6 | array | scalar exp | 1 thread | 0.97 | math |
+| 7 | array | to_numpy | 10 threads | 0.97 | numpy |
+| 8 | array | scalar sin | 1 thread | 0.97 | math |
+| 9 | array | scalar sin | 10 threads | 0.97 | math |
+| 10 | array | scalar sqrt | 10 threads | 0.99 | math |
 
-## Between 1.0 and 1.2 (40 rows)
+## Between 1.0 and 1.2 (38 rows)
 
 | # | Module | Case | Condition | Ratio | Comparator |
 |---:|---|---|---|---:|---|
-| 1 | array | scalar sqrt | 1 thread | 1.01 | math |
-| 2 | array | scalar exp complex | 10 threads | 1.02 | cmath |
-| 3 | array | scalar sqrt | 10 threads | 1.02 | math |
-| 4 | array | scalar exp complex | 1 thread | 1.02 | cmath |
-| 5 | special | log_beta | 1 thread | 1.03 | scipy |
-| 6 | special | erfc_inv | 1 thread | 1.04 | scipy |
+| 1 | array | to_numpy | 1 thread | 1.00 | numpy |
+| 2 | array | scalar exp complex | 10 threads | 1.03 | cmath |
+| 3 | special | log_beta | 1 thread | 1.03 | scipy |
+| 4 | linalg | eig general | 10 threads | 1.03 | numpy, scipy 1.06 |
+| 5 | special | erfc_inv | 1 thread | 1.04 | scipy |
+| 6 | array | scalar exp complex | 1 thread | 1.04 | cmath |
 | 7 | linalg | eig general | 1 thread | 1.04 | numpy, scipy 1.08 |
-| 8 | array | astype float64 to int64 | 1 thread | 1.04 | numpy |
-| 9 | linalg | eig general | 10 threads | 1.04 | numpy, scipy 1.06 |
+| 8 | array | scalar atan2 | 1 thread | 1.04 | math |
+| 9 | array | scalar sqrt | 1 thread | 1.05 | math |
 | 10 | special | erfc | 1 thread | 1.05 | scipy |
-| 11 | array | scalar atan2 | 10 threads | 1.05 | math |
-| 12 | array | scalar atan2 | 1 thread | 1.05 | math |
-| 13 | array | asarray from DLPack | 10 threads | 1.08 | numpy |
+| 11 | array | scalar atan2 | 10 threads | 1.06 | math |
+| 12 | array | astype float64 to int64 | 1 thread | 1.07 | numpy |
+| 13 | array | asarray from DLPack | 10 threads | 1.07 | numpy |
 | 14 | sparse | factorize ldlt | 10 threads | 1.09 | scipy |
 | 15 | sparse | factorize ldlt | 1 thread | 1.09 | scipy |
 | 16 | special | bessel_j 0 | 1 thread | 1.09 | scipy |
 | 17 | special | x_log1p_y | 1 thread | 1.09 | scipy |
-| 18 | special | x_log_y | 1 thread | 1.10 | scipy |
-| 19 | special | log_gamma | 1 thread | 1.10 | scipy |
-| 20 | array | asarray from DLPack | 1 thread | 1.10 | numpy |
+| 18 | array | asarray from DLPack | 1 thread | 1.09 | numpy |
+| 19 | special | x_log_y | 1 thread | 1.10 | scipy |
+| 20 | special | log_gamma | 1 thread | 1.10 | scipy |
 | 21 | special | zeta hurwitz | 1 thread | 1.11 | scipy |
-| 22 | linalg | svd values | 10 threads | 1.13 | numpy, scipy 1.15 |
-| 23 | linalg | svd values | 1 thread | 1.13 | numpy, scipy 1.16 |
-| 24 | linalg | eig hermitian | 1 thread | 1.14 | numpy |
-| 25 | special | gamma_inc | 1 thread | 1.15 | scipy |
-| 26 | linalg | eig hermitian values | 1 thread | 1.15 | numpy |
-| 27 | linalg | eig hermitian | 10 threads | 1.15 | numpy |
-| 28 | array | * complex64 | 1 thread | 1.16 | numpy |
-| 29 | linalg | eig hermitian values | 10 threads | 1.17 | numpy |
-| 30 | sparse | sparse times sparse | 1 thread | 1.17 | scipy |
-| 31 | special | bessel_y | 1 thread | 1.17 | scipy |
-| 32 | array | atan2 float64 | 1 thread | 1.17 | numpy |
-| 33 | linalg | qr | 1 thread | 1.18 | scipy |
-| 34 | linalg | eig_tridiagonal | 1 thread | 1.18 | scipy |
-| 35 | special | log_add_exp | 1 thread | 1.19 | numpy |
-| 36 | special | erf float32 | 1 thread | 1.19 | scipy |
-| 37 | special | erf | 1 thread | 1.20 | scipy |
-| 38 | linalg | qr | 10 threads | 1.20 | scipy |
-| 39 | linalg | eig_tridiagonal | 10 threads | 1.20 | scipy |
-| 40 | linalg | sqrtm | 10 threads | 1.20 | scipy |
+| 22 | linalg | svd values | 1 thread | 1.13 | numpy, scipy 1.16 |
+| 23 | linalg | eig hermitian | 1 thread | 1.13 | numpy |
+| 24 | linalg | eig hermitian | 10 threads | 1.14 | numpy |
+| 25 | linalg | svd values | 10 threads | 1.14 | numpy, scipy 1.17 |
+| 26 | special | gamma_inc | 1 thread | 1.15 | scipy |
+| 27 | array | * complex64 | 1 thread | 1.15 | numpy |
+| 28 | linalg | eig hermitian values | 1 thread | 1.16 | numpy |
+| 29 | sparse | sparse times sparse | 1 thread | 1.17 | scipy |
+| 30 | special | bessel_y | 1 thread | 1.17 | scipy |
+| 31 | linalg | eig hermitian values | 10 threads | 1.18 | numpy |
+| 32 | array | atan2 float64 | 1 thread | 1.18 | numpy |
+| 33 | linalg | eig_tridiagonal | 1 thread | 1.19 | scipy |
+| 34 | special | log_add_exp | 1 thread | 1.19 | numpy |
+| 35 | special | erf float32 | 1 thread | 1.19 | scipy |
+| 36 | special | erf | 1 thread | 1.20 | scipy |
+| 37 | linalg | qr | 1 thread | 1.20 | scipy |
+| 38 | linalg | eig_tridiagonal | 10 threads | 1.20 | scipy |
