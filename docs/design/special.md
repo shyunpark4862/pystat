@@ -77,9 +77,9 @@ function. Functions are added in dependency order; each section is written when 
   loops. The domain test of AccuracyWarning is always inlined.
 - **Branches.** With random arguments a mispredicted branch costs about the whole latency of a
   kernel, since the next elements cannot overlap it. Kernels whose forms are cheap evaluate both
-  and select (erf, erfc, logistic); kernels with expensive forms sort the elements of a block by
-  their branch first and run each group in a loop of its own (`batch_grouped`, erfc_inv); and a
-  kernel built around one library call evaluates its polynomials for a block first and the calls
+  and select (erf, erfc, logistic); kernels with expensive forms split the elements of a block
+  by their branch first, without a branch, and run each part in a loop of its own (erfc_inv, whose
+  tails then take the logarithm for the whole part before the fit); and a kernel built around one library call evaluates its polynomials for a block first and the calls
   afterwards (`batch_two_pass`), since the call clobbers the registers that hold their constants;
   the same two passes let the long dependency chains of the gamma ratios and of the beta_inc plans
   overlap across elements. Kernels that combine fits in t = 1/x with a sine and cosine (J and Y of

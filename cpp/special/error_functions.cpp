@@ -231,15 +231,6 @@ double erfc_inv(double q) {
 
 namespace {
 
-/** The branch of erfc_inv: the tails, the central erf_inv. */
-int erfc_inv_branch(double q) {
-    return q > 0.125 && q < 1.875 ? 1 : 0;
-}
-
-} // namespace
-
-namespace {
-
 // The loops over many elements are functions of their own: they hold the constants of both forms
 // in registers, which a call of one element would otherwise save and set up as well.
 
@@ -280,8 +271,51 @@ void erf_inv(const double* y, double* x, std::int64_t n, DomainCount& count) {
 }
 
 void erfc_inv(const double* q, double* x, std::int64_t n, DomainCount& count) {
-    detail::batch_grouped<2, 1>(
-        kDomainErfcInv, erfc_inv_branch, [](double a) { return erfc_inv(a); }, {q}, x, n, count);
+    // The elements of a block are split into the tails and the rest (the central form and the
+    // special values) without a branch. The tails then take two passes, the logarithm and square
+    // root of every element first and the fit afterwards: the library's logarithm clobbers the
+    // registers that would hold the fit's constants, and the two chains overlap across elements.
+    constexpr std::int64_t kBlock = 256;
+    std::array<std::uint16_t, kBlock> tail;
+    std::array<std::uint16_t, kBlock> rest;
+    std::array<double, kBlock> arg;
+    std::array<double, kBlock> u;
+    std::int64_t outside = 0;
+    for (std::int64_t start = 0; start < n; start += kBlock) {
+        const std::int64_t m = std::min(kBlock, n - start);
+        const double* qs = q + start;
+        double* xs = x + start;
+        std::size_t tails = 0;
+        std::size_t rests = 0;
+        for (std::int64_t i = 0; i < m; ++i) {
+            double a = qs[i];
+            bool is_tail = (a > 0.0 && a <= 0.125) || (a >= 1.875 && a < 2.0);
+            tail[tails] = static_cast<std::uint16_t>(i);
+            rest[rests] = static_cast<std::uint16_t>(i);
+            tails += is_tail ? 1 : 0;
+            rests += is_tail ? 0 : 1;
+        }
+        for (std::size_t j = 0; j < tails; ++j) {
+            double a = qs[tail[j]];
+            // 2 - q is exact for q >= 1.
+            double r = a > 1.0 ? 2.0 - a : a;
+            arg[j] = a;
+            u[j] = std::sqrt(-std::log(r * (2.0 - r)));
+        }
+        for (std::size_t j = 0; j < rests; ++j) {
+            double a = qs[rest[j]];
+            double v = erfc_inv(a);
+            xs[rest[j]] = v;
+            outside += counts_outside(kDomainErfcInv, std::array<double, 1>{a}, v) ? 1 : 0;
+        }
+        for (std::size_t j = 0; j < tails; ++j) {
+            double v = detail::piecewise_indexed<kErfcInvTail>(u[j]);
+            v = arg[j] > 1.0 ? -v : v;
+            xs[tail[j]] = v;
+            outside += counts_outside(kDomainErfcInv, std::array<double, 1>{arg[j]}, v) ? 1 : 0;
+        }
+    }
+    count.outside += outside;
 }
 
 } // namespace pyst::special
