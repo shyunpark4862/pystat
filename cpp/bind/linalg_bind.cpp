@@ -48,6 +48,29 @@ nb::object result(NDArray a) {
     return result_object(std::move(a));
 }
 
+/**
+ * The result `a` of a norm (a reduction), or with an `out=` argument `a` written into out and out
+ * itself. `a` is a new array, so an out that overlaps the input gets the result of a separate
+ * array.
+ */
+nb::object reduced(NDArray a, nb::handle out, const char* function) {
+    const NDArray* o = out_arg(out, function);
+    if (o == nullptr) {
+        return result_object(std::move(a));
+    }
+    deliver(a, prepare_out(a.shape(), a.dtype(), o, function));
+    return nb::borrow(out);
+}
+
+/** TypeError for an out= with a sparse matrix, which reductions of sparse input do not take. */
+void no_sparse_out(nb::handle out, const char* function) {
+    if (!out.is_none()) {
+        throw TypeError(std::string(function) +
+                        ": out is not supported for a sparse matrix; convert with "
+                        "pyst.sparse.to_dense(x) to write into an array");
+    }
+}
+
 /** The name of a result class as a template argument, so that each class has its own lookup. */
 template <std::size_t N>
 struct ResultName {
@@ -674,10 +697,11 @@ void bind_linalg(nb::module_& parent) {
         "Hermitian structure).");
     def(
         m, "matrix_norm",
-        [](nb::handle a, nb::handle ord, nb::handle keepdims) {
+        [](nb::handle a, nb::handle ord, nb::handle keepdims, nb::handle out) {
             la::MatrixOrd o = matrix_ord(ord, "matrix_norm");
             bool keep = bool_arg(keepdims, "matrix_norm", "keepdims");
             if (is_sparse(a)) {
+                no_sparse_out(out, "matrix_norm");
                 const auto& sm = nb::cast<const sparse::SparseMatrix&>(a);
                 if (o == la::MatrixOrd::Two || o == la::MatrixOrd::Nuc) {
                     throw TypeError("matrix_norm: the 2-norm and the nuclear norm of a sparse "
@@ -698,14 +722,16 @@ void bind_linalg(nb::module_& parent) {
                 return result(r);
             }
             const NDArray& x = array_arg(a, "matrix_norm", "a");
-            return result(compute(x.size(), [&] { return la::matrix_norm(x, o, keep); }));
+            return reduced(compute(x.size(), [&] { return la::matrix_norm(x, o, keep); }), out,
+                           "matrix_norm");
         },
         nb::arg("a"), nb::kw_only(), nb::arg("ord") = "fro", nb::arg("keepdims") = false,
+        nb::arg("out") = nb::none(),
         "Matrix norm over the last two axes: \"fro\", \"nuc\", or the induced 1, 2 or inf "
         "norm.");
     def(
         m, "vector_norm",
-        [](nb::handle x, nb::handle ord, nb::handle axis, nb::handle keepdims) {
+        [](nb::handle x, nb::handle ord, nb::handle axis, nb::handle keepdims, nb::handle out) {
             double p = 0;
             if (is_real_number(ord)) {
                 p = float_arg(ord, "vector_norm", "ord");
@@ -725,6 +751,7 @@ void bind_linalg(nb::module_& parent) {
                 axes = axes_arg(axis, dense != nullptr ? dense->ndim() : 2, "vector_norm");
             }
             if (sparse_input) {
+                no_sparse_out(out, "vector_norm");
                 const auto& sm = nb::cast<const sparse::SparseMatrix&>(x);
                 std::optional<int> ax;
                 if (axes.size() == 1) {
@@ -739,11 +766,12 @@ void bind_linalg(nb::module_& parent) {
                 return result(r);
             }
             const NDArray& v = *dense;
-            return result(
-                compute(v.size(), [&] { return la::vector_norm(v, p, axes, all, keep); }));
+            return reduced(
+                compute(v.size(), [&] { return la::vector_norm(v, p, axes, all, keep); }), out,
+                "vector_norm");
         },
         nb::arg("x"), nb::kw_only(), nb::arg("ord") = 2, nb::arg("axis") = nb::none(),
-        nb::arg("keepdims") = false,
+        nb::arg("keepdims") = false, nb::arg("out") = nb::none(),
         "Vector p-norm over the given axes (all of them by default); ord=inf gives the largest "
         "magnitude.");
     def(

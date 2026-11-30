@@ -151,13 +151,13 @@ lands.
 - `rank`, `pinv`: from singular values, or eigenvalues with `structure="symmetric"` or
   `"hermitian"` (`syevd`); `pinv`
   forms `vh_rᴴ diag(1/s_r) u_rᴴ` with one `gemm`.
-- `matrix_norm(a, *, ord, keepdims)`: `"fro"` (as `vector_norm` of the matrix), `"nuc"` and 2
+- `matrix_norm(a, *, ord, keepdims, out)`: `"fro"` (as `vector_norm` of the matrix), `"nuc"` and 2
   from singular values, 1 and inf as the largest column and row sums. `cond(a, *, ord=2,
   estimate=None)`: 2 from singular values (rectangular allowed), 1, inf and `"fro"` exactly from
   the inverse, `ord=1, estimate=True` the LAPACK 1-norm estimate after LU (`estimate` applies to
   ord 1 only); a singular matrix gives inf. An `ord` outside the set, of any type, is a
   `ValueError` in all three norm functions.
-- `vector_norm(x, *, ord, axis, keepdims)`: any `ord > 0` or inf, over all axes or the given
+- `vector_norm(x, *, ord, axis, keepdims, out)`: any `ord > 0` or inf, over all axes or the given
   ones (moved last and made contiguous). Sums of squares use Accelerate's dot products for
   float64 and complex128 and pystat's blocks of `kBlockElements` with eight double accumulators
   otherwise (combined in block order); when a plain sum over- or underflows the norm is

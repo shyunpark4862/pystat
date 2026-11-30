@@ -81,6 +81,17 @@ nb::object run(std::int64_t elements, F&& kernel) {
     return result_object(maybe_without_gil(elements, std::forward<F>(kernel)));
 }
 
+/**
+ * Run a kernel with a numeric result that `out` (an `out=` argument, the kernel's last parameter)
+ * may receive; a call with out returns out itself.
+ */
+template <class F>
+nb::object run_into(std::int64_t elements, nb::handle out, const char* name, F&& kernel) {
+    const NDArray* o = out_arg(out, name);
+    NDArray r = maybe_without_gil(elements, [&] { return kernel(o); });
+    return o != nullptr ? nb::borrow(out) : result_object(std::move(r));
+}
+
 std::int64_t joint_size(const std::vector<NDArray>& args) {
     std::int64_t n = 1;
     for (const NDArray& a : args) {
@@ -89,10 +100,11 @@ std::int64_t joint_size(const std::vector<NDArray>& args) {
     return n;
 }
 
-nb::object search_of(nb::handle x, nb::handle pattern, strings::Search kind, const char* name,
-                     const char* parameter) {
+nb::object search_of(nb::handle x, nb::handle pattern, nb::handle out, strings::Search kind,
+                     const char* name, const char* parameter) {
     std::vector<NDArray> args{text_arg(x, name, "x"), text_arg(pattern, name, parameter)};
-    return run(joint_size(args), [&] { return strings::search(args, kind, name); });
+    return run_into(joint_size(args), out, name,
+                    [&](const NDArray* o) { return strings::search(args, kind, o, name); });
 }
 
 } // namespace
@@ -102,12 +114,14 @@ void bind_strings(nb::module_& parent) {
 
     def(
         m, "length",
-        [](nb::handle x, nb::handle unit_value) {
+        [](nb::handle x, nb::handle unit_value, nb::handle out) {
             std::string unit = choice_arg(unit_value, "length", "unit", {"code_points", "bytes"});
             NDArray a = text_arg(x, "length", "x");
-            return run(a.size(), [&] { return strings::length(a, unit == "bytes"); });
+            return run_into(a.size(), out, "length", [&](const NDArray* o) {
+                return strings::length(a, unit == "bytes", o);
+            });
         },
-        nb::arg("x"), nb::kw_only(), nb::arg("unit") = "code_points",
+        nb::arg("x"), nb::kw_only(), nb::arg("unit") = "code_points", nb::arg("out") = nb::none(),
         "Length of each string in code points (or bytes of UTF-8).");
 
     def(
@@ -186,41 +200,46 @@ void bind_strings(nb::module_& parent) {
 
     def(
         m, "contains",
-        [](nb::handle x, nb::handle pattern) {
-            return search_of(x, pattern, strings::Search::Contains, "contains", "pattern");
+        [](nb::handle x, nb::handle pattern, nb::handle out) {
+            return search_of(x, pattern, out, strings::Search::Contains, "contains", "pattern");
         },
-        nb::arg("x"), nb::arg("pattern"), "True where the text contains the pattern.");
+        nb::arg("x"), nb::arg("pattern"), nb::kw_only(), nb::arg("out") = nb::none(),
+        "True where the text contains the pattern.");
 
     def(
         m, "starts_with",
-        [](nb::handle x, nb::handle prefix) {
-            return search_of(x, prefix, strings::Search::StartsWith, "starts_with", "prefix");
+        [](nb::handle x, nb::handle prefix, nb::handle out) {
+            return search_of(x, prefix, out, strings::Search::StartsWith, "starts_with", "prefix");
         },
-        nb::arg("x"), nb::arg("prefix"), "True where the text starts with the prefix.");
+        nb::arg("x"), nb::arg("prefix"), nb::kw_only(), nb::arg("out") = nb::none(),
+        "True where the text starts with the prefix.");
 
     def(
         m, "ends_with",
-        [](nb::handle x, nb::handle suffix) {
-            return search_of(x, suffix, strings::Search::EndsWith, "ends_with", "suffix");
+        [](nb::handle x, nb::handle suffix, nb::handle out) {
+            return search_of(x, suffix, out, strings::Search::EndsWith, "ends_with", "suffix");
         },
-        nb::arg("x"), nb::arg("suffix"), "True where the text ends with the suffix.");
+        nb::arg("x"), nb::arg("suffix"), nb::kw_only(), nb::arg("out") = nb::none(),
+        "True where the text ends with the suffix.");
 
     def(
         m, "count",
-        [](nb::handle x, nb::handle pattern) {
-            return search_of(x, pattern, strings::Search::Count, "count", "pattern");
+        [](nb::handle x, nb::handle pattern, nb::handle out) {
+            return search_of(x, pattern, out, strings::Search::Count, "count", "pattern");
         },
-        nb::arg("x"), nb::arg("pattern"), "Number of non-overlapping occurrences of the pattern.");
+        nb::arg("x"), nb::arg("pattern"), nb::kw_only(), nb::arg("out") = nb::none(),
+        "Number of non-overlapping occurrences of the pattern.");
 
     def(
         m, "find",
-        [](nb::handle x, nb::handle pattern, nb::handle from_end) {
-            return search_of(x, pattern,
+        [](nb::handle x, nb::handle pattern, nb::handle from_end, nb::handle out) {
+            return search_of(x, pattern, out,
                              bool_arg(from_end, "find", "from_end") ? strings::Search::FindLast
                                                                     : strings::Search::Find,
                              "find", "pattern");
         },
         nb::arg("x"), nb::arg("pattern"), nb::kw_only(), nb::arg("from_end") = false,
+        nb::arg("out") = nb::none(),
         "Code-point position of the first (or last) occurrence, or -1.");
 
     def(

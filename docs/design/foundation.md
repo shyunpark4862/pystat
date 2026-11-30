@@ -264,9 +264,16 @@ tests/test_conventions.py against tools/layers.py).
 
 ## 9. Results that write into existing arrays
 
-- Element-wise functions (`where`, `clip` and `isclose` included) and reductions accept `out=`: an
-  existing writeable array with exactly the result's shape and dtype. It avoids an allocation in
-  loops. No other argument writes in place.
+- Element-wise functions (`where`, `clip`, `isclose` and the functions of `pyst.special` and
+  `pyst.strings` with numeric or bool results included), reductions (`quantile`, `median`,
+  `vector_norm` and `matrix_norm` included: a reduction is a function with `keepdims`) and
+  cumulative operations accept `out=`: an existing writeable array with exactly the result's
+  shape and dtype. It avoids an allocation in loops. Functions with string results take no
+  `out=`, since their lengths are not known in advance. No other argument writes in place.
+- A kernel writes straight into a C-contiguous `out` when it reads no input after writing
+  (`contiguous_out`); otherwise, and for a strided `out`, it writes a new array that `deliver`
+  copies into `out`. `quantile`, `median` and the norms compute every row before writing, so
+  an error leaves `out` untouched, as it does for the reductions.
 - Augmented assignment (`x += y`) writes the result straight into `x` when it has `x`'s dtype and
   shape (`binary_assign`); otherwise it computes a temporary and casts it into `x`.
 

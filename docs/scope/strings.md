@@ -10,12 +10,14 @@ operations, `isin`, `hash_values`, `min`, `max`, `astype` to and from numbers) i
 `string` array where a pattern or argument is accepted, broadcast against the input, and count
 positions in Unicode code points unless stated otherwise. Patterns are literal text; there are no
 regular expressions. Unicode data (case mappings, normalization, white space) comes from utf8proc.
+The functions with numeric or bool results take `out=`; those with string results do not
+(conventions section 7).
 
 ## Functions
 
 | Name | Decision | Reason | Cost | Depends on | Frames |
 |---|---|---|---|---|---|
-| `length(x, *, unit="code_points")` | include | String length as `int64`; `unit="bytes"` gives storage size for buffers and validation | S | string views | yes |
+| `length(x, *, unit="code_points", out=None)` | include | String length as `int64`; `unit="bytes"` gives storage size for buffers and validation | S | string views | yes |
 | `length(..., unit="graphemes")` | exclude | User-perceived characters matter for display, not for data work; costly segmentation rules | — | — | no |
 | `lower(x, *, fold=False)`, `upper(x)` | include | Unicode case conversion for normalizing keys and text; `fold=True` applies full case folding for caseless matching, so no separate function is needed | S | utf8proc | yes |
 | `title`, `capitalize`, `swapcase`, `casefold` | exclude | Display formatting with little analytic use; `casefold` is `lower(fold=True)` | — | — | no |
@@ -24,10 +26,10 @@ regular expressions. Unicode data (case mappings, normalization, white space) co
 | `lstrip`, `rstrip` | exclude | `strip(side="left" \| "right")` | — | — | no |
 | `pad(x, length, *, side="left", value=" ")` | include | Pads to a width in code points on the left, right or both sides; fixed-width codes and identifiers | S | — | yes |
 | `ljust`, `rjust`, `center`, `zfill` | exclude | `pad` with `side` and `fill` | — | — | no |
-| `contains(x, pattern)` | include | Literal substring test; filtering rows by text | S | substring search | yes |
-| `starts_with(x, prefix)`, `ends_with(x, suffix)` | include | Prefix and suffix tests; codes, file names, identifiers; cheaper than `contains` because they compare in place | S | — | yes |
-| `count(x, pattern)` | include | Number of non-overlapping occurrences as `int64`; simple text features and delimiter checks | S | substring search | yes |
-| `find(x, pattern, *, from_end=False)` | include | Position of the first (or last) occurrence in code points, −1 when absent; locating fields for `slice` | S | substring search | yes |
+| `contains(x, pattern, *, out=None)` | include | Literal substring test; filtering rows by text | S | substring search | yes |
+| `starts_with(x, prefix, *, out=None)`, `ends_with(x, suffix, *, out=None)` | include | Prefix and suffix tests; codes, file names, identifiers; cheaper than `contains` because they compare in place | S | — | yes |
+| `count(x, pattern, *, out=None)` | include | Number of non-overlapping occurrences as `int64`; simple text features and delimiter checks | S | substring search | yes |
+| `find(x, pattern, *, from_end=False, out=None)` | include | Position of the first (or last) occurrence in code points, −1 when absent; locating fields for `slice` | S | substring search | yes |
 | `rfind`, `index`, `rindex` | exclude | `find(from_end=True)`; absence is reported by −1 rather than an exception | — | — | no |
 | `replace(x, old, new, *, max_replacements=None)` | include | Literal replacement of all or the first `max_replacements` occurrences; cleaning separators, units and markers | S | substring search, append buffer | yes |
 | `translate`, `expandtabs` | exclude | Repeated `replace` | — | — | no |

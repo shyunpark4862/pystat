@@ -152,3 +152,38 @@ def test_norms(rng):
     assert L.vector_norm(arr(np.array([3e-200, 4e-200]))) == pytest.approx(5e-200)
     with pytest.raises(ValueError, match="positive"):
         L.vector_norm(arr(x), ord=0)
+
+
+@pytest.mark.parametrize("function", ["vector_norm", "matrix_norm"])
+def test_norms_take_out(rng, function):
+    a = rng.standard_normal((4, 3, 3))
+
+    def call(x, **options):
+        if function == "vector_norm":
+            return L.vector_norm(x, axis=(1, 2), **options)
+        return L.matrix_norm(x, ord=1, **options)
+
+    expected = call(arr(a)).to_numpy()
+    out = pyst.zeros((4,))
+    assert call(arr(a), out=out) is out
+    assert out.to_numpy().tobytes() == expected.tobytes()
+    wide = pyst.zeros((4, 2))
+    assert call(arr(a), out=wide[:, 1]) is not None
+    assert wide.to_numpy()[:, 1].tobytes() == expected.tobytes()
+    kept = pyst.zeros((4, 1, 1))
+    assert call(arr(a), keepdims=True, out=kept) is kept
+    # out overlapping the input: the first column of the input's first row of matrices.
+    y = arr(a.copy())
+    target = y[:, 0, 0]
+    call(y, out=target)
+    assert y.to_numpy()[:, 0, 0].tobytes() == expected.tobytes()
+    with pytest.raises(ValueError, match=f"^{function}: out must have the result's shape"):
+        call(arr(a), out=pyst.zeros((3,)))
+    with pytest.raises(ValueError, match="dtype float32"):
+        call(arr(a), out=pyst.zeros((4,), dtype=pyst.float32))
+    with pytest.raises(TypeError, match=f"^{function}: out is not supported for a sparse"):
+        sparse = pyst.sparse.from_dense(arr(a[0]))
+        if function == "vector_norm":
+            L.vector_norm(sparse, out=pyst.zeros((1,)))
+        else:
+            L.matrix_norm(sparse, out=pyst.zeros((1,)))

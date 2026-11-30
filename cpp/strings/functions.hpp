@@ -19,8 +19,13 @@
 
 namespace pyst::strings {
 
-/** Length of every string in code points, or in bytes when `bytes` is set (int64). */
-NDArray length(const NDArray& x, bool bytes);
+/**
+ * Length of every string in code points, or in bytes when `bytes` is set (int64), written into
+ * `out` when given (and out returned).
+ *
+ * @throws ValueError when `out` does not have the result's shape and dtype.
+ */
+NDArray length(const NDArray& x, bool bytes, const NDArray* out);
 
 /** The case mappings of lower and upper. */
 enum class CaseMap { Lower, Upper, Fold };
@@ -52,9 +57,13 @@ enum class Search { Contains, StartsWith, EndsWith, Count, Find, FindLast };
 /**
  * A search of pattern `args[1]` in text `args[0]`, broadcast together. Contains, StartsWith and
  * EndsWith give bool; Count the number of non-overlapping occurrences; Find and FindLast the
- * code-point position of the first or last occurrence, or -1 (int64).
+ * code-point position of the first or last occurrence, or -1 (int64). The result is written into
+ * `out` when given (and out returned).
+ *
+ * @throws ValueError naming `name` when the arguments do not broadcast, or when `out` does not
+ *         have the result's shape and dtype.
  */
-NDArray search(const std::vector<NDArray>& args, Search kind, const char* name);
+NDArray search(const std::vector<NDArray>& args, Search kind, const NDArray* out, const char* name);
 
 /** Replace `args[1]` by `args[2]` in `args[0]`, at most `limit` times when limit >= 0. */
 NDArray replace(const std::vector<NDArray>& args, std::int64_t limit);

@@ -28,14 +28,15 @@ int quantile_method(std::string_view method, const char* function);
  * extent 1 in place of each reduced axis when `keepdims`). With `weights` (definition 1 only, of
  * x's shape) the quantile is the smallest value whose cumulative weight reaches p times the total.
  * A row with nan gives nan under NanPolicy::Propagate; nan is skipped under Omit, and an empty
- * row gives nan.
+ * row gives nan. With `out` the result is written into it (any memory, also an input's) and out
+ * is returned; out is left untouched when an error is raised.
  *
  * @pre `x` is real, every p is in [0, 1], and `weights` fits as described.
- * @throws ValueError naming `function` when the reduced axes are empty, or when a row holds nan
- *         under NanPolicy::Raise.
+ * @throws ValueError naming `function` when the reduced axes are empty, when a row holds nan
+ *         under NanPolicy::Raise, or when `out` does not have the result's shape and dtype.
  */
 NDArray quantile(const NDArray& x, std::span<const double> ps, const Shape& q_shape,
                  std::span<const int> axes, int type, const NDArray* weights, bool keepdims,
-                 NanPolicy nan, const char* function);
+                 NanPolicy nan, const NDArray* out, const char* function);
 
 } // namespace pyst

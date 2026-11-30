@@ -213,6 +213,32 @@ def test_public_functions_have_signatures():
     assert not missing, f"functions without a text signature: {missing}"
 
 
+# Functions of pyst.strings whose results are numbers or bools; the others give strings.
+STRINGS_NUMERIC = {"length", "contains", "starts_with", "ends_with", "count", "find"}
+
+
+def test_out_follows_the_kind_of_function():
+    """Element-wise functions, reductions and cumulative operations take out=, except those with
+    string results (conventions section 7). A reduction is recognized by keepdims."""
+    import inspect
+
+    wrong = []
+    for path, f in public_functions():
+        parameters = inspect.signature(f).parameters
+        name = path.rsplit(".", 1)[1]
+        if path.startswith("pystat.strings."):
+            wanted = name in STRINGS_NUMERIC
+        elif path.startswith("pystat.special."):
+            wanted = True
+        elif "keepdims" in parameters or name.startswith("cum"):
+            wanted = True
+        else:
+            continue
+        if ("out" in parameters) != wanted:
+            wrong.append(f"{path} {'needs' if wanted else 'must not take'} out=")
+    assert not wrong, wrong
+
+
 def test_call_errors_name_the_function():
     import inspect
 

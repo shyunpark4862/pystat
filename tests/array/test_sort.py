@@ -142,6 +142,48 @@ def test_quantile_shapes_and_policies():
     assert pyst.median(pyst.array([1.0, 2.0, 3.0]), weights=w) == 3.0
 
 
+@pytest.mark.parametrize("function", ["quantile", "median"])
+def test_quantile_and_median_out(function):
+    a = np.random.default_rng(3).standard_normal((5, 7))
+
+    def call(x, **options):
+        if function == "quantile":
+            return pyst.quantile(x, pyst.array([0.25, 0.75]), method="hazen", **options)
+        return pyst.median(x, **options)
+
+    expected = call(pyst.asarray(a), axis=0).to_numpy()
+    shape = expected.shape
+    out = pyst.zeros(shape)
+    assert call(pyst.asarray(a), axis=0, out=out) is out
+    assert out.to_numpy().tobytes() == expected.tobytes()
+    # A strided out: every other column of a wider array.
+    wide = pyst.zeros((*shape[:-1], 2 * shape[-1]))
+    strided = wide[..., ::2]
+    assert call(pyst.asarray(a), axis=0, out=strided) is strided
+    assert wide.to_numpy()[..., ::2].tobytes() == expected.tobytes()
+    assert not wide.to_numpy()[..., 1::2].any()
+    # out overlapping the input gives the result of a separate array.
+    y = pyst.asarray(a.copy())
+    target = y[0] if function == "median" else y[0:2]
+    call(y, axis=0, out=target)
+    assert y.to_numpy()[: len(expected) if expected.ndim == 2 else 1].tobytes() == (
+        expected.tobytes()
+    )
+    # Shape, dtype and type errors; an error leaves out untouched.
+    with pytest.raises(ValueError, match=r"\(shape \((2,)?\)\), got shape \(1,\)"):
+        call(pyst.asarray(a), out=pyst.zeros(1))
+    with pytest.raises(ValueError, match="got shape .* and dtype float32"):
+        call(pyst.asarray(a), axis=0, out=pyst.zeros(shape, dtype=pyst.float32))
+    with pytest.raises(TypeError, match="out must be a pystat.ndarray"):
+        call(pyst.asarray(a), axis=0, out=np.zeros(shape))
+    kept = pyst.full(shape, 7.0)
+    with_nan = a.copy()
+    with_nan[0, 0] = np.nan
+    with pytest.raises(ValueError, match="nan"):
+        call(pyst.asarray(with_nan), axis=0, nan="raise", out=kept)
+    assert kept.to_numpy().tolist() == np.full(shape, 7.0).tolist()
+
+
 def test_isclose_is_symmetric():
     a, b = pyst.array([1.0, 100.0]), pyst.array([1.0 + 1e-10, 101.0])
     assert values(pyst.isclose(a, b)) == values(pyst.isclose(b, a)) == [True, False]

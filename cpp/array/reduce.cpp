@@ -131,14 +131,6 @@ DType real_dtype(DType d) {
     return d;
 }
 
-/** Write a contiguous result into a possibly strided `out`. */
-NDArray deliver(const NDArray& contiguous, NDArray target) {
-    if (target.buffer() != contiguous.buffer()) {
-        copy_into(contiguous, target);
-    }
-    return target;
-}
-
 /** True when some element of `x` is nan. */
 bool has_nan(const NDArray& x) {
     return detail::any_element(x, [](auto v) { return detail::is_nan(v); });

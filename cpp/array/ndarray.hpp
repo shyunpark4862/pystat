@@ -159,6 +159,22 @@ void require_writeable(const NDArray& a, const char* function, bool out = false)
 NDArray prepare_out(const Shape& shape, DType dtype, const NDArray* out, const char* function);
 
 /**
+ * The C-contiguous array a kernel fills with a result of `shape` and `dtype`: `out` itself
+ * (checked as by prepare_out) when it is C-contiguous, otherwise a new array, which deliver then
+ * copies into `out`. Without `out`, a new array.
+ *
+ * @pre `out` does not share memory with an input that the kernel reads after writing.
+ * @throws ValueError naming `function` when `out` does not qualify.
+ */
+NDArray contiguous_out(const Shape& shape, DType dtype, const NDArray* out, const char* function);
+
+/**
+ * `target` holding `result` (same shape and dtype): a copy unless `result` already lives in
+ * target's buffer, as it does when a kernel wrote into target directly.
+ */
+NDArray deliver(const NDArray& result, NDArray target);
+
+/**
  * True when every element at `data` with `shape` and byte `strides` starts at a multiple of
  * `itemsize` (a power of two): the address and the stride of every axis longer than 1 are.
  * Without elements nothing is read, which counts as aligned.

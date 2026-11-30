@@ -112,6 +112,18 @@ NDArray prepare_out(const Shape& shape, DType dtype, const NDArray* out, const c
     return *out;
 }
 
+NDArray contiguous_out(const Shape& shape, DType dtype, const NDArray* out, const char* function) {
+    NDArray target = prepare_out(shape, dtype, out, function);
+    return target.c_contiguous() ? target : NDArray::allocate(dtype, shape);
+}
+
+NDArray deliver(const NDArray& result, NDArray target) {
+    if (target.buffer() != result.buffer()) {
+        copy_into(result, target);
+    }
+    return target;
+}
+
 Shape contiguous_strides(const Shape& shape, std::int64_t itemsize) {
     Shape strides(shape.size());
     // An empty array addresses no element, so its strides need not reach past the first one;

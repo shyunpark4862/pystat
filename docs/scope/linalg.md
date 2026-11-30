@@ -53,8 +53,8 @@ labels of its input, so `Frames` is `no` throughout and a frame is converted wit
 | `multi_dot(*arrays)` | exclude | Choosing the cheapest order of a matrix chain matters only for long chains of very unequal shapes; written explicitly with `@` or through `einsum` | S | — | no |
 | `companion(p)`, `vander(x)` | exclude | Polynomial matrices are built in `pyst.poly`, where polynomial roots and fits are computed; `eig` provides the eigenvalues of a companion matrix | S | — | no |
 | `hilbert`, `pascal`, `hadamard`, `leslie`, other named test matrices | exclude | Test and teaching matrices with little use in data analysis; tests build them themselves | S | — | no |
-| `vector_norm(x, *, ord=2, axis=None, keepdims=False)` | include | Vector p-norms (1, 2, inf, general p); convergence tests, distances, normalization | S | — | no |
-| `matrix_norm(a, *, ord="fro", keepdims=False)` | include | Frobenius, induced 1-, 2- and inf-norms and the nuclear norm; error measures, regularization and convergence tests. The 2- and nuclear norms are a thin layer over singular values | S | `svd` | no |
+| `vector_norm(x, *, ord=2, axis=None, keepdims=False, out=None)` | include | Vector p-norms (1, 2, inf, general p); convergence tests, distances, normalization | S | — | no |
+| `matrix_norm(a, *, ord="fro", keepdims=False, out=None)` | include | Frobenius, induced 1-, 2- and inf-norms and the nuclear norm; error measures, regularization and convergence tests. The 2- and nuclear norms are a thin layer over singular values | S | `svd` | no |
 | `norm(x, *, ord, axis)` | exclude | One function for vector and matrix norms would infer which norm from `axis` and give `ord` two meanings; the two norms are separate mathematical features with different `ord` values | S | — | no |
 | `cond(a, *, ord=2, estimate=None)` | include | Condition number: exact (2-norm from singular values) or an O(n²) 1-norm estimate after LU for large matrices; diagnoses collinearity in regression and decides when `ConditioningWarning` is due | S | `svd`, `lu` | no |
 | `det(a)` | include | Determinant from LU; change of variables, characteristic tests, small closed-form problems | S | `lu` | no |

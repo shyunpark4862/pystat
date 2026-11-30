@@ -55,6 +55,45 @@ def test_search_functions():
     assert values(S.starts_with(x, pyst.array(["ba", "다"]))) == [True, False]
 
 
+NUMERIC_RESULTS = [
+    ("length", lambda x, **o: S.length(x, **o), pyst.int64),
+    ("length", lambda x, **o: S.length(x, unit="bytes", **o), pyst.int64),
+    ("contains", lambda x, **o: S.contains(x, "e", **o), pyst.bool),
+    ("starts_with", lambda x, **o: S.starts_with(x, "th", **o), pyst.bool),
+    ("starts_with", lambda x, **o: S.starts_with(x, "München", **o), pyst.bool),
+    ("ends_with", lambda x, **o: S.ends_with(x, "end ", **o), pyst.bool),
+    ("ends_with", lambda x, **o: S.ends_with(x, pyst.array(["x"]), **o), pyst.bool),
+    ("count", lambda x, **o: S.count(x, "a", **o), pyst.int64),
+    ("find", lambda x, **o: S.find(x, "ß", **o), pyst.int64),
+    ("find", lambda x, **o: S.find(x, "a", from_end=True, **o), pyst.int64),
+]
+
+
+@pytest.mark.parametrize("case", NUMERIC_RESULTS, ids=[c[0] for c in NUMERIC_RESULTS])
+def test_numeric_results_take_out(case):
+    name, call, dtype = case
+    # More elements than one parallel block, so that several blocks write into out.
+    x = pyst.array(corpus(5000))
+    expected = call(x).to_numpy()
+    out = pyst.zeros((5000,), dtype=dtype)
+    assert call(x, out=out) is out
+    assert out.to_numpy().tobytes() == expected.tobytes()
+    wide = pyst.zeros((2, 5000), dtype=dtype)
+    column = wide.T[:, 1]
+    assert call(x, out=column) is column
+    assert wide.to_numpy()[1].tobytes() == expected.tobytes() and not wide.to_numpy()[0].any()
+    # The inputs are strings and out is numeric, so an out never shares memory with an input.
+    with pytest.raises(ValueError, match=f"^{name}: out must have the result's shape and dtype"):
+        call(x, out=pyst.zeros((4999,), dtype=dtype))
+    other = pyst.int32 if dtype == pyst.int64 else pyst.uint8
+    with pytest.raises(ValueError, match=f"^{name}: out must .* got shape \\(5000,\\) and dtype"):
+        call(x, out=pyst.zeros((5000,), dtype=other))
+    with pytest.raises(TypeError, match=f"^{name}: out must be a pystat.ndarray"):
+        call(x, out=[0] * 5000)
+    with pytest.raises(ValueError, match="read-only|not writeable"):
+        call(x, out=pyst.broadcast_to(pyst.zeros((1,), dtype=dtype), (5000,)))
+
+
 def test_replace_slice_concat():
     x = pyst.array(["a-b-c"])
     assert values(S.replace(x, "-", "+")) == ["a+b+c"]
@@ -150,9 +189,12 @@ def test_kernels_read_strings_assigned_while_they_run():
     worker = threading.Thread(target=assign)
     worker.start()
     try:
-        while worker.is_alive():
+        # At least one pass, also when the worker finishes before this thread runs again.
+        while True:
             lengths = S.length(x)
             S.upper(x)
+            if not worker.is_alive():
+                break
     finally:
         stop.set()
         worker.join()

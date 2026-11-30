@@ -74,20 +74,23 @@ inline StringElement keep_substring(StringAppender& app, std::int64_t b, const S
     return app.commit(b, length);
 }
 
-/** Values of type T from `f(i)`, in blocks. */
+/** Fill the C-contiguous `target` (of T) with `f(i)`, in blocks. */
 template <class T, class F>
-NDArray values_of(const Shape& shape, DType dtype, F&& f, std::int64_t serial = kSerialElements) {
-    NDArray out = NDArray::allocate(dtype, shape);
-    auto* o = reinterpret_cast<T*>(out.data());
+void values_of(const NDArray& target, F&& f, std::int64_t serial = kSerialElements) {
+    auto* o = reinterpret_cast<T*>(target.data());
     parallel_blocks(
-        out.size(), kValueBlock,
+        target.size(), kValueBlock,
         [&](std::int64_t, std::int64_t begin, std::int64_t end) {
             for (std::int64_t i = begin; i < end; ++i) {
                 o[i] = f(i);
             }
         },
         serial);
-    return out;
+}
+
+/** The result of a kernel that filled `target`, from contiguous_out(..., out, ...). */
+NDArray delivered(const NDArray& target, const NDArray* out) {
+    return out == nullptr ? target : deliver(target, *out);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -339,18 +342,19 @@ inline std::size_t byte_of(const char* s, std::size_t n, std::size_t k) {
 
 // ---------------------------------------------------------------------------------------------
 
-NDArray length(const NDArray& x, bool bytes) {
+NDArray length(const NDArray& x, bool bytes, const NDArray* out) {
     Column col(x);
     const StringElement* e = col.elements();
+    NDArray target = contiguous_out(x.shape(), DType::Int64, out, "length");
     if (bytes) {
-        return values_of<std::int64_t>(
-            x.shape(), DType::Int64,
-            [e](std::int64_t i) { return static_cast<std::int64_t>(e[i].length); }, kSerialCheap);
+        values_of<std::int64_t>(
+            target, [e](std::int64_t i) { return static_cast<std::int64_t>(e[i].length); },
+            kSerialCheap);
+        return delivered(target, out);
     }
-    NDArray out = NDArray::allocate(DType::Int64, x.shape());
-    auto* o = reinterpret_cast<std::int64_t*>(out.data());
+    auto* o = reinterpret_cast<std::int64_t*>(target.data());
     parallel_blocks(
-        out.size(), kValueBlock, [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+        target.size(), kValueBlock, [&](std::int64_t, std::int64_t begin, std::int64_t end) {
             // Every element as if inline, without branches, noting the long ones; then the long
             // ones from the heap. Mixed lengths would otherwise mispredict a branch per element.
             std::uint32_t longs[kValueBlock];
@@ -368,7 +372,7 @@ NDArray length(const NDArray& x, bool bytes) {
                 o[i] = static_cast<std::int64_t>(count_code_points(col.bytes(e[i]), e[i].length));
             }
         });
-    return out;
+    return delivered(target, out);
 }
 
 NDArray change_case(const NDArray& x, CaseMap map) {
@@ -549,11 +553,8 @@ inline std::size_t find_in(const Finder& f, const StringElement& e, const char* 
     return e.length <= kInlineBytes ? f.find_inline(s, e.length, from) : f.find(s, e.length, from);
 }
 
-} // namespace
-
-NDArray search(const std::vector<NDArray>& args, Search kind, const char* name) {
-    Shape shape;
-    std::vector<Column> cols = broadcast_columns(args, shape, name);
+/** Fill `target` with the search `kind` of pattern `cols[1]` in text `cols[0]`. */
+void search_into(const std::vector<Column>& cols, Search kind, const NDArray& target) {
     const Column& text = cols[0];
     const Column& pattern = cols[1];
     // One pattern for every element is prepared once.
@@ -575,7 +576,7 @@ NDArray search(const std::vector<NDArray>& args, Search kind, const char* name) 
             std::memcpy(&want, fixed_text.data(), m);
             std::uint32_t mask = m == 4 ? 0xFFFFFFFFu : (std::uint32_t{1} << (8 * m)) - 1;
             return values_of<bool>(
-                shape, DType::Bool,
+                target,
                 [&](std::int64_t i) {
                     const StringElement& e = text[i];
                     std::uint32_t head;
@@ -584,7 +585,7 @@ NDArray search(const std::vector<NDArray>& args, Search kind, const char* name) 
                 },
                 kSerialCheap);
         }
-        return values_of<bool>(shape, DType::Bool, [&](std::int64_t i) {
+        return values_of<bool>(target, [&](std::int64_t i) {
             std::string_view p = pattern_at(i);
             const StringElement& e = text[i];
             return e.length >= p.size() && std::memcmp(text.bytes(e), p.data(), p.size()) == 0;
@@ -597,7 +598,7 @@ NDArray search(const std::vector<NDArray>& args, Search kind, const char* name) 
             std::size_t m = fixed_text.size();
             std::uint64_t want = 0;
             std::memcpy(&want, fixed_text.data(), m);
-            return values_of<bool>(shape, DType::Bool, [&, m, want](std::int64_t i) {
+            return values_of<bool>(target, [&, m, want](std::int64_t i) {
                 const StringElement& e = text[i];
                 if (e.length < m || m == 0) {
                     return m == 0;
@@ -613,14 +614,14 @@ NDArray search(const std::vector<NDArray>& args, Search kind, const char* name) 
                 return low_bytes(last, m) == want;
             });
         }
-        return values_of<bool>(shape, DType::Bool, [&](std::int64_t i) {
+        return values_of<bool>(target, [&](std::int64_t i) {
             std::string_view p = pattern_at(i);
             const StringElement& e = text[i];
             return e.length >= p.size() &&
                    std::memcmp(text.bytes(e) + e.length - p.size(), p.data(), p.size()) == 0;
         });
     case Search::Contains:
-        return values_of<bool>(shape, DType::Bool, [&](std::int64_t i) {
+        return values_of<bool>(target, [&](std::int64_t i) {
             const StringElement& e = text[i];
             const char* s = text.bytes(e);
             if (fixed) {
@@ -629,7 +630,7 @@ NDArray search(const std::vector<NDArray>& args, Search kind, const char* name) 
             return find_in(Finder(pattern_at(i)), e, s) != kNotFound;
         });
     case Search::Count:
-        return values_of<std::int64_t>(shape, DType::Int64, [&](std::int64_t i) {
+        return values_of<std::int64_t>(target, [&](std::int64_t i) {
             const StringElement& e = text[i];
             const char* s = text.bytes(e);
             auto run = [&](const Finder& f) {
@@ -654,7 +655,7 @@ NDArray search(const std::vector<NDArray>& args, Search kind, const char* name) 
         break;
     }
     bool last = kind == Search::FindLast;
-    return values_of<std::int64_t>(shape, DType::Int64, [&](std::int64_t i) {
+    return values_of<std::int64_t>(target, [&](std::int64_t i) {
         const StringElement& e = text[i];
         const char* s = text.bytes(e);
         auto run = [&](const Finder& f) {
@@ -664,6 +665,18 @@ NDArray search(const std::vector<NDArray>& args, Search kind, const char* name) 
         };
         return fixed ? run(*fixed) : run(Finder(pattern_at(i)));
     });
+}
+
+} // namespace
+
+NDArray search(const std::vector<NDArray>& args, Search kind, const NDArray* out,
+               const char* name) {
+    Shape shape;
+    std::vector<Column> cols = broadcast_columns(args, shape, name);
+    bool counts = kind == Search::Count || kind == Search::Find || kind == Search::FindLast;
+    NDArray target = contiguous_out(shape, counts ? DType::Int64 : DType::Bool, out, name);
+    search_into(cols, kind, target);
+    return delivered(target, out);
 }
 
 NDArray replace(const std::vector<NDArray>& args, std::int64_t limit) {

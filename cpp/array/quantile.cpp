@@ -226,7 +226,7 @@ int quantile_method(std::string_view method, const char* function) {
 
 NDArray quantile(const NDArray& x, std::span<const double> ps, const Shape& q_shape,
                  std::span<const int> axes, int type, const NDArray* weights, bool keepdims,
-                 NanPolicy nan, const char* function) {
+                 NanPolicy nan, const NDArray* out, const char* function) {
     std::vector<int> order;
     Shape kept, out_shape;
     for (int d = 0; d < x.ndim(); ++d) {
@@ -240,6 +240,12 @@ NDArray quantile(const NDArray& x, std::span<const double> ps, const Shape& q_sh
     for (int d : axes) {
         order.push_back(d);
     }
+    // Layout: q's shape first, then the kept (or kept-with-ones) shape. An out is checked before
+    // any work and written only after every row succeeded.
+    const Shape& tail = keepdims ? out_shape : kept;
+    Shape shape = q_shape;
+    shape.insert(shape.end(), tail.begin(), tail.end());
+    NDArray target = contiguous_out(shape, DType::Float64, out, function);
     WarningFlags ignored;
     NDArray moved = cast(x.transposed(order), DType::Float64, ignored);
     std::int64_t rows = shape_size(kept, function);
@@ -297,19 +303,16 @@ NDArray quantile(const NDArray& x, std::span<const double> ps, const Shape& q_sh
             }
         }
     });
-    // Layout: q's shape first, then the kept (or kept-with-ones) shape.
-    const Shape& tail = keepdims ? out_shape : kept;
-    Shape shape = q_shape;
-    shape.insert(shape.end(), tail.begin(), tail.end());
-    NDArray out = NDArray::allocate(DType::Float64, shape);
-    auto* o = reinterpret_cast<double*>(out.data());
+    // The values of x and the weights were copied to float64 rows above, so writing into an
+    // out that overlaps them is safe.
+    auto* o = reinterpret_cast<double*>(target.data());
     for (std::size_t k = 0; k < nq; ++k) {
         for (std::int64_t row = 0; row < rows; ++row) {
             o[static_cast<std::int64_t>(k) * rows + row] =
                 results[static_cast<std::size_t>(row) * nq + k];
         }
     }
-    return out;
+    return out == nullptr ? target : deliver(target, *out);
 }
 
 } // namespace pyst

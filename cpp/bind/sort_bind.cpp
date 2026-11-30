@@ -58,7 +58,7 @@ std::vector<double> float64_values(const NDArray& a) {
 
 /** quantile under the name `name` (median calls it with q = 0.5). */
 nb::object quantile_impl(nb::handle x, nb::handle q, nb::handle axis, nb::handle method_value,
-                         nb::handle weights, nb::handle keepdims, nb::handle nan,
+                         nb::handle weights, nb::handle keepdims, nb::handle nan, nb::handle out,
                          const char* name) {
     const NDArray& a = real_arg(x, name);
     if (!PyUnicode_Check(method_value.ptr())) {
@@ -104,11 +104,13 @@ nb::object quantile_impl(nb::handle x, nb::handle q, nb::handle axis, nb::handle
                                                  "weight per element of x");
         }
     }
-    NDArray out = maybe_without_gil(a.size(), [&] {
+    const NDArray* o = out_arg(out, name);
+    NDArray r = maybe_without_gil(a.size(), [&] {
         return quantile(a, ps, q_shape, axes, type, weights.is_none() ? nullptr : &wa, keep, policy,
-                        name);
+                        o, name);
     });
-    return result_object(std::move(out));
+    // A call with out returns out itself.
+    return o != nullptr ? nb::borrow(out) : result_object(std::move(r));
 }
 
 /**
@@ -504,24 +506,25 @@ void bind_sort(nb::module_& m) {
     def(
         m, "quantile",
         [](nb::handle x, nb::handle q, nb::handle axis, nb::handle method, nb::handle weights,
-           nb::handle keepdims, nb::handle nan) -> nb::object {
-            return quantile_impl(x, q, axis, method, weights, keepdims, nan, "quantile");
+           nb::handle keepdims, nb::handle nan, nb::handle out) -> nb::object {
+            return quantile_impl(x, q, axis, method, weights, keepdims, nan, out, "quantile");
         },
         nb::arg("x"), nb::arg("q"), nb::kw_only(), nb::arg("axis") = nb::none(),
         nb::arg("method") = "linear", nb::arg("weights") = nb::none(), nb::arg("keepdims") = false,
-        nb::arg("nan") = "propagate",
+        nb::arg("nan") = "propagate", nb::arg("out") = nb::none(),
         "Sample quantiles at probabilities q by one of the nine standard definitions; the "
         "result's leading axes follow q.");
 
     def(
         m, "median",
-        [](nb::handle x, nb::handle axis, nb::handle weights, nb::handle keepdims, nb::handle nan) {
+        [](nb::handle x, nb::handle axis, nb::handle weights, nb::handle keepdims, nb::handle nan,
+           nb::handle out) {
             return quantile_impl(x, nb::float_(0.5), axis,
                                  nb::str(weights.is_none() ? "linear" : "inverted_cdf"), weights,
-                                 keepdims, nan, "median");
+                                 keepdims, nan, out, "median");
         },
         nb::arg("x"), nb::kw_only(), nb::arg("axis") = nb::none(), nb::arg("weights") = nb::none(),
-        nb::arg("keepdims") = false, nb::arg("nan") = "propagate",
+        nb::arg("keepdims") = false, nb::arg("nan") = "propagate", nb::arg("out") = nb::none(),
         "The middle value: the average of the two middle values for an even count; with weights, "
         "the smallest value whose cumulative weight reaches half.");
 
