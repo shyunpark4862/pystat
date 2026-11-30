@@ -654,6 +654,59 @@ struct ValuePolicy {
                     return r;
                 }
             }
+        } else if constexpr (std::is_integral_v<T>) {
+            if (s[0] == static_cast<std::int64_t>(sizeof(T))) {
+                // Integers have one extreme whatever the order of the comparisons: eight running
+                // extremes in a loop that vectorizes.
+                const T* q = reinterpret_cast<const T*>(p[0]);
+                T best = q[0];
+                std::int64_t i = 0;
+                if constexpr (std::is_same_v<T, std::int64_t>) {
+                    if (n >= 16) {
+                        // A comparison and a select per step: eight chains keep their latency
+                        // from limiting the loop.
+                        int64x2_t m[8];
+                        for (int k = 0; k < 8; ++k) {
+                            m[k] = vld1q_s64(q + 2 * k);
+                        }
+                        for (i = 16; i + 16 <= n; i += 16) {
+                            for (int k = 0; k < 8; ++k) {
+                                const int64x2_t v = vld1q_s64(q + i + 2 * k);
+                                m[k] = vbslq_s64(Max ? vcgtq_s64(v, m[k]) : vcltq_s64(v, m[k]), v,
+                                                 m[k]);
+                            }
+                        }
+                        for (int k = 0; k < 8; ++k) {
+                            for (int lane = 0; lane < 2; ++lane) {
+                                const std::int64_t v =
+                                    lane == 0 ? vgetq_lane_s64(m[k], 0) : vgetq_lane_s64(m[k], 1);
+                                best = Max ? std::max(best, v) : std::min(best, v);
+                            }
+                        }
+                    }
+                } else if constexpr (std::is_same_v<T, std::int32_t>) {
+                    if (n >= 16) {
+                        int32x4_t m[4];
+                        for (int k = 0; k < 4; ++k) {
+                            m[k] = vld1q_s32(q + 4 * k);
+                        }
+                        for (i = 16; i + 16 <= n; i += 16) {
+                            for (int k = 0; k < 4; ++k) {
+                                const int32x4_t v = vld1q_s32(q + i + 4 * k);
+                                m[k] = Max ? vmaxq_s32(m[k], v) : vminq_s32(m[k], v);
+                            }
+                        }
+                        const int32x4_t all =
+                            Max ? vmaxq_s32(vmaxq_s32(m[0], m[1]), vmaxq_s32(m[2], m[3]))
+                                : vminq_s32(vminq_s32(m[0], m[1]), vminq_s32(m[2], m[3]));
+                        best = Max ? vmaxvq_s32(all) : vminvq_s32(all);
+                    }
+                }
+                for (; i < n; ++i) {
+                    best = Max ? std::max(best, q[i]) : std::min(best, q[i]);
+                }
+                return best;
+            }
         }
         return with_loader<T>(p[0], s[0], [&](auto at) {
             T best = at(0);
