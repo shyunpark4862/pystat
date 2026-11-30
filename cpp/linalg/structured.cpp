@@ -890,34 +890,43 @@ NDArray matrix_power(const NDArray& a_in, std::int64_t power, Conditioning& cond
     }
     visit_float(d, [&]<class T>() {
         for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
-            std::vector<T> result(static_cast<std::size_t>(n * n));
-            std::vector<T> square(static_cast<std::size_t>(n * n));
-            std::vector<T> tmp(static_cast<std::size_t>(n * n));
+            // Two buffers for the squares and one for the products, besides the output.
+            auto scratch = workspace<T, kTridiagonalSlot>(3 * n * n);
+            T* squares[2] = {scratch, scratch + n * n};
+            T* spare = scratch + 2 * n * n;
             for (std::int64_t t = lo; t < hi; ++t) {
-                // Repeated squaring: result = a^e from the binary digits of e, low to high.
-                std::fill(result.begin(), result.end(), T(0));
-                for (std::int64_t i = 0; i < n; ++i) {
-                    result[static_cast<std::size_t>(i * n + i)] = T(1);
-                }
-                const T* src = at<T>(base) + t * n * n;
-                square.assign(src, src + n * n);
-                bool first = true;
+                // Repeated squaring: a^e from the binary digits of e, low to high. The product
+                // so far lives in the output or in `spare`, the current square in the input or
+                // in one of `squares`.
+                T* o = at<T>(out) + t * n * n;
+                const T* square = at<T>(base) + t * n * n;
+                T* result = nullptr;
+                int next = 0;
                 for (std::uint64_t k = e; k > 0; k >>= 1) {
                     if ((k & 1) != 0) {
-                        if (first) {
-                            result = square;
-                            first = false;
+                        if (result == nullptr) {
+                            std::copy(square, square + n * n, o);
+                            result = o;
                         } else {
-                            gemm_plain<T>(n, result.data(), square.data(), tmp.data());
-                            result.swap(tmp);
+                            T* to = result == o ? spare : o;
+                            gemm_plain<T>(n, result, square, to);
+                            result = to;
                         }
                     }
                     if (k > 1) {
-                        gemm_plain<T>(n, square.data(), square.data(), tmp.data());
-                        square.swap(tmp);
+                        gemm_plain<T>(n, square, square, squares[next]);
+                        square = squares[next];
+                        next ^= 1;
                     }
                 }
-                std::copy(result.begin(), result.end(), at<T>(out) + t * n * n);
+                if (result == nullptr) {
+                    std::fill(o, o + n * n, T(0));
+                    for (std::int64_t i = 0; i < n; ++i) {
+                        o[i * n + i] = T(1);
+                    }
+                } else if (result != o) {
+                    std::copy(result, result + n * n, o);
+                }
             }
         });
     });
