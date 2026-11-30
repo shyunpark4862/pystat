@@ -96,10 +96,13 @@ transforms and the algorithm of each kernel.
   stages are estimated slower than Bluestein's algorithm (a generic stage of radix p costs about
   p/4 radix-2 passes per point; Bluestein's two transforms of length m and five elementwise
   passes, in the units of the per-radix pass times below), becomes a cyclic convolution with the
-  chirp w_k = exp(−πi k²/n) (k² reduced modulo 2n exactly): three transforms of a length m ≥ 2n − 1 with
-  factors 2, 3 and 5 only, chosen by an estimated cost per radix pass (relative pass times
-  measured on the reference machine), with the power of two at or above 2n − 1 as the upper
-  bound. The transform of the conjugate chirp is part of the plan.
+  chirp w_k = exp(−πi k²/n) (k² reduced modulo 2n exactly): three transforms of a length m ≥ 2n − 1: below
+  2¹⁶ with factors 2, 3 and 5 only, chosen by an estimated cost per radix pass (relative pass
+  times measured on the reference machine), with the power of two at or above 2n − 1 as the
+  upper bound; from 2¹⁶ on, where the cost per point varies less with the factors than that
+  estimate says, the shortest length with factors 2, 3, 5 and 7 (1398101 points: 48 ms with
+  2799360 against 58 ms with 3·2²⁰ at one thread). Its elementwise passes over a single row run
+  in parallel ranges. The transform of the conjugate chirp is part of the plan.
 - **Accelerate.** vDSP's DFT (lengths f·2ᵏ) was measured and is slower than the kernels above
   (4096 points: 21.6 µs against 7.9 µs, double precision), so it is not used.
 
