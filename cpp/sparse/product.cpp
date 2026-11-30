@@ -131,14 +131,12 @@ void csc_times(const SparseMatrix& a, const C* v, const C* x, std::int64_t k, C*
         std::fill(y, y + size, C{});
         return;
     }
-    // Uninitialized storage, each block clears its own buffer in parallel. A single block
-    // accumulates into y itself: its sums start from +0.0, as y's would.
-    std::unique_ptr<std::byte[]> storage;
-    if (blocks > 1) {
-        storage =
-            std::make_unique<std::byte[]>(static_cast<std::size_t>(blocks * size) * sizeof(C));
-    }
-    C* buf = blocks > 1 ? reinterpret_cast<C*>(storage.get()) : y;
+    // Each block clears its own buffer in parallel; the buffers of several blocks live in a
+    // per-thread workspace reused from call to call, since a fresh allocation of large ones
+    // costs page faults. A single block accumulates into y itself: its sums start from +0.0,
+    // as y's would.
+    auto storage = workspace<C, kSparseSlots + 3>(blocks > 1 ? blocks * size : 0);
+    C* buf = blocks > 1 ? static_cast<C*>(storage) : y;
     parallel_for(blocks, [&](std::int64_t b) {
         C* r = buf + b * size;
         std::fill(r, r + size, C{});
