@@ -319,11 +319,22 @@ NDArray gather(const SparseMatrix& a, const NDArray& x, const char* function) {
     const std::int32_t* ix = a.idx();
     std::int64_t major_step = a.csr ? step[0] : step[1];
     std::int64_t minor_step = a.csr ? step[1] : step[0];
-    parallel_lines(a.major(), a.nnz(), [&](std::int64_t i) {
-        for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
-            std::memcpy(dst + t * item, src + i * major_step + ix[t] * minor_step,
-                        static_cast<std::size_t>(item));
-        }
+    // Elements of 1, 4, 8 or 16 bytes move as one word each (a copy of a run-time size is a
+    // library call per entry).
+    with_unit_word(item, [&]<class W>() {
+        parallel_lines(a.major(), a.nnz(), [&](std::int64_t i) {
+            const char* line = src + i * major_step;
+            for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
+                if constexpr (std::is_void_v<W>) {
+                    std::memcpy(dst + t * item, line + ix[t] * minor_step,
+                                static_cast<std::size_t>(item));
+                } else {
+                    W w;
+                    std::memcpy(&w, line + ix[t] * minor_step, sizeof(W));
+                    std::memcpy(dst + t * item, &w, sizeof(W));
+                }
+            }
+        });
     });
     return out;
 }
