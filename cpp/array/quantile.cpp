@@ -9,7 +9,9 @@
 #include "array/quantile.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <utility>
@@ -253,6 +255,45 @@ int quantile_method(std::string_view method, const char* function) {
 NDArray quantile(const NDArray& x, std::span<const double> ps, const Shape& q_shape,
                  std::span<const int> axes, int type, const NDArray* weights, bool keepdims,
                  NanPolicy nan, const NDArray* out, const char* function) {
+    // One quantile of a contiguous float64 array over all its axes, without the layout of rows:
+    // selected in place when long and without nan, on the stack when short.
+    if (weights == nullptr && out == nullptr && q_shape.empty() && ps.size() == 1 && !keepdims &&
+        x.dtype() == DType::Float64 && x.c_contiguous() && x.size() > 0 &&
+        std::cmp_equal(axes.size(), x.ndim())) {
+        const auto* q = reinterpret_cast<const double*>(x.data());
+        const std::int64_t n = x.size();
+        auto scalar = [](double value) {
+            NDArray r = NDArray::allocate(DType::Float64, {});
+            std::memcpy(r.data(), &value, sizeof(value));
+            return r;
+        };
+        if (n >= kSortRow) {
+            if (double value = 0; selected_quantiles(q, n, ps, type, &value)) {
+                return scalar(value);
+            }
+        } else {
+            std::array<double, kSortRow> s;
+            std::int64_t count = 0;
+            for (std::int64_t c = 0; c < n; ++c) {
+                s[static_cast<std::size_t>(count)] = q[c];
+                count += std::isnan(q[c]) ? 0 : 1;
+            }
+            const bool has_nan = count < n;
+            if (has_nan && nan == NanPolicy::Raise) {
+                throw ValueError(std::string(function) +
+                                 ": the input contains nan and nan=\"raise\"; use nan=\"omit\" "
+                                 "to skip nan values");
+            }
+            double value = std::numeric_limits<double>::quiet_NaN();
+            if (count > 0 && !(has_nan && nan == NanPolicy::Propagate)) {
+                sort_values(DType::Float64, s.data(), count, false);
+                value =
+                    sample_quantile([&](std::int64_t i) { return s[static_cast<std::size_t>(i)]; },
+                                    count, ps[0], type);
+            }
+            return scalar(value);
+        }
+    }
     std::vector<int> order;
     Shape kept, out_shape;
     for (int d = 0; d < x.ndim(); ++d) {

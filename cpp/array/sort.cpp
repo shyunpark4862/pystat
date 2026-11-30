@@ -860,10 +860,16 @@ void partition_typed(const T* data, std::int64_t n, std::int64_t k, Store&& stor
 }
 
 /** Below this many keys, ranks are selected among a copy of all of them. */
-constexpr std::int64_t kSelectDirect = 4096;
+constexpr std::int64_t kSelectDirect = 65536;
 
-/** Keys of the sample that brackets the ranks of a large selection. */
-constexpr std::int64_t kSelectSample = 4096;
+/**
+ * Keys of the sample that brackets the ranks of a large selection: few, as the sample is sorted
+ * on one thread, but more for the longest inputs, whose gathered keys a smaller sample leaves
+ * too many.
+ */
+constexpr std::int64_t kSelectSample = 1024;
+constexpr std::int64_t kSelectSampleLong = 4096;
+constexpr std::int64_t kSelectLong = std::int64_t{1} << 22;
 
 /** Keys read from an array, the one reader type of the nested selections. */
 template <class K>
@@ -872,15 +878,83 @@ struct KeysAt {
     K operator()(std::int64_t i) const { return keys[i]; }
 };
 
+/**
+ * The keys of the sorted ranks `ranks[0..count)` among the keys of positions [lo, hi) of `cur`,
+ * by quickselect between `cur` and `next`, which have the same positions. Each round splits the
+ * range around the median of a few of its keys into `next`: every key is written both to the end
+ * of the lower part and to the front of the upper part, and only one of the two advances, so the
+ * loop does not branch on the comparison, which the data make unpredictable. The search goes on
+ * in the parts that hold ranks, in the other buffer. A split with an empty lower part separates
+ * the keys equal to the pivot, which then finish their ranks. A range left after `depth` rounds,
+ * or a short one, is sorted, which bounds the time on unlucky data.
+ */
+template <class K>
+void select_split(K* cur, K* next, std::int64_t lo, std::int64_t hi, const std::int64_t* ranks,
+                  std::int64_t count, K* out, int depth) {
+    constexpr std::int64_t kShort = 32;
+    while (count > 0) {
+        if (hi - lo <= kShort || depth-- <= 0) {
+            std::sort(cur + lo, cur + hi);
+            for (std::int64_t q = 0; q < count; ++q) {
+                out[q] = cur[ranks[q]];
+            }
+            return;
+        }
+        // The median of 3, 9 or 15 keys at fixed positions, more for longer ranges.
+        const std::int64_t span = hi - lo;
+        const std::int64_t picks = span >= 4096 ? 15 : span >= 512 ? 9 : 3;
+        std::array<K, 15> sample;
+        for (std::int64_t j = 0; j < picks; ++j) {
+            sample[static_cast<std::size_t>(j)] = cur[lo + (2 * j + 1) * span / (2 * picks)];
+        }
+        std::sort(sample.begin(), sample.begin() + picks);
+        const K pivot = sample[static_cast<std::size_t>(picks / 2)];
+        auto split = [&](auto lower) {
+            std::int64_t low = lo, high = hi;
+            for (std::int64_t i = lo; i < hi; ++i) {
+                const K x = cur[i];
+                const bool in = lower(x);
+                next[low] = x;
+                next[high - 1] = x;
+                low += in;
+                high -= !in;
+            }
+            return low;
+        };
+        std::int64_t mid = split([pivot](K x) { return x < pivot; });
+        // Ranks below mid lie in the lower part.
+        std::int64_t below = 0;
+        while (below < count && ranks[below] < mid) {
+            ++below;
+        }
+        if (mid == lo) {
+            // The pivot is the smallest key: the keys equal to it come first.
+            mid = split([pivot](K x) { return x == pivot; });
+            while (below < count && ranks[below] < mid) {
+                out[below++] = pivot;
+            }
+            ranks += below;
+            out += below;
+            count -= below;
+            lo = mid;
+            std::swap(cur, next);
+            continue;
+        }
+        select_split(next, cur, lo, mid, ranks, below, out, depth);
+        ranks += below;
+        out += below;
+        count -= below;
+        lo = mid;
+        std::swap(cur, next);
+    }
+}
+
 /** The keys of the sorted, distinct ranks `ranks[0..count)` among the n keys `k`, reordered. */
 template <class K>
 void select_direct(K* k, std::int64_t n, const std::int64_t* ranks, std::int64_t count, K* out) {
-    std::int64_t from = 0;
-    for (std::int64_t q = 0; q < count; ++q) {
-        std::nth_element(k + from, k + ranks[q], k + n);
-        out[q] = k[ranks[q]];
-        from = ranks[q] + 1;
-    }
+    auto scratch = std::make_unique_for_overwrite<K[]>(static_cast<std::size_t>(n));
+    select_split(k, scratch.get(), 0, n, ranks, count, out,
+                 2 * std::bit_width(static_cast<std::uint64_t>(n)));
 }
 
 /**
@@ -920,9 +994,10 @@ bool select_ranks(KeyAt key_at, std::int64_t n, const std::int64_t* ranks, std::
     if (n <= kSelectDirect) {
         return all();
     }
-    const std::int64_t s = std::min<std::int64_t>(
-        kSelectSample, static_cast<std::int64_t>(std::cbrt(static_cast<double>(n)) *
-                                                 std::cbrt(static_cast<double>(n))));
+    const std::int64_t s =
+        std::min<std::int64_t>(n >= kSelectLong ? kSelectSampleLong : kSelectSample,
+                               static_cast<std::int64_t>(std::cbrt(static_cast<double>(n)) *
+                                                         std::cbrt(static_cast<double>(n))));
     std::vector<K> sample(static_cast<std::size_t>(s));
     for (std::int64_t i = 0; i < s; ++i) {
         sample[static_cast<std::size_t>(i)] = key_at(i * n / s + n / (2 * s));
@@ -938,7 +1013,7 @@ bool select_ranks(KeyAt key_at, std::int64_t n, const std::int64_t* ranks, std::
         std::int64_t lo, hi;     // sample positions
         std::int64_t first, end; // its ranks: [first, end) of `ranks`
     };
-    const auto margin = static_cast<std::int64_t>(3.0 * std::sqrt(static_cast<double>(s))) + 1;
+    const auto margin = static_cast<std::int64_t>(2.0 * std::sqrt(static_cast<double>(s))) + 1;
     std::vector<Bracket> brackets;
     for (std::int64_t q = 0; q < count; ++q) {
         const auto rs = static_cast<std::int64_t>(static_cast<double>(ranks[q]) *
@@ -958,7 +1033,7 @@ bool select_ranks(KeyAt key_at, std::int64_t n, const std::int64_t* ranks, std::
     }
     std::array<K, 4> low{}, high{};
     std::array<std::int64_t, 4> cap{};
-    const std::int64_t per = kBlockElements;
+    const std::int64_t per = kBlockElements / 4;
     const std::int64_t blocks = (n + per - 1) / per;
     std::array<std::int64_t, 5> offset{};
     for (std::size_t b = 0; b < nb; ++b) {

@@ -594,3 +594,22 @@ def test_sort_of_ordered_and_few_distinct_data(threads, n, dtype):
                 assert got.view(np.uint8).tolist() == want.view(np.uint8).tolist(), name
     finally:
         pyst.set_num_threads(before)
+
+
+@pytest.mark.parametrize("n", [5, 63, 64, 1000, 4097, 65535, 65537, 200001])
+@pytest.mark.parametrize("values", ["distinct", "few", "equal"])
+def test_quantiles_against_sorted_values(n, values):
+    # Lengths across the stack path, the direct selection and the sampled brackets; many equal
+    # keys exercise the split that separates the keys equal to the pivot.
+    g = np.random.default_rng(n)
+    if values == "distinct":
+        x = g.standard_normal(n)
+    elif values == "few":
+        x = g.integers(0, 5, n).astype(np.float64)
+    else:
+        x = np.full(n, 2.5)
+    q = np.array([0.0, 0.001, 0.3, 0.5, 0.77, 1.0])
+    expected = np.quantile(x, q, method="inverted_cdf")
+    ours = pyst.quantile(pyst.asarray(x), pyst.asarray(q), method="inverted_cdf")
+    np.testing.assert_array_equal(ours.to_numpy(), expected)
+    assert pyst.median(pyst.asarray(x)) == np.median(x)

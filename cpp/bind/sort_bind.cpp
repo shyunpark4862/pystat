@@ -57,30 +57,11 @@ std::vector<double> float64_values(const NDArray& a) {
     return {p, p + f.size()};
 }
 
-/** quantile under the name `name` (median calls it with q = 0.5). */
-nb::object quantile_impl(nb::handle x, nb::handle q, nb::handle axis, nb::handle method_value,
-                         nb::handle weights, nb::handle keepdims, nb::handle nan, nb::handle out,
-                         const char* name) {
-    const NDArray& a = real_arg(x, name);
-    if (!PyUnicode_Check(method_value.ptr())) {
-        throw TypeError(std::string(name) + ": expected a str for 'method', got " +
-                        type_of(method_value) + "; pass a method name such as method=\"linear\"");
-    }
-    int type = quantile_method(nb::cast<std::string>(method_value), name);
-    std::vector<double> ps;
-    Shape q_shape;
-    if (const NDArray* qa = array_ptr(q)) {
-        ps = float64_values(*qa);
-        q_shape = qa->shape();
-    } else {
-        ps.push_back(float_arg(q, name, "q"));
-    }
-    for (double p : ps) {
-        if (!(p >= 0.0 && p <= 1.0)) {
-            throw ValueError(std::string(name) + ": q must be in [0, 1]; give probabilities, for "
-                                                 "example q=0.25 for the first quartile");
-        }
-    }
+/** quantile or median (`name`) at the probabilities `ps`, shaped `q_shape`, by definition `type`.
+ */
+nb::object quantile_run(const NDArray& a, std::span<const double> ps, const Shape& q_shape,
+                        int type, nb::handle axis, nb::handle weights, nb::handle keepdims,
+                        nb::handle nan, nb::handle out, const char* name) {
     bool keep = bool_arg(keepdims, name, "keepdims");
     std::vector<int> axes;
     if (!axis.is_none()) {
@@ -112,6 +93,33 @@ nb::object quantile_impl(nb::handle x, nb::handle q, nb::handle axis, nb::handle
     });
     // A call with out returns out itself.
     return o != nullptr ? nb::borrow(out) : result_object(std::move(r));
+}
+
+/** quantile: its probabilities and method read, then quantile_run. */
+nb::object quantile_impl(nb::handle x, nb::handle q, nb::handle axis, nb::handle method_value,
+                         nb::handle weights, nb::handle keepdims, nb::handle nan, nb::handle out,
+                         const char* name) {
+    const NDArray& a = real_arg(x, name);
+    if (!PyUnicode_Check(method_value.ptr())) {
+        throw TypeError(std::string(name) + ": expected a str for 'method', got " +
+                        type_of(method_value) + "; pass a method name such as method=\"linear\"");
+    }
+    int type = quantile_method(nb::cast<std::string>(method_value), name);
+    std::vector<double> ps;
+    Shape q_shape;
+    if (const NDArray* qa = array_ptr(q)) {
+        ps = float64_values(*qa);
+        q_shape = qa->shape();
+    } else {
+        ps.push_back(float_arg(q, name, "q"));
+    }
+    for (double p : ps) {
+        if (!(p >= 0.0 && p <= 1.0)) {
+            throw ValueError(std::string(name) + ": q must be in [0, 1]; give probabilities, for "
+                                                 "example q=0.25 for the first quartile");
+        }
+    }
+    return quantile_run(a, ps, q_shape, type, axis, weights, keepdims, nan, out, name);
 }
 
 /**
@@ -554,9 +562,10 @@ void bind_sort(nb::module_& m) {
         m, "median",
         [](nb::handle x, nb::handle axis, nb::handle weights, nb::handle keepdims, nb::handle nan,
            nb::handle out) {
-            return quantile_impl(x, nb::float_(0.5), axis,
-                                 nb::str(weights.is_none() ? "linear" : "inverted_cdf"), weights,
-                                 keepdims, nan, out, "median");
+            // The definitions "linear" (7) and "inverted_cdf" (1) of quantile.
+            constexpr double half[] = {0.5};
+            return quantile_run(real_arg(x, "median"), half, Shape{}, weights.is_none() ? 7 : 1,
+                                axis, weights, keepdims, nan, out, "median");
         },
         nb::arg("x"), nb::kw_only(), nb::arg("axis") = nb::none(), nb::arg("weights") = nb::none(),
         nb::arg("keepdims") = false, nb::arg("nan") = "propagate", nb::arg("out") = nb::none(),
