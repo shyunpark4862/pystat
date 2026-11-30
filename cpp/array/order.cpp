@@ -704,8 +704,8 @@ Unique unique_along(const NDArray& x, int axis, bool first_order, bool inverse) 
 
 NDArray set_union(const NDArray& a, const NDArray& b) {
     if (a.dtype() == DType::String && b.dtype() == DType::String) {
-        NDArray joint;
-        joint_codes(a, b, joint);
+        // The strings of both, ranked once: equal strings get equal ranks.
+        NDArray joint = concat({flat(a), flat(b)}, 0, "strings");
         Unique u = unique_numeric(string_kernels().ranks(joint), false, true, false, false);
         return pick(joint, u.first_index);
     }
@@ -713,16 +713,62 @@ NDArray set_union(const NDArray& a, const NDArray& b) {
     return unique_numeric(concat({fa, fb}, 0, "set_union"), false, false, false, false).values;
 }
 
-Intersection set_intersection(const NDArray& a, const NDArray& b) {
-    NDArray joint;
-    NDArray x = a, y = b;
-    const bool strings = a.dtype() == DType::String && b.dtype() == DType::String;
-    if (strings) {
-        auto [cx, cy] = joint_codes(a, b, joint);
-        x = cx;
-        y = cy;
+/**
+ * The positions of the first occurrences of the distinct strings of the flat string array `x`,
+ * in sorted order of the strings: distinct by hashing, then only the distinct ones are sorted.
+ */
+std::vector<std::int64_t> sorted_firsts(const NDArray& x) {
+    Distinct d = string_kernels().first_unique(x);
+    NDArray order = string_kernels().sort_order(pick(x, d.first_index));
+    const auto* o = reinterpret_cast<const std::int64_t*>(order.data());
+    std::vector<std::int64_t> out(d.first_index.size());
+    for (std::size_t k = 0; k < out.size(); ++k) {
+        out[k] = d.first_index[static_cast<std::size_t>(o[k])];
     }
-    auto [fa, fb] = promoted_pair(x, y, "set_intersection");
+    return out;
+}
+
+/** Positions i in [0, n) where the bool array `mask` is `want`. */
+std::vector<std::int64_t> positions_where(const NDArray& mask, bool want) {
+    const bool* m = reinterpret_cast<const bool*>(mask.data());
+    std::vector<std::int64_t> out;
+    for (std::int64_t i = 0; i < mask.size(); ++i) {
+        if (m[i] == want) {
+            out.push_back(i);
+        }
+    }
+    return out;
+}
+
+Intersection set_intersection(const NDArray& a, const NDArray& b) {
+    if (a.dtype() == DType::String && b.dtype() == DType::String) {
+        // The elements of `a` that occur in `b` (by hashing), and the sorted distinct strings
+        // among them with their first places: only common strings are sorted.
+        NDArray sa = flat(a), sb = flat(b);
+        std::vector<std::int64_t> held_a = positions_where(string_kernels().isin(sa, sb), true);
+        Intersection r;
+        for (std::int64_t k : sorted_firsts(pick(sa, held_a))) {
+            r.a_index.push_back(held_a[static_cast<std::size_t>(k)]);
+        }
+        r.values = pick(sa, r.a_index);
+        // First places in `b`: the common strings followed by the elements of `b` that hold one,
+        // numbered by first appearance (by hashing), give the common strings the numbers 0 to
+        // c - 1 and every such element the number of its string.
+        std::vector<std::int64_t> held_b =
+            positions_where(string_kernels().isin(sb, r.values), true);
+        auto c = static_cast<std::size_t>(r.values.size());
+        Distinct joint = string_kernels().first_unique(
+            concat({r.values, pick(sb, held_b)}, 0, "set_intersection"));
+        r.b_index.assign(c, -1);
+        for (std::size_t j = 0; j < held_b.size(); ++j) {
+            auto code = static_cast<std::size_t>(joint.codes[c + j]);
+            if (r.b_index[code] < 0) {
+                r.b_index[code] = held_b[j];
+            }
+        }
+        return r;
+    }
+    auto [fa, fb] = promoted_pair(a, b, "set_intersection");
     Unique ua = unique_numeric(fa, false, true, false, false),
            ub = unique_numeric(fb, false, true, false, false);
     Intersection r;
@@ -747,27 +793,21 @@ Intersection set_intersection(const NDArray& a, const NDArray& b) {
         r.values = NDArray::allocate(fa.dtype(), {static_cast<std::int64_t>(common.size())});
         std::memcpy(r.values.data(), common.data(), common.size() * sizeof(T));
     });
-    if (strings) {
-        r.values = pick(joint, r.a_index);
-    }
     return r;
 }
 
 NDArray set_difference(const NDArray& a, const NDArray& b) {
-    NDArray joint;
-    NDArray x = a, y = b;
-    const bool strings = a.dtype() == DType::String && b.dtype() == DType::String;
-    if (strings) {
-        auto [cx, cy] = joint_codes(a, b, joint);
-        x = cx;
-        y = cy;
+    if (a.dtype() == DType::String && b.dtype() == DType::String) {
+        // The elements of `a` that do not occur in `b` (by hashing), and their sorted distinct
+        // strings.
+        NDArray sa = flat(a);
+        std::vector<std::int64_t> kept = positions_where(string_kernels().isin(sa, flat(b)), false);
+        NDArray rest = pick(sa, kept);
+        return pick(rest, string_kernels().sorted_unique(rest).first_index);
     }
-    auto [fa, fb] = promoted_pair(x, y, "set_difference");
-    // For strings the first index of each kept code is its position in the joint array, whose
-    // first part is `a`.
-    Unique u = unique_numeric(fa, false, strings, false, false);
+    auto [fa, fb] = promoted_pair(a, b, "set_difference");
+    Unique u = unique_numeric(fa, false, false, false, false);
     NDArray out;
-    std::vector<std::int64_t> positions;
     visit_numeric(fa.dtype(), [&]<class T>() {
         std::vector<slot_t<T>> set = sorted_distinct<T>(fb);
         const T* p = reinterpret_cast<const T*>(u.values.data());
@@ -775,15 +815,12 @@ NDArray set_difference(const NDArray& a, const NDArray& b) {
         for (std::int64_t i = 0; i < u.values.size(); ++i) {
             if (!contains<T>(set, p[i])) {
                 keep.push_back(static_cast<slot_t<T>>(p[i]));
-                if (strings) {
-                    positions.push_back(u.first_index[static_cast<std::size_t>(i)]);
-                }
             }
         }
         out = NDArray::allocate(fa.dtype(), {static_cast<std::int64_t>(keep.size())});
         std::memcpy(out.data(), keep.data(), keep.size() * sizeof(T));
     });
-    return strings ? pick(joint, positions) : out;
+    return out;
 }
 
 NDArray isin(const NDArray& x, const NDArray& values) {

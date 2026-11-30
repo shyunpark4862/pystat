@@ -164,6 +164,23 @@ def test_comparisons_of_many_strings():
     ]
 
 
+def test_set_functions_of_strings_match_python_sets():
+    rng = np.random.default_rng(4)
+    words = ["a", "b", "ab", "abcdefghijklm", "abcdefghijklmn", "é", "한국어텍스트데이터", ""]
+    key = str.encode
+    for n, m in ((0, 5), (5, 0), (1, 1), (10, 30), (1000, 700), (20000, 30000)):
+        a = ["".join(words[i] for i in row) for row in rng.integers(0, len(words), (n, 3)).tolist()]
+        b = ["".join(words[i] for i in row) for row in rng.integers(0, len(words), (m, 3)).tolist()]
+        x, y = pyst.array(a + ["x"])[:n], pyst.array(b + ["x"])[:m]
+        common = sorted(set(a) & set(b), key=key)
+        values_, a_index, b_index = pyst.set_intersection(x, y, return_indices=True)
+        assert values(values_) == common
+        assert np.asarray(a_index).tolist() == [a.index(s) for s in common]
+        assert np.asarray(b_index).tolist() == [b.index(s) for s in common]
+        assert values(pyst.set_difference(x, y)) == sorted(set(a) - set(b), key=key)
+        assert values(pyst.set_union(x, y)) == sorted(set(a) | set(b), key=key)
+
+
 def test_integer_text_reads_as_python_int():
     rng = np.random.default_rng(6)
     texts = [str(v) for v in rng.integers(-(10**18), 10**18, 3000).tolist()]
