@@ -278,3 +278,23 @@ def test_nonzero_against_numpy(density, shape):
         flipped = pyst.asarray(np.ascontiguousarray(a.T)).T
         for g, w in zip(pyst.nonzero(flipped), np.nonzero(a), strict=True):
             assert np.array_equal(g.to_numpy(), w)
+
+
+@pytest.mark.parametrize("density", [0.0, 0.003, 0.05, 0.3, 0.9, 1.0])
+@pytest.mark.parametrize("n", [1, 15, 16, 63, 64, 65, 1000, 2**18 - 1, 2**18 + 7])
+@pytest.mark.parametrize("step", [1, 3])
+def test_mask_select_and_assign_against_numpy(density, n, step, threads):
+    # Short and long masks (the direct path and the Selection blocks), with runs of False
+    # elements, sparse and dense groups, and a strided source.
+    g = np.random.default_rng(n)
+    base = g.uniform(0.0, 1.0, n * step)
+    m = g.random(n) < density
+    for t in THREADS:
+        pyst.set_num_threads(t)
+        a = pyst.asarray(base)[::step]
+        np.testing.assert_array_equal(a[pyst.asarray(m)].to_numpy(), base[::step][m])
+        b = pyst.asarray(base.copy())[::step]
+        b[pyst.asarray(m)] = -1.0
+        expected = base[::step].copy()
+        expected[m] = -1.0
+        np.testing.assert_array_equal(b.to_numpy(), expected)

@@ -433,28 +433,99 @@ inline bool group_empty(const unsigned char* m) {
 }
 
 /**
- * Store every element at `pos`, advancing it for True ones, until the block's end. Groups of
- * the mask without True elements are skipped, which a sparse mask makes the common, predictable
- * case; the others store without branching on the mask.
+ * The first index from `i` on, before `n`, that does not start a run of 64 False mask elements:
+ * such runs, common in a sparse mask, are passed over whole. `i` itself is kept when fewer than
+ * 64 elements remain.
+ */
+inline std::int64_t skip_false_runs(const unsigned char* m, std::int64_t i, std::int64_t n) {
+    while (i + 64 <= n &&
+           vmaxvq_u8(vorrq_u8(vorrq_u8(vld1q_u8(m + i), vld1q_u8(m + i + 16)),
+                              vorrq_u8(vld1q_u8(m + i + 32), vld1q_u8(m + i + 48)))) == 0) {
+        i += 64;
+    }
+    return i;
+}
+
+/**
+ * The 16 mask elements at `m` as one bit each, at bit 4k + 3 for element k: the high bit of the
+ * nibble that narrowing the byte comparison by four bits gives.
+ */
+inline std::uint64_t mask_bits16(const unsigned char* m) {
+    const uint8x16_t v = vld1q_u8(m);
+    const uint8x8_t nibbles = vshrn_n_u16(vreinterpretq_u16_u8(vtstq_u8(v, v)), 4);
+    return vget_lane_u64(vreinterpret_u64_u8(nibbles), 0) & 0x8888888888888888u;
+}
+
+} // namespace
+
+std::int64_t count_true(const unsigned char* m, std::int64_t n) {
+    std::int64_t i = 0;
+    uint64x2_t total = vdupq_n_u64(0);
+    // Byte counters take at most 255 rounds of four vectors before they are widened.
+    constexpr std::int64_t kRounds = 255 * 64;
+    while (i + 64 <= n) {
+        const std::int64_t stop = std::min(n, i + kRounds);
+        uint8x16_t c[4] = {vdupq_n_u8(0), vdupq_n_u8(0), vdupq_n_u8(0), vdupq_n_u8(0)};
+        for (; i + 64 <= stop; i += 64) {
+            for (int k = 0; k < 4; ++k) {
+                const uint8x16_t v = vld1q_u8(m + i + 16 * k);
+                c[k] = vsubq_u8(c[k], vtstq_u8(v, v));
+            }
+        }
+        const uint16x8_t wide = vaddq_u16(vaddq_u16(vpaddlq_u8(c[0]), vpaddlq_u8(c[1])),
+                                          vaddq_u16(vpaddlq_u8(c[2]), vpaddlq_u8(c[3])));
+        total = vaddq_u64(total, vpaddlq_u32(vpaddlq_u16(wide)));
+    }
+    std::int64_t count = static_cast<std::int64_t>(vaddvq_u64(total));
+    for (; i < n; ++i) {
+        count += m[i] != 0;
+    }
+    return count;
+}
+
+namespace {
+
+/**
+ * Copy the selected elements of a block to `out` from `pos` on, `end` being the position after
+ * the block's last one. Sixteen mask elements at a time: when many are True, every element is
+ * stored at `pos`, which advances for True ones only, without a branch on the mask; when few
+ * are, as in a sparse mask, the True ones are found from their bits and copied one by one.
  */
 template <class T>
 void compact_loop(char* out, const char* src, std::int64_t stride, const unsigned char* m,
                   std::int64_t n, std::int64_t pos, std::int64_t end) {
     constexpr auto kItem = static_cast<std::int64_t>(sizeof(T));
+    constexpr std::int64_t kGroup = 16;
+    // The fewest True elements of a group for which storing every element is cheaper.
+    constexpr int kDense = 4;
     std::int64_t i = 0;
-    for (; i + kMaskGroup <= n && pos + kMaskGroup <= end;
-         i += kMaskGroup, src += kMaskGroup * stride) {
-        if (group_empty(m + i)) {
+    for (; i + kGroup <= n; i += kGroup, src += kGroup * stride) {
+        const std::int64_t next = skip_false_runs(m, i, n);
+        src += (next - i) * stride;
+        i = next;
+        if (i + kGroup > n) {
+            break;
+        }
+        std::uint64_t bits = mask_bits16(m + i);
+        if (std::popcount(bits) >= kDense && pos + kGroup <= end) {
+            for (std::int64_t k = 0; k < kGroup; ++k) {
+                store<T>(out + pos * kItem, load<T>(src + k * stride));
+                pos += m[i + k] != 0;
+            }
             continue;
         }
-        for (std::int64_t k = 0; k < kMaskGroup; ++k) {
+        while (bits != 0) {
+            const int k = std::countr_zero(bits) >> 2;
             store<T>(out + pos * kItem, load<T>(src + k * stride));
-            pos += m[i + k] != 0;
+            ++pos;
+            bits &= bits - 1;
         }
     }
     for (; i < n && pos < end; ++i, src += stride) {
-        store<T>(out + pos * kItem, load<T>(src));
-        pos += m[i] != 0;
+        if (m[i] != 0) {
+            store<T>(out + pos * kItem, load<T>(src));
+            ++pos;
+        }
     }
 }
 
@@ -463,6 +534,12 @@ template <class T>
 void fill_loop(char* dst, std::int64_t stride, const unsigned char* m, std::int64_t n, T s) {
     std::int64_t i = 0;
     for (; i + kMaskGroup <= n; i += kMaskGroup, dst += kMaskGroup * stride) {
+        const std::int64_t next = skip_false_runs(m, i, n);
+        dst += (next - i) * stride;
+        i = next;
+        if (i + kMaskGroup > n) {
+            break;
+        }
         if (group_empty(m + i)) {
             continue;
         }
@@ -483,6 +560,12 @@ void assign_loop(char* dst, std::int64_t stride, const unsigned char* m, std::in
     std::int64_t i = 0;
     for (; i + kMaskGroup <= n && pos + kMaskGroup <= end;
          i += kMaskGroup, dst += kMaskGroup * stride) {
+        const std::int64_t next = skip_false_runs(m, i, n);
+        dst += (next - i) * stride;
+        i = next;
+        if (i + kMaskGroup > n) {
+            break;
+        }
         if (group_empty(m + i)) {
             continue;
         }
@@ -500,12 +583,22 @@ void assign_loop(char* dst, std::int64_t stride, const unsigned char* m, std::in
     }
 }
 
-/** Blocks of a mask with `n` elements, each position holding `inner` elements. */
+/**
+ * Blocks of a mask with `n` elements, each position holding `inner` elements: one below
+ * kMaskSerial elements in all, since the mask loops pass over 16 to 64 elements per step and
+ * waking the pool pays off later than for other cheap loops.
+ */
 std::int64_t mask_block_size(std::int64_t n, std::int64_t inner, std::int64_t parallel_size) {
-    return n * inner < kSerialElements ? std::max<std::int64_t>(n, 1) : parallel_size;
+    return n * inner < kMaskSerial ? std::max<std::int64_t>(n, 1) : parallel_size;
 }
 
 } // namespace
+
+void select_masked(char* out, const char* src, std::int64_t stride, const unsigned char* mask,
+                   std::int64_t n, std::int64_t count, std::int64_t itemsize) {
+    with_item_word(itemsize,
+                   [&]<class T>() { compact_loop<T>(out, src, stride, mask, n, 0, count); });
+}
 
 void Selection::prepare() {
     if (prepared_) {
@@ -549,11 +642,7 @@ const Shape& Selection::index_shape() {
         parallel_for(blocks, [&](std::int64_t b) {
             std::int64_t first = b * size;
             std::int64_t last = std::min(n, first + size);
-            std::int64_t c = 0;
-            for (std::int64_t i = first; i < last; ++i) {
-                c += m[i] != 0;
-            }
-            starts[static_cast<std::size_t>(b + 1)] = c;
+            starts[static_cast<std::size_t>(b + 1)] = count_true(m + first, last - first);
         });
         std::partial_sum(starts.begin(), starts.end(), starts.begin());
         joint = broadcast_shapes(joint, {starts.back()}, "index");

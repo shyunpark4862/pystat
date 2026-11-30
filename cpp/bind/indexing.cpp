@@ -212,6 +212,19 @@ IndexFault direct_fault(const std::int64_t* idx, std::int64_t n, std::int64_t ex
     }
 }
 
+/**
+ * The bool mask that alone indexes the vector `a`, contiguous and short enough for the serial
+ * direct path, or null. The direct path gives what the Selection kernels give.
+ */
+const NDArray* direct_mask(const NDArray& a, nb::handle key) {
+    const NDArray* mask = array_ptr(key);
+    if (mask == nullptr || a.ndim() != 1 || mask->dtype() != DType::Bool || mask->ndim() != 1 ||
+        mask->shape()[0] != a.shape()[0] || !mask->c_contiguous() || mask->size() >= kMaskSerial) {
+        return nullptr;
+    }
+    return mask;
+}
+
 } // namespace
 
 bool has_array_index(nb::handle key) {
@@ -248,6 +261,17 @@ NDArray gather(const NDArray& a, nb::handle key) {
             }
         });
         return out;
+    }
+    if (const NDArray* mask = direct_mask(a, key)) {
+        const auto* m = reinterpret_cast<const unsigned char*>(mask->data());
+        const std::int64_t n = mask->size();
+        return maybe_without_gil(n, [&] {
+            const std::int64_t count = count_true(m, n);
+            NDArray out = NDArray::allocate(a.dtype(), {count});
+            out.share_strings(a);
+            select_masked(out.data(), a.data(), a.strides()[0], m, n, count, a.itemsize());
+            return out;
+        });
     }
     Selection s = plan(a, key, "__getitem__");
     NDArray out = NDArray::allocate(a.dtype(), s.result_shape());

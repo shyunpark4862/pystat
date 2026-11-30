@@ -129,6 +129,20 @@ private:
     std::vector<std::vector<std::int64_t>> mask_starts_;
 };
 
+/** Mask elements below which select_masked runs on the calling thread, as Selection does. */
+inline constexpr std::int64_t kMaskSerial = std::int64_t{1} << 18;
+
+/** The number of True elements among the `n` bool elements at `mask`. */
+std::int64_t count_true(const unsigned char* mask, std::int64_t n);
+
+/**
+ * Copy the elements of `itemsize` bytes at `src`, `stride` bytes apart, whose element of the `n`
+ * at `mask` is True to `out`, contiguous and in order; `count` is their number (count_true).
+ * Serial: the direct path of one mask over a short vector.
+ */
+void select_masked(char* out, const char* src, std::int64_t stride, const unsigned char* mask,
+                   std::int64_t n, std::int64_t count, std::int64_t itemsize);
+
 /**
  * take_along_axis: write into `out`, of the broadcast shape of `a` and `indices` outside `axis`
  * and the extent of `indices` along it, the elements of `a` at the positions `indices` along
