@@ -148,4 +148,15 @@ IndexFault take_along_axis(const NDArray& a, const NDArray& indices, int axis, c
  */
 std::vector<NDArray> nonzero(const NDArray& x);
 
+/**
+ * The elements of `x` (not a string array) along `axis`, element i written `counts[i]` times in
+ * a row, or `uniform` times each when `counts` is null. Blocks of consecutive output lines run
+ * in parallel.
+ *
+ * @param counts  Null, or one non-negative count per element along the axis.
+ * @param total   The extent of the result along the axis: the sum of the counts.
+ */
+NDArray repeat(const NDArray& x, int axis, const std::int64_t* counts, std::int64_t uniform,
+               std::int64_t total);
+
 } // namespace pyst

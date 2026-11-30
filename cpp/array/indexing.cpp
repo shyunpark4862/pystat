@@ -1124,4 +1124,146 @@ std::vector<NDArray> nonzero(const NDArray& x) {
     return out;
 }
 
+namespace {
+
+/** Each of the `n` elements at `s` written C times in a row from `d`. */
+template <int C, class W>
+void repeat_each(const W* s, W* d, std::int64_t n) {
+    for (std::int64_t i = 0; i < n; ++i) {
+        const W v = s[i];
+        for (int k = 0; k < C; ++k) {
+            d[i * C + k] = v;
+        }
+    }
+}
+
+/** Words a run of the counted repeat stores whatever its count, so short runs do not branch. */
+inline constexpr std::int64_t kRepeatSpan = 4;
+
+} // namespace
+
+NDArray repeat(const NDArray& x, int axis, const std::int64_t* counts, std::int64_t uniform,
+               std::int64_t total) {
+    Shape shape = x.shape();
+    const auto ax = static_cast<std::size_t>(axis);
+    const std::int64_t n = shape[ax];
+    shape[ax] = total;
+    NDArray out = NDArray::allocate(x.dtype(), shape);
+    const std::int64_t size = out.size();
+    if (size == 0) {
+        return out;
+    }
+    const NDArray src = x.c_contiguous() ? x : x.copy();
+    std::int64_t outer = 1, inner = 1;
+    for (std::size_t d = 0; d < shape.size(); ++d) {
+        if (d < ax) {
+            outer *= shape[d];
+        } else if (d > ax) {
+            inner *= shape[d];
+        }
+    }
+    // Lines are the source elements, or rows of `inner` elements, along the axis; their outputs
+    // follow each other without gaps, so a block of lines writes one range of the result.
+    const std::int64_t lines = outer * n;
+    with_item_word(out.itemsize(), [&]<class W>() {
+        const W* s = reinterpret_cast<const W*>(src.data());
+        W* o = reinterpret_cast<W*>(out.data());
+        // Lines [begin, end), written from d.
+        auto run = [&](std::int64_t begin, std::int64_t end, W* d) {
+            const W* from = s + begin * inner;
+            const std::int64_t m = end - begin;
+            if (counts == nullptr && inner == 1) {
+                switch (uniform) {
+                case 1:
+                    std::memcpy(d, from, static_cast<std::size_t>(m) * sizeof(W));
+                    return;
+                case 2:
+                    repeat_each<2>(from, d, m);
+                    return;
+                case 3:
+                    repeat_each<3>(from, d, m);
+                    return;
+                case 4:
+                    repeat_each<4>(from, d, m);
+                    return;
+                default:
+                    for (std::int64_t l = 0; l < m; ++l) {
+                        std::fill_n(d + l * uniform, uniform, from[l]);
+                    }
+                    return;
+                }
+            }
+            std::int64_t i = begin % n;
+            if (inner == 1) {
+                // A run of at most kRepeatSpan words stores that many and advances by its count.
+                // The last lines, whose stores could pass the range of these lines, are written
+                // exactly.
+                std::int64_t safe = m, room = 0;
+                while (safe > 0 && room < kRepeatSpan) {
+                    --safe;
+                    room += counts[(i + safe) % n];
+                }
+                std::int64_t l = 0;
+                while (l < safe) {
+                    const std::int64_t stop = std::min(safe, l + n - i);
+                    const std::int64_t* c = counts + i;
+                    const W* v = from + l;
+                    for (std::int64_t j = 0; j < stop - l; ++j) {
+                        if (c[j] <= kRepeatSpan) {
+                            for (std::int64_t k = 0; k < kRepeatSpan; ++k) {
+                                d[k] = v[j];
+                            }
+                        } else {
+                            std::fill_n(d, c[j], v[j]);
+                        }
+                        d += c[j];
+                    }
+                    l = stop;
+                    i = (begin + l) % n;
+                }
+                for (; l < m; ++l) {
+                    const std::int64_t c = counts[(begin + l) % n];
+                    std::fill_n(d, c, from[l]);
+                    d += c;
+                }
+                return;
+            }
+            const auto bytes = static_cast<std::size_t>(inner) * sizeof(W);
+            for (std::int64_t l = 0; l < m; ++l) {
+                const std::int64_t c = counts != nullptr ? counts[i] : uniform;
+                for (std::int64_t k = 0; k < c; ++k) {
+                    std::memcpy(d, from, bytes);
+                    d += inner;
+                }
+                from += inner;
+                i = i + 1 == n ? 0 : i + 1;
+            }
+        };
+        if (size < kSerialElements) {
+            run(0, lines, o);
+            return;
+        }
+        std::vector<std::int64_t> starts;
+        if (counts != nullptr) {
+            starts.resize(static_cast<std::size_t>(n) + 1);
+            for (std::int64_t i = 0; i < n; ++i) {
+                starts[static_cast<std::size_t>(i) + 1] =
+                    starts[static_cast<std::size_t>(i)] + counts[i];
+            }
+        }
+        auto position = [&](std::int64_t l) {
+            const std::int64_t q = l / n, i = l - q * n;
+            const std::int64_t first =
+                counts != nullptr ? starts[static_cast<std::size_t>(i)] : i * uniform;
+            return (q * total + first) * inner;
+        };
+        const std::int64_t per = std::max<std::int64_t>(1, kBlockElements * lines / size);
+        parallel_for((lines + per - 1) / per, [&](std::int64_t b) {
+            const std::int64_t begin = b * per, end = std::min(lines, begin + per);
+            run(begin, end, o + position(begin));
+        });
+    });
+    return out;
+}
+
 } // namespace pyst

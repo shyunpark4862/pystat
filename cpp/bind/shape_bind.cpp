@@ -399,36 +399,61 @@ void bind_shape(nb::module_& m) {
             NDArray base = a;
             int ax = axis_arg(axis, a.ndim(), "repeat");
             std::int64_t n = base.shape()[static_cast<std::size_t>(ax)];
-            std::vector<std::int64_t> counts;
+            // Counts as C-contiguous int64 values, or one count for every element.
+            NDArray count_array;
+            const std::int64_t* counts = nullptr;
+            std::int64_t uniform = 0;
             if (const NDArray* r = array_ptr(repeats)) {
-                counts = int_values(*r, "repeat");
-                if (static_cast<std::int64_t>(counts.size()) != n) {
+                if (info(r->dtype()).kind != 'i' && info(r->dtype()).kind != 'u') {
+                    throw TypeError("repeat: expected an integer array, got dtype " +
+                                    std::string(info(r->dtype()).name) +
+                                    "; convert with .astype(pyst.int64)");
+                }
+                if (r->size() != n) {
                     throw ValueError("repeat: repeats needs one count per element along the "
                                      "axis; pass " +
                                      std::to_string(n) + " counts or a single int");
                 }
+                if (r->dtype() == DType::Int64 && r->c_contiguous()) {
+                    count_array = *r;
+                } else {
+                    WarningFlags ignored;
+                    count_array = cast(*r, DType::Int64, ignored);
+                }
+                counts = reinterpret_cast<const std::int64_t*>(count_array.data());
             } else {
-                counts.assign(static_cast<std::size_t>(n), index_arg(repeats, "repeat", "repeats"));
+                uniform = index_arg(repeats, "repeat", "repeats");
             }
             // The result's extent along the axis, checked before any view is made.
             std::int64_t total = 0;
-            for (std::int64_t c : counts) {
-                if (c < 0) {
-                    throw ValueError("repeat: counts must be non-negative; give counts >= 0");
+            bool negative = false, overflow = false;
+            if (counts != nullptr) {
+                for (std::int64_t i = 0; i < n; ++i) {
+                    negative |= counts[i] < 0;
+                    overflow |= __builtin_add_overflow(total, counts[i], &total);
                 }
-                if (c > std::numeric_limits<std::int64_t>::max() - total) {
-                    throw ValueError("repeat: the result has too many elements; use smaller "
-                                     "counts");
-                }
-                total += c;
+            } else if (n > 0) {
+                negative = uniform < 0;
+                overflow = __builtin_mul_overflow(uniform, n, &total);
+            }
+            if (negative) {
+                throw ValueError("repeat: counts must be non-negative; give counts >= 0");
+            }
+            if (overflow) {
+                throw ValueError("repeat: the result has too many elements; use smaller counts");
             }
             Shape result = base.shape();
             result[static_cast<std::size_t>(ax)] = total;
             const std::int64_t size = shape_size(result, "repeat");
+            if (a.dtype() != DType::String) {
+                return maybe_without_gil(size,
+                                         [&] { return repeat(a, ax, counts, uniform, total); });
+            }
             return maybe_without_gil(size, [&] {
                 std::vector<NDArray> parts;
                 for (std::int64_t i = 0; i < n; ++i) {
-                    for (std::int64_t k = 0; k < counts[static_cast<std::size_t>(i)]; ++k) {
+                    const std::int64_t c = counts != nullptr ? counts[i] : uniform;
+                    for (std::int64_t k = 0; k < c; ++k) {
                         parts.push_back(slice_axis(base, ax, i, i + 1));
                     }
                 }

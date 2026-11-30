@@ -40,6 +40,38 @@ def test_tile_and_repeat():
     assert values(pyst.repeat(pyst.arange(0, 3), pyst.array([1, 0, 2]))) == [0, 2, 2]
 
 
+@pytest.mark.parametrize("dtype", ["bool", "uint8", "int32", "float64", "complex128"])
+@pytest.mark.parametrize("shape", [(7,), (3, 5), (2, 3, 4), (40000,), (300, 200)])
+@pytest.mark.parametrize("threads", [1, 3])
+def test_repeat_along_each_axis(dtype, shape, threads):
+    np = pytest.importorskip("numpy")
+    rng = np.random.default_rng(5)
+    a = (rng.uniform(size=shape) * 10).astype(dtype)
+    x = pyst.asarray(a).copy()
+    before = pyst.get_num_threads()
+    pyst.set_num_threads(threads)
+    try:
+        for axis in range(len(shape)):
+            n = shape[axis]
+            for counts in (0, 1, 3, 6, rng.integers(0, 3, n), rng.integers(0, 9, n)):
+                want = [
+                    np.take(a, [i], axis=axis)
+                    for i in range(n)
+                    for _ in range(int(counts if np.isscalar(counts) else counts[i]))
+                ]
+                want = np.concatenate(want, axis=axis) if want else np.take(a, [], axis=axis)
+                r = counts if np.isscalar(counts) else pyst.asarray(counts.astype("int32"))
+                got = pyst.repeat(x, r, axis=axis).to_numpy()
+                assert got.shape == want.shape and (got == want).all()
+    finally:
+        pyst.set_num_threads(before)
+    # A strided view repeats its own elements.
+    v = x[..., ::2] if len(shape) > 1 else x[::2]
+    assert values(pyst.repeat(v, 2, axis=0)) == values(pyst.repeat(v.copy(), 2, axis=0))
+    with pytest.raises(ValueError, match="non-negative"):
+        pyst.repeat(x, -1, axis=0)
+
+
 @pytest.mark.parametrize(
     "mode, expected",
     [
