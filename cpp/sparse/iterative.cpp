@@ -59,16 +59,32 @@ std::vector<T> from_array(const NDArray& a, DType d) {
     return v;
 }
 
-/** The system: a and the preconditioner m as maps in the computation dtype T. */
+/** The system: a and the preconditioner m as maps in the computation dtype T, and whether the
+ * first iterate is zero (no x0), whose residual is b itself. */
 template <class T>
 struct Problem {
     const linalg::LinearMap& a;
     const linalg::LinearMap* m;
     std::int64_t n;
+    bool zero_start = false;
     std::vector<T> A(const std::vector<T>& v) const {
         std::vector<T> y(u(a.rows));
         a.apply(v.data(), y.data());
         return y;
+    }
+    /** y = a v into y's storage (kept from call to call). */
+    void A_into(const std::vector<T>& v, std::vector<T>& y) const {
+        y.resize(u(a.rows));
+        a.apply(v.data(), y.data());
+    }
+    /** m v in `store`, or v itself without a preconditioner (no copy). */
+    const std::vector<T>& M_ref(const std::vector<T>& v, std::vector<T>& store) const {
+        if (!m) {
+            return v;
+        }
+        store.resize(u(n));
+        m->apply(v.data(), store.data());
+        return store;
     }
     std::vector<T> AH(const std::vector<T>& v) const {
         std::vector<T> y(u(a.cols));
@@ -90,27 +106,31 @@ struct Problem {
         }
         return r;
     }
+    /** The residual of the first iterate x. */
+    std::vector<T> start(const std::vector<T>& b, const std::vector<T>& x) const {
+        return zero_start ? b : residual(b, x);
+    }
 };
 
 template <class T>
 void cg(const Problem<T>& p, const std::vector<T>& b, std::vector<T>& x, R<T> tol,
         std::int64_t max_iter, std::int64_t& it) {
-    std::vector<T> r = p.residual(b, x);
+    std::vector<T> r = p.start(b, x);
     if (norm2(r) <= tol) {
         return;
     }
-    std::vector<T> z = p.M(r);
-    std::vector<T> d = z;
-    T rz = dot(r, z);
+    std::vector<T> zs, ad;
+    std::vector<T> d = p.M_ref(r, zs);
+    T rz = dot(r, d);
     for (it = 1; it <= max_iter; ++it) {
-        std::vector<T> ad = p.A(d);
+        p.A_into(d, ad);
         T alpha = rz / dot(d, ad);
         axpy(alpha, d, x);
         axpy(-alpha, ad, r);
         if (norm2(r) <= tol) {
             return;
         }
-        z = p.M(r);
+        const std::vector<T>& z = p.M_ref(r, zs);
         T rz_new = dot(r, z);
         T beta = rz_new / rz;
         for (std::size_t i = 0; i < d.size(); ++i) {
@@ -125,31 +145,37 @@ template <class T>
 void minres(const Problem<T>& p, const std::vector<T>& b, std::vector<T>& x, R<T> tol,
             std::int64_t max_iter, std::int64_t& it) {
     using Rl = R<T>;
-    std::vector<T> r1 = p.residual(b, x);
-    std::vector<T> y = p.M(r1);
-    Rl beta1 = std::sqrt(std::max(Rl(0), std::real(dot(r1, y))));
+    std::vector<T> r1 = p.start(b, x);
+    std::vector<T> ys, ay;
+    // y = m r2, or r2 itself without a preconditioner.
+    const std::vector<T>* y = &p.M_ref(r1, ys);
+    Rl beta1 = std::sqrt(std::max(Rl(0), std::real(dot(r1, *y))));
     if (beta1 == 0) {
         return;
     }
     std::vector<T> r2 = r1;
+    if (y == &r1) {
+        y = &r2;
+    }
+    std::vector<T> v(x.size());
     std::vector<T> w(x.size(), T{}), w1(x.size(), T{}), w2(x.size(), T{});
     Rl oldb = 0, beta = beta1, dbar = 0, epsln = 0, phibar = beta1, cs = -1, sn = 0;
     for (it = 1; it <= max_iter; ++it) {
-        std::vector<T> v(y.size());
         for (std::size_t i = 0; i < v.size(); ++i) {
-            v[i] = y[i] / beta;
+            v[i] = (*y)[i] / beta;
         }
-        y = p.A(v);
+        p.A_into(v, ay);
         if (it >= 2) {
-            axpy(T(-beta / oldb), r1, y);
+            axpy(T(-beta / oldb), r1, ay);
         }
-        Rl alfa = std::real(dot(v, y));
-        axpy(T(-alfa / beta), r2, y);
-        r1 = r2;
-        r2 = y;
-        y = p.M(r2);
+        Rl alfa = std::real(dot(v, ay));
+        axpy(T(-alfa / beta), r2, ay);
+        // r1, r2 = r2, a v - ...: the vectors trade places instead of being copied.
+        std::swap(r1, r2);
+        std::swap(r2, ay);
+        y = &p.M_ref(r2, ys);
         oldb = beta;
-        beta = std::sqrt(std::max(Rl(0), std::real(dot(r2, y))));
+        beta = std::sqrt(std::max(Rl(0), std::real(dot(r2, *y))));
         Rl oldeps = epsln;
         Rl delta = cs * dbar + sn * alfa;
         Rl gbar = sn * dbar - cs * alfa;
@@ -160,8 +186,9 @@ void minres(const Problem<T>& p, const std::vector<T>& b, std::vector<T>& x, R<T
         sn = beta / gamma;
         Rl phi = cs * phibar;
         phibar = sn * phibar;
-        w1 = w2;
-        w2 = w;
+        // w1, w2 = w2, w: the vectors trade places; w is overwritten.
+        std::swap(w1, w2);
+        std::swap(w2, w);
         for (std::size_t i = 0; i < w.size(); ++i) {
             w[i] = (v[i] - T(oldeps) * w1[i] - T(delta) * w2[i]) / T(gamma);
         }
@@ -201,7 +228,7 @@ void gmres(const Problem<T>& p, const std::vector<T>& b, std::vector<T>& x, R<T>
            std::int64_t max_iter, std::int64_t restart, std::int64_t& it) {
     using Rl = R<T>;
     it = 0;
-    std::vector<T> r = p.residual(b, x);
+    std::vector<T> r = p.start(b, x);
     Rl beta = norm2(r);
     while (beta > tol && it < max_iter) {
         std::int64_t m = restart;
@@ -269,11 +296,12 @@ void gmres(const Problem<T>& p, const std::vector<T>& b, std::vector<T>& x, R<T>
 template <class T>
 void bicgstab(const Problem<T>& p, const std::vector<T>& b, std::vector<T>& x, R<T> tol,
               std::int64_t max_iter, std::int64_t& it) {
-    std::vector<T> r = p.residual(b, x);
+    std::vector<T> r = p.start(b, x);
     if (norm2(r) <= tol) {
         return;
     }
     std::vector<T> rhat = r, v(r.size(), T{}), pv(r.size(), T{});
+    std::vector<T> phs, s, shs, t;
     T rho = 1, alpha = 1, omega = 1;
     for (it = 1; it <= max_iter; ++it) {
         T rho_new = dot(rhat, r);
@@ -284,17 +312,17 @@ void bicgstab(const Problem<T>& p, const std::vector<T>& b, std::vector<T>& x, R
         for (std::size_t i = 0; i < pv.size(); ++i) {
             pv[i] = r[i] + beta * (pv[i] - omega * v[i]);
         }
-        std::vector<T> phat = p.M(pv);
-        v = p.A(phat);
+        const std::vector<T>& phat = p.M_ref(pv, phs);
+        p.A_into(phat, v);
         alpha = rho_new / dot(rhat, v);
-        std::vector<T> s = r;
+        s.assign(r.begin(), r.end());
         axpy(-alpha, v, s);
         if (norm2(s) <= tol) {
             axpy(alpha, phat, x);
             return;
         }
-        std::vector<T> shat = p.M(s);
-        std::vector<T> t = p.A(shat);
+        const std::vector<T>& shat = p.M_ref(s, shs);
+        p.A_into(shat, t);
         T tt = dot(t, t);
         omega = tt == T{} ? T{} : dot(t, s) / tt;
         axpy(alpha, phat, x);
@@ -370,7 +398,7 @@ IterativeResult iterative_solve(const Operator& a, const NDArray& b, const Itera
         pre = o.preconditioner->realize(d, false);
     }
     visit_float(d, [&]<class T>() {
-        Problem<T> p{map, pre ? &*pre : nullptr, n};
+        Problem<T> p{map, pre ? &*pre : nullptr, n, !o.x0.buffer()};
         std::vector<T> bv = from_array<T>(b, d);
         std::vector<T> x = o.x0.buffer() ? from_array<T>(o.x0, d) : std::vector<T>(u(n), T{});
         R<T> bnorm = norm2(bv);
