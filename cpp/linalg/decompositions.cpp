@@ -563,10 +563,56 @@ double squares_neon(const float* v, std::int64_t n) {
     return (vgetq_lane_f64(s, 0) + vgetq_lane_f64(s, 1)) + tail;
 }
 
+/**
+ * Largest magnitude of n real values with NEON: four vector maxima, whose order does not matter
+ * since the maximum is exact. FMAX gives nan when either operand is nan, so nan wins as in the
+ * scalar loop.
+ */
+template <class T>
+double largest_neon(const T* v, std::int64_t n) {
+    std::int64_t i = 0;
+    double best = 0;
+    if constexpr (std::is_same_v<T, double>) {
+        float64x2_t acc[4];
+        for (auto& a : acc) {
+            a = vdupq_n_f64(0.0);
+        }
+        for (; i + 8 <= n; i += 8) {
+            for (int l = 0; l < 4; ++l) {
+                acc[l] = vmaxq_f64(acc[l], vabsq_f64(vld1q_f64(v + i + 2 * l)));
+            }
+        }
+        best = vmaxvq_f64(vmaxq_f64(vmaxq_f64(acc[0], acc[1]), vmaxq_f64(acc[2], acc[3])));
+    } else {
+        float32x4_t acc[4];
+        for (auto& a : acc) {
+            a = vdupq_n_f32(0.0F);
+        }
+        for (; i + 16 <= n; i += 16) {
+            for (int l = 0; l < 4; ++l) {
+                acc[l] = vmaxq_f32(acc[l], vabsq_f32(vld1q_f32(v + i + 4 * l)));
+            }
+        }
+        best = static_cast<double>(
+            vmaxvq_f32(vmaxq_f32(vmaxq_f32(acc[0], acc[1]), vmaxq_f32(acc[2], acc[3]))));
+    }
+    for (; i < n; ++i) {
+        double m = std::fabs(static_cast<double>(v[i]));
+        best = std::isnan(m) || std::isnan(best) ? std::numeric_limits<double>::quiet_NaN()
+                                                 : std::max(best, m);
+    }
+    return best;
+}
+
 /** One block of a norm reduction with eight independent accumulators, so that the loop
  * vectorizes and is not bound by the latency of one chain. */
 template <class T>
 double reduce_block(const T* v, std::int64_t n, Reduce kind) {
+    if constexpr (std::is_same_v<T, double> || std::is_same_v<T, float>) {
+        if (kind == Reduce::Largest) {
+            return largest_neon(v, n);
+        }
+    }
     std::array<double, 8> acc{};
     std::int64_t i = 0;
     auto value = [&](std::int64_t j) {
@@ -704,6 +750,52 @@ double norm_of(const T* v, std::int64_t n, double p, bool parallel) {
         scaled += std::pow(static_cast<double>(std::abs(v[i])) / top, p);
     }
     return top * std::pow(scaled, 1 / p);
+}
+
+/**
+ * The largest column sum (`columns`) or row sum of magnitudes of an m x n C-order matrix: column
+ * sums accumulate row after row, row sums by the blocked norm kernel. Lines are independent, so
+ * one large matrix (`parallel`) is split into panels of lines without changing a bit; nan wins.
+ */
+template <class T>
+double largest_line_sum(const T* p, std::int64_t m, std::int64_t n, bool columns, bool parallel) {
+    std::int64_t lines = columns ? n : m;
+    std::vector<double> sums(static_cast<std::size_t>(lines), 0);
+    // About kBlockElements elements per panel.
+    std::int64_t per = std::max<std::int64_t>(
+        columns ? 64 : 1, kBlockElements / std::max<std::int64_t>(1, columns ? m : n));
+    std::int64_t panels = (lines + per - 1) / per;
+    auto panel = [&](std::int64_t b) {
+        std::int64_t lo = b * per;
+        std::int64_t hi = std::min(lines, lo + per);
+        if (columns) {
+            double* s = sums.data();
+            for (std::int64_t i = 0; i < m; ++i) {
+                const T* row = p + i * n;
+                for (std::int64_t j = lo; j < hi; ++j) {
+                    s[j] += static_cast<double>(std::abs(row[j]));
+                }
+            }
+        } else {
+            for (std::int64_t i = lo; i < hi; ++i) {
+                sums[static_cast<std::size_t>(i)] =
+                    reduce_values(p + i * n, n, Reduce::Magnitudes, false);
+            }
+        }
+    };
+    if (parallel && panels > 1 && m * n >= kSerialElements) {
+        parallel_for(panels, panel);
+    } else {
+        for (std::int64_t b = 0; b < panels; ++b) {
+            panel(b);
+        }
+    }
+    double v = 0;
+    for (double x : sums) {
+        v = std::isnan(x) || std::isnan(v) ? std::numeric_limits<double>::quiet_NaN()
+                                           : std::max(v, x);
+    }
+    return v;
 }
 
 /** A result array of shape `batch`, as `d`. */
@@ -1351,17 +1443,7 @@ NDArray matrix_norm(const NDArray& a_in, MatrixOrd ord, bool keepdims) {
                 if (ord == MatrixOrd::Fro) {
                     v = norm_of(p, m * n, 2.0, count == 1);
                 } else {
-                    std::vector<double> sums(
-                        static_cast<std::size_t>(ord == MatrixOrd::One ? n : m), 0);
-                    for (std::int64_t i = 0; i < m; ++i) {
-                        for (std::int64_t j = 0; j < n; ++j) {
-                            sums[static_cast<std::size_t>(ord == MatrixOrd::One ? j : i)] +=
-                                static_cast<double>(std::abs(p[i * n + j]));
-                        }
-                    }
-                    for (double x : sums) {
-                        v = std::max(v, x);
-                    }
+                    v = largest_line_sum(p, m, n, ord == MatrixOrd::One, count == 1);
                 }
                 o[t] = static_cast<Real<T>>(v);
             }

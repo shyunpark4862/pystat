@@ -103,6 +103,73 @@ def test_solve_banded(rng):
     assert np.allclose(sym @ x.to_numpy(), b[:, 0])
 
 
+def test_tridiagonal_paths(rng):
+    # One right-hand side and several take different loops with the same arithmetic.
+    n = 300
+    general = rng.uniform(-1, 1, (3, n))
+    pd = np.vstack([np.full(n, 2.5), rng.uniform(-1, 1, n)])
+    b = rng.standard_normal((n, 2))
+    for ab, kw in ((general, {"upper_bandwidth": 1}), (pd, {"structure": "positive_definite"})):
+        one = L.solve_banded(arr(ab), arr(b[:, 0]), lower_bandwidth=1, **kw).to_numpy()
+        two = L.solve_banded(arr(ab), arr(b), lower_bandwidth=1, **kw).to_numpy()
+        assert np.array_equal(one, two[:, 0])
+    # Entries whose squares overflow, and a pivot that is not positive, go through the pivot
+    # recurrence.
+    a = np.diag(pd[0]) + np.diag(pd[1, :-1], 1) + np.diag(pd[1, :-1], -1)
+    big = L.solve_banded(
+        arr(pd * 1e200), arr(b[:, 0]), lower_bandwidth=1, structure="positive_definite"
+    )
+    assert np.allclose(a @ big.to_numpy() * 1e200, b[:, 0])
+    bad = pd.copy()
+    bad[0, 40] = -1.0
+    with pytest.raises(pyst.LinAlgError, match="leading minor of order 41"):
+        L.solve_banded(arr(bad), arr(b[:, 0]), lower_bandwidth=1, structure="positive_definite")
+
+
+def test_cholesky_update_panels(rng):
+    # Orders around the column panels of the lower update and a parallel row split.
+    for n in (63, 64, 65, 200, 1100):
+        m = rng.standard_normal((n, n))
+        a = m @ m.T / n + np.eye(n)
+        v = 0.5 * rng.standard_normal(n)
+        c = L.cholesky(arr(a))
+        up = L.cholesky_update(c, arr(v)).to_numpy()
+        assert np.allclose(up @ up.T, a + np.outer(v, v))
+        upper = L.cholesky_update(arr(c.to_numpy().T.copy()), arr(v), structure="upper")
+        assert np.allclose(upper.to_numpy(), up.T)
+        down = L.cholesky_update(arr(up), arr(v), downdate=True).to_numpy()
+        assert np.allclose(down, c.to_numpy())
+
+
+def test_solve_triangular_one_column(rng):
+    for n in (1, 3, 4, 5, 9, 70):
+        a = rng.standard_normal((n, n)) + n * np.eye(n)
+        b = rng.standard_normal(n)
+        for structure, part in (("lower", np.tril(a)), ("upper", np.triu(a))):
+            for transpose in (False, True):
+                for unit in (False, True):
+                    m = part.copy()
+                    if unit:
+                        np.fill_diagonal(m, 1.0)
+                    x = L.solve(
+                        arr(part),
+                        arr(b),
+                        structure=structure,
+                        transpose=transpose,
+                        unit_diagonal=unit,
+                    ).to_numpy()
+                    assert np.allclose((m.T if transpose else m) @ x, b)
+        zero = np.tril(a)
+        zero[n // 2, n // 2] = 0.0
+        with pytest.raises(pyst.LinAlgError, match=f"a\\[{n // 2}, {n // 2}\\] is zero"):
+            L.solve(arr(zero), arr(b), structure="lower")
+        if n > 1:
+            inf = np.tril(a)
+            inf[n - 1, 0] = np.inf
+            with pytest.raises(pyst.LinAlgError, match="nan or inf"):
+                L.solve(arr(inf), arr(b), structure="lower")
+
+
 def test_solve_toeplitz(rng):
     n = 12
     c = 0.6 ** np.arange(n)

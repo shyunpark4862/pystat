@@ -144,6 +144,12 @@ def test_non_finite_input(name):
 def test_non_finite_propagates_where_nothing_is_factored():
     a = arr(NAN)
     assert np.isnan(L.matrix_norm(a))
+    for order in (1, np.inf):
+        for i in range(2):
+            m = np.ones((3, 3))
+            m[i, i] = np.nan
+            assert np.isnan(L.matrix_norm(arr(m), ord=order))
+    assert np.isnan(L.vector_norm(arr(np.r_[np.ones(20), np.nan, np.ones(3)]), ord=np.inf))
     assert np.isnan(L.trace(a))
     assert np.isnan(L.matrix_power(a, 2).to_numpy()).any()
     # nan in the right-hand side only reaches its own column.

@@ -6,13 +6,17 @@
  */
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <limits>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include <Accelerate/Accelerate.h>
+
+#include <arm_neon.h>
 
 #include "linalg/blas.hpp"
 #include "linalg/common.hpp"
@@ -53,12 +57,215 @@ Real<T> abs1(T x) {
 }
 
 /**
+ * The rotation of a Cholesky update (hyperbolic for a downdate) that zeros xk against the
+ * diagonal entry lkk: r = √(lkk² ± |xk|²), c = lkk / r, s = xk / r. Returns false when the
+ * diagonal is not positive (`downdated` false) or the downdate leaves the matrix indefinite
+ * (`downdated` true).
+ */
+template <bool Down, class T>
+bool rotation(Real<T> lkk, T xk, Real<T>& r, Real<T>& cs, T& sn, bool& downdated) {
+    Real<T> ax = std::abs(xk);
+    if (!(lkk > 0)) {
+        downdated = false;
+        return false;
+    }
+    Real<T> rr = Down ? (lkk - ax) * (lkk + ax) : lkk * lkk + ax * ax;
+    if (!(rr > 0)) {
+        downdated = true;
+        return false;
+    }
+    r = std::sqrt(rr);
+    cs = lkk / r;
+    sn = xk / r;
+    return true;
+}
+
+/** A rotation applied to an entry a of column k of L and the entry xi of x:
+ * a' = c a ± s̄ xi, xi' = c xi − s a. */
+template <bool Down, class T>
+void rotate_pair(Real<T> cs, T sn, T& a, T& xi) {
+    T na = Down ? cs * a - conj_of(sn) * xi : cs * a + conj_of(sn) * xi;
+    xi = cs * xi - sn * a;
+    a = na;
+}
+
+/** Columns per panel of the lower Cholesky update. */
+inline constexpr std::int64_t kUpdatePanel = 64;
+
+/**
+ * Rank-one update of the lower Cholesky factor l (n x n, C order, in place) by x (destroyed).
+ * Rotation k needs the rows above k only, so the columns go in panels of kUpdatePanel: the
+ * rotations of a panel come from its diagonal block, then every row below applies them to its
+ * contiguous stretch of the panel. Each entry sees the same operations in the same order as in
+ * a plain column sweep; rows are independent, so they split over threads without changing a bit.
+ */
+template <bool Down, class T, class Bad>
+void update_lower(T* l, std::int64_t n, T* x, bool parallel, Bad&& bad) {
+    std::array<Real<T>, kUpdatePanel> cs{};
+    std::array<T, kUpdatePanel> sn{};
+    for (std::int64_t k0 = 0; k0 < n; k0 += kUpdatePanel) {
+        std::int64_t kb = std::min(kUpdatePanel, n - k0);
+        // The diagonal block: rotation k, then its effect on the block's rows below k.
+        for (std::int64_t k = k0; k < k0 + kb; ++k) {
+            Real<T> r = 0;
+            bool downdated = false;
+            auto j = static_cast<std::size_t>(k - k0);
+            if (!rotation<Down>(std::real(l[k * n + k]), x[k], r, cs[j], sn[j], downdated)) {
+                bad(downdated);
+            }
+            l[k * n + k] = T(r);
+            for (std::int64_t i = k + 1; i < k0 + kb; ++i) {
+                rotate_pair<Down>(cs[j], sn[j], l[i * n + k], x[i]);
+            }
+            x[k] = T(0);
+        }
+        auto rows = [&](std::int64_t lo, std::int64_t hi) {
+            for (std::int64_t i = lo; i < hi; ++i) {
+                T* row = l + i * n + k0;
+                T xi = x[i];
+                for (std::int64_t j = 0; j < kb; ++j) {
+                    rotate_pair<Down>(cs[static_cast<std::size_t>(j)],
+                                      sn[static_cast<std::size_t>(j)], row[j], xi);
+                }
+                x[i] = xi;
+            }
+        };
+        std::int64_t first = k0 + kb;
+        std::int64_t per = std::max<std::int64_t>(1, kBlockElements / kb);
+        std::int64_t blocks = (n - first + per - 1) / per;
+        if (parallel && blocks > 1) {
+            parallel_for(blocks, [&](std::int64_t b) {
+                rows(first + b * per, std::min(n, first + (b + 1) * per));
+            });
+        } else {
+            rows(first, n);
+        }
+    }
+}
+
+/**
+ * Rank-one update of the upper Cholesky factor u = Lᴴ (n x n, C order, in place) by x
+ * (destroyed): column k of L is the conjugate of row k of u, so the column sweep reads and
+ * writes contiguous rows.
+ */
+template <bool Down, class T, class Bad>
+void update_upper(T* u, std::int64_t n, T* x, Bad&& bad) {
+    for (std::int64_t k = 0; k < n; ++k) {
+        Real<T> r = 0;
+        Real<T> cs = 0;
+        T sn{};
+        bool downdated = false;
+        if (!rotation<Down>(std::real(u[k * n + k]), x[k], r, cs, sn, downdated)) {
+            bad(downdated);
+        }
+        u[k * n + k] = T(r);
+        T* row = u + k * n;
+        for (std::int64_t i = k + 1; i < n; ++i) {
+            T a = conj_of(row[i]);
+            rotate_pair<Down>(cs, sn, a, x[i]);
+            row[i] = conj_of(a);
+        }
+        x[k] = T(0);
+    }
+}
+
+/**
+ * One pass over a tridiagonal band (general storage: ab[0] = du shifted, ab[1] = d, ab[2] = dl;
+ * positive definite: ab[0] = d, ab[1] = the subdiagonal): `anorm` gets the 1-norm and `margin`
+ * the smallest column dominance, |a[j, j]| (its real part when positive definite) minus the other
+ * magnitudes of column j. Returns false when an entry, read or not, is not finite.
+ *
+ * A margin g > 0 bounds ||A⁻¹||₁ <= 1 / g (Varah's bound for the rows of Aᵀ), so the reciprocal
+ * condition number is at least g / anorm and a solve with g >= 200 eps anorm can skip the probes:
+ * their bound could not come near the threshold of `judge`.
+ */
+template <bool PositiveDefinite, class T>
+bool tridiagonal_scan(const T* band, std::int64_t n, double& anorm, double& margin, double& sub_low,
+                      double& sub_high) {
+    // Column j: its diagonal entry and its two neighbours.
+    const T* dg = PositiveDefinite ? band : band + n;
+    const T* up = PositiveDefinite ? band + n - 1 : band;     // a[j - 1, j] at up[j]
+    const T* dn = PositiveDefinite ? band + n : band + 2 * n; // a[j + 1, j] at dn[j]
+    auto mag = [](T x) {
+        return static_cast<double>(std::abs(x));
+    };
+    // nan wins in every reduction, so a non-finite entry shows in the norm.
+    auto most = [](double a, double b) {
+        return std::isnan(b) || b > a ? b : a;
+    };
+    auto fewest = [](double a, double b) {
+        return std::isnan(b) || b < a ? b : a;
+    };
+    double best = 0;
+    double least = std::numeric_limits<double>::infinity();
+    double low = std::numeric_limits<double>::infinity();
+    double high = 0;
+    auto column = [&](std::int64_t j, double off) {
+        double sum = mag(dg[j]) + off;
+        double lead = PositiveDefinite ? static_cast<double>(std::real(dg[j])) : mag(dg[j]);
+        best = most(best, sum);
+        least = fewest(least, lead - off);
+    };
+    std::int64_t j = 1;
+    if (n == 1) {
+        column(0, 0.0);
+    } else {
+        column(0, mag(dn[0]));
+        if constexpr (std::is_same_v<T, double>) {
+            // Two columns per step; vmaxq and vminq give nan when an operand is nan.
+            float64x2_t vb = vdupq_n_f64(best);
+            float64x2_t vl = vdupq_n_f64(least);
+            float64x2_t vlo = vdupq_n_f64(low);
+            float64x2_t vhi = vdupq_n_f64(high);
+            for (; j + 2 < n; j += 2) {
+                float64x2_t d = vld1q_f64(dg + j);
+                float64x2_t u = vabsq_f64(vld1q_f64(up + j));
+                float64x2_t w = vabsq_f64(vld1q_f64(dn + j));
+                float64x2_t off = vaddq_f64(u, w);
+                float64x2_t ad = vabsq_f64(d);
+                vb = vmaxq_f64(vb, vaddq_f64(ad, off));
+                vl = vminq_f64(vl, vsubq_f64(PositiveDefinite ? d : ad, off));
+                vlo = vminq_f64(vlo, w);
+                vhi = vmaxq_f64(vhi, w);
+            }
+            best = vmaxvq_f64(vb);
+            least = vminvq_f64(vl);
+            low = vminvq_f64(vlo);
+            high = vmaxvq_f64(vhi);
+        }
+        for (; j + 1 < n; ++j) {
+            column(j, mag(up[j]) + mag(dn[j]));
+            low = fewest(low, mag(dn[j]));
+            high = most(high, mag(dn[j]));
+        }
+        column(n - 1, mag(up[n - 1]));
+        low = fewest(low, mag(dn[0]));
+        high = most(high, mag(dn[0]));
+    }
+    anorm = best;
+    margin = least;
+    sub_low = low;
+    sub_high = high;
+    // The stored entries no column reads.
+    double unused = PositiveDefinite ? mag(band[2 * n - 1]) : mag(band[0]) + mag(band[3 * n - 1]);
+    return std::isfinite(best + unused) || all_finite(band, (PositiveDefinite ? 2 : 3) * n);
+}
+
+/** Whether a dominance margin (tridiagonal_scan) proves the conditioning far from the warning
+ * threshold, so that the probes can be left out. */
+template <class T>
+bool well_conditioned(double anorm, double margin) {
+    double eps = static_cast<double>(std::numeric_limits<Real<T>>::epsilon());
+    return margin > 0 && margin >= 200.0 * eps * anorm;
+}
+
+/**
  * A general tridiagonal solve in two passes (the band is ab[0] = du shifted, ab[1] = d,
  * ab[2] = dl): the forward pass factors with partial pivoting as gttrf does and eliminates the k
  * right-hand sides of b and the two probes; the backward pass writes x to `out` and sums the
  * probes. Returns 0 or the 1-based index of a zero pivot; `bound` receives the probe bound.
  */
-template <class T>
+template <bool Probes, class T>
 Int tridiagonal_solve_fused(std::int64_t n, std::int64_t k, const T* band, const T* b, T* out,
                             double& bound) {
     auto d = workspace<T, kTridiagonalSlot>(n);
@@ -75,113 +282,137 @@ Int tridiagonal_solve_fused(std::int64_t n, std::int64_t k, const T* band, const
         return T(static_cast<Real<T>>((i % 2 == 0 ? 1.0 : -1.0) *
                                       (1.0 + static_cast<double>(i) * step)));
     };
-    // Row i of the current reduced system: d[i] (diagonal), du[i] (next), du2[i] (fill).
-    T di = diag[0];
-    T dui = n > 1 ? sup[1] : T(0);
-    T q0 = T(1);
-    T q1 = alt(0);
-    for (std::int64_t i = 0; i + 1 < n; ++i) {
-        T l = sub[i];
-        T dn = diag[i + 1];
-        T dun = i + 2 < n ? sup[i + 2] : T(0);
-        T* bi = out + i * k;
-        T* bn = out + (i + 1) * k;
-        T r0 = T(1);
-        T r1 = alt(i + 1);
-        if (abs1(di) >= abs1(l)) {
-            T fact = di != T(0) ? l / di : T(0);
-            d[static_cast<std::size_t>(i)] = di;
-            du[static_cast<std::size_t>(i)] = dui;
-            du2[static_cast<std::size_t>(i)] = T(0);
-            dn -= fact * dui;
-            for (std::int64_t c = 0; c < k; ++c) {
-                bn[c] -= fact * bi[c];
+    // One right-hand side (One) keeps its running entry in a register; k columns go through
+    // `out`. Rows are interchanged by selects, not branches: partial pivoting swaps at an
+    // unpredictable half of the rows.
+    auto forward = [&]<bool One>() {
+        // Row i of the current reduced system: d[i] (diagonal), du[i] (next), du2[i] (fill).
+        T di = diag[0];
+        T dui = n > 1 ? sup[1] : T(0);
+        T y = out[0];
+        T q0 = T(1);
+        T q1 = Probes ? alt(0) : T(0);
+        for (std::int64_t i = 0; i + 1 < n; ++i) {
+            T l = sub[i];
+            T dn = diag[i + 1];
+            T dun = i + 2 < n ? sup[i + 2] : T(0);
+            bool swap = abs1(di) < abs1(l);
+            T piv = swap ? l : di;
+            T fact = piv != T(0) ? (swap ? di : l) / piv : T(0);
+            d[static_cast<std::size_t>(i)] = piv;
+            du[static_cast<std::size_t>(i)] = swap ? dn : dui;
+            du2[static_cast<std::size_t>(i)] = swap ? dun : T(0);
+            // Without the interchange row i + 1 loses fact times row i, with it row i loses
+            // fact times row i + 1 and the two trade places.
+            T ndi = (swap ? dui : dn) - fact * (swap ? dn : dui);
+            T ndu = (swap ? T(0) : dun) - fact * (swap ? dun : T(0));
+            if constexpr (One) {
+                T bn = out[i + 1];
+                out[i] = swap ? bn : y;
+                y = (swap ? y : bn) - fact * (swap ? bn : y);
+            } else {
+                T* bi = out + i * k;
+                T* bn = out + (i + 1) * k;
+                for (std::int64_t c = 0; c < k; ++c) {
+                    T top = bn[c];
+                    T low = bi[c];
+                    bi[c] = swap ? top : low;
+                    bn[c] = (swap ? low : top) - fact * (swap ? top : low);
+                }
             }
-            r0 -= fact * q0;
-            r1 -= fact * q1;
-            p0[static_cast<std::size_t>(i)] = q0;
-            p1[static_cast<std::size_t>(i)] = q1;
-            di = dn;
-            dui = dun;
-        } else {
-            T fact = di / l;
-            d[static_cast<std::size_t>(i)] = l;
-            du[static_cast<std::size_t>(i)] = dn;
-            du2[static_cast<std::size_t>(i)] = dun;
-            T nd = dui - fact * dn;
-            T ndu = -fact * dun;
-            for (std::int64_t c = 0; c < k; ++c) {
-                T top = bn[c];
-                bn[c] = bi[c] - fact * top;
-                bi[c] = top;
+            if constexpr (Probes) {
+                T r0 = T(1);
+                T r1 = alt(i + 1);
+                p0[static_cast<std::size_t>(i)] = swap ? r0 : q0;
+                p1[static_cast<std::size_t>(i)] = swap ? r1 : q1;
+                q0 = (swap ? q0 : r0) - fact * (swap ? r0 : q0);
+                q1 = (swap ? q1 : r1) - fact * (swap ? r1 : q1);
             }
-            p0[static_cast<std::size_t>(i)] = r0;
-            p1[static_cast<std::size_t>(i)] = r1;
-            T s0 = q0 - fact * r0;
-            T s1 = q1 - fact * r1;
-            r0 = s0;
-            r1 = s1;
-            di = nd;
+            di = ndi;
             dui = ndu;
         }
-        q0 = r0;
-        q1 = r1;
+        d[static_cast<std::size_t>(n - 1)] = di;
+        du[static_cast<std::size_t>(n - 1)] = T(0);
+        du2[static_cast<std::size_t>(n - 1)] = T(0);
+        if constexpr (One) {
+            out[n - 1] = y;
+        }
+        if constexpr (Probes) {
+            p0[static_cast<std::size_t>(n - 1)] = q0;
+            p1[static_cast<std::size_t>(n - 1)] = q1;
+        }
+    };
+    if (k == 1) {
+        forward.template operator()<true>();
+    } else {
+        forward.template operator()<false>();
     }
-    d[static_cast<std::size_t>(n - 1)] = di;
-    du[static_cast<std::size_t>(n - 1)] = T(0);
-    du2[static_cast<std::size_t>(n - 1)] = T(0);
-    p0[static_cast<std::size_t>(n - 1)] = q0;
-    p1[static_cast<std::size_t>(n - 1)] = q1;
     for (std::int64_t i = 0; i < n; ++i) {
         if (d[static_cast<std::size_t>(i)] == T(0)) {
             return static_cast<Int>(i + 1);
         }
     }
+    // x[i] = b[i] / d[i] - (du[i] / d[i]) x[i + 1] - (du2[i] / d[i]) x[i + 2]: the quotients do
+    // not wait for x, so one fused multiply-add links consecutive rows.
     double y0 = 0;
     double y1 = 0;
-    for (std::int64_t i = n - 1; i >= 0; --i) {
-        T inv = T(1) / d[static_cast<std::size_t>(i)];
-        T u1 = du[static_cast<std::size_t>(i)];
-        T u2 = du2[static_cast<std::size_t>(i)];
-        T* bi = out + i * k;
-        const T* b1 = i + 1 < n ? out + (i + 1) * k : nullptr;
-        const T* b2 = i + 2 < n ? out + (i + 2) * k : nullptr;
-        for (std::int64_t c = 0; c < k; ++c) {
-            T v = bi[c];
-            if (b1 != nullptr) {
-                v -= u1 * b1[c];
+    T x1[2] = {T(0), T(0)}; // probes at i + 1
+    T x2[2] = {T(0), T(0)}; // probes at i + 2
+    auto backward = [&]<bool One>() {
+        T r1 = T(0);
+        T r2 = T(0);
+        for (std::int64_t i = n - 1; i >= 0; --i) {
+            T inv = T(1) / d[static_cast<std::size_t>(i)];
+            T u1 = du[static_cast<std::size_t>(i)] * inv;
+            T u2 = du2[static_cast<std::size_t>(i)] * inv;
+            if constexpr (One) {
+                T v = out[i] * inv - u2 * r2;
+                v -= u1 * r1;
+                out[i] = v;
+                r2 = r1;
+                r1 = v;
+            } else {
+                T* bi = out + i * k;
+                const T* b1 = i + 1 < n ? out + (i + 1) * k : nullptr;
+                const T* b2 = i + 2 < n ? out + (i + 2) * k : nullptr;
+                for (std::int64_t c = 0; c < k; ++c) {
+                    T v = bi[c] * inv - u2 * (b2 != nullptr ? b2[c] : T(0));
+                    v -= u1 * (b1 != nullptr ? b1[c] : T(0));
+                    bi[c] = v;
+                }
             }
-            if (b2 != nullptr) {
-                v -= u2 * b2[c];
+            if constexpr (Probes) {
+                T v0 = p0[static_cast<std::size_t>(i)] * inv - u2 * x2[0];
+                T v1 = p1[static_cast<std::size_t>(i)] * inv - u2 * x2[1];
+                v0 -= u1 * x1[0];
+                v1 -= u1 * x1[1];
+                x2[0] = x1[0];
+                x2[1] = x1[1];
+                x1[0] = v0;
+                x1[1] = v1;
+                y0 += static_cast<double>(std::abs(v0));
+                y1 += static_cast<double>(std::abs(v1));
             }
-            bi[c] = v * inv;
         }
-        T v0 = p0[static_cast<std::size_t>(i)];
-        T v1 = p1[static_cast<std::size_t>(i)];
-        if (i + 1 < n) {
-            v0 -= u1 * p0[static_cast<std::size_t>(i + 1)];
-            v1 -= u1 * p1[static_cast<std::size_t>(i + 1)];
-        }
-        if (i + 2 < n) {
-            v0 -= u2 * p0[static_cast<std::size_t>(i + 2)];
-            v1 -= u2 * p1[static_cast<std::size_t>(i + 2)];
-        }
-        p0[static_cast<std::size_t>(i)] = v0 * inv;
-        p1[static_cast<std::size_t>(i)] = v1 * inv;
-        y0 += static_cast<double>(std::abs(p0[static_cast<std::size_t>(i)]));
-        y1 += static_cast<double>(std::abs(p1[static_cast<std::size_t>(i)]));
+    };
+    if (k == 1) {
+        backward.template operator()<true>();
+    } else {
+        backward.template operator()<false>();
     }
-    bound = std::isnan(y0 + y1) ? y0 + y1
-                                : std::max(y0 / probe_norm(n, false), y1 / probe_norm(n, true));
+    if constexpr (Probes) {
+        bound = std::isnan(y0 + y1) ? y0 + y1
+                                    : std::max(y0 / probe_norm(n, false), y1 / probe_norm(n, true));
+    }
     return 0;
 }
 
 /** A positive definite tridiagonal solve in two passes (band rows: d, then the subdiagonal):
  * L D Lᴴ as pttrf with the forward substitution of b and the probes, then D⁻¹ and Lᴴ with x
  * written to `out`. Returns 0 or the order of the first non-positive pivot. */
-template <class T>
-Int tridiagonal_pd_solve_fused(std::int64_t n, std::int64_t k, const T* band, const T* b, T* out,
-                               double& bound) {
+template <bool Probes, class T>
+Int tridiagonal_pd_solve_pivots(std::int64_t n, std::int64_t k, const T* band, const T* b, T* out,
+                                double& bound) {
     auto d = workspace<Real<T>, kTridiagonalSlot>(n);
     auto e = workspace<T, kTridiagonalSlot + 1>(n);
     auto p0 = workspace<T, kTridiagonalSlot + 3>(n);
@@ -196,8 +427,10 @@ Int tridiagonal_pd_solve_fused(std::int64_t n, std::int64_t k, const T* band, co
             return static_cast<Int>(i + 1);
         }
         d[static_cast<std::size_t>(i)] = di;
-        p0[static_cast<std::size_t>(i)] = q0;
-        p1[static_cast<std::size_t>(i)] = q1;
+        if constexpr (Probes) {
+            p0[static_cast<std::size_t>(i)] = q0;
+            p1[static_cast<std::size_t>(i)] = q1;
+        }
         if (i + 1 == n) {
             break;
         }
@@ -210,9 +443,12 @@ Int tridiagonal_pd_solve_fused(std::int64_t n, std::int64_t k, const T* band, co
         for (std::int64_t c = 0; c < k; ++c) {
             bn[c] -= bi[c] * mult;
         }
-        double alt = ((i + 1) % 2 == 0 ? 1.0 : -1.0) * (1.0 + static_cast<double>(i + 1) * step);
-        q0 = T(1) - q0 * mult;
-        q1 = T(static_cast<Real<T>>(alt)) - q1 * mult;
+        if constexpr (Probes) {
+            double alt =
+                ((i + 1) % 2 == 0 ? 1.0 : -1.0) * (1.0 + static_cast<double>(i + 1) * step);
+            q0 = T(1) - q0 * mult;
+            q1 = T(static_cast<Real<T>>(alt)) - q1 * mult;
+        }
     }
     double y0 = 0;
     double y1 = 0;
@@ -228,19 +464,162 @@ Int tridiagonal_pd_solve_fused(std::int64_t n, std::int64_t k, const T* band, co
             }
             bi[c] = v;
         }
-        T v0 = p0[static_cast<std::size_t>(i)] * inv;
-        T v1 = p1[static_cast<std::size_t>(i)] * inv;
-        if (i + 1 < n) {
-            v0 -= p0[static_cast<std::size_t>(i + 1)] * ec;
-            v1 -= p1[static_cast<std::size_t>(i + 1)] * ec;
+        if constexpr (Probes) {
+            T v0 = p0[static_cast<std::size_t>(i)] * inv;
+            T v1 = p1[static_cast<std::size_t>(i)] * inv;
+            if (i + 1 < n) {
+                v0 -= p0[static_cast<std::size_t>(i + 1)] * ec;
+                v1 -= p1[static_cast<std::size_t>(i + 1)] * ec;
+            }
+            p0[static_cast<std::size_t>(i)] = v0;
+            p1[static_cast<std::size_t>(i)] = v1;
+            y0 += static_cast<double>(std::abs(v0));
+            y1 += static_cast<double>(std::abs(v1));
         }
-        p0[static_cast<std::size_t>(i)] = v0;
-        p1[static_cast<std::size_t>(i)] = v1;
-        y0 += static_cast<double>(std::abs(v0));
-        y1 += static_cast<double>(std::abs(v1));
     }
-    bound = std::isnan(y0 + y1) ? y0 + y1
-                                : std::max(y0 / probe_norm(n, false), y1 / probe_norm(n, true));
+    if constexpr (Probes) {
+        bound = std::isnan(y0 + y1) ? y0 + y1
+                                    : std::max(y0 / probe_norm(n, false), y1 / probe_norm(n, true));
+    }
+    return 0;
+}
+
+/**
+ * The positive definite tridiagonal solve of tridiagonal_pd_solve_pivots with the pivots from the
+ * leading principal minors: p(i+1) = a[i, i] p(i) − |a[i, i−1]|² p(i−1), d(i) = p(i+1) / p(i).
+ * The recurrence of the pivots, d(i+1) = a[i+1, i+1] − |a[i+1, i]|² / d(i), has a division in its
+ * chain of dependent operations; that of the minors has one fused multiply-add, which makes the
+ * factorization about twice as fast. The rounding errors propagate as in the pivot recurrence
+ * (the relative error of d(i) is that of p(i+1) minus that of p(i)). The minors are rescaled by
+ * powers of two, exactly, to stay within [2⁻¹⁰⁰, 2¹⁰⁰]. When a pivot is not positive, or a minor
+ * leaves the range of normal numbers, tridiagonal_pd_solve_pivots decides.
+ */
+template <bool Probes, class T>
+Int tridiagonal_pd_solve_fused(std::int64_t n, std::int64_t k, const T* band, const T* b, T* out,
+                               bool squares, double& bound) {
+    using R = Real<T>;
+    constexpr R kHigh = R(0x1p100);
+    constexpr R kLow = R(0x1p-100);
+    auto inv = workspace<R, kTridiagonalSlot>(n);
+    auto e = workspace<T, kTridiagonalSlot + 1>(n);
+    auto p0 = workspace<T, kTridiagonalSlot + 3>(n);
+    auto p1 = workspace<T, kTridiagonalSlot + 4>(n);
+    std::copy(b, b + n * k, out);
+    double step = 1.0 / static_cast<double>(std::max<std::int64_t>(1, n - 1));
+    // pm and p: the leading minors of orders i and i + 1, scaled alike. Returns false when p
+    // is zero, subnormal or not finite.
+    R pm = 1;
+    R p = std::real(band[0]);
+    auto rescale = [&] {
+        R size = std::abs(p);
+        if (!(size >= std::numeric_limits<R>::min() && size <= std::numeric_limits<R>::max())) {
+            return false;
+        }
+        int exponent = 0;
+        static_cast<void>(std::frexp(p, &exponent));
+        p = std::ldexp(p, -exponent);
+        pm = std::ldexp(pm, -exponent);
+        return true;
+    };
+    T q0 = T(1);
+    T q1 = T(1);
+    double y0 = 0;
+    double y1 = 0;
+    // One right-hand side (One) or k: the loops over the columns cost more than a row.
+    auto run = [&]<bool One, bool Squares>() {
+        std::int64_t kk = One ? 1 : k;
+        T y = out[0];
+        if (!(std::abs(p) <= kHigh && std::abs(p) >= kLow) && !rescale()) {
+            return false;
+        }
+        for (std::int64_t i = 0; i < n; ++i) {
+            R rp = R(1) / p;
+            R di = pm * rp; // 1 / d(i)
+            if (!(di > 0)) {
+                return false;
+            }
+            inv[static_cast<std::size_t>(i)] = di;
+            if constexpr (Probes) {
+                p0[static_cast<std::size_t>(i)] = q0;
+                p1[static_cast<std::size_t>(i)] = q1;
+            }
+            if (i + 1 == n) {
+                break;
+            }
+            T sub = band[n + i];
+            T w = sub * pm;
+            T mult = w * rp; // sub / d(i)
+            e[static_cast<std::size_t>(i)] = mult;
+            // With Squares, |sub|² pm waits for pm only, which is ready a row earlier: the
+            // chain from one minor to the next is a single fused multiply-add.
+            R next = Squares ? std::real(band[i + 1]) * p - std::norm(sub) * pm
+                             : std::real(band[i + 1]) * p - std::real(conj_of(sub) * w);
+            if constexpr (One) {
+                // The running entry stays in a register, not stored and reloaded.
+                y = out[i + 1] - y * mult;
+                out[i + 1] = y;
+            } else {
+                T* bn = out + (i + 1) * kk;
+                const T* bi = out + i * kk;
+                for (std::int64_t c = 0; c < kk; ++c) {
+                    bn[c] -= bi[c] * mult;
+                }
+            }
+            if constexpr (Probes) {
+                double alt =
+                    ((i + 1) % 2 == 0 ? 1.0 : -1.0) * (1.0 + static_cast<double>(i + 1) * step);
+                q0 = T(1) - q0 * mult;
+                q1 = T(static_cast<Real<T>>(alt)) - q1 * mult;
+            }
+            pm = p;
+            p = next;
+            if (!(std::abs(p) <= kHigh && std::abs(p) >= kLow) && !rescale()) {
+                return false;
+            }
+        }
+        for (std::int64_t i = n - 1; i >= 0; --i) {
+            R di = inv[static_cast<std::size_t>(i)];
+            T* bi = out + i * kk;
+            if (i + 1 == n) {
+                for (std::int64_t c = 0; c < kk; ++c) {
+                    bi[c] *= di;
+                }
+            } else {
+                T ec = conj_of(e[static_cast<std::size_t>(i)]);
+                const T* b1 = out + (i + 1) * kk;
+                for (std::int64_t c = 0; c < kk; ++c) {
+                    // One fused multiply-add after b1[c]: the chain between rows.
+                    T scaled = bi[c] * di;
+                    bi[c] = scaled - ec * b1[c];
+                }
+            }
+            if constexpr (Probes) {
+                T v0 = p0[static_cast<std::size_t>(i)] * di;
+                T v1 = p1[static_cast<std::size_t>(i)] * di;
+                if (i + 1 < n) {
+                    T ec = conj_of(e[static_cast<std::size_t>(i)]);
+                    v0 -= p0[static_cast<std::size_t>(i + 1)] * ec;
+                    v1 -= p1[static_cast<std::size_t>(i + 1)] * ec;
+                }
+                p0[static_cast<std::size_t>(i)] = v0;
+                p1[static_cast<std::size_t>(i)] = v1;
+                y0 += static_cast<double>(std::abs(v0));
+                y1 += static_cast<double>(std::abs(v1));
+            }
+        }
+        return true;
+    };
+    bool done = k == 1 ? (squares ? run.template operator()<true, true>()
+                                  : run.template operator()<true, false>())
+                       : (squares ? run.template operator()<false, true>()
+                                  : run.template operator()<false, false>());
+    if (!done) {
+        return tridiagonal_pd_solve_pivots<Probes>(n, k, band, b, out, bound);
+    }
+    if constexpr (Probes) {
+        bound = std::isnan(y0 + y1) ? y0 + y1
+                                    : std::max(y0 / probe_norm(n, false), y1 / probe_norm(n, true));
+    }
     return 0;
 }
 
@@ -640,56 +1019,45 @@ NDArray cholesky_update(const NDArray& c_in, const NDArray& v_in, bool downdate,
     NDArray out = NDArray::allocate(d, with_core(batch, {n, n}));
     std::int64_t count = shape_size(batch, name);
     visit_float(d, [&]<class T>() {
+        // One large factor splits its row panels over threads; the bits do not change.
+        bool parallel = count == 1;
         for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
-            std::vector<T> lw(static_cast<std::size_t>(n * n));
             std::vector<T> x(static_cast<std::size_t>(n));
             for (std::int64_t t = lo; t < hi; ++t) {
                 const T* src = at<T>(c) + t * n * n;
                 if (!all_finite(src, n * n) || !all_finite(at<T>(v) + t * n, n)) {
                     fail_not_finite(name, t, count);
                 }
-                // Work on the lower factor L (C order); an upper factor U = Lᴴ.
-                for (std::int64_t i = 0; i < n; ++i) {
-                    for (std::int64_t j = 0; j < n; ++j) {
-                        lw[static_cast<std::size_t>(i * n + j)] =
-                            upper ? (i >= j ? conj_of(src[j * n + i]) : T(0))
-                                  : (i >= j ? src[i * n + j] : T(0));
-                    }
-                }
+                T* o = at<T>(out) + t * n * n;
                 std::copy(at<T>(v) + t * n, at<T>(v) + (t + 1) * n, x.begin());
-                for (std::int64_t k = 0; k < n; ++k) {
-                    Real<T> lkk = std::real(lw[static_cast<std::size_t>(k * n + k)]);
-                    Real<T> xk = std::abs(x[static_cast<std::size_t>(k)]);
-                    if (!(lkk > 0)) {
-                        fail(name, t, count, "has a non-positive diagonal entry in its factor",
-                             "pass the Cholesky factor of a positive definite matrix");
-                    }
-                    // A rotation (update) or a hyperbolic rotation (downdate) that zeros x[k]:
-                    // a' = c a + s̄ x, x' = c x - s a for the update, a' = c a - s̄ x, x' = c x - s a
-                    // for the downdate, with c = L[k, k] / r and s = x[k] / r.
-                    Real<T> rr = downdate ? (lkk - xk) * (lkk + xk) : lkk * lkk + xk * xk;
-                    if (!(rr > 0)) {
+                auto bad = [&](bool downdated) {
+                    if (downdated) {
                         fail(name, t, count, "is not positive definite after the downdate",
                              "the downdated matrix must stay positive definite");
                     }
-                    Real<T> r = std::sqrt(rr);
-                    Real<T> cs = lkk / r;
-                    T sn = x[static_cast<std::size_t>(k)] / r;
-                    lw[static_cast<std::size_t>(k * n + k)] = T(r);
-                    for (std::int64_t i = k + 1; i < n; ++i) {
-                        T a = lw[static_cast<std::size_t>(i * n + k)];
-                        T xi = x[static_cast<std::size_t>(i)];
-                        T na = downdate ? cs * a - conj_of(sn) * xi : cs * a + conj_of(sn) * xi;
-                        x[static_cast<std::size_t>(i)] = cs * xi - sn * a;
-                        lw[static_cast<std::size_t>(i * n + k)] = na;
-                    }
-                    x[static_cast<std::size_t>(k)] = T(0);
-                }
-                T* o = at<T>(out) + t * n * n;
+                    fail(name, t, count, "has a non-positive diagonal entry in its factor",
+                         "pass the Cholesky factor of a positive definite matrix");
+                };
                 if (upper) {
-                    transpose_copy<T, true>(lw.data(), n, n, n, o, n);
+                    for (std::int64_t i = 0; i < n; ++i) {
+                        std::fill(o + i * n, o + i * n + i, T(0));
+                        std::copy(src + i * n + i, src + (i + 1) * n, o + i * n + i);
+                    }
+                    if (downdate) {
+                        update_upper<true>(o, n, x.data(), bad);
+                    } else {
+                        update_upper<false>(o, n, x.data(), bad);
+                    }
                 } else {
-                    std::copy(lw.begin(), lw.end(), o);
+                    for (std::int64_t i = 0; i < n; ++i) {
+                        std::copy(src + i * n, src + i * n + i + 1, o + i * n);
+                        std::fill(o + i * n + i + 1, o + (i + 1) * n, T(0));
+                    }
+                    if (downdate) {
+                        update_lower<true>(o, n, x.data(), parallel, bad);
+                    } else {
+                        update_lower<false>(o, n, x.data(), parallel, bad);
+                    }
                 }
             }
         });
@@ -741,32 +1109,28 @@ NDArray solve_banded(const NDArray& ab_in, const NDArray& b_in, std::int64_t low
                 for (std::int64_t t = lo; t < hi; ++t) {
                     const T* src = at<T>(ab) + t * bands * n;
                     // inf can give a finite but meaningless result (a zero for an infinite pivot),
-                    // so the band is checked first: one pass over the stored bands.
-                    if (!all_finite(src, bands * n)) {
+                    // so the band is checked first: one pass over the stored bands, which for a
+                    // tridiagonal matrix also gives the norm and the dominance margin.
+                    bool tridiagonal = lower == 1 && (upper == 1 || positive_definite);
+                    double anorm = 0;
+                    double margin = 0;
+                    double sub_low = 0;
+                    double sub_high = 0;
+                    bool finite =
+                        !tridiagonal ? all_finite(src, bands * n)
+                        : positive_definite
+                            ? tridiagonal_scan<true>(src, n, anorm, margin, sub_low, sub_high)
+                            : tridiagonal_scan<false>(src, n, anorm, margin, sub_low, sub_high);
+                    if (!finite) {
                         fail_not_finite(name, t, count);
                     }
-                    bool tridiagonal = lower == 1 && (upper == 1 || positive_definite);
+                    // A dominant matrix proves its conditioning: no probes.
+                    bool probes = !tridiagonal || !well_conditioned<T>(anorm, margin);
                     if (!tridiagonal) {
                         load(b, t, n, k, wb);
                         append_probes(wb, n, k, cols_all);
                     }
                     // The 1-norm of the band matrix: column j holds ab[upper + i - j, j].
-                    double anorm = 0;
-                    for (std::int64_t j = 0; j < n && tridiagonal; ++j) {
-                        // Column j: du[j - 1] (row 0), d[j] (row 1), dl[j] (row 2), the last two
-                        // mirrored for the positive definite storage (rows 0 and 1).
-                        double sum = 0;
-                        if (positive_definite) {
-                            sum = static_cast<double>(std::abs(src[j]));
-                            sum += j + 1 < n ? static_cast<double>(std::abs(src[n + j])) : 0.0;
-                            sum += j > 0 ? static_cast<double>(std::abs(src[n + j - 1])) : 0.0;
-                        } else {
-                            sum = static_cast<double>(std::abs(src[n + j]));
-                            sum += j > 0 ? static_cast<double>(std::abs(src[j])) : 0.0;
-                            sum += j + 1 < n ? static_cast<double>(std::abs(src[2 * n + j])) : 0.0;
-                        }
-                        anorm = std::max(anorm, sum);
-                    }
                     for (std::int64_t j = 0; j < n && !tridiagonal; ++j) {
                         double sum = 0;
                         for (std::int64_t r = 0; r < bands; ++r) {
@@ -790,7 +1154,14 @@ NDArray solve_banded(const NDArray& ab_in, const NDArray& b_in, std::int64_t low
                     if (!positive_definite && lower == 1 && upper == 1) {
                         double bound = 0;
                         T* xo = at<T>(out) + t * n * k;
-                        info = tridiagonal_solve_fused(n, k, src, at<T>(b) + t * n * k, xo, bound);
+                        // Without probes, judge sees 1 / margin, an upper bound of ||A⁻¹||₁
+                        // that keeps it away from the estimator.
+                        bound = 1.0 / margin;
+                        info = probes
+                                   ? tridiagonal_solve_fused<true>(n, k, src, at<T>(b) + t * n * k,
+                                                                   xo, bound)
+                                   : tridiagonal_solve_fused<false>(n, k, src, at<T>(b) + t * n * k,
+                                                                    xo, bound);
                         if (info > 0) {
                             fail(name, t, count,
                                  "is singular (U[" + std::to_string(info - 1) + ", " +
@@ -834,8 +1205,17 @@ NDArray solve_banded(const NDArray& ab_in, const NDArray& b_in, std::int64_t low
                         });
                     } else if (lower == 1) {
                         double bound = 0;
-                        info = tridiagonal_pd_solve_fused(n, k, src, at<T>(b) + t * n * k,
-                                                          at<T>(out) + t * n * k, bound);
+                        bound = 1.0 / margin;
+                        // |a[i + 1, i]|² neither overflows nor underflows.
+                        bool squares = sub_low >= 0x1p-480 && sub_high <= 0x1p480;
+                        info =
+                            probes
+                                ? tridiagonal_pd_solve_fused<true>(n, k, src, at<T>(b) + t * n * k,
+                                                                   at<T>(out) + t * n * k, squares,
+                                                                   bound)
+                                : tridiagonal_pd_solve_fused<false>(n, k, src, at<T>(b) + t * n * k,
+                                                                    at<T>(out) + t * n * k, squares,
+                                                                    bound);
                         if (info > 0) {
                             fail(name, t, count,
                                  "is not positive definite (the leading minor of order " +
