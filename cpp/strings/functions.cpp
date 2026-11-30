@@ -13,6 +13,7 @@
 #include "strings/functions.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <limits>
 #include <string>
@@ -424,6 +425,67 @@ inline std::size_t byte_back(const char* s, std::size_t end, std::size_t k) {
     return at;
 }
 
+/**
+ * byte_back(s, len, k1) as z and byte_back(s, z, k2) as a, read from one window of the last 16
+ * bytes of the string of `e` (whose bytes are at s); false when the window does not hold both
+ * positions. The lead bytes of the window are a mask of four bits per byte.
+ */
+inline bool back_in_window(const StringElement& e, const char* s, std::size_t len, std::size_t k1,
+                           std::size_t k2, std::size_t& z, std::size_t& a) {
+    if (k1 + k2 > 16) {
+        return false;
+    }
+    std::size_t start = 0;
+    uint8x16_t v;
+    if (len <= kInlineBytes) {
+        v = vextq_u8(vld1q_u8(reinterpret_cast<const std::uint8_t*>(&e)), vdupq_n_u8(0), 4);
+    } else {
+        // Bytes [start, start + 16) as two words inside the string, those past its end zero.
+        start = len >= 16 ? len - 16 : 0;
+        std::size_t high = std::min(start + 8, len - 8);
+        std::uint64_t w1 = load64(s + high) >> (8 * (start + 8 - high));
+        v = vcombine_u8(vcreate_u8(load64(s + start)), vcreate_u8(w1));
+    }
+    // Lead bytes: not 0x80 to 0xBF, that is at least -64 as signed bytes.
+    uint8x16_t lead = vcgeq_s8(vreinterpretq_s8_u8(v), vdupq_n_s8(-64));
+    std::uint64_t m =
+        vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(lead), 4)), 0);
+    std::size_t have = len - start;
+    if (have < 16) {
+        m &= (std::uint64_t{1} << (4 * have)) - 1;
+    }
+    if (start == 0) {
+        m |= 0xF; // the walk stops at the first byte
+    }
+    // Each step goes to the highest lead below the position; the first byte is one when the
+    // window starts there, and the walk stays at 0.
+    auto step = [&](std::size_t& at) {
+        if (at == 0) {
+            return true;
+        }
+        if (m == 0) {
+            return false;
+        }
+        int top = 63 - std::countl_zero(m);
+        at = start + static_cast<std::size_t>(top / 4);
+        m &= (std::uint64_t{1} << (top & ~3)) - 1;
+        return true;
+    };
+    z = len;
+    for (std::size_t i = 0; i < k1; ++i) {
+        if (!step(z)) {
+            return false;
+        }
+    }
+    a = z;
+    for (std::size_t i = 0; i < k2; ++i) {
+        if (!step(a)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------------------------
@@ -603,6 +665,7 @@ NDArray slice(const NDArray& x, std::optional<std::int64_t> start,
     NDArray out = new_strings(x.shape());
     const StringHeap* adopt = adoptable(col);
     bool negative = (start && *start < 0) || (stop && *stop < 0);
+    bool both_from_end = start && *start < 0 && (!stop || *stop < 0);
     fill_strings(out, adopt, [&](StringAppender& app, std::int64_t b, std::int64_t i) {
         const StringElement& e = col[i];
         const char* s = col.bytes(e);
@@ -624,6 +687,25 @@ NDArray slice(const NDArray& x, std::optional<std::int64_t> start,
                     static_cast<std::size_t>(4 + lo),
                     static_cast<std::size_t>(std::max<std::int64_t>(hi - lo, 0)));
             }
+        }
+        if (both_from_end) {
+            // Both positions count from the end: walking back from it finds them without the
+            // number of code points (a walk that reaches the start is a position clamped to 0).
+            if (stop && *stop <= *start) {
+                return StringElement{};
+            }
+            auto back = [](std::int64_t k) {
+                return std::size_t{0} - static_cast<std::size_t>(k);
+            };
+            std::size_t k1 = stop ? back(*stop) : 0;
+            std::size_t k2 = back(*start) - k1;
+            std::size_t z = 0;
+            std::size_t a = 0;
+            if (!back_in_window(e, s, len, k1, k2, z, a)) {
+                z = byte_back(s, len, k1);
+                a = byte_back(s, z, k2);
+            }
+            return keep_substring(app, b, e, s, s + a, z - a, adopt != nullptr);
         }
         // With non-negative positions the bytes up to `stop` decide; otherwise the whole string.
         std::size_t scanned =
