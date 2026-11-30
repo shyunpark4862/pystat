@@ -94,16 +94,14 @@ struct Lists {
         std::copy(first, last, begin(i));
         len[static_cast<std::size_t>(i)] = last - first;
     }
+    void truncate(std::int64_t i, std::int64_t length) {
+        len[static_cast<std::size_t>(i)] = length;
+    }
     void clear(std::int64_t i) {
         auto ui = static_cast<std::size_t>(i);
         live -= cap[ui];
         len[ui] = 0;
         cap[ui] = 0;
-    }
-    template <class Pred>
-    void remove_if(std::int64_t i, Pred pred) {
-        std::int32_t* e = std::remove_if(begin(i), end(i), pred);
-        len[static_cast<std::size_t>(i)] = e - begin(i);
     }
     void compact() {
         std::vector<std::int32_t> fresh;
@@ -134,12 +132,24 @@ Span span(Lists& lists, std::int64_t i) {
 
 /**
  * The minimum degree elimination on a prepared quotient graph: variables 0 .. n - 1 (status
- * kVariable, with their adjacent variables, elements and approximate degrees), elements with ids
- * up to N. Appends the eliminated variables to `order`.
+ * kVariable, with their adjacency in `adj`: the adjacent variables first, `nvar` of them, then
+ * the adjacent elements; and approximate degrees), elements with ids up to N. Appends the
+ * eliminated variables to `order`.
+ *
+ * Each step eliminates a variable p of least approximate degree, which becomes an element whose
+ * variables L_p are those adjacent to p directly or through its elements (which p absorbs). For
+ * the variables of L_p, in this order: the lists drop entries that have stopped being variables or
+ * elements and the variables now joined through p, and gain p in the room this frees (p itself or
+ * an element of p left them); |L_e \ L_p| is counted for their other elements, and an element with
+ * none left is absorbed into p (aggressive absorption); a variable adjacent to nothing but p is
+ * eliminated with p at once (mass elimination); variables with equal adjacency, found through a
+ * hash of their lists, merge into supervariables; and the others get their approximate external
+ * degrees.
  */
-void eliminate(std::int64_t n, std::int64_t N, std::vector<char>& status, Lists& avar, Lists& aelem,
-               Lists& evars, std::vector<std::int64_t>& elemw, std::vector<std::int64_t>& degree,
-               std::int64_t remaining, std::vector<std::int32_t>& order) {
+void eliminate(std::int64_t n, std::int64_t N, std::vector<char>& status, Lists& adj,
+               std::vector<std::int32_t>& nvar, Lists& evars, std::vector<std::int64_t>& elemw,
+               std::vector<std::int64_t>& degree, std::int64_t remaining,
+               std::vector<std::int32_t>& order) {
     auto u = [](std::int64_t i) {
         return static_cast<std::size_t>(i);
     };
@@ -158,8 +168,21 @@ void eliminate(std::int64_t n, std::int64_t N, std::vector<char>& status, Lists&
     std::int64_t stamp = 0;
     std::int64_t mindeg = 0;
     std::vector<std::int32_t> lp;
-    std::vector<std::pair<std::int64_t, std::int32_t>> hashes;
-    std::vector<std::int64_t> cmark(u(N), 0);
+    // Per variable of L_p: the external degree beyond L_p, and the hash of its lists.
+    std::vector<std::int64_t> external(u(n), 0), hash(u(n), 0);
+    // Hash buckets: the first variable of each bucket and the next one in it.
+    std::vector<std::int32_t> hhead(u(n), -1), hnext(u(n), -1);
+    auto append_chain = [&](std::int32_t v) {
+        for (std::int32_t k = v; k >= 0; k = chain_next[u(k)]) {
+            order.push_back(k);
+        }
+    };
+    auto vars_of = [&](std::int64_t i) {
+        return Span{adj.begin(i), adj.begin(i) + nvar[u(i)]};
+    };
+    auto elems_of = [&](std::int64_t i) {
+        return Span{adj.begin(i) + nvar[u(i)], adj.end(i)};
+    };
     while (remaining > 0) {
         while (buckets.head[u(mindeg)] < 0) {
             ++mindeg;
@@ -170,13 +193,13 @@ void eliminate(std::int64_t n, std::int64_t N, std::vector<char>& status, Lists&
         std::int64_t lstamp = ++stamp;
         mark[u(p)] = lstamp;
         lp.clear();
-        for (std::int32_t j : span(avar, p)) {
+        for (std::int32_t j : vars_of(p)) {
             if (status[u(j)] == kVariable && mark[u(j)] != lstamp) {
                 mark[u(j)] = lstamp;
                 lp.push_back(j);
             }
         }
-        for (std::int32_t e : span(aelem, p)) {
+        for (std::int32_t e : elems_of(p)) {
             if (status[u(e)] != kElement) {
                 continue;
             }
@@ -190,103 +213,62 @@ void eliminate(std::int64_t n, std::int64_t N, std::vector<char>& status, Lists&
             evars.clear(e);
         }
         status[u(p)] = kElement;
-        avar.clear(p);
-        aelem.clear(p);
-        for (std::int32_t k = p; k >= 0; k = chain_next[u(k)]) {
-            order.push_back(k);
-        }
+        adj.clear(p);
+        nvar[u(p)] = 0;
+        append_chain(p);
         remaining -= weight[u(p)];
-        for (std::int32_t i : lp) {
-            buckets.remove(i);
-        }
-        // Element p replaces the absorbed elements; variables of L_p are now joined through p.
-        for (std::int32_t i : lp) {
-            aelem.remove_if(i, [&](std::int32_t e) { return status[u(e)] != kElement; });
-            aelem.push(i, p);
-            avar.remove_if(i, [&](std::int32_t j) {
-                return status[u(j)] != kVariable || mark[u(j)] == lstamp;
-            });
-        }
-        // Supervariables: variables of L_p with the same adjacency are merged.
-        hashes.clear();
-        for (std::int32_t i : lp) {
-            std::int64_t h = 0;
-            for (std::int32_t j : span(avar, i)) {
-                h += j;
-            }
-            for (std::int32_t e : span(aelem, i)) {
-                h += e;
-            }
-            hashes.emplace_back(h % n, i);
-        }
-        std::sort(hashes.begin(), hashes.end());
-        for (std::size_t s = 0; s < hashes.size(); ++s) {
-            std::int32_t i = hashes[s].second;
-            if (status[u(i)] != kVariable) {
-                continue;
-            }
-            for (std::size_t t = s + 1; t < hashes.size() && hashes[t].first == hashes[s].first;
-                 ++t) {
-                std::int32_t j = hashes[t].second;
-                if (status[u(j)] != kVariable || aelem.size(i) != aelem.size(j) ||
-                    avar.size(i) != avar.size(j)) {
-                    continue;
-                }
-                // Lists hold no repeats, so equal sizes and every entry of j marked by i mean
-                // equal sets.
-                std::int64_t cstamp = ++stamp;
-                for (std::int32_t x : span(avar, i)) {
-                    cmark[u(x)] = cstamp;
-                }
-                for (std::int32_t x : span(aelem, i)) {
-                    cmark[u(x)] = cstamp;
-                }
-                bool equal = true;
-                for (std::int32_t x : span(avar, j)) {
-                    equal = equal && cmark[u(x)] == cstamp;
-                }
-                for (std::int32_t x : span(aelem, j)) {
-                    equal = equal && cmark[u(x)] == cstamp;
-                }
-                if (!equal) {
-                    continue;
-                }
-                weight[u(i)] += weight[u(j)];
-                status[u(j)] = kMerged;
-                chain_next[u(chain_last[u(i)])] = j;
-                chain_last[u(i)] = chain_last[u(j)];
-                avar.clear(j);
-                aelem.clear(j);
-            }
-        }
-        lp.erase(std::remove_if(lp.begin(), lp.end(),
-                                [&](std::int32_t i) { return status[u(i)] != kVariable; }),
-                 lp.end());
         std::int64_t lpw = 0;
         for (std::int32_t i : lp) {
+            buckets.remove(i);
             lpw += weight[u(i)];
         }
-        evars.assign(p, lp.data(), lp.data() + lp.size());
-        elemw[u(p)] = lpw;
-        // |L_e \ L_p| for the other elements next to L_p.
+        // The lists of L_p drop eliminated variables, the variables now joined through p and
+        // absorbed elements, and end with p; |L_e \ L_p| of their other elements is counted.
         std::int64_t wstamp = ++stamp;
         for (std::int32_t i : lp) {
-            for (std::int32_t e : span(aelem, i)) {
-                if (e == p || status[u(e)] != kElement) {
+            std::int32_t* first = adj.begin(i);
+            std::int32_t* last = adj.end(i);
+            std::int32_t* mid = first + nvar[u(i)];
+            std::int32_t* w = first;
+            for (const std::int32_t* r = first; r < mid; ++r) {
+                std::int32_t j = *r;
+                if (status[u(j)] == kVariable && mark[u(j)] != lstamp) {
+                    *w++ = j;
+                }
+            }
+            nvar[u(i)] = static_cast<std::int32_t>(w - first);
+            std::int64_t wi = weight[u(i)];
+            for (const std::int32_t* r = mid; r < last; ++r) {
+                std::int32_t e = *r;
+                if (status[u(e)] != kElement) {
                     continue;
                 }
                 if (wtag[u(e)] != wstamp) {
                     wtag[u(e)] = wstamp;
                     we[u(e)] = elemw[u(e)];
                 }
-                we[u(e)] -= weight[u(i)];
+                we[u(e)] -= wi;
+                *w++ = e;
             }
+            auto kept = w - first;
+            adj.truncate(i, kept);
+            adj.push(i, p);
         }
-        // Approximate external degrees; elements covered by L_p are absorbed into p.
+        // Elements covered by L_p are absorbed into p; external degrees and hashes of the
+        // remaining lists; variables adjacent only to p are eliminated with it.
+        std::int64_t eliminated = 0;
         for (std::int32_t i : lp) {
-            std::int64_t d = lpw - weight[u(i)];
-            for (std::int32_t e : span(aelem, i)) {
-                if (e == p || status[u(e)] != kElement) {
+            std::int64_t ext = 0, h = p;
+            for (std::int32_t j : vars_of(i)) {
+                ext += weight[u(j)];
+                h += j;
+            }
+            std::int32_t* first = adj.begin(i) + nvar[u(i)];
+            std::int32_t* last = adj.end(i) - 1; // p
+            std::int32_t* w = first;
+            for (const std::int32_t* r = first; r < last; ++r) {
+                std::int32_t e = *r;
+                if (status[u(e)] != kElement) {
                     continue;
                 }
                 if (we[u(e)] <= 0) {
@@ -294,17 +276,88 @@ void eliminate(std::int64_t n, std::int64_t N, std::vector<char>& status, Lists&
                     evars.clear(e);
                     continue;
                 }
-                d += we[u(e)];
+                ext += we[u(e)];
+                h += e;
+                *w++ = e;
             }
-            for (std::int32_t j : span(avar, i)) {
-                d += weight[u(j)];
+            *w++ = p;
+            adj.truncate(i, w - adj.begin(i));
+            if (adj.size(i) == 1) {
+                append_chain(i);
+                status[u(i)] = kMerged;
+                eliminated += weight[u(i)];
+                adj.clear(i);
+                nvar[u(i)] = 0;
+                continue;
             }
+            external[u(i)] = ext;
+            hash[u(i)] = h % n;
+        }
+        if (eliminated > 0) {
+            remaining -= eliminated;
+            lpw -= eliminated;
+            lp.erase(std::remove_if(lp.begin(), lp.end(),
+                                    [&](std::int32_t i) { return status[u(i)] != kVariable; }),
+                     lp.end());
+        }
+        // Supervariables: variables of L_p with the same lists, found within hash buckets.
+        for (std::int32_t i : lp) {
+            auto h = u(hash[u(i)]);
+            hnext[u(i)] = hhead[h];
+            hhead[h] = i;
+        }
+        for (std::int32_t i0 : lp) {
+            auto h = u(hash[u(i0)]);
+            std::int32_t head = hhead[h];
+            if (head < 0) {
+                continue; // bucket done
+            }
+            hhead[h] = -1;
+            for (std::int32_t i = head; i >= 0; i = hnext[u(i)]) {
+                if (status[u(i)] != kVariable || hnext[u(i)] < 0) {
+                    continue;
+                }
+                std::int64_t cstamp = -1;
+                for (std::int32_t j = hnext[u(i)]; j >= 0; j = hnext[u(j)]) {
+                    if (status[u(j)] != kVariable || adj.size(i) != adj.size(j) ||
+                        nvar[u(i)] != nvar[u(j)]) {
+                        continue;
+                    }
+                    // Lists hold no repeats, so equal sizes and every entry of j marked by i
+                    // mean equal sets.
+                    if (cstamp < 0) {
+                        cstamp = ++stamp;
+                        for (std::int32_t x : span(adj, i)) {
+                            mark[u(x)] = cstamp;
+                        }
+                    }
+                    bool equal = true;
+                    for (std::int32_t x : span(adj, j)) {
+                        equal = equal && mark[u(x)] == cstamp;
+                    }
+                    if (!equal) {
+                        continue;
+                    }
+                    weight[u(i)] += weight[u(j)];
+                    status[u(j)] = kMerged;
+                    chain_next[u(chain_last[u(i)])] = j;
+                    chain_last[u(i)] = chain_last[u(j)];
+                    adj.clear(j);
+                    nvar[u(j)] = 0;
+                }
+            }
+        }
+        lp.erase(std::remove_if(lp.begin(), lp.end(),
+                                [&](std::int32_t i) { return status[u(i)] != kVariable; }),
+                 lp.end());
+        evars.assign(p, lp.data(), lp.data() + lp.size());
+        elemw[u(p)] = lpw;
+        // Approximate external degrees.
+        for (std::int32_t i : lp) {
+            std::int64_t d = lpw - weight[u(i)] + external[u(i)];
             d = std::min(d, degree[u(i)] + lpw - weight[u(i)]);
             d = std::min(d, remaining - weight[u(i)]);
             degree[u(i)] = std::max<std::int64_t>(d, 0);
-        }
-        for (std::int32_t i : lp) {
-            aelem.remove_if(i, [&](std::int32_t e) { return status[u(e)] != kElement; });
             buckets.insert(i, degree[u(i)]);
             mindeg = std::min(mindeg, degree[u(i)]);
         }
@@ -330,7 +383,8 @@ std::vector<std::int32_t> amd(const Graph& g) {
             status[u(i)] = kDense;
         }
     }
-    Lists avar(n), aelem(n), evars(n);
+    Lists adj(n), evars(n);
+    std::vector<std::int32_t> nvar(u(n), 0);
     std::vector<std::int32_t> tmp;
     std::vector<std::int64_t> degree(u(n), 0), elemw(u(n), 0);
     std::int64_t remaining = 0;
@@ -348,10 +402,11 @@ std::vector<std::int32_t> amd(const Graph& g) {
         }
         std::sort(tmp.begin(), tmp.end());
         tmp.erase(std::unique(tmp.begin(), tmp.end()), tmp.end());
-        avar.assign(i, tmp.data(), tmp.data() + tmp.size());
+        adj.assign(i, tmp.data(), tmp.data() + tmp.size());
+        nvar[u(i)] = static_cast<std::int32_t>(tmp.size());
         degree[u(i)] = static_cast<std::int64_t>(tmp.size());
     }
-    eliminate(n, n, status, avar, aelem, evars, elemw, degree, remaining, order);
+    eliminate(n, n, status, adj, nvar, evars, elemw, degree, remaining, order);
     for (std::int64_t i = 0; i < n; ++i) {
         if (status[u(i)] == kDense) {
             order.push_back(static_cast<std::int32_t>(i));
@@ -390,7 +445,8 @@ std::vector<std::int32_t> colamd(std::int64_t m, std::int64_t n,
     for (std::int64_t r = 0; r < m; ++r) {
         status[u(n + r)] = row_count[u(r)] > dense_row ? kAbsorbed : kElement;
     }
-    Lists avar(n), aelem(n), evars(N);
+    Lists adj(n), evars(N);
+    std::vector<std::int32_t> nvar(u(n), 0);
     std::vector<std::int64_t> degree(u(n), 0), elemw(u(N), 0);
     // Rows' columns (only columns still variables), in increasing order.
     std::vector<std::int64_t> row_ptr(u(m + 1), 0);
@@ -452,7 +508,7 @@ std::vector<std::int32_t> colamd(std::int64_t m, std::int64_t n,
             std::sort(tmp.begin(), tmp.end());
             tmp.erase(std::unique(tmp.begin(), tmp.end()), tmp.end());
         }
-        aelem.assign(j, tmp.data(), tmp.data() + tmp.size());
+        adj.assign(j, tmp.data(), tmp.data() + tmp.size());
         degree[u(j)] = d;
     }
     for (std::int64_t j = 0; j < n; ++j) {
@@ -460,7 +516,7 @@ std::vector<std::int32_t> colamd(std::int64_t m, std::int64_t n,
             degree[u(j)] = std::min(degree[u(j)], remaining - 1);
         }
     }
-    eliminate(n, N, status, avar, aelem, evars, elemw, degree, remaining, order);
+    eliminate(n, N, status, adj, nvar, evars, elemw, degree, remaining, order);
     for (std::int64_t j = 0; j < n; ++j) {
         if (status[u(j)] == kDense) {
             order.push_back(static_cast<std::int32_t>(j));

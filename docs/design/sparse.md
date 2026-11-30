@@ -175,7 +175,13 @@ Sections are written when their group lands.
   transpose=False)`, `factor_logdet(factor)` (a `LogDet(sign, log_abs_det)`) and
   `refactorize(factor, a)` (new values on the same pattern, the symbolic analysis reused) take it
   first. `ordering` is "default" (AMD for cholesky and ldlt, COLAMD for lu and qr), "amd",
-  "colamd" or "natural"; all are pystat's own. Factors follow the state protocol; a saved
+  "colamd" or "natural"; all are pystat's own. AMD and COLAMD share one elimination core on a
+  quotient graph (approximate external degrees, Amestoy, Davis and Duff 1996) with one list per
+  variable (its variables, then its elements) in a pooled store, aggressive absorption of
+  elements covered by the new one, mass elimination of variables adjacent only to it, and
+  supervariables found by a hash of their lists; it is serial and its ties are broken by the
+  order of the degree lists, so an ordering depends on the pattern alone. Factors follow the
+  state protocol; a saved
   state is checked array by array (count, dimension and dtype) when it is restored.
 - **nan and inf.** `factorize`, `refactorize`, `incomplete_factorize` and the triangular path of
   `solve` raise `LinAlgError` when a stored value is nan or inf (conventions section 7);

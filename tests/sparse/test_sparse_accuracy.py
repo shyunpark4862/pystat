@@ -222,10 +222,16 @@ def lu_logdet_errors():
             if n > 2000:
                 continue
             ld = S.factor_logdet(S.factorize(to_pyst(m, dtype), kind="lu"))
+            dense = m.astype(dtype).astype(np.complex128).toarray()
             with np.errstate(all="ignore"):
-                sign, exact = np.linalg.slogdet(m.astype(dtype).astype(np.complex128).toarray())
-            # The phase of a complex determinant sums the rounding of n pivots.
-            if abs(complex(ld.sign) - sign) > 10 * n * eps(dtype):
+                sign, exact = np.linalg.slogdet(dense)
+            # The factors are exact for a + E, which changes log det by tr(a⁻¹ E) to first order;
+            # the phase error is its imaginary part. With a componentwise backward error
+            # |E| <= n eps |a|, |tr(a⁻¹ E)| <= n eps tr(|a⁻¹| |a|): a bound that does not change
+            # when rows or columns are scaled, as the phase does not, but grows with the
+            # conditioning that the pivot order meets. (Measured: at most 0.17 of it.)
+            bound = n * eps(dtype) * float(np.sum(np.abs(np.linalg.inv(dense)).T * np.abs(dense)))
+            if abs(complex(ld.sign) - sign) > bound:
                 yield float("inf")
             yield abs(ld.log_abs_det - exact) / (max(1.0, abs(exact)) * n * eps(dtype))
 
