@@ -6,10 +6,14 @@
  */
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cmath>
+#include <cstring>
 #include <exception>
 #include <limits>
 #include <string>
+#include <string_view>
 
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/string.h>
@@ -153,10 +157,37 @@ void emit_warnings(const char* function, const WarningFlags& flags,
             auto [what, handled] = cast_warning_text(flags);
             t = {what, handled};
         }
-        std::string message = std::string(function) + ": " + std::to_string(count) + " of " +
-                              std::to_string(flags.total) + " " + (t.what ? t.what : "values") +
-                              " " + (t.handled ? t.handled : "");
-        if (PyErr_WarnEx(categories[static_cast<std::size_t>(i)], message.c_str(), 1) != 0) {
+        // The message is assembled in one stack buffer when it fits: a warning that is shown
+        // only once per place is still issued on every call, so its cost is part of every call.
+        const std::string_view parts[] = {function, t.what ? t.what : "values",
+                                          t.handled ? t.handled : ""};
+        std::size_t length = 64; // the separators and two counts of at most 20 digits
+        for (std::string_view p : parts) {
+            length += p.size();
+        }
+        std::array<char, 512> stack;
+        std::string heap;
+        char* w = stack.data();
+        if (length > stack.size()) {
+            heap.resize(length);
+            w = heap.data();
+        }
+        const char* const message = w;
+        auto put = [&](std::string_view s) {
+            std::memcpy(w, s.data(), s.size());
+            w += s.size();
+        };
+        put(parts[0]);
+        put(": ");
+        w = std::to_chars(w, w + 20, count).ptr;
+        put(" of ");
+        w = std::to_chars(w, w + 20, flags.total).ptr;
+        put(" ");
+        put(parts[1]);
+        put(" ");
+        put(parts[2]);
+        *w = '\0';
+        if (PyErr_WarnEx(categories[static_cast<std::size_t>(i)], message, 1) != 0) {
             throw nb::python_error();
         }
     }

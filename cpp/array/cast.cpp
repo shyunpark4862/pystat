@@ -816,6 +816,41 @@ std::uint16_t real_to_int_losses_typed(const char* data, std::int64_t n, std::in
     return found;
 }
 
+/**
+ * Whether the `n` values at `data` (contiguous float64) all lie strictly between low - 1 and
+ * high, the range bounds of the integer dtype `to` (powers of two or zero, exact in float64;
+ * low - 1 may round to low, which only narrows the test). A value there that a cast changed lost
+ * only its fractional part. One minimum and one maximum per lane; nan fails the final tests.
+ */
+bool fraction_only(const double* data, std::int64_t n, DType to) {
+    const int bits = static_cast<int>(info(to).bits);
+    const bool is_signed = info(to).kind == 'i';
+    const double high = std::ldexp(1.0, is_signed ? bits - 1 : bits);
+    const double above = (is_signed ? -high : 0.0) - 1.0;
+    double lo = data[0], hi = data[0];
+    std::int64_t i = 0;
+    float64x2_t mn[4], mx[4];
+    for (int k = 0; k < 4; ++k) {
+        mn[k] = vdupq_n_f64(lo);
+        mx[k] = vdupq_n_f64(hi);
+    }
+    for (; i + 8 <= n; i += 8) {
+        for (int k = 0; k < 4; ++k) {
+            const float64x2_t v = vld1q_f64(data + i + 2 * k);
+            mn[k] = vminq_f64(mn[k], v);
+            mx[k] = vmaxq_f64(mx[k], v);
+        }
+    }
+    // vminq and vmaxq give nan when a lane holds it, so nan reaches the final tests.
+    lo = vminvq_f64(vminq_f64(vminq_f64(mn[0], mn[1]), vminq_f64(mn[2], mn[3])));
+    hi = vmaxvq_f64(vmaxq_f64(vmaxq_f64(mx[0], mx[1]), vmaxq_f64(mx[2], mx[3])));
+    bool inside = lo > above && hi < high;
+    for (; i < n; ++i) {
+        inside = inside && data[i] > above && data[i] < high;
+    }
+    return inside;
+}
+
 } // namespace
 
 std::uint16_t real_to_int_losses(const char* data, std::int64_t n, std::int64_t stride, DType from,
@@ -905,8 +940,16 @@ void run_cast(CastLoop kernel, const NDArray& target, const char* source, std::i
     const char to_kind = info(target.dtype()).kind;
     const bool kinds = info(from).kind == 'f' && (to_kind == 'i' || to_kind == 'u');
     auto losses_of = [&](const char* src, std::int64_t step, std::int64_t count) {
-        return kinds ? real_to_int_losses(src, count, step, from, target.dtype())
-                     : std::uint16_t{0};
+        if (!kinds) {
+            return std::uint16_t{0};
+        }
+        // Commonly every changed value just had a fraction, which one pass of minima and
+        // maxima shows.
+        if (from == DType::Float64 && step == sizeof(double) &&
+            fraction_only(reinterpret_cast<const double*>(src), count, target.dtype())) {
+            return static_cast<std::uint16_t>(1u << static_cast<unsigned>(CastLoss::Fraction));
+        }
+        return real_to_int_losses(src, count, step, from, target.dtype());
     };
     if (n > 0 && n <= block_elements(kCastCost) && contiguous && target.c_contiguous()) {
         // The one run strided_loop would make, without building the iteration.

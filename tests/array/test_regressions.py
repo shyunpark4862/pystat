@@ -460,6 +460,33 @@ def test_cast_warnings_name_the_kind_of_loss(source, dtype, text):
         pyst.asarray(source).astype(dtype)
 
 
+@pytest.mark.parametrize(
+    "edge, dtype, kind",
+    [
+        (-(2.0**31) - 0.5, "int32", "had a fractional part and"),
+        (-(2.0**31) - 1.0, "int32", "or were outside the range"),
+        (2.0**31 - 0.5, "int32", "had a fractional part and"),
+        (2.0**31, "int32", "or were outside the range"),
+        (-0.5, "uint8", "had a fractional part and"),
+        (-1.0, "uint8", "or were outside the range"),
+        (255.5, "uint8", "had a fractional part and"),
+        (256.0, "uint8", "or were outside the range"),
+        (-(2.0**63), "int64", "had a fractional part and"),
+        (2.0**63, "int64", "or were outside the range"),
+        (np.nan, "int64", "or were nan or infinite"),
+    ],
+)
+def test_cast_warning_kinds_at_the_range_bounds(edge, dtype, kind):
+    # Long enough for the vector loops, with the edge value in a vector lane and in the tail.
+    for at in (5, 36):
+        source = np.full(37, 1.5)
+        source[at] = edge
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            pyst.asarray(source).astype(dtype)
+        assert len(caught) == 1 and kind in str(caught[0].message)
+
+
 def test_scalar_cast_warnings_name_the_kind_of_loss():
     x = pyst.zeros((2,), dtype=pyst.int32)
     with pytest.warns(
