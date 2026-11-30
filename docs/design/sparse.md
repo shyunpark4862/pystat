@@ -117,7 +117,8 @@ Sections are written when their group lands.
   the buffers stay below a quarter of the data), each block accumulates
   compensated (Neumaier) sums per position, and the buffers are added in block order; integer
   sums are exact in int64. Variances take two passes (means, then squared deviations, plus the
-  unstored zeros' share). The other reductions across the compressed axis transpose the storage
+  unstored zeros' share). `any` and `all` use the same blocks, which mark or count the nonzero
+  values per position. The other reductions across the compressed axis transpose the storage
   first. The whole-matrix reductions combine the line results pairwise in line order (C order
   for `argmin` and `argmax`). Every result is independent of the thread count.
 

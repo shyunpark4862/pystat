@@ -571,7 +571,7 @@ void gather_diagonal(const SparseMatrix& a, std::int64_t k, std::int64_t len, W*
     const std::int64_t* p = a.ptr();
     const std::int32_t* ix = a.idx();
     const W* v = reinterpret_cast<const W*>(a.data.data());
-    parallel_lines(len, len + a.nnz(), [&](std::int64_t s) {
+    parallel_lines(len, len, [&](std::int64_t s) {
         std::int64_t i = k >= 0 ? s : s - k;
         std::int64_t j = k >= 0 ? s + k : s;
         std::int64_t line = a.csr ? i : j;
@@ -598,35 +598,41 @@ SparseMatrix drop_zeros(const SparseMatrix& a, double tol) {
     if (!(tol >= 0)) {
         throw ValueError("drop_zeros: tol must be non-negative; pass tol >= 0");
     }
-    std::vector<char> keep(static_cast<std::size_t>(a.nnz()));
-    visit_numeric(a.dtype(), [&]<class T>() {
-        const T* v = reinterpret_cast<const T*>(a.data.data());
-        for (std::int64_t t = 0; t < a.nnz(); ++t) {
-            double m = magnitude(v[t]);
-            keep[static_cast<std::size_t>(t)] = std::isnan(m) || m > tol ? 1 : 0;
-        }
-    });
     const std::int64_t* p = a.ptr();
-    std::vector<std::int64_t> counts(static_cast<std::size_t>(a.major() + 1), 0);
-    for (std::int64_t i = 0; i < a.major(); ++i) {
-        std::int64_t c = 0;
-        for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
-            c += keep[static_cast<std::size_t>(t)];
-        }
-        counts[static_cast<std::size_t>(i + 1)] = c;
-    }
-    std::int64_t item = a.data.itemsize();
-    return build(a.rows, a.cols, a.csr, a.dtype(), counts, a.nnz(),
-                 [&](SparseMatrix& out, std::int64_t i, std::int64_t q) {
-                     for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
-                         if (keep[static_cast<std::size_t>(t)]) {
-                             idx_of(out)[q] = a.idx()[t];
-                             std::memcpy(out.data.data() + q * item, a.data.data() + t * item,
-                                         static_cast<std::size_t>(item));
-                             ++q;
+    const std::int32_t* ix = a.idx();
+    return visit_numeric(a.dtype(), [&]<class T>() {
+        const T* v = reinterpret_cast<const T*>(a.data.data());
+        // An entry stays when its magnitude exceeds tol or it is nan; with tol = 0 that is
+        // every entry that is not zero.
+        auto keep = [&](std::int64_t t) -> std::int64_t {
+            if (tol == 0) {
+                return v[t] == T(0) ? 0 : 1;
+            }
+            double m = magnitude(v[t]);
+            return std::isnan(m) || m > tol ? 1 : 0;
+        };
+        std::vector<std::int64_t> counts(static_cast<std::size_t>(a.major() + 1), 0);
+        parallel_lines(a.major(), a.nnz(), [&](std::int64_t i) {
+            std::int64_t c = 0;
+            for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
+                c += keep(t);
+            }
+            counts[static_cast<std::size_t>(i + 1)] = c;
+        });
+        return build(a.rows, a.cols, a.csr, a.dtype(), counts, a.nnz(),
+                     [&](SparseMatrix& out, std::int64_t i, std::int64_t q) {
+                         std::int32_t* oi = idx_of(out);
+                         T* ov = reinterpret_cast<T*>(out.data.data());
+                         std::int64_t end = counts[static_cast<std::size_t>(i + 1)];
+                         // Every entry is written at the next position, which only advances
+                         // past a kept one; the line's last slot bounds the writes.
+                         for (std::int64_t t = p[i]; t < p[i + 1] && q < end; ++t) {
+                             oi[q] = ix[t];
+                             ov[q] = v[t];
+                             q += keep(t);
                          }
-                     }
-                 });
+                     });
+    });
 }
 
 NDArray vector_norm(const SparseMatrix& a, double ord, std::optional<int> axis) {

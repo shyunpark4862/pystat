@@ -445,26 +445,23 @@ SparseMatrix from_dense(const NDArray& x_in, bool csr) {
 }
 
 NDArray to_dense(const SparseMatrix& a) {
-    // Unzeroed memory that the allocator may already have resident, cleared line by line by the
-    // threads that fill it: cheaper than fresh zero pages faulted in one by one.
-    NDArray out = NDArray::allocate(a.dtype(), {a.rows, a.cols});
-    visit_numeric(a.dtype(), [&]<class T>() {
-        const T* data = as<T>(a.data);
-        T* o = as<T>(out);
+    // Cleared memory (large blocks arrive as cleared pages, which cost nothing until touched),
+    // then the stored values: only the pages that hold one are written.
+    NDArray out = NDArray::allocate(a.dtype(), {a.rows, a.cols}, true, true);
+    with_item_word(a.data.itemsize(), [&]<class W>() {
+        const W* data = as<W>(a.data);
+        W* o = as<W>(out);
         const std::int64_t* p = a.ptr();
         const std::int32_t* ix = a.idx();
         std::int64_t n = a.cols;
         if (a.csr) {
-            parallel_lines(a.rows, a.nnz() + a.rows * n, [&](std::int64_t i) {
-                std::fill(o + i * n, o + (i + 1) * n, T(0));
+            parallel_lines(a.rows, a.nnz(), [&](std::int64_t i) {
                 for (std::int64_t t = p[i]; t < p[i + 1]; ++t) {
                     o[i * n + ix[t]] = data[t];
                 }
             });
             return;
         }
-        parallel_lines(a.rows, a.rows * n,
-                       [&](std::int64_t i) { std::fill(o + i * n, o + (i + 1) * n, T(0)); });
         parallel_lines(a.cols, a.nnz(), [&](std::int64_t j) {
             for (std::int64_t t = p[j]; t < p[j + 1]; ++t) {
                 o[static_cast<std::int64_t>(ix[t]) * n + j] = data[t];

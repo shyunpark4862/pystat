@@ -387,11 +387,81 @@ struct Compensated {
     }
     M value() const { return sum + err; }
     static void step(double& s, double& e, double x) {
+        // Both corrections are computed and one is selected, without a branch on the data.
         double t = s + x;
-        e += std::fabs(s) >= std::fabs(x) ? (s - t) + x : (x - t) + s;
+        double big_s = (s - t) + x;
+        double big_x = (x - t) + s;
+        e += std::fabs(s) >= std::fabs(x) ? big_s : big_x;
         s = t;
     }
 };
+
+/**
+ * Any or All across the major lines (one result per minor index), without transposing the
+ * storage: the blocks of scatter_blocks mark (Any) or count (All) the nonzero stored values of
+ * each position in their own buffers, which are combined in block order. A position is all
+ * nonzero when every line stores a nonzero value there.
+ */
+template <class T>
+NDArray cross_any_all(const SparseMatrix& a, Reduce op, NanPolicy nan, const std::string& name) {
+    constexpr bool kFloat = std::is_floating_point_v<T> || is_complex_v<T>;
+    std::int64_t lines = a.major();
+    std::int64_t width = a.minor();
+    const T* v = reinterpret_cast<const T*>(a.data.data());
+    const std::int64_t* p = a.ptr();
+    const std::int32_t* ix = a.idx();
+    if (nan == NanPolicy::Raise && kFloat) {
+        for (std::int64_t t = 0; t < a.nnz(); ++t) {
+            if (is_nan(v[t])) {
+                raise_nan(name);
+            }
+        }
+    }
+    std::vector<std::int64_t> bounds = scatter_blocks(p, lines, width);
+    std::int64_t blocks = static_cast<std::int64_t>(bounds.size()) - 1;
+    auto range = [&](std::int64_t b) {
+        return std::pair{p[bounds[static_cast<std::size_t>(b)]],
+                         p[bounds[static_cast<std::size_t>(b + 1)]]};
+    };
+    NDArray result = NDArray::allocate(DType::Bool, {width});
+    bool* r = reinterpret_cast<bool*>(result.data());
+    if (op == Reduce::Any) {
+        std::vector<std::uint8_t> buf(
+            static_cast<std::size_t>(std::max<std::int64_t>(blocks, 1) * width), 0);
+        parallel_for(blocks, [&](std::int64_t b) {
+            std::uint8_t* m = buf.data() + b * width;
+            auto [s, e] = range(b);
+            for (std::int64_t t = s; t < e; ++t) {
+                m[ix[t]] |= v[t] == T(0) ? 0 : 1;
+            }
+        });
+        for (std::int64_t j = 0; j < width; ++j) {
+            std::uint8_t any = 0;
+            for (std::int64_t b = 0; b < blocks; ++b) {
+                any |= buf[static_cast<std::size_t>(b * width + j)];
+            }
+            r[j] = any != 0;
+        }
+        return result;
+    }
+    std::vector<std::int64_t> buf(
+        static_cast<std::size_t>(std::max<std::int64_t>(blocks, 1) * width), 0);
+    parallel_for(blocks, [&](std::int64_t b) {
+        std::int64_t* c = buf.data() + b * width;
+        auto [s, e] = range(b);
+        for (std::int64_t t = s; t < e; ++t) {
+            c[ix[t]] += v[t] == T(0) ? 0 : 1;
+        }
+    });
+    for (std::int64_t j = 0; j < width; ++j) {
+        std::int64_t count = 0;
+        for (std::int64_t b = 0; b < blocks; ++b) {
+            count += buf[static_cast<std::size_t>(b * width + j)];
+        }
+        r[j] = count == lines;
+    }
+    return result;
+}
 
 /**
  * Sum, Mean, Var or Std across the major lines (one result per minor index). The lines are cut
@@ -870,6 +940,8 @@ NDArray reduce(const SparseMatrix& a, Reduce op, std::optional<int> axis, bool k
     if (a.csr != want_csr && moments) {
         r = visit_numeric(a.dtype(),
                           [&]<class T>() { return cross_moments<T>(a, op, nan, ddof, out, name); });
+    } else if (a.csr != want_csr && (op == Reduce::Any || op == Reduce::All)) {
+        r = visit_numeric(a.dtype(), [&]<class T>() { return cross_any_all<T>(a, op, nan, name); });
     } else {
         SparseMatrix lines = a.csr == want_csr ? a : asformat(a, want_csr);
         r = visit_numeric(lines.dtype(), [&]<class T>() {
