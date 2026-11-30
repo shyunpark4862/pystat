@@ -16,7 +16,13 @@ Formatting is done by tools; this page lists the rules that tools cannot apply b
 - C++23, Apple clang, `#pragma once`, file names in `snake_case` with `.hpp` and `.cpp`.
 - clang-format (configuration in `.clang-format`): braces on the same line, `double* x`, includes
   grouped as own header, standard library, operating system, third party, project.
-- Names:
+- No `using namespace` in headers. No naked `new` or `delete`; ownership is expressed with RAII.
+- Errors are thrown as pystat exception types and translated to Python exceptions in the bindings.
+- Zero compiler warnings: the project's sources build with `-Werror` and the warning set in
+  `CMakeLists.txt`. Code under `third_party/` is built separately with its own flags.
+- No inline assembly and no assembly files. NEON and SME intrinsics are allowed.
+
+Names:
 
 | Entity | Form | Example |
 |---|---|---|
@@ -26,12 +32,6 @@ Formatting is done by tools; this page lists the rules that tools cannot apply b
 | Constants (`constexpr`) | `kPascalCase` | `kBlockSize` |
 | Macros | `PYST_UPPER_CASE` | `PYST_ASSERT` |
 | Namespaces | `pyst::<module>`, internal parts in `detail` | `pyst::linalg::detail` |
-
-- No `using namespace` in headers. No naked `new` or `delete`; ownership is expressed with RAII.
-- Errors are thrown as pystat exception types and translated to Python exceptions in the bindings.
-- Zero compiler warnings: the project's sources build with `-Werror` and the warning set in
-  `CMakeLists.txt`. Code under `third_party/` is built separately with its own flags.
-- No inline assembly and no assembly files. NEON and SME intrinsics are allowed.
 
 ## Python
 
@@ -71,7 +71,7 @@ Two kinds of comments, with the same sections in both languages:
  */
 ```
 
-**Write**
+### Write
 - The reason for an algorithm, constant or branch. Let the code say what it does.
 - Numerical grounds: the method, its source (author, title, year, equation or theorem), error
   bounds, the handling of ill-conditioned cases.
@@ -79,19 +79,19 @@ Two kinds of comments, with the same sections in both languages:
 - The origin of every non-obvious constant, for example the script that generated a table of
   coefficients.
 
-**Do not write**
+### Do not write
 - History ("previously", "changed from"), dates, decision or review numbers.
 - Comparisons with other libraries as justification ("same as ...").
 - Commented-out code.
 - TODO without context. The only allowed form is `TODO: <what and why>`, and all TODOs are resolved
   before the API freeze. `FIXME`, `XXX` and `HACK` are not allowed.
 
-**Form**
+### Form
 - `/* */` is used only for documentation comments (`/** */`).
 - Full English sentences ending with a period.
 - Clang's `-Wdocumentation` checks `@param` names against the declarations.
 
-**Public docstrings**
+### Public docstrings
 - Functions implemented in C++ get their numpydoc docstring from a raw string constant in a
   per-module `*_doc.hpp`, passed to the binding. Internal Doxygen comments are separate because the
   readers differ.
