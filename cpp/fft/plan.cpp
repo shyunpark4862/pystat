@@ -43,14 +43,19 @@ std::int64_t split_width(std::int64_t groups, std::int64_t cap) {
 /** Workspace slots of the plans, after kFftSlots: the callers' workspaces hold slots 0 to 3. */
 constexpr int kPlanSlot = 4;
 
-// Prime factors above this go to Bluestein's algorithm, whose cost is three transforms of a
-// length of at least 2n - 1 points with factors 2, 3 and 5; prime factors from 17 to this one
-// take a generic stage or Bluestein's algorithm, whichever is estimated cheaper (bluestein_wins).
+// The largest prime radix of a generic stage. A prime factor from 17 on takes a generic stage
+// (up to this one) or a stage of Bluestein plans, and the whole length may instead take
+// Bluestein's algorithm, whichever is estimated cheaper (Plan::Plan).
 constexpr std::int64_t kLargestRadix = 127;
 
-std::vector<int> factorize(std::int64_t n, bool& large_prime) {
-    std::vector<int> f;
-    large_prime = false;
+// The largest prime radix of a stage of Bluestein plans; a larger prime factor sends the whole
+// length to Bluestein's algorithm.
+constexpr std::int64_t kLargestSubRadix = std::int64_t{1} << 16;
+
+/** The radices of n: powers of two grouped as below, then the odd primes in increasing order
+ * (any size). */
+std::vector<std::int64_t> factorize(std::int64_t n) {
+    std::vector<std::int64_t> f;
     // 2^e as 8s and then a 4 or a 2, except that 8 · 2 becomes 4 · 4 with one radix-4 stage
     // first: 4 · 8^(e/3 - 1) · 4 runs 7 to 16 percent faster than 8^(e/3) · 2 (measured from
     // 16 to 2^22 points, complex and real, rows and single long rows).
@@ -73,19 +78,12 @@ std::vector<int> factorize(std::int64_t n, bool& large_prime) {
     }
     for (std::int64_t p = 3; p * p <= n; p += 2) {
         while (n % p == 0) {
-            if (p > kLargestRadix) {
-                large_prime = true;
-            }
-            f.push_back(static_cast<int>(p));
+            f.push_back(p);
             n /= p;
         }
     }
     if (n > 1) {
-        if (n > kLargestRadix) {
-            large_prime = true;
-        } else {
-            f.push_back(static_cast<int>(n));
-        }
+        f.push_back(n);
     }
     return f;
 }
@@ -142,27 +140,33 @@ std::int64_t smooth_length(std::int64_t n) {
     return best;
 }
 
-/** Whether Bluestein's algorithm is estimated cheaper than the stages of `factors` for length n,
- * in the units of stockham_cost (the time per point of a radix-2 pass). A generic or odd stage of
- * radix p costs about p / 4 per point (generic stages measured at 31 to 127 on the reference
- * machine); Bluestein's algorithm costs its two transforms of length m and about 1.3 per point
- * of each of its five elementwise passes (three over m points, two over n). */
-bool bluestein_wins(std::int64_t n, const std::vector<int>& factors) {
-    double stages = 0;
-    bool generic = false;
-    for (int r : factors) {
-        double c = stockham_cost(r);
-        stages += c > 0 ? c : 0.25 * r;
-        generic = generic || r > 13;
-    }
-    if (!generic) {
-        return false;
-    }
+/** The estimated cost of Bluestein's algorithm for length n, per point, in the units of
+ * stockham_cost (the time per point of a radix-2 pass): its two transforms of length m and about
+ * 1.3 per point of each of its five elementwise passes (three over m points, two over n). Lengths
+ * m from 2^18 on leave the caches, where a pass costs about 1.5 times the estimate. */
+double bluestein_cost(std::int64_t n) {
     std::int64_t m = smooth_length(2 * n - 1);
     auto md = static_cast<double>(m);
     auto nd = static_cast<double>(n);
-    double bluestein = 2 * md * stockham_cost(m) + 1.3 * (3 * md + 2 * nd);
-    return bluestein < stages * nd;
+    double memory = m >= (std::int64_t{1} << 18) ? 1.5 : 1.0;
+    return (2 * md * stockham_cost(m) * memory + 1.3 * (3 * md + 2 * nd)) / nd;
+}
+
+/** The estimated cost per point of a stage of prime radix r from 7 on: a generic stage costs
+ * about r / 4 (measured at 31 to 127 on the reference machine), a stage of Bluestein plans
+ * bluestein_cost(r); `sub` says which is cheaper. */
+double prime_stage_cost(std::int64_t r, bool& sub) {
+    double generic = r <= kLargestRadix ? 0.25 * static_cast<double>(r) : -1;
+    sub = false;
+    if (r <= 13) {
+        return generic;
+    }
+    double blue = bluestein_cost(r);
+    if (generic < 0 || blue < generic) {
+        sub = true;
+        return blue;
+    }
+    return generic;
 }
 
 template <class T>
@@ -661,9 +665,21 @@ Plan<T>::Plan(std::int64_t n) : n_(n) {
     if (n <= 1) {
         return;
     }
-    bool large = false;
-    std::vector<int> factors = factorize(n, large);
-    if (large || bluestein_wins(n, factors)) {
+    std::vector<std::int64_t> factors = factorize(n);
+    double stages = 0;
+    bool odd = false;
+    bool any_sub = false;
+    for (std::int64_t r : factors) {
+        double c = stockham_cost(r);
+        bool by_sub = false;
+        stages += c > 0 ? c : prime_stage_cost(r, by_sub);
+        odd = odd || r > 13;
+        any_sub = any_sub || by_sub;
+    }
+    // A prime that would be a stage of Bluestein plans of its own length is Bluestein's
+    // algorithm itself.
+    if (factors.back() > kLargestSubRadix || (any_sub && factors.size() == 1) ||
+        (odd && bluestein_cost(n) < stages)) {
         bluestein_ = true;
         m_ = smooth_length(2 * n - 1);
         inner_ = plan<T>(m_);
@@ -691,9 +707,17 @@ Plan<T>::Plan(std::int64_t n) : n_(n) {
     }
     std::int64_t s = 1;
     std::int64_t rest = n;
-    for (int r : factors) {
+    for (std::int64_t radix : factors) {
+        auto r = static_cast<int>(radix);
         Stage st;
         st.radix = r;
+        bool sub = false;
+        if (radix > 5 && radix != 8) {
+            prime_stage_cost(radix, sub);
+        }
+        if (sub) {
+            st.sub = plan<T>(radix);
+        }
         st.m = rest / r;
         st.s = s;
         std::int64_t len = st.m * r;
@@ -708,7 +732,7 @@ Plan<T>::Plan(std::int64_t n) : n_(n) {
         for (std::size_t i = 0; i < st.twiddle.size(); ++i) {
             st.inverse[i] = std::conj(st.twiddle[i]);
         }
-        if (r > 5 && r != 8) {
+        if (r > 5 && r != 8 && !sub) {
             st.cs.resize(static_cast<std::size_t>(r));
             st.sn.resize(static_cast<std::size_t>(r));
             for (int t = 0; t < r; ++t) {
@@ -785,10 +809,55 @@ void Plan<T>::run_pack(const Stage& st, const Lanes& l, const C* src, C* dst, co
 
 template <class T>
 void Plan<T>::run_stage(const Stage& st, const Lanes& l, const C* src, C* dst, bool inverse) {
+    if (st.sub) {
+        run_sub(st, l, src, dst, inverse);
+        return;
+    }
     if (l.p1 >= 0) {
         run_stage_as<true>(st, l, src, dst, inverse);
     } else {
         run_stage_as<false>(st, l, src, dst, inverse);
+    }
+}
+
+template <class T>
+void Plan<T>::run_sub(const Stage& st, const Lanes& l, const C* src, C* dst, bool inverse) {
+    // For each p and q, the r values of the lanes are columns of a transform of length r: value
+    // t at (q + s (p + t dist)) ls + lane, its output u at (q + s (r p + u)) ld + lane. The
+    // Bluestein plan of length r transforms them in groups of kColumns lanes, each with the bits
+    // of a transform of that lane alone; the twiddles (or the scale, in the last stage) follow.
+    constexpr std::int64_t kColumns = 8;
+    const int r = st.radix;
+    const bool part = l.p1 >= 0;
+    const std::int64_t dist = part && l.m > 0 ? l.m : st.m;
+    const std::int64_t p0 = part ? l.p0 : 0;
+    const std::int64_t p1 = part ? l.p1 : st.m;
+    const C* tw =
+        (inverse ? st.inverse.data() : st.twiddle.data()) + (part ? l.tw_row * (r - 1) : 0);
+    const bool last = st.m == 1;
+    auto work = workspace<C, kFftSlots + kPlanSlot + 3>(st.sub->strided_work_size() * kColumns);
+    const std::int64_t in_stride = l.s * dist * l.ls;
+    const std::int64_t out_stride = l.s * l.ld;
+    for (std::int64_t p = p0; p < p1; ++p) {
+        for (std::int64_t q = 0; q < l.s; ++q) {
+            const C* in = src + (q + l.s * p) * l.ls;
+            C* out = dst + (q + l.s * r * p) * l.ld;
+            for (std::int64_t b0 = 0; b0 < l.w; b0 += kColumns) {
+                std::int64_t c = std::min(kColumns, l.w - b0);
+                st.sub->execute_strided(in + b0, in_stride, out + b0, out_stride, c, inverse, work,
+                                        last ? l.scale : T(1));
+                if (last) {
+                    continue;
+                }
+                for (int u = 1; u < r; ++u) {
+                    C w = tw[p * (r - 1) + (u - 1)];
+                    C* y = out + b0 + u * out_stride;
+                    for (std::int64_t b = 0; b < c; ++b) {
+                        y[b] = mul(y[b], w);
+                    }
+                }
+            }
+        }
     }
 }
 

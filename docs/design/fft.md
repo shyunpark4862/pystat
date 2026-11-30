@@ -95,17 +95,24 @@ transforms and the algorithm of each kernel.
   pass over the result without the pass; this holds for rows, strided lines and the real
   transforms, whose separation (forward) or packed inverse carries it. Bluestein's lengths
   multiply by it in their last pass over the chirp, after the division by the inner length.
-- **Bluestein.** A length with a prime factor above 127, or with a factor from 17 to 127 whose
-  stages are estimated slower than Bluestein's algorithm (a generic stage of radix p costs about
-  p/4 radix-2 passes per point; Bluestein's two transforms of length m and five elementwise
-  passes, in the units of the per-radix pass times below), becomes a cyclic convolution with the
-  chirp w_k = exp(−πi k²/n) (k² reduced modulo 2n exactly): three transforms of a length m ≥ 2n − 1: below
-  2¹⁶ with factors 2, 3 and 5 only, chosen by an estimated cost per radix pass (relative pass
-  times measured on the reference machine), with the power of two at or above 2n − 1 as the
-  upper bound; from 2¹⁶ on, where the cost per point varies less with the factors than that
-  estimate says, the shortest length with factors 2, 3, 5 and 7 (1398101 points: 48 ms with
-  2799360 against 58 ms with 3·2²⁰ at one thread). Its elementwise passes over a single row run
-  in parallel ranges. The transform of the conjugate chirp is part of the plan.
+- **Bluestein.** Bluestein's algorithm turns a transform of length n into a cyclic convolution
+  with the chirp w_k = exp(−πi k²/n) (k² reduced modulo 2n exactly): three transforms of a length
+  m ≥ 2n − 1 (one of them, of the conjugate chirp, part of the plan). Below 2¹⁶, m has factors 2,
+  3 and 5 only, chosen by an estimated cost per radix pass (relative pass times measured on the
+  reference machine) with the power of two at or above 2n − 1 as the upper bound; from 2¹⁶ on,
+  where the cost per point varies less with the factors than that estimate says, m is the
+  shortest length with factors 2, 3, 5 and 7. Its elementwise passes over a single row run in
+  parallel ranges.
+- **Large prime factors.** A prime factor p from 17 on becomes a generic stage (p ≤ 127, about
+  p/4 radix-2 passes per point) or a stage of Bluestein plans of length p, whichever is
+  estimated cheaper: for each p and q of the stage, the r values of its lanes are columns that
+  the plan of length p transforms in groups of eight, each with the bits of a transform of that
+  column alone, and the twiddles (or the scale, in the last stage) follow. The whole length
+  goes to Bluestein's algorithm instead when that is estimated cheaper still (its transforms of
+  2¹⁸ points or more counted 1.5 times, as they leave the caches), when n is itself such a
+  prime, or when a prime factor exceeds 2¹⁶. 1398101 = 23 · 89 · 683 takes generic stages for 23
+  and 89 and Bluestein plans of 683 points: 31 ms at one thread and 4.3 ms at ten, against 46
+  and 9 ms for Bluestein's algorithm on the whole length.
 - **Accelerate.** vDSP's DFT (lengths f·2ᵏ) was measured and is slower than the kernels above
   (4096 points: 21.6 µs against 7.9 µs, double precision), so it is not used.
 

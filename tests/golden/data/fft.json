@@ -1492,32 +1492,32 @@
  "idct type 1 odd": {
   "head": [
    {
-    "float": "-0x1.6c0d656997a48p-11"
+    "float": "-0x1.6c0d656997a63p-11"
    },
    {
-    "float": "0x1.18ca215b8d299p-7"
+    "float": "0x1.18ca215b8d29bp-7"
    },
    {
-    "float": "-0x1.52c534e2ac59dp-9"
+    "float": "-0x1.52c534e2ac599p-9"
    },
    {
-    "float": "-0x1.c6967f31d4ea0p-8"
+    "float": "-0x1.c6967f31d4e9fp-8"
    },
    {
-    "float": "-0x1.6c20198720b46p-7"
+    "float": "-0x1.6c20198720b45p-7"
    },
    {
-    "float": "0x1.4f6bd5230471bp-7"
+    "float": "0x1.4f6bd5230471cp-7"
    },
    {
     "float": "0x1.965d98e7bee44p-9"
    },
    {
-    "float": "-0x1.38db278e63236p-8"
+    "float": "-0x1.38db278e63235p-8"
    }
   ],
   "ndarray": "float64",
-  "sha256": "b7578642b7a6e33068c3610f0830a7348f8a0bdaf3987ebddfcb31031f920c4a",
+  "sha256": "96754d86d5f9e162f12ca75db20daab64ce927948b019de8884be97ed6583b21",
   "shape": [
    64,
    999

@@ -431,6 +431,27 @@ def test_results_do_not_depend_on_the_thread_count(rng):
         assert np.array_equal(p, q)
 
 
+@pytest.mark.parametrize("n", [3 * 131, 2 * 1031, 30 * 331, 263 * 269, 16 * 4099, 23 * 89 * 683])
+def test_stages_of_bluestein_plans(rng, n):
+    # Large prime factors take stages of Bluestein plans: right values, and the same bits at any
+    # thread count and for a row alone or among others.
+    z = rng.standard_normal(n) + 1j * rng.standard_normal(n)
+    threads = pyst.get_num_threads()
+    try:
+        pyst.set_num_threads(1)
+        one = F.fft(pyst.asarray(z)).to_numpy()
+        pyst.set_num_threads(threads)
+        many = F.fft(pyst.asarray(z)).to_numpy()
+    finally:
+        pyst.set_num_threads(threads)
+    want = sf.fft(z)
+    assert np.abs(one - want).max() <= 1e-14 * np.abs(want).max()
+    assert np.array_equal(one, many)
+    if n < 10**5:
+        rows = F.ifft(pyst.asarray(np.stack([z, 2 * z]))).to_numpy()
+        assert np.array_equal(rows[0], F.ifft(pyst.asarray(z)).to_numpy())
+
+
 @pytest.mark.parametrize("n", [2**15, 2**16 * 3, 5**7, 3**10 * 4, 2 * 65537])
 def test_long_rows_have_the_bits_of_lines_in_blocks(rng, n):
     # A single long row runs in two passes over blocks of groups (split inside the plan): it has

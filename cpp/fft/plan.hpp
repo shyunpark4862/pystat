@@ -2,8 +2,8 @@
 /**
  * @file
  * One-dimensional complex FFT plans (docs/design/fft.md): Stockham autosort with radices 2, 3, 4,
- * 5, 7, 8, 11 and 13 and a generic odd radix up to 127, Bluestein's algorithm for lengths with a
- * larger prime factor.
+ * 5, 7, 8, 11 and 13, a generic odd radix up to 127 and stages of Bluestein plans for larger
+ * prime factors, Bluestein's algorithm for the whole length where it is estimated cheaper.
  * Plans are cached per length and precision. A long single row runs in parallel blocks (on the
  * calling thread inside another parallel loop), so batches can run inside parallel loops.
  */
@@ -61,6 +61,8 @@ private:
         std::vector<C> inverse; // their conjugates, for the inverse direction
         std::vector<T> cs;      // cos(2π t/r) and sin(2π t/r) for the odd radices above 5
         std::vector<T> sn;
+        // A prime radix whose transforms run as Bluestein plans of length r over columns.
+        std::shared_ptr<const Plan<T>> sub;
     };
 
     /** The lanes of one stage: value index i of lane l at src[i ls + l] and dst[i ld + l], with
@@ -91,6 +93,7 @@ private:
     template <bool Part>
     static void run_stage_as(const Stage& st, const Lanes& l, const C* src, C* dst, bool inverse);
     static void run_stage(const Stage& st, const Lanes& l, const C* src, C* dst, bool inverse);
+    static void run_sub(const Stage& st, const Lanes& l, const C* src, C* dst, bool inverse);
 
     std::int64_t n_;
     std::int64_t work_ = 0;
