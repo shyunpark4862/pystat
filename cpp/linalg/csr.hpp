@@ -33,6 +33,12 @@ inline C madd(C acc, C a, C b) {
         return static_cast<std::int64_t>(static_cast<std::uint64_t>(acc) +
                                          static_cast<std::uint64_t>(a) *
                                              static_cast<std::uint64_t>(b));
+    } else if constexpr (std::is_same_v<C, std::complex<double>>) {
+        // The textbook product, as the dense matmul uses: std::complex's operator* calls a
+        // runtime routine that recovers infinities from nan results, which costs more than the
+        // product itself.
+        return {acc.real() + (a.real() * b.real() - a.imag() * b.imag()),
+                acc.imag() + (a.real() * b.imag() + a.imag() * b.real())};
     } else {
         return acc + a * b;
     }
