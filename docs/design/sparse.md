@@ -115,7 +115,8 @@ Sections are written when their group lands.
   thread, sums pairwise. **Across it**, sums and moments use per-block buffers: the lines are cut
   into blocks of at least max(2¹⁸, 4 × width) stored values (boundaries from the data only, so
   the buffers stay below a quarter of the data), each block accumulates
-  compensated (Neumaier) sums per position, and the buffers are added in block order; integer
+  compensated sums per position (the exact error of each addition by TwoSum, kept while the sum
+  is finite, so that an infinite sum stays infinite), and the buffers are added in block order; integer
   sums are exact in int64. Variances take two passes (means, then squared deviations, plus the
   unstored zeros' share). `any` and `all` use the same blocks, which mark or count the nonzero
   values per position. The other reductions across the compressed axis transpose the storage
@@ -134,8 +135,9 @@ Sections are written when their group lands.
   (select rows, then columns: `a[rows, :][:, cols]`). Lists are not indices
   (`pyst.array(list)`); item assignment is not supported (change values through `a.data`).
 - **Selection** gathers the selected major lines, then maps minor indices through a table of the
-  selected positions: a strictly increasing selection keeps the order of each line, any other is
-  sorted per line. Selecting on the minor axis of a CSC matrix works on its CSR transpose.
+  selected positions: a counting pass marks the stored entries whose minor index is selected, and
+  the filling pass visits only the marked ones, eight marks at a time; a strictly increasing
+  selection keeps the order of each line, any other is sorted per line. Selecting on the minor axis of a CSC matrix works on its CSR transpose.
 - `pyst.concat(matrices, axis=)` stacks sparse matrices only (all of them sparse), `pyst.linalg.kron(a,
   b)` and `pyst.linalg.block_diag(matrices)` take sparse operands only; the result has the format
   of the first matrix and the promoted dtype. `pyst.tril` and `pyst.triu` keep the format.
