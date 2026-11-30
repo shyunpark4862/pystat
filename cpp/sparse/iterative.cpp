@@ -230,9 +230,13 @@ void gmres(const Problem<T>& p, const std::vector<T>& b, std::vector<T>& x, R<T>
     it = 0;
     std::vector<T> r = p.start(b, x);
     Rl beta = norm2(r);
+    std::int64_t m = restart;
+    // The basis and its preconditioned vectors (the basis itself without a preconditioner) keep
+    // their storage from one restart to the next.
+    std::vector<std::vector<T>> V(u(m + 1)), Zs(u(m));
+    std::vector<const std::vector<T>*> Z(u(m));
+    std::vector<T> w;
     while (beta > tol && it < max_iter) {
-        std::int64_t m = restart;
-        std::vector<std::vector<T>> V(u(m + 1)), Z(u(m));
         std::vector<T> H(u((m + 1) * m), T{}), g(u(m + 1), T{});
         std::vector<Rl> cs(u(m));
         std::vector<T> sn(u(m));
@@ -244,8 +248,8 @@ void gmres(const Problem<T>& p, const std::vector<T>& b, std::vector<T>& x, R<T>
         std::int64_t j = 0;
         for (; j < m && it < max_iter; ++j) {
             ++it;
-            Z[u(j)] = p.M(V[u(j)]);
-            std::vector<T> w = p.A(Z[u(j)]);
+            Z[u(j)] = &p.M_ref(V[u(j)], Zs[u(j)]);
+            p.A_into(*Z[u(j)], w);
             for (std::int64_t i = 0; i <= j; ++i) {
                 T h = dot(V[u(i)], w);
                 H[u(i + j * (m + 1))] = h;
@@ -286,7 +290,7 @@ void gmres(const Problem<T>& p, const std::vector<T>& b, std::vector<T>& x, R<T>
             yv[u(i)] = s / H[u(i + i * (m + 1))];
         }
         for (std::int64_t i = 0; i < j; ++i) {
-            axpy(yv[u(i)], Z[u(i)], x);
+            axpy(yv[u(i)], *Z[u(i)], x);
         }
         r = p.residual(b, x);
         beta = norm2(r);
