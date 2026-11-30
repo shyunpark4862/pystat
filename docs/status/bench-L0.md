@@ -22,6 +22,8 @@ the 4-ULP tolerance with a rigorous error bound; a plain float64 series, as scip
 exceed the 8-ULP limit of docs/process.md 5.2 inside the guaranteed domain. Scrambled `sobol` at
 large point counts, 1 thread: each point is scrambled by a nested Owen-type hash, while scipy
 applies one linear matrix scramble and digital shift per sequence, a weaker randomization.
+`astype` from float64 to integers at 10 to 10^3 elements: every call in these cases emits a
+CastWarning, and CPython's warning machinery alone costs more than the comparator's whole call.
 
 ## Summary
 
