@@ -261,7 +261,9 @@ Sections are written when their group lands.
   QR's two problems are a and aᴴ already, and a Hermitian factorization (Cholesky, LDLᴴ, IC) is its
   own aᴴ. A zero on R's diagonal is a `LinAlgError`.
 - **Comparators** (bench/cases/sparse.py): SuperLU through scipy (`splu`) for LU, and in its
-  symmetric mode (minimum degree on a + aᵀ, diagonal pivots) for Cholesky and LDLᵀ, since
+  symmetric mode (minimum degree on a + aᵀ, diagonal pivots) for Cholesky and LDLᵀ, which are also
+  compared with CHOLMOD through R's Matrix package and rpy2 (scikit-sparse and scikit-umfpack
+  need a SuiteSparse installation that pip cannot provide, so UMFPACK is not compared), since
   Accelerate's Sparse Solvers have no widely used Python binding. QR is compared with
   SuiteSparseQR 4.3 (Accelerate BLAS) from the pyspqr wheel through its C interface
   (bench/spqr.py, bench-only): factorization, solve with the kept factor (Qᴴb, then R), and the
