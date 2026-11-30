@@ -686,30 +686,48 @@ Int syevd(char jobz, Int n, T* a, Int lda, Real<T>* w) {
     char uplo = 'L';
     Int lwork = -1;
     Int liwork = -1;
+    Int lrwork = -1;
     T q{};
     Int iq = 0;
+    Real<T> rq = 0;
+    // The workspace query costs a fifth of a 16 x 16 problem: its answer is reused for the same
+    // problem shape, as in a batch.
+    thread_local Int last_n = -1;
+    thread_local Int last_lda = -1;
+    thread_local char last_job = 0;
+    thread_local Int last_lwork = 0;
+    thread_local Int last_liwork = 0;
+    thread_local Int last_lrwork = 0;
+    bool known = last_n == n && last_lda == lda && last_job == jobz;
     if constexpr (is_complex_v<T>) {
         if (jobz == 'V' && n >= kSplitHeevd) {
             return heevd_split(n, a, lda, w);
         }
-        Int lrwork = -1;
-        Real<T> rq = 0;
-        PYST_LAPACK_SYHE(syevd, heevd, &jobz, &uplo, &n, a, &lda, w, &q, &lwork, &rq, &lrwork, &iq,
-                         &liwork, &info);
-        lwork = query_size(q);
-        lrwork = std::max<Int>(1, static_cast<Int>(rq));
-        liwork = std::max<Int>(1, iq);
-        auto work = workspace<T, 1>(lwork);
+        if (!known) {
+            PYST_LAPACK_SYHE(syevd, heevd, &jobz, &uplo, &n, a, &lda, w, &q, &lwork, &rq, &lrwork,
+                             &iq, &liwork, &info);
+            last_lwork = query_size(q);
+            last_lrwork = std::max<Int>(1, static_cast<Int>(rq));
+            last_liwork = std::max<Int>(1, iq);
+        }
+    } else if (!known) {
+        PYST_LAPACK(syevd, &jobz, &uplo, &n, a, &lda, w, &q, &lwork, &iq, &liwork, &info);
+        last_lwork = query_size(q);
+        last_liwork = std::max<Int>(1, iq);
+    }
+    last_n = n;
+    last_lda = lda;
+    last_job = jobz;
+    lwork = last_lwork;
+    liwork = last_liwork;
+    lrwork = last_lrwork;
+    auto work = workspace<T, 1>(lwork);
+    auto iwork = workspace<Int, 3>(liwork);
+    if constexpr (is_complex_v<T>) {
         auto rwork = workspace<Real<T>, 2>(lrwork);
-        auto iwork = workspace<Int, 3>(liwork);
         PYST_LAPACK_SYHE(syevd, heevd, &jobz, &uplo, &n, a, &lda, w, work, &lwork, rwork, &lrwork,
                          iwork, &liwork, &info);
     } else {
-        PYST_LAPACK(syevd, &jobz, &uplo, &n, a, &lda, w, &q, &lwork, &iq, &liwork, &info);
-        lwork = query_size(q);
-        liwork = std::max<Int>(1, iq);
-        auto work = workspace<T, 1>(lwork);
-        auto iwork = workspace<Int, 3>(liwork);
         PYST_LAPACK(syevd, &jobz, &uplo, &n, a, &lda, w, work, &lwork, iwork, &liwork, &info);
     }
     return info;

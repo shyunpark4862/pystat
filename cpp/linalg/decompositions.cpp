@@ -398,7 +398,7 @@ void svd_one(const T* a, std::int64_t m, std::int64_t n, char job, Real<T>* s, T
         return;
     }
     // Accelerate's gesdd is about 10% faster on tall matrices, so the tall orientation is
-    // factored: F = aᵀ (the C-order data read column-major) when m < n, a itself (copied
+    // factored: F = aᵀ (the C-order data read column-major) when m <= n, a itself (copied
     // column-major) otherwise. One pass copies (gesdd overwrites) and checks finiteness.
     bool wide = m < n;
     if (!all_finite(a, m * n)) {
@@ -438,6 +438,8 @@ void svd_one(const T* a, std::int64_t m, std::int64_t n, char job, Real<T>* s, T
             return;
         }
     }
+    // A square matrix is factored as F = aᵀ as well, which needs no transposition at all.
+    wide = m <= n;
     auto f = workspace<T, kSvdSlot>(m * n);
     auto fill = [&] {
         if (wide) {
@@ -973,7 +975,12 @@ void eig(const NDArray& a_in, const NDArray* b_in, bool hermitian, bool vectors,
                                std::int64_t& found) {
                 need_finite<T>(a, t, n * n, name, count);
                 load(a, t, n, n, wa);
-                z.assign(static_cast<std::size_t>(std::max<std::int64_t>(n * n, 1)), T(0));
+                // The vectors of syevd and sygvd overwrite wa, which is then swapped into z;
+                // the other solvers write into a cleared z.
+                bool whole = n > 0 && !range.by_index && !range.by_value;
+                if (!whole || b_in != nullptr || n <= kJacobiEigh) {
+                    z.assign(static_cast<std::size_t>(std::max<std::int64_t>(n * n, 1)), T(0));
+                }
                 first = 0;
                 found = n;
                 if (b_in == nullptr) {
@@ -997,7 +1004,7 @@ void eig(const NDArray& a_in, const NDArray* b_in, bool hermitian, bool vectors,
                                  "check the input for extreme values");
                         }
                         if (vectors) {
-                            z = wa;
+                            z.swap(wa);
                         }
                         got = n;
                     } else if (n > 0 && width > 0) {
@@ -1031,7 +1038,7 @@ void eig(const NDArray& a_in, const NDArray* b_in, bool hermitian, bool vectors,
                              "check the input for extreme values");
                     }
                     if (vectors) {
-                        z = wa;
+                        z.swap(wa);
                     }
                 }
                 // Select the range from the full ascending set.
