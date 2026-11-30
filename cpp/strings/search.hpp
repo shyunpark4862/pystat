@@ -55,8 +55,30 @@ public:
         std::size_t inner = m_ - 2;
         if (n >= m_ + 15) {
             uint8x16_t f = vdupq_n_u8(first_), l = vdupq_n_u8(last_);
-            // 64 positions at a time up to the first block with a candidate: one test of four
+            auto block16 = [&](std::size_t at) {
+                uint8x16_t a = vld1q_u8(reinterpret_cast<const std::uint8_t*>(s + at));
+                uint8x16_t b = vld1q_u8(reinterpret_cast<const std::uint8_t*>(s + at + m_ - 1));
+                uint8x16_t eq = vandq_u8(vceqq_u8(a, f), vceqq_u8(b, l));
+                // Four bits per position.
+                std::uint64_t bits =
+                    vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(eq), 4)), 0);
+                while (bits != 0) {
+                    std::size_t k = static_cast<std::size_t>(std::countr_zero(bits)) / 4;
+                    if (std::memcmp(s + at + k + 1, p_ + 1, inner) == 0) {
+                        return at + k;
+                    }
+                    bits &= ~(std::uint64_t{0xF} << (4 * k));
+                }
+                return kNotFound;
+            };
+            // The first 64 positions in blocks of 16, where a frequent pattern is found; then 64
+            // positions at a time up to the first block with a candidate, one test of four
             // vectors per block. The blocks of 16 below take over from there.
+            for (std::size_t q = 0; q < 4 && i + m_ + 15 <= n; ++q, i += 16) {
+                if (std::size_t hit = block16(i); hit != kNotFound) {
+                    return hit;
+                }
+            }
             for (; i + m_ + 63 <= n; i += 64) {
                 uint8x16_t any = vdupq_n_u8(0);
                 for (std::size_t q = 0; q < 64; q += 16) {
@@ -70,18 +92,8 @@ public:
                 }
             }
             for (; i + m_ + 15 <= n; i += 16) {
-                uint8x16_t a = vld1q_u8(reinterpret_cast<const std::uint8_t*>(s + i));
-                uint8x16_t b = vld1q_u8(reinterpret_cast<const std::uint8_t*>(s + i + m_ - 1));
-                uint8x16_t eq = vandq_u8(vceqq_u8(a, f), vceqq_u8(b, l));
-                // Four bits per position.
-                std::uint64_t bits =
-                    vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(eq), 4)), 0);
-                while (bits != 0) {
-                    std::size_t k = static_cast<std::size_t>(std::countr_zero(bits)) / 4;
-                    if (std::memcmp(s + i + k + 1, p_ + 1, inner) == 0) {
-                        return i + k;
-                    }
-                    bits &= ~(std::uint64_t{0xF} << (4 * k));
+                if (std::size_t hit = block16(i); hit != kNotFound) {
+                    return hit;
                 }
             }
         }
