@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Run every source check without changing files: formatting, lint, comment and message rules,
-and whether STATUS.md matches docs/status/.
+whether STATUS.md matches docs/status/ and whether the benchmark shortfall table matches
+bench/baselines/.
 
 Usage: python tools/check.py
 
@@ -40,6 +41,7 @@ def main() -> int:
         ("comments", [sys.executable, str(_cli.ROOT / "tools" / "check_comments.py")]),
         ("messages", [sys.executable, str(_cli.ROOT / "tools" / "check_messages.py")]),
         ("status", [sys.executable, str(_cli.ROOT / "tools" / "status.py"), "--check"]),
+        ("bench table", [sys.executable, str(_cli.ROOT / "tools" / "bench_table.py"), "--check"]),
     ]
     log = _cli.log_path("check")
     failed = []
@@ -49,7 +51,10 @@ def main() -> int:
         if returncode != 0:
             failed.append(name)
     if failed:
-        hint = "run tools/format.py to fix formatting and tools/status.py to regenerate STATUS.md"
+        hint = (
+            "run tools/format.py to fix formatting, tools/status.py to regenerate STATUS.md and"
+            " tools/bench_table.py to regenerate the benchmark table"
+        )
         print(f"failed: {', '.join(failed)}; {hint}")
         return 1
     return 0

@@ -3,6 +3,7 @@
 
 Usage: .venv/bin/python tools/bench.py [MODULE ...] [--match PATTERN] [--rounds N] [--out FILE]
                                        [--compare] [--promote]
+       .venv/bin/python tools/bench.py --check-results [MODULE ...] [--match PATTERN]
 
 Results go to ``build/bench/<module>.json``, or to ``--out`` when one module is benchmarked. There
 is no ``--jobs``: cases run one at a time, since parallel runs would disturb the timings.
@@ -12,6 +13,14 @@ Every case runs in a fresh process under two conditions: 1 thread and the defaul
 of time(comparator) / time(pystat) over the size sweep must be at least 1.0 in both conditions.
 ``--compare`` also fails when pystat is more than 10% slower than the stored baseline;
 ``--promote`` stores the run as the new baseline. Only one benchmark may run at a time.
+
+``--check-results`` measures nothing: it runs every case once at its smallest size and once at its
+middle size, in this process, and compares pystat's output with each comparator's by the case's
+`compare` (tools/benchkit.py). It exits with 1 and lists the mismatches when any output differs
+or an implementation raises. Each implementation gets its own fresh input from the case's setup,
+so in-place work on one side cannot change the input of the other.
+
+The table of shortfalls in docs/status/ is written from the baselines by tools/bench_table.py.
 """
 
 import fcntl
@@ -22,6 +31,7 @@ import os
 import statistics
 import sys
 import time
+import warnings
 
 import _cli
 
@@ -94,12 +104,72 @@ def ratios(rows: list[dict]) -> dict[str, float]:
     return result
 
 
+def check_sizes(case) -> list[int]:
+    """The smallest and the middle size of the case's sweep."""
+    sizes = sorted(case.sizes)
+    return sorted({sizes[0], sizes[len(sizes) // 2]})
+
+
+def check_case(case) -> list[str]:
+    """The mismatches between pystat's outputs and the comparators' outputs, one line each."""
+    if case.compare is None:
+        return []
+    problems = []
+    for size in check_sizes(case):
+        outputs = {}
+        for impl, factory in case.impls.items():
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    outputs[impl] = factory(case.setup(size))()
+            except Exception as error:
+                problems.append(f"size {size}: {impl} raised {type(error).__name__}: {error}")
+        if "pystat" not in outputs:
+            continue
+        for impl, output in outputs.items():
+            if impl == "pystat":
+                continue
+            try:
+                problem = case.compare(outputs["pystat"], output)
+            except Exception as error:
+                problem = f"compare raised {type(error).__name__}: {error}"
+            if problem is not None:
+                problems.append(f"size {size}: against {impl}: {problem}")
+    return problems
+
+
+def check_results(modules: list[str], patterns: list[str]) -> int:
+    status = 0
+    checked = unchecked = 0
+    for module in modules:
+        for case in load_cases(module):
+            ident = f"{module}/{case.name}"
+            if not _cli.matches(ident, patterns):
+                continue
+            if case.compare is None:
+                unchecked += 1
+                continue
+            checked += 1
+            for problem in check_case(case):
+                print(f"{ident}: {problem}", flush=True)
+                status = 1
+    print(f"{checked} cases checked, {unchecked} not compared by their own choice")
+    return status
+
+
 def main() -> int:
     parser = _cli.parser(__doc__.splitlines()[0], out=True)
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--compare", action="store_true")
     parser.add_argument("--promote", action="store_true")
+    parser.add_argument("--check-results", action="store_true")
     args = parser.parse_args()
+    if args.check_results:
+        if args.compare or args.promote or args.out:
+            parser.error(
+                "--check-results measures nothing; it takes no --compare, --promote or --out"
+            )
+        return check_results(args.modules or sorted(p.stem for p in CASES.glob("*.py")), args.match)
 
     lock_path = _cli.ROOT / "build" / "bench.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)

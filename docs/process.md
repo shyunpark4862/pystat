@@ -134,7 +134,8 @@ Commits are small, go to `main`, and have English messages.
 - **Rules for cases**, checked when a case is written and in each review:
   1. *Coverage.* Every public function and method has a case. A function whose cost is a
      constant of the call path (settings, dtype objects, shape arithmetic) may instead name the
-     case that measures its path; the exemption list with those reasons is checked by a tool.
+     case that measures its path; the exemption list with those reasons, `bench/exempt.toml`,
+     is checked by `tests/test_bench_coverage.py`.
   2. *Variants.* Every option value, dtype family and layout that selects a different kernel or
      path has its own case: `out=`, `axis`, `keepdims`, `structure=`, methods, `return_*` flags,
      float32 and complex where a kernel differs, strided and transposed input, broadcasting. The
@@ -155,10 +156,12 @@ Commits are small, go to `main`, and have English messages.
      case says so.
   6. *Per-size results.* The geometric mean is the pass criterion, but a size below 1.0 is a
      shortfall of its own: the shortfall table lists it with its size, so that a large margin at
-     one size cannot hide a loss at another.
+     one size cannot hide a loss at another. `tools/bench_table.py` writes the table from the
+     baselines, and `tools/check.py` fails when it is out of date.
   7. *Checked results.* A case is run once with its outputs compared between pystat and each
      comparator (equal, or within the function's tolerance) before its first baseline, so that a
-     case that measures different work is caught.
+     case that measures different work is caught (`tools/bench.py --check-results`; a case gives
+     its own `compare`, with a reason, where the default comparison does not fit).
 - Benchmarks take an exclusive lock: nothing else may build or test while they run.
 
 ### 5.5 Build

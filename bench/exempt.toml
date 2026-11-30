@@ -1,0 +1,65 @@
+# Public names that no benchmark case calls (docs/process.md 5.4, rule 1), checked by
+# tests/test_bench_coverage.py. Each entry gives a `reason`; an entry whose reason is
+# "measured through another case" also names that case as `case = "<module>/<case name>"`.
+# Names are as in tests/test_bench_coverage.py: "name" for pystat, "<module>.name" for its
+# submodules, "ndarray.name" for methods and properties of pystat.ndarray.
+
+[get_num_threads]
+reason = "call-path constant: returns a stored setting"
+
+[set_num_threads]
+reason = "call-path constant: stores a setting"
+
+[set_print_options]
+reason = "call-path constant: stores a setting"
+
+[result_dtype]
+reason = "call-path constant: dtype arithmetic"
+
+[shares_memory]
+reason = "call-path constant: compares two buffer ranges"
+
+[broadcast_shapes]
+reason = "call-path constant: shape arithmetic"
+
+["random.seed"]
+reason = "call-path constant: stores a seed"
+
+["ndarray.dtype"]
+reason = "call-path constant: returns a stored attribute"
+
+["ndarray.shape"]
+reason = "call-path constant: returns a stored attribute"
+
+["ndarray.ndim"]
+reason = "call-path constant: returns a stored attribute"
+
+["ndarray.size"]
+reason = "call-path constant: returns a stored attribute"
+
+[bool]
+reason = "dtype object: a constant, nothing is called"
+
+[uint8]
+reason = "dtype object: a constant, nothing is called"
+
+[int32]
+reason = "dtype object: a constant, nothing is called"
+
+[int64]
+reason = "dtype object: a constant, nothing is called"
+
+[float32]
+reason = "dtype object: a constant, nothing is called"
+
+[float64]
+reason = "dtype object: a constant, nothing is called"
+
+[complex64]
+reason = "dtype object: a constant, nothing is called"
+
+[complex128]
+reason = "dtype object: a constant, nothing is called"
+
+[string]
+reason = "dtype object: a constant, nothing is called"
