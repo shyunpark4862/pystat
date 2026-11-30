@@ -7,6 +7,7 @@
 #include "array/histogram.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <functional>
@@ -152,18 +153,148 @@ NDArray bincount(const NDArray& x, const NDArray* weights, std::int64_t length, 
 
 namespace {
 
-/** The smallest and largest values of `p` that are not nan; false when every value is nan. */
+/**
+ * The smallest and largest values of `p` that are not nan; false when every value is nan. A nan
+ * fails both comparisons and so changes neither extreme; blocks run in parallel, and extremes
+ * combine exactly.
+ */
 bool extremes(const double* p, std::int64_t n, double& lo, double& hi) {
-    bool first = true;
-    for (std::int64_t i = 0; i < n; ++i) {
-        if (std::isnan(p[i])) {
-            continue;
+    constexpr double kInf = std::numeric_limits<double>::infinity();
+    const std::int64_t blocks = (n + kBlockElements - 1) / kBlockElements;
+    std::vector<double> lows(static_cast<std::size_t>(blocks), kInf);
+    std::vector<double> highs(static_cast<std::size_t>(blocks), -kInf);
+    parallel_blocks(n, kBlockElements, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
+        // Four running extremes, so that the comparisons do not wait on each other.
+        std::array<double, 4> l{kInf, kInf, kInf, kInf}, h{-kInf, -kInf, -kInf, -kInf};
+        std::int64_t i = begin;
+        for (; i + 4 <= end; i += 4) {
+            for (std::size_t k = 0; k < 4; ++k) {
+                const double v = p[i + static_cast<std::int64_t>(k)];
+                l[k] = v < l[k] ? v : l[k];
+                h[k] = v > h[k] ? v : h[k];
+            }
         }
-        lo = first ? p[i] : std::min(lo, p[i]);
-        hi = first ? p[i] : std::max(hi, p[i]);
-        first = false;
+        for (; i < end; ++i) {
+            l[0] = p[i] < l[0] ? p[i] : l[0];
+            h[0] = p[i] > h[0] ? p[i] : h[0];
+        }
+        lows[static_cast<std::size_t>(b)] = std::min({l[0], l[1], l[2], l[3]});
+        highs[static_cast<std::size_t>(b)] = std::max({h[0], h[1], h[2], h[3]});
+    });
+    double l = kInf, h = -kInf;
+    for (std::size_t b = 0; b < lows.size(); ++b) {
+        l = std::min(l, lows[b]);
+        h = std::max(h, highs[b]);
     }
-    return !first;
+    // Values of only infinities of one sign leave l > h only when there are none at all.
+    bool any = l <= h;
+    if (!any) {
+        for (std::int64_t i = 0; i < n && !any; ++i) {
+            any = !std::isnan(p[i]);
+        }
+        if (any) {
+            l = h = l == kInf ? kInf : -kInf;
+        }
+    }
+    if (any) {
+        lo = l;
+        hi = h;
+    }
+    return any;
+}
+
+/**
+ * The bin of a value between the first and last of `bins` + 1 sorted edges: the last edge at or
+ * below it, the last bin for the last edge. A guess from the position of the value between the
+ * outer edges is corrected against the edges themselves, so the bin is that of a binary search
+ * for any edges; edges whose spacing departs much from equal spacing are searched instead.
+ */
+class BinLocator {
+public:
+    BinLocator(const std::vector<double>& edges)
+        : e_(edges.data()), bins_(static_cast<std::int64_t>(edges.size()) - 1) {
+        const double lo = edges.front(), hi = edges.back();
+        scale_ = static_cast<double>(bins_) / (hi - lo);
+        lo_ = lo;
+        equal_ = std::isfinite(scale_) && scale_ > 0;
+        // Equal enough when every edge lies within a quarter bin of its equal-spacing place, so
+        // a guess is at most one bin off.
+        for (std::int64_t i = 0; equal_ && i <= bins_; ++i) {
+            equal_ = std::abs((e_[i] - lo) * scale_ - static_cast<double>(i)) < 0.25;
+        }
+    }
+
+    std::int64_t operator()(double v) const {
+        if (!equal_) {
+            const auto pos = std::upper_bound(e_, e_ + bins_ + 1, v) - e_ - 1;
+            return std::min<std::int64_t>(pos, bins_ - 1);
+        }
+        auto g = static_cast<std::int64_t>((v - lo_) * scale_);
+        g = std::clamp<std::int64_t>(g, 0, bins_ - 1);
+        g -= static_cast<std::int64_t>(g > 0 && v < e_[g]);
+        g += static_cast<std::int64_t>(g < bins_ - 1 && v >= e_[g + 1]);
+        return g;
+    }
+
+private:
+    const double* e_;
+    std::int64_t bins_;
+    double lo_ = 0, scale_ = 0;
+    bool equal_ = false;
+};
+
+/** Values per part, at least, of a count split over threads. */
+constexpr std::int64_t kSplitCount = std::int64_t{1} << 14;
+
+/**
+ * Unweighted counts of the n values `p` in the bins of `edges`. Large inputs count into one
+ * histogram per part in parallel and add them; the counts are exact integers, so the parts may
+ * follow the thread count.
+ */
+void count_bins(const double* p, std::int64_t n, const std::vector<double>& edges,
+                std::vector<double>& counts) {
+    const BinLocator bin(edges);
+    const double first = edges.front(), last = edges.back();
+    const auto bins = static_cast<std::int64_t>(counts.size());
+    // Each part counts into bins + 1 slots, the last for values outside the edges and nan, in
+    // batches: the bins of a batch first, without branches, then the increments.
+    auto count = [&, bin](std::int64_t begin, std::int64_t end, std::int64_t* h) {
+        constexpr std::int64_t kBatch = 256;
+        std::array<std::int64_t, kBatch> at;
+        for (std::int64_t i = begin; i < end; i += kBatch) {
+            const std::int64_t m = std::min(kBatch, end - i);
+            for (std::int64_t j = 0; j < m; ++j) {
+                const double v = p[i + j];
+                const bool inside = v >= first && v <= last; // false for nan
+                at[static_cast<std::size_t>(j)] = inside ? bin(inside ? v : first) : bins;
+            }
+            for (std::int64_t j = 0; j < m; ++j) {
+                ++h[at[static_cast<std::size_t>(j)]];
+            }
+        }
+    };
+    // Slots of a part's counts, a whole number of cache lines apart.
+    const std::int64_t stride = (bins + 1 + 15) / 16 * 16;
+    const std::int64_t parts = std::min<std::int64_t>(independent_blocks(1), n / kSplitCount);
+    std::vector<std::int64_t> total(static_cast<std::size_t>(stride), 0);
+    if (parts < 2 || bins * 16 > n / std::max<std::int64_t>(parts, 1)) {
+        count(0, n, total.data());
+    } else {
+        std::vector<std::int64_t> partial(static_cast<std::size_t>(parts * stride), 0);
+        parallel_for(parts, [&](std::int64_t part) {
+            count(n * part / parts, n * (part + 1) / parts, partial.data() + part * stride);
+        });
+        for (std::int64_t part = 0; part < parts; ++part) {
+            for (std::int64_t b = 0; b < bins; ++b) {
+                total[static_cast<std::size_t>(b)] +=
+                    partial[static_cast<std::size_t>(part * stride + b)];
+            }
+        }
+    }
+    for (std::int64_t b = 0; b < bins; ++b) {
+        counts[static_cast<std::size_t>(b)] =
+            static_cast<double>(total[static_cast<std::size_t>(b)]);
+    }
 }
 
 /**
@@ -198,14 +329,12 @@ std::vector<double> equal_edges(double lo, double hi, std::int64_t count) {
 }
 
 /** The bin width of `rule` for the n values `s` (not nan, n > 0). */
-double rule_width(BinRule rule, const std::vector<double>& s) {
-    const double n = static_cast<double>(s.size());
-    NDArray values = NDArray::allocate(DType::Float64, {static_cast<std::int64_t>(s.size())});
-    std::memcpy(values.data(), s.data(), s.size() * sizeof(double));
+double rule_width(BinRule rule, const NDArray& values) {
+    const auto n = static_cast<double>(values.size());
     switch (rule) {
     case BinRule::Sturges: {
         double lo = 0, hi = 0;
-        extremes(s.data(), static_cast<std::int64_t>(s.size()), lo, hi);
+        extremes(reinterpret_cast<const double*>(values.data()), values.size(), lo, hi);
         return (hi - lo) / (std::log2(n) + 1.0);
     }
     case BinRule::Scott: {
@@ -241,15 +370,33 @@ std::vector<double> histogram_rule_edges(const NDArray& column, BinRule rule, co
     outer_edges(column, range, lo, hi);
     // The sample the rule sees: the values that are not nan, and inside range when it is given.
     const double* p = reinterpret_cast<const double*>(column.data());
-    std::vector<double> s;
-    s.reserve(static_cast<std::size_t>(column.size()));
-    for (std::int64_t i = 0; i < column.size(); ++i) {
-        if (range == nullptr ? !std::isnan(p[i]) : p[i] >= range[0] && p[i] <= range[1]) {
-            s.push_back(p[i]);
+    const std::int64_t n = column.size();
+    const double low = range == nullptr ? -std::numeric_limits<double>::infinity() : range[0];
+    const double high = range == nullptr ? std::numeric_limits<double>::infinity() : range[1];
+    // Whether every value belongs to the sample (a nan fails both comparisons), checked in
+    // parallel blocks; the column itself is the sample then.
+    const std::int64_t blocks = (n + kBlockElements - 1) / kBlockElements;
+    std::vector<char> outside(static_cast<std::size_t>(blocks), 0);
+    parallel_blocks(n, kBlockElements, [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
+        bool all = true;
+        for (std::int64_t i = begin; i < end; ++i) {
+            all &= p[i] >= low && p[i] <= high;
         }
+        outside[static_cast<std::size_t>(b)] = all ? 0 : 1;
+    });
+    NDArray sample = column;
+    if (std::find(outside.begin(), outside.end(), 1) != outside.end()) {
+        NDArray kept = NDArray::allocate(DType::Float64, {n});
+        auto* q = reinterpret_cast<double*>(kept.data());
+        std::int64_t m = 0;
+        for (std::int64_t i = 0; i < n; ++i) {
+            q[m] = p[i];
+            m += p[i] >= low && p[i] <= high ? 1 : 0;
+        }
+        sample = kept.with_geometry(kept.offset(), Shape{m}, kept.strides());
     }
     std::int64_t count = 1;
-    double width = s.empty() ? 0.0 : rule_width(rule, s);
+    double width = sample.size() == 0 ? 0.0 : rule_width(rule, sample);
     // A width of zero (all values equal, or a zero spread) leaves one bin.
     if (width > 0) {
         double bins = std::ceil((hi - lo) / width);
@@ -279,23 +426,27 @@ NDArray histogram(std::span<const NDArray> columns, const std::vector<std::vecto
     }
     std::int64_t cells = shape_size(shape, "histogram");
     std::vector<double> counts(static_cast<std::size_t>(cells), 0.0);
-    for (std::int64_t i = 0; i < n; ++i) {
-        std::int64_t cell = 0;
-        bool inside = true;
-        for (std::size_t d = 0; d < dims; ++d) {
-            double v = reinterpret_cast<const double*>(columns[d].data())[i];
-            const auto& e = edges[d];
-            if (std::isnan(v) || v < e.front() || v > e.back()) {
-                inside = false;
-                break;
+    if (dims == 1 && weights == nullptr) {
+        count_bins(reinterpret_cast<const double*>(columns.front().data()), n, edges.front(),
+                   counts);
+    } else {
+        std::vector<BinLocator> locate(edges.begin(), edges.end());
+        // Weighted sums run in input order on one thread, so they do not depend on threads.
+        for (std::int64_t i = 0; i < n; ++i) {
+            std::int64_t cell = 0;
+            bool inside = true;
+            for (std::size_t d = 0; d < dims; ++d) {
+                const double v = reinterpret_cast<const double*>(columns[d].data())[i];
+                // Also false for nan.
+                if (!(v >= edges[d].front() && v <= edges[d].back())) {
+                    inside = false;
+                    break;
+                }
+                cell = cell * shape[d] + locate[d](v);
             }
-            // Bins are half-open [a, b) except the last, which includes its right edge.
-            auto pos = std::upper_bound(e.begin(), e.end(), v) - e.begin() - 1;
-            pos = std::min<std::int64_t>(pos, static_cast<std::int64_t>(e.size()) - 2);
-            cell = cell * shape[d] + pos;
-        }
-        if (inside) {
-            counts[static_cast<std::size_t>(cell)] += weights != nullptr ? weights[i] : 1.0;
+            if (inside) {
+                counts[static_cast<std::size_t>(cell)] += weights != nullptr ? weights[i] : 1.0;
+            }
         }
     }
     NDArray hist;
