@@ -529,3 +529,15 @@ def test_classification_of_float64_against_numpy(n):
         (pyst.isfinite, np.isfinite),
     ):
         assert ours(pyst.asarray(a)).to_numpy().tolist() == theirs(a).tolist()
+
+
+@pytest.mark.parametrize("dtype", ["int64", "int32", "uint8"])
+@pytest.mark.parametrize("n", [1, 15, 16, 17, 33, 1000])
+def test_integer_extremes_at_every_position(dtype, n):
+    info = np.iinfo(dtype)
+    for at in sorted({0, n // 2, n - 1}):
+        for value in (info.min, info.max):
+            a = np.full(n, (int(info.min) + int(info.max)) // 2, dtype=dtype)
+            a[at] = value
+            assert pyst.max(pyst.asarray(a)) == a.max()
+            assert pyst.min(pyst.asarray(a)) == a.min()
