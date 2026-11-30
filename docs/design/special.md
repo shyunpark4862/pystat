@@ -459,6 +459,14 @@ function. Functions are added in dependency order; each section is written when 
 
 ## 11. Modified Bessel functions I and K
 
+- Orders 0 and ±1 without `log` have float64 kernels. I: fits of `I_n(x)/xⁿ` and of
+  `e^(−x) I_n(x)/xⁿ` in x below 8, and `e^(−x) I_n(x) = P(t)/√x` with t = 1/x from 8 on, times
+  `exp_inline(x)` for the unscaled value up to x = 700. K: below 1/2, with
+  `L = log(x/2) + γ = log x + (γ − log 2) < 0`, `K₀ = x²/4 P(x²) − L I₀(x)` (two positive terms)
+  and `K₁ = 1/x + L I₁(x) − x/4 P(x²)` (P with positive coefficients, the harmonic numbers; the
+  negative terms stay below 0.42 of 1/x); from 1/2 on `e^x K_n(x) = P(t)/√x` on 64 pieces of width
+  1/32 in t, times `exp_inline(−x)` up to 700. Every fit is positive. Beyond 700 the unscaled
+  values take the general path below.
 - Values are carried as `m · 2ᵉ` with a separate exponent, scaled by `e^(∓x)`, so that orders
   and arguments whose I or K over- or underflow still give `scaled=True` and `log=True` results;
   `log=True` with `scaled=True` is the logarithm of the scaled value.
@@ -500,6 +508,12 @@ function. Functions are added in dependency order; each section is written when 
 
 ## 12. Bessel functions J and Y
 
+- `bessel_y` of order 0 and ±1 has a float64 kernel: below 5, `Y₀ = (2/π) log(x) J₀(x) + R(x²)`
+  and `Y₁ = (2/π)(log(x) J₁(x) − 1/x) + x R(x²)` with J from the kernel below and R entire,
+  fitted as R + 1/2 (R has zeros; its absolute error is what counts against a modulus above
+  0.35); from 5 on the modulus and phase parts of J with `Y = √(2/(πx)) (P sin χ + Q cos χ)`.
+  For J and Y the division, the piece and the sine and cosine of χ are formed for a block first
+  (section 1, Branches).
 - `bessel_j` of order 0 and ±1 has a float64 kernel: the Maclaurin series below 1/8;
   `xⁿ (x − j_n,1) P(x)` up to 5 with the first zero and the factor in double-double; above,
   `J = √(2/(πx)) (P cos χ − Q sin χ)`, `χ = x − (2n + 1)π/4`, with the modulus and phase parts P

@@ -607,15 +607,17 @@ void bind_special(nb::module_& parent) {
                 "Return Owen's T function T(h, a) = 1/(2 pi) * integral_0^a exp(-h**2 (1 + x**2) "
                 "/ 2) / (1 + x**2) dx.");
 
-    // Modified Bessel functions with `scaled` and `log`.
+    // Modified Bessel functions with `scaled` and `log`. Orders 0 and +-1 without `log` have
+    // float64 kernels some ten times cheaper than other orders.
 #define PYST_BESSEL_IK(fn, doc)                                                                    \
     {                                                                                              \
         static constexpr auto f =                                                                  \
             +[](nb::handle nu, nb::handle x, nb::handle scaled, nb::handle log, nb::handle o) {    \
                 bool s = bool_arg(scaled, #fn, "scaled");                                          \
                 bool l = bool_arg(log, #fn, "log");                                                \
+                bool low = !l && number_in(nu, {0.0, 1.0, -1.0});                                  \
                 return real_call<2, 1>(                                                            \
-                    #fn, {nu, x}, {"nu", "x"}, o, 650,                                             \
+                    #fn, {nu, x}, {"nu", "x"}, o, low ? 60 : 650,                                  \
                     [s, l](const double* const* a, double* const* y, std::int64_t n,               \
                            DomainCount& c) { sp::fn(a[0], a[1], y[0], n, s, l, c); });             \
             };                                                                                     \
@@ -638,8 +640,15 @@ void bind_special(nb::module_& parent) {
     };
     def(m, "bessel_j", bessel_j, nb::arg("nu"), nb::arg("x"), nb::kw_only(), out,
         "Return the Bessel function of the first kind J_nu(x) of real order.");
-    PYST_BINARY(bessel_y, "nu", "x", 4700,
-                "Return the Bessel function of the second kind Y_nu(x) of real order, x > 0.");
+    static constexpr auto bessel_y = +[](nb::handle nu, nb::handle x, nb::handle o) {
+        // Orders 0 and +-1 have a float64 kernel some 80 times cheaper than other orders.
+        bool low_order = number_in(nu, {0.0, 1.0, -1.0});
+        return real_call<2, 1>("bessel_y", {nu, x}, {"nu", "x"}, o, low_order ? 60 : 4700,
+                               [](const double* const* a, double* const* r, std::int64_t n,
+                                  DomainCount& c) { sp::bessel_y(a[0], a[1], r[0], n, c); });
+    };
+    def(m, "bessel_y", bessel_y, nb::arg("nu"), nb::arg("x"), nb::kw_only(), out,
+        "Return the Bessel function of the second kind Y_nu(x) of real order, x > 0.");
 
     // Airy functions with `derivative`.
 #define PYST_AIRY(fn, doc)                                                                         \

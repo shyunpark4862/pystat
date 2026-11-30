@@ -7,6 +7,8 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <cstddef>
+#include <cstdint>
 #include <limits>
 
 #include "special/approx.hpp"
@@ -304,37 +306,58 @@ void bessel_jy_positive(double nu, double x, double& j, double& y) {
     y = y_upward(mu, n, x, y_mu, y_mu1);
 }
 
-/**
- * sin(x - m pi/4) and cos(x - m pi/4) for 5 <= x < 2^18 pi with an absolute error of about one
- * ulp of 1, enough where the result is measured against the modulus: Cody and Waite's reduction
- * to h = x - (2k + m) pi/4 with pi/4 in the three parts of sincos_shifted (the first short enough
- * that 2k + m times it is exact, so x minus that product is exact too), the later parts applied by
- * one fused multiply-add each, and its polynomials; the quadrant of k. Larger x take
- * sincos_shifted.
- */
-inline void sincos_modulus(double x, int m, double& s, double& c) {
-    using detail::kPiOver4A;
-    using detail::kPiOver4B;
-    using detail::kPiOver4C;
-    if (!(x < detail::kSincosReductionLimit)) {
-        detail::sincos_shifted(x, m, s, c);
-        return;
-    }
-    auto shift = static_cast<double>(m);
-    double k = std::nearbyint((x * detail::kFourOverPi - shift) * 0.5);
-    double j = 2.0 * k + shift;
-    double h = std::fma(-j, kPiOver4C, std::fma(-j, kPiOver4B, x - j * kPiOver4A));
-    double h2 = h * h;
-    double sr = std::fma(h * h2, kSinTail.pieces[0].estrin(h2), h);
-    double cr = std::fma(h2, kCosTail.pieces[0].estrin(h2), 1.0);
-    detail::sincos_quadrant(k, sr, cr, s, c);
-}
-
 // The modulus and phase fits share five pieces of width 1/25 on [0, 1/5].
 static_assert(kBesselJ0P.breaks == kBesselJ0Q.breaks && kBesselJ0P.breaks == kBesselJ1P.breaks &&
               kBesselJ0P.breaks == kBesselJ1Q.breaks);
 static_assert(kBesselJ0P.breaks.size() == 6 && kBesselJ0P.breaks[0] == 0.0 &&
               kBesselJ0P.breaks[5] == 0.2);
+
+/**
+ * The branch-free part of J and Y of orders 0 and +-1 from x = 5 on: t = 1/|x|, its piece in the
+ * modulus and phase fits, and sin chi, cos chi for chi = |x| - (2N + 1) pi / 4 with the shift
+ * inside the reduction (sincos_modulus_reduced), so that it never rounds. batch_two_pass forms
+ * it for a block of elements in a loop that vectorizes; other arguments are replaced by 5 so
+ * that every operation stays defined, and are finished on their own paths.
+ */
+struct Jy01Plan {
+    double t;
+    double s;
+    double c;
+    std::uint64_t k;
+};
+
+[[gnu::always_inline]] inline Jy01Plan jy01_plan(double nu, double x) {
+    double a = std::fabs(x);
+    double r = a >= 5.0 && a < detail::kSincosReductionLimit ? a : 5.0;
+    Jy01Plan p{};
+    p.t = 1.0 / r;
+    // The piece of t in (0, 1/5]: a neighbour where t * 25 rounds across a break, whose
+    // polynomial holds there as well.
+    p.k = static_cast<std::uint64_t>(std::fmin(p.t * 25.0, 4.0));
+    detail::sincos_modulus_reduced(r, nu == 0 ? 1.0 : 3.0, p.s, p.c);
+    return p;
+}
+
+/**
+ * J_N(x) (Y = false) or Y_N(x) (Y = true) for N = 0, 1 and x >= 5 by the modulus and phase parts
+ * P and Q of J = sqrt(2 / (pi x)) (P cos chi - Q sin chi), Y = sqrt(2 / (pi x)) (P sin chi +
+ * Q cos chi), chi = x - (2N + 1) pi / 4, fitted in t = 1 / x on five pieces of width 1/25 that
+ * share the piece of t, without a branch on x; the plan holds t, the piece and the sine and cosine
+ * of chi, formed again here from the reduction limit on.
+ */
+template <int N, bool Y>
+[[gnu::always_inline]] inline double jy01_large(double x, Jy01Plan p) {
+    if (!(x < detail::kSincosReductionLimit)) {
+        p.t = 1.0 / x;
+        p.k = static_cast<std::uint64_t>(std::fmin(p.t * 25.0, 4.0));
+        detail::sincos_modulus(x, 2 * N + 1, p.s, p.c);
+    }
+    double t = p.t;
+    double pp = N == 0 ? kBesselJ0P.pieces[p.k](t) : kBesselJ1P.pieces[p.k](t);
+    double q = t * (N == 0 ? kBesselJ0Q.pieces[p.k](t) : kBesselJ1Q.pieces[p.k](t));
+    double amplitude = std::sqrt(2.0 * kInvPiDd.hi * t);
+    return Y ? amplitude * std::fma(pp, p.s, q * p.c) : amplitude * std::fma(pp, p.c, -q * p.s);
+}
 
 /**
  * J_0(x) (N = 0) or J_1(x) (N = 1) for x > 0 in float64, measured against the modulus
@@ -343,11 +366,10 @@ static_assert(kBesselJ0P.breaks.size() == 6 && kBesselJ0P.breaks[0] == 0.0 &&
  * factor in double-double so that it keeps its relative accuracy next to the zero; beyond, the
  * modulus and phase parts P and Q of J = sqrt(2 / (pi x)) (P cos chi - Q sin chi),
  * chi = x - (2N + 1) pi / 4, fitted in t = 1 / x on five pieces of width 1/25 that share the
- * piece of t, without a branch on x. The shift of chi is part of the argument reduction
- * (sincos_modulus), so it never rounds.
+ * piece of t, without a branch on x (jy01_large, with the plan of x).
  */
 template <int N>
-double bessel_j01(double x) {
+[[gnu::always_inline]] inline double bessel_j01(double x, const Jy01Plan& plan) {
     if (x < 0.125) {
         double q = x * x;
         if (N == 0) {
@@ -377,26 +399,52 @@ double bessel_j01(double x) {
                           : detail::piecewise_indexed<kBesselJ1Mid>(x);
         return to_double(factor * f);
     }
-    double t = 1.0 / x;
-    // The piece of t in (0, 1/5]: a neighbour where t * 25 rounds across a break, whose
-    // polynomial holds there as well.
-    auto k = static_cast<std::size_t>(std::fmin(t * 25.0, 4.0));
-    double p = N == 0 ? kBesselJ0P.pieces[k](t) : kBesselJ1P.pieces[k](t);
-    double q = t * (N == 0 ? kBesselJ0Q.pieces[k](t) : kBesselJ1Q.pieces[k](t));
-    // chi = x - (2N + 1) pi / 4, reduced together with x.
-    double sin_chi = 0;
-    double cos_chi = 0;
-    sincos_modulus(x, 2 * N + 1, sin_chi, cos_chi);
-    return std::sqrt(2.0 * kInvPiDd.hi * t) * std::fma(p, cos_chi, -q * sin_chi);
+    return jy01_large<N, false>(x, plan);
+}
+
+/**
+ * Y_0(x) (N = 0) or Y_1(x) (N = 1) for x > 0 in float64, measured against the modulus like J:
+ * below 5, Y_0 = 2/pi log(x) J_0(x) + R(x^2) and Y_1 = 2/pi (log(x) J_1(x) - 1/x) + x R(x^2)
+ * with J from bessel_j01 and R entire, fitted as R + 1/2 (R has zeros; its absolute error is
+ * what counts against a modulus above 0.35); from 5 on the modulus and phase parts of J.
+ */
+template <int N>
+[[gnu::always_inline]] inline double bessel_y01(double x, const Jy01Plan& plan) {
+    if (x < 5.0) {
+        double t = x * x;
+        double j = bessel_j01<N>(x, plan);
+        double l = std::log(x);
+        double two_over_pi = 2.0 * kInvPiDd.hi;
+        if (N == 0) {
+            double r = detail::piecewise_indexed<kBesselY0Small>(t) - 0.5;
+            return std::fma(two_over_pi * l, j, r);
+        }
+        double r = x * (detail::piecewise_indexed<kBesselY1Small>(t) - 0.5);
+        return std::fma(two_over_pi, std::fma(l, j, -1.0 / x), r);
+    }
+    return jy01_large<N, true>(x, plan);
+}
+
+/** Y_nu(x) for nu = 0, 1 or -1 and x not nan, with the signs and limits of the general path. */
+[[gnu::always_inline]] inline double bessel_y_integer(double nu, double x, const Jy01Plan& plan) {
+    if (x < 0) {
+        return kNan;
+    }
+    if (x == 0) {
+        return -kInf;
+    }
+    double y = x == kInf ? 0.0 : (nu == 0 ? bessel_y01<0>(x, plan) : bessel_y01<1>(x, plan));
+    // Y_(-1) = -Y_1.
+    return nu < 0 ? -y : y;
 }
 
 /** J_nu(x) for nu = 0, 1 or -1 and x not nan, with the signs and zeros of the general path. */
-double bessel_j_integer(double nu, double x) {
+[[gnu::always_inline]] inline double bessel_j_integer(double nu, double x, const Jy01Plan& plan) {
     if (x == 0) {
         return nu == 0 ? 1.0 : 0.0;
     }
     double ax = std::fabs(x);
-    double j = ax == kInf ? 0.0 : (nu == 0 ? bessel_j01<0>(ax) : bessel_j01<1>(ax));
+    double j = ax == kInf ? 0.0 : (nu == 0 ? bessel_j01<0>(ax, plan) : bessel_j01<1>(ax, plan));
     if (nu != 0) {
         // J_1(-x) = -J_1(x) and J_(-1) = -J_1.
         j = x < 0 ? -j : j;
@@ -452,32 +500,42 @@ void bessel_jy(double nu, double x, double& j, double& y) {
     y = integer ? c * ya : to_double(two_prod(s, ja) + two_prod(c, ya));
 }
 
+/** Elements per block of the two passes of J and Y. */
+constexpr std::size_t kJy01Block = 64;
+
 void bessel_j(const double* nu, const double* x, double* y, std::int64_t n, DomainCount& count) {
-    detail::batch<2>(
-        kDomainBesselJ,
-        [](double a, double b) {
+    detail::batch_two_pass<kJy01Block, 2>(
+        kDomainBesselJ, jy01_plan,
+        [](const std::array<double, 2>& v, const Jy01Plan& p) {
+            double a = v[0];
+            double b = v[1];
             if ((a == 0 || std::fabs(a) == 1.0) && !std::isnan(b)) {
-                return bessel_j_integer(a, b);
+                return bessel_j_integer(a, b, p);
             }
             if (a >= 0 && a < kJSeriesOrder && b >= 0.01 && b < kJSeriesArgument) {
                 return j_series(a, b);
             }
             double j = 0;
-            double v = 0;
-            bessel_jy(a, b, j, v);
+            double w = 0;
+            bessel_jy(a, b, j, w);
             return j;
         },
         {nu, x}, y, n, count);
 }
 
 void bessel_y(const double* nu, const double* x, double* y, std::int64_t n, DomainCount& count) {
-    detail::batch<2>(
-        kDomainBesselY,
-        [](double a, double b) {
+    detail::batch_two_pass<kJy01Block, 2>(
+        kDomainBesselY, jy01_plan,
+        [](const std::array<double, 2>& v, const Jy01Plan& p) {
+            double a = v[0];
+            double b = v[1];
+            if ((a == 0 || std::fabs(a) == 1.0) && !std::isnan(b)) {
+                return bessel_y_integer(a, b, p);
+            }
             double j = 0;
-            double v = 0;
-            bessel_jy(a, b, j, v);
-            return v;
+            double w = 0;
+            bessel_jy(a, b, j, w);
+            return w;
         },
         {nu, x}, y, n, count);
 }

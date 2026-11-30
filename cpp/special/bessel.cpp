@@ -506,7 +506,7 @@ double finish(Wide w, double x, double sign, bool scaled, bool log) {
     return scaled ? expand(w, 0, 1) : expand(w, x, sign);
 }
 
-double bessel_i_impl(double nu, double x, bool scaled, bool log) {
+[[gnu::noinline]] double bessel_i_impl(double nu, double x, bool scaled, bool log) {
     if (std::isnan(nu) || std::isnan(x)) {
         return kNan;
     }
@@ -551,13 +551,91 @@ double bessel_i_impl(double nu, double x, bool scaled, bool log) {
     return finish(is, x, 1.0, scaled, log);
 }
 
-} // namespace
+/** Arguments up to which the float64 kernels of orders 0 and 1 give unscaled values: beyond,
+ * e^x leaves the float64 range or I and K come close to its ends. */
+constexpr double kOrder01Limit = 700.0;
 
-double bessel_i(double nu, double x, bool scaled, bool log) {
-    return bessel_i_impl(nu, x, scaled, log);
+/**
+ * I_N(x) (N = 0, 1) for 0 <= x <= kOrder01Limit, scaled by e^-x when `Scaled`, in float64: the
+ * fits of I_N(x) / x^N or e^-x I_N(x) / x^N in x below 8, and from 8 on sqrt(t) P(t) with
+ * t = 1/x for the scaled value (times e^x for the unscaled one). Every fit is positive and the
+ * rounding of t hardly moves P, so the result is within a few roundings.
+ */
+template <int N, bool Scaled>
+double bessel_i01(double x) {
+    if (x < 8.0) {
+        if (Scaled) {
+            return N == 0 ? detail::piecewise_indexed<kBesselI0Scaled>(x)
+                          : x * detail::piecewise_indexed<kBesselI1Scaled>(x);
+        }
+        return N == 0 ? detail::piecewise_indexed<kBesselI0Small>(x)
+                      : x * detail::piecewise_indexed<kBesselI1Small>(x);
+    }
+    double t = 1.0 / x;
+    double p = N == 0 ? detail::piecewise_indexed<kBesselI0Large>(t)
+                      : detail::piecewise_indexed<kBesselI1Large>(t);
+    double s = std::sqrt(t) * p;
+    return Scaled ? s : detail::exp_inline(x) * s;
 }
 
-double bessel_k(double nu, double x, bool scaled, bool log) {
+/**
+ * K_N(x) (N = 0, 1) for 0 < x <= kOrder01Limit, scaled by e^x when `Scaled`, in float64. Below
+ * 1/2, with L = log(x/2) + euler = log x + (euler - log 2) < 0 (no cancellation in the sum),
+ * K_0 = x^2/4 P(x^2) - L I_0(x) (two positive terms) and K_1 = 1/x + L I_1(x) - x/4 P(x^2) (the
+ * negative terms stay below 0.42 of 1/x); from 1/2 on, sqrt(t) P(t) with t = 1/x for the
+ * scaled value (times e^-x for the unscaled one).
+ */
+template <int N, bool Scaled>
+double bessel_k01(double x) {
+    if (x < 0.5) {
+        double t = x * x;
+        double l = std::log(x) + kEulerMinusLn2.hi;
+        double i = bessel_i01<N, false>(x);
+        double k = N == 0
+                       ? std::fma(-l, i, 0.25 * t * detail::piecewise(kBesselK0Small, t))
+                       : 1.0 / x + std::fma(l, i, -0.25 * x * detail::piecewise(kBesselK1Small, t));
+        return Scaled ? k * detail::exp_inline(x) : k;
+    }
+    double t = 1.0 / x;
+    double p = N == 0 ? detail::piecewise_indexed<kBesselK0Large>(t)
+                      : detail::piecewise_indexed<kBesselK1Large>(t);
+    double s = std::sqrt(t) * p;
+    return Scaled ? s : detail::exp_inline(-x) * s;
+}
+
+/** Whether the order-0/1 kernels take (nu, x): nu = 0 or +-1 and 0 < |x| <= kOrder01Limit, or
+ * |x| finite for scaled values (nan fails the comparisons). */
+template <bool Scaled>
+bool order01(double nu, double ax) {
+    return (nu == 0 || std::fabs(nu) == 1.0) && ax > 0 &&
+           (Scaled ? ax < kInf : ax <= kOrder01Limit);
+}
+
+/** I_nu(x) for order01(nu, |x|): I_(-1) = I_1, I_0 even, I_1 odd. */
+template <bool Scaled>
+double bessel_i_order01(double nu, double x) {
+    double ax = std::fabs(x);
+    if (nu == 0) {
+        return bessel_i01<0, Scaled>(ax);
+    }
+    double v = bessel_i01<1, Scaled>(ax);
+    return x < 0 ? -v : v;
+}
+
+/** K_nu(x) for order01(nu, x) and x > 0: K_(-1) = K_1. */
+template <bool Scaled>
+double bessel_k_order01(double nu, double x) {
+    return nu == 0 ? bessel_k01<0, Scaled>(x) : bessel_k01<1, Scaled>(x);
+}
+
+/** I_nu(x) of the batched kernels: the order-0/1 kernels inline, other orders out of line. */
+template <bool Scaled>
+[[gnu::always_inline]] inline double bessel_i_value(double nu, double x) {
+    return order01<Scaled>(nu, std::fabs(x)) ? bessel_i_order01<Scaled>(nu, x)
+                                             : bessel_i_impl(nu, x, Scaled, false);
+}
+
+[[gnu::noinline]] double bessel_k_general(double nu, double x, bool scaled, bool log) {
     if (std::isnan(nu) || std::isnan(x) || x < 0) {
         return kNan;
     }
@@ -573,6 +651,29 @@ double bessel_k(double nu, double x, bool scaled, bool log) {
     return finish(ks, x, -1.0, scaled, log);
 }
 
+/** K_nu(x) of the batched kernels: the order-0/1 kernels inline, other orders out of line. */
+template <bool Scaled>
+[[gnu::always_inline]] inline double bessel_k_value(double nu, double x) {
+    return order01<Scaled>(nu, x) ? bessel_k_order01<Scaled>(nu, x)
+                                  : bessel_k_general(nu, x, Scaled, false);
+}
+
+} // namespace
+
+double bessel_i(double nu, double x, bool scaled, bool log) {
+    if (log) {
+        return bessel_i_impl(nu, x, scaled, true);
+    }
+    return scaled ? bessel_i_value<true>(nu, x) : bessel_i_value<false>(nu, x);
+}
+
+double bessel_k(double nu, double x, bool scaled, bool log) {
+    if (log) {
+        return bessel_k_general(nu, x, scaled, true);
+    }
+    return scaled ? bessel_k_value<true>(nu, x) : bessel_k_value<false>(nu, x);
+}
+
 void bessel_i(const double* nu, const double* x, double* y, std::int64_t n, bool scaled, bool log,
               DomainCount& count) {
     if (log) {
@@ -582,12 +683,12 @@ void bessel_i(const double* nu, const double* x, double* y, std::int64_t n, bool
             count);
     } else if (scaled) {
         detail::batch<2>(
-            kDomainBesselIScaled, [](double a, double b) { return bessel_i(a, b, true, false); },
+            kDomainBesselIScaled, [](double a, double b) { return bessel_i_value<true>(a, b); },
             {nu, x}, y, n, count);
     } else {
         detail::batch<2>(
-            kDomainBesselI, [](double a, double b) { return bessel_i(a, b, false, false); },
-            {nu, x}, y, n, count);
+            kDomainBesselI, [](double a, double b) { return bessel_i_value<false>(a, b); }, {nu, x},
+            y, n, count);
     }
 }
 
@@ -600,12 +701,12 @@ void bessel_k(const double* nu, const double* x, double* y, std::int64_t n, bool
             count);
     } else if (scaled) {
         detail::batch<2>(
-            kDomainBesselKScaled, [](double a, double b) { return bessel_k(a, b, true, false); },
+            kDomainBesselKScaled, [](double a, double b) { return bessel_k_value<true>(a, b); },
             {nu, x}, y, n, count);
     } else {
         detail::batch<2>(
-            kDomainBesselK, [](double a, double b) { return bessel_k(a, b, false, false); },
-            {nu, x}, y, n, count);
+            kDomainBesselK, [](double a, double b) { return bessel_k_value<false>(a, b); }, {nu, x},
+            y, n, count);
     }
 }
 
