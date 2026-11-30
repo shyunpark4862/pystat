@@ -436,7 +436,7 @@ double discrepancy(const double* x, std::int64_t n, std::int64_t dim, Discrepanc
     };
     // Row i holds f(i, i) + 2 * sum over j > i; rows are summed compensated, then in row order.
     std::vector<double> rows(static_cast<std::size_t>(n), 0.0);
-    parallel_for((n + kRowsPerTask - 1) / kRowsPerTask, [&](std::int64_t t) {
+    auto task = [&](std::int64_t t) {
         std::vector<double> terms;
         std::int64_t last = std::min(n, (t + 1) * kRowsPerTask);
         for (std::int64_t i = t * kRowsPerTask; i < last; ++i) {
@@ -446,7 +446,17 @@ double discrepancy(const double* x, std::int64_t n, std::int64_t dim, Discrepanc
             }
             rows[static_cast<std::size_t>(i)] = compensated_sum(terms.data(), terms.size());
         }
-    });
+    };
+    std::int64_t tasks = (n + kRowsPerTask - 1) / kRowsPerTask;
+    // Every row is summed on its own, so the split does not change the result; a sum of fewer
+    // pairs than kSerialElements stays on the calling thread, which waking the pool would slow.
+    if (n * n / 2 < kSerialElements) {
+        for (std::int64_t t = 0; t < tasks; ++t) {
+            task(t);
+        }
+    } else {
+        parallel_for(tasks, task);
+    }
     double squared = constant + single_weight * compensated_sum(single.data(), single.size()) +
                      compensated_sum(rows.data(), rows.size()) / (dn * dn);
     return std::sqrt(std::max(0.0, squared));
