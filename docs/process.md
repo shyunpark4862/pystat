@@ -36,7 +36,7 @@ upper layers for additions to lower layers go to a wish list and are applied bet
 | 1. Scope | Candidate table per module (include or exclude) in `docs/scope/<module>.md` | the owner reviews the rows where a different judgement is plausible |
 | 2. Design | Short design note per module: API (each choice justified by a rule of the conventions; a missing rule is proposed as a new general rule), algorithms with sources, accuracy targets, performance plan, benchmark comparators. L0 adds the foundation (array memory model, dtype dispatch, thread pool, call path, string buffers, array repr). L1 adds the frame column model and frame repr | decisions not covered by the conventions; the L0 foundation design |
 | 3. Implement and test | In dependency order, one group of functions at a time: C++, bindings, tests, golden cases, accuracy contracts | — |
-| 4. Review 1 (structure) | Fresh reviewers per concern: correctness, conventions, structure and data layout, missing tests. Structural problems are cheapest to fix before optimization | findings that change the design |
+| 4. Review 1 (structure) | Fresh reviewers per concern: correctness, conventions, structure and data layout, missing tests, and scope completeness (every included row of the scope table, with each of its options, dtypes and cases, against the code, the tests and the benchmark cases). Structural problems are cheapest to fix before optimization | findings that change the design |
 | 5. Accuracy | Wide sweeps fix the guaranteed domain; shortfalls are fixed | lowering a target |
 | 6. Benchmark and optimize | Three parts in order: (a) benchmark cases for every function of the layer in `bench/cases/<module>.py`, with the comparators of the design note and a reason for each; (b) a run of the whole suite at 1 and 10 threads, stored as the baseline, and a table of the shortfalls (ratio below 1.0, and below 1.2 as no clear margin) in `docs/status/bench-<layer>.md`; (c) optimization, slowest ratios first; continue while there is room. Aggressive: the goal is to beat the fastest comparator by a clear margin, not to reach parity, and structural changes are in scope | accepting a shortfall |
 | 7. Review 2 (final) | The whole layer, for its structure rather than its speed: duplicated code or mechanisms that should be one, inconsistency with the conventions and between modules, and needless complexity (code, options or special cases that a simpler form would cover). Correctness of the SIMD, parallel and undefined-behaviour changes from steps 5 and 6 is checked along the way. Tests, accuracy and benchmarks are re-run afterwards, and a simplification may not cost speed beyond noise | summary |
@@ -58,6 +58,11 @@ upper layers for additions to lower layers go to a wish list and are applied bet
 4. Results of the changed modules are bit-identical at 1, 3 and 10 threads, except registered
    exceptions.
 5. Every new public function has golden cases and an accuracy contract.
+6. A function is complete when it is committed: every option, option value and dtype that its
+   scope row includes is implemented and has a test and, where it selects a different path, a
+   benchmark case (section 5.4). The scope table and the code agree (`tests/test_scope.py`), and
+   library code holds no TODOs or stubs that raise in place of a feature; what is not done yet is
+   an open item in `docs/status/<module>.md`, not code.
 
 Commits are small, go to `main`, and have English messages.
 
@@ -167,9 +172,10 @@ Commits are small, go to `main`, and have English messages.
 
 ## 6. Rules that are checked automatically
 
-Public names and signature shapes, one path per feature, no computation methods, error and warning
+Public names and signature shapes, agreement of the scope tables with the code, no stubs in library code, one path per feature, no computation methods, error and warning
 message formats, which functions accept frames, layer dependencies, comment rules, presence of
-docstring skeletons. Formatting and comments are checked by the pre-commit hook, the quick tests by
+docstring skeletons. A new rule in the conventions comes with its check in the same commit, or
+names why it cannot be checked. Formatting and comments are checked by the pre-commit hook, the quick tests by
 the pre-push hook, and formatting again in CI.
 
 ## 7. Sessions

@@ -47,6 +47,13 @@ _TODO = re.compile(r"\bTODO\b")
 _TODO_OK = re.compile(r"\bTODO: \S.{9,}")
 # Built from two parts so that this file does not trip its own rule.
 _OLD_PROJECT = re.compile("star" + "dust", re.IGNORECASE)
+# Library code holds finished features only: a missing part is an open item of the module's status
+# file (docs/status/<module>.md), not a marked comment or a stub that raises.
+_LIBRARY_DIRS = ("cpp", "src/pystat")
+_STUB = re.compile(
+    r"\bTODO\b|NotImplementedError|\bnot (yet )?implemented\b|\bnot (available|supported) yet\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -180,6 +187,11 @@ def project_files() -> list[pathlib.Path]:
     return source_files(SOURCE_DIRS, CPP_SUFFIXES | {".py"})
 
 
+def _is_library(path: pathlib.Path) -> bool:
+    relative = path.resolve().relative_to(ROOT).as_posix()
+    return relative.startswith(tuple(d + "/" for d in _LIBRARY_DIRS))
+
+
 def check_file(path: pathlib.Path) -> list[Problem]:
     source = path.read_text(encoding="utf-8")
     problems = (
@@ -188,6 +200,15 @@ def check_file(path: pathlib.Path) -> list[Problem]:
     for number, text in enumerate(source.splitlines(), start=1):
         if _OLD_PROJECT.search(text):
             problems.append(Problem(path, number, "name", "do not refer to the earlier project"))
+        if _is_library(path) and _STUB.search(text):
+            problems.append(
+                Problem(
+                    path,
+                    number,
+                    "stub",
+                    "finish the feature, or remove it and list it in docs/status/<module>.md",
+                )
+            )
     return problems
 
 
