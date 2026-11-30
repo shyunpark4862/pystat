@@ -55,6 +55,20 @@ public:
         std::size_t inner = m_ - 2;
         if (n >= m_ + 15) {
             uint8x16_t f = vdupq_n_u8(first_), l = vdupq_n_u8(last_);
+            // 64 positions at a time up to the first block with a candidate: one test of four
+            // vectors per block. The blocks of 16 below take over from there.
+            for (; i + m_ + 63 <= n; i += 64) {
+                uint8x16_t any = vdupq_n_u8(0);
+                for (std::size_t q = 0; q < 64; q += 16) {
+                    uint8x16_t a = vld1q_u8(reinterpret_cast<const std::uint8_t*>(s + i + q));
+                    uint8x16_t b =
+                        vld1q_u8(reinterpret_cast<const std::uint8_t*>(s + i + q + m_ - 1));
+                    any = vorrq_u8(any, vandq_u8(vceqq_u8(a, f), vceqq_u8(b, l)));
+                }
+                if (vmaxvq_u32(vreinterpretq_u32_u8(any)) != 0) {
+                    break;
+                }
+            }
             for (; i + m_ + 15 <= n; i += 16) {
                 uint8x16_t a = vld1q_u8(reinterpret_cast<const std::uint8_t*>(s + i));
                 uint8x16_t b = vld1q_u8(reinterpret_cast<const std::uint8_t*>(s + i + m_ - 1));
