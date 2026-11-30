@@ -38,6 +38,18 @@ def test_case_functions():
     assert values(S.upper(pyst.array(["abc"]))) == ["ABC"]
 
 
+def test_folding_works_code_point_by_code_point():
+    points = [chr(c) for c in range(0x110000) if not 0xD800 <= c < 0xE000]
+    folded = values(S.lower(pyst.array(points), fold=True))
+    # Folds to several code points, and one to three times its UTF-8 length.
+    assert folded[0xDF] == "ss" and folded[0x390] == "ΐ"
+    rng = np.random.default_rng(8)
+    picks = rng.integers(0, len(points), (500, 30))
+    texts = ["".join(points[i] for i in row) for row in picks.tolist()]
+    got = values(S.lower(pyst.array(texts), fold=True))
+    assert got == ["".join(folded[i] for i in row) for row in picks.tolist()]
+
+
 def test_strip_and_pad():
     assert values(S.strip(pyst.array(["　 a \t"]))) == ["a"]
     assert values(S.strip(pyst.array(["xxaxx"]), chars="x", side="right")) == ["xxa"]

@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cstring>
 #include <limits>
+#include <string>
 #include <vector>
 
 #include <arm_neon.h>
@@ -213,6 +214,81 @@ const std::int32_t* case_table() {
     return table.data();
 }
 
+/** The options of utf8proc's full case folding, applied code point by code point. */
+constexpr unsigned kFoldOptions = UTF8PROC_STABLE | UTF8PROC_CASEFOLD;
+
+/**
+ * Full case folding of the code points below 0x10000, from utf8proc, made on first use. An
+ * entry of `map` is the folded code point, or ~(offset << 4 | length) for a fold to several code
+ * points, whose UTF-8 is `bytes[offset, offset + length)`. Without composition or decomposition,
+ * utf8proc folds every code point on its own, so a string folds code point by code point.
+ */
+struct FoldTable {
+    std::vector<std::int32_t> map;
+    std::string bytes;
+};
+
+const FoldTable& fold_table() {
+    static const FoldTable table = [] {
+        FoldTable t;
+        t.map.resize(0x10000);
+        for (std::int32_t c = 0; c < 0x10000; ++c) {
+            utf8proc_int32_t folded[4];
+            utf8proc_int32_t boundary = 0;
+            utf8proc_ssize_t k =
+                c >= 0xD800 && c < 0xE000
+                    ? 0
+                    : utf8proc_decompose_char(c, folded, 4, kFoldOptions, &boundary);
+            if (k <= 1) {
+                t.map[static_cast<std::size_t>(c)] = k == 1 ? folded[0] : c;
+                continue;
+            }
+            std::size_t offset = t.bytes.size();
+            char utf8[16];
+            int length = 0;
+            for (utf8proc_ssize_t j = 0; j < k; ++j) {
+                length += encode(folded[j], utf8 + length);
+            }
+            t.bytes.append(utf8, static_cast<std::size_t>(length));
+            t.map[static_cast<std::size_t>(c)] =
+                ~static_cast<std::int32_t>((offset << 4U) | static_cast<std::size_t>(length));
+        }
+        return t;
+    }();
+    return table;
+}
+
+/**
+ * Full case folding grows the UTF-8 of a code point at most threefold (U+0390, two bytes, folds
+ * to three code points of two bytes).
+ */
+constexpr std::size_t kFoldGrowth = 3;
+
+/** Write the full case folding of code point `c` at `out`; returns the number of bytes. */
+inline std::size_t fold_code_point(std::int32_t c, char* out) {
+    if (c < 0x10000) {
+        std::int32_t m = fold_table().map[static_cast<std::size_t>(c)];
+        if (m >= 0) {
+            return static_cast<std::size_t>(encode(m, out));
+        }
+        auto u = static_cast<std::uint32_t>(~m);
+        std::memcpy(out, fold_table().bytes.data() + (u >> 4U), u & 15U);
+        return u & 15U;
+    }
+    utf8proc_int32_t folded[4];
+    utf8proc_int32_t boundary = 0;
+    utf8proc_ssize_t k = utf8proc_decompose_char(c, folded, 4, kFoldOptions, &boundary);
+    if (k < 1 || k > 3) {
+        throw ValueError("lower: Unicode case folding failed for code point " + std::to_string(c) +
+                         "; pass fold=False to map it to lower case instead");
+    }
+    std::size_t n = 0;
+    for (utf8proc_ssize_t j = 0; j < k; ++j) {
+        n += static_cast<std::size_t>(encode(folded[j], out + n));
+    }
+    return n;
+}
+
 template <CaseMap Map>
 StringElement map_case_element(StringAppender& app, std::int64_t b, const StringElement& e,
                                const Column& col, bool adopted) {
@@ -242,43 +318,40 @@ StringElement map_case_element(StringAppender& app, std::int64_t b, const String
         }
         return app.commit(b, s.size());
     }
-    if constexpr (Map == CaseMap::Fold) {
-        std::string_view folded = utf8proc_apply(s, UTF8PROC_STABLE | UTF8PROC_CASEFOLD, "lower");
-        char* w = app.scratch(b, folded.size());
-        std::memcpy(w, folded.data(), folded.size());
-        return result_or_same(app, b, e, s, w, folded.size(), adopted);
-    } else {
-        // A simple case mapping changes the UTF-8 length of a code point by at most half.
-        char* w = app.scratch(b, s.size() * 2);
-        std::size_t k = 0;
-        const char* p = s.data();
-        const char* end = p + s.size();
-        while (p < end) {
-            if (end - p >= 8) {
-                std::uint64_t v = load64(p);
-                if ((v & kHighBits) == 0) {
-                    // Eight ASCII bytes: the letters of the range get bit 0x20 flipped.
-                    std::uint64_t ge = v + broadcast_byte(kUpper ? 0x80 - 'a' : 0x80 - 'A');
-                    std::uint64_t gt = v + broadcast_byte(kUpper ? 0x80 - 'z' - 1 : 0x80 - 'Z' - 1);
-                    v ^= ((ge & ~gt) & kHighBits) >> 2;
-                    std::memcpy(w + k, &v, 8);
-                    k += 8;
-                    p += 8;
-                    continue;
-                }
-            }
-            if (static_cast<std::uint8_t>(*p) < 0x80) {
-                w[k++] = ascii_case<kUpper>(*p++);
+    // A simple case mapping changes the UTF-8 length of a code point by at most half.
+    char* w = app.scratch(b, s.size() * (Map == CaseMap::Fold ? kFoldGrowth : std::size_t{2}));
+    std::size_t k = 0;
+    const char* p = s.data();
+    const char* end = p + s.size();
+    while (p < end) {
+        if (end - p >= 8) {
+            std::uint64_t v = load64(p);
+            if ((v & kHighBits) == 0) {
+                // Eight ASCII bytes: the letters of the range get bit 0x20 flipped.
+                std::uint64_t ge = v + broadcast_byte(kUpper ? 0x80 - 'a' : 0x80 - 'A');
+                std::uint64_t gt = v + broadcast_byte(kUpper ? 0x80 - 'z' - 1 : 0x80 - 'Z' - 1);
+                v ^= ((ge & ~gt) & kHighBits) >> 2;
+                std::memcpy(w + k, &v, 8);
+                k += 8;
+                p += 8;
                 continue;
             }
-            std::int32_t c = decode(p);
+        }
+        if (static_cast<std::uint8_t>(*p) < 0x80) {
+            w[k++] = ascii_case<kUpper>(*p++);
+            continue;
+        }
+        std::int32_t c = decode(p);
+        if constexpr (Map == CaseMap::Fold) {
+            k += fold_code_point(c, w + k);
+        } else {
             std::int32_t m = c < 0x10000 ? case_table<kUpper>()[c]
                              : kUpper    ? utf8proc_toupper(c)
                                          : utf8proc_tolower(c);
             k += static_cast<std::size_t>(encode(m, w + k));
         }
-        return result_or_same(app, b, e, s, w, k, adopted);
     }
+    return result_or_same(app, b, e, s, w, k, adopted);
 }
 
 template <CaseMap Map>
