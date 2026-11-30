@@ -41,11 +41,10 @@ namespace {
 
 constexpr double kThreshold = 0.01;
 
-template <class T>
+/** Where a contribution block lies on the stacks: its m variables (the first `delayed` of them
+ * delayed columns) from `idx`, its m x m column-major values (full Hermitian) from `values`. */
 struct Contribution {
-    std::vector<std::int32_t> idx; // the first `delayed` entries are delayed columns
-    std::int64_t delayed = 0;
-    std::vector<T> values; // m x m column-major, full Hermitian
+    std::int64_t idx = 0, values = 0, m = 0, delayed = 0;
 };
 
 template <class T>
@@ -77,8 +76,9 @@ T real_part(T v) {
 template <class T>
 class FrontWork {
 public:
-    FrontWork(std::int64_t nf, std::int64_t npc, std::vector<std::int32_t>& idx, std::vector<T>& F)
-        : nf_(nf), npc_(npc), idx_(idx), F_(F) {}
+    FrontWork(std::int64_t nf, std::int64_t npc, std::vector<std::int32_t>& idx, std::vector<T>& F,
+              std::vector<T>& w, std::vector<T>& l1, std::vector<T>& l2)
+        : w_(w), nf_(nf), npc_(npc), idx_(idx), F_(F), l1_(l1), l2_(l2) {}
 
     T& at(std::int64_t i, std::int64_t j) { return F_[u(i + j * nf_)]; }
 
@@ -281,35 +281,56 @@ private:
                    ldl, T(1), c, ldc);
     }
 
-    std::vector<T> w_;
+    std::vector<T>& w_;
     std::int64_t nf_, npc_;
     std::vector<std::int32_t>& idx_;
     std::vector<T>& F_;
-    std::vector<T> l1_, l2_;
+    std::vector<T>&l1_, &l2_;
 };
 
 template <class T>
 void factor_fronts(const Symbolic& s, const T* avals, Output<T>& out, const char* function) {
     std::int64_t ns = s.supernodes();
-    std::vector<std::vector<std::int64_t>> kids(u(ns));
+    // The children of each supernode, in increasing order (CSR-like).
+    std::vector<std::int64_t> kid_ptr(u(ns + 1), 0);
     for (std::int64_t k = 0; k < ns; ++k) {
         if (s.sparent[u(k)] >= 0) {
-            kids[u(s.sparent[u(k)])].push_back(k);
+            ++kid_ptr[u(s.sparent[u(k)] + 1)];
         }
     }
-    std::vector<Contribution<T>> cb(u(ns));
+    for (std::int64_t k = 0; k < ns; ++k) {
+        kid_ptr[u(k + 1)] += kid_ptr[u(k)];
+    }
+    std::vector<std::int64_t> kids(u(kid_ptr[u(ns)]));
+    {
+        std::vector<std::int64_t> next(kid_ptr.begin(), kid_ptr.end() - 1);
+        for (std::int64_t k = 0; k < ns; ++k) {
+            if (s.sparent[u(k)] >= 0) {
+                kids[u(next[u(s.sparent[u(k)])]++)] = k;
+            }
+        }
+    }
+    // The supernodes come in postorder, so the contribution blocks of a supernode's children
+    // are the last ones on the stacks when it is assembled; they are popped afterwards.
+    std::vector<Contribution> cb(u(ns));
+    std::vector<std::int32_t> cb_idx;
+    std::vector<T> cb_values;
     std::vector<std::int64_t> where(u(s.n), -1);
     std::vector<std::int32_t> idx, rest;
-    std::vector<T> F;
+    std::vector<T> F, w, l1, l2;
+    out.L.reserve(u(s.value_ptr[u(ns)]));
+    out.idx.reserve(u(s.rows_ptr[u(ns)]));
     for (std::int64_t k = 0; k < ns; ++k) {
         std::int64_t f = s.super[u(k)], l = s.super[u(k + 1)];
+        const std::int64_t* kid = kids.data() + kid_ptr[u(k)];
+        std::int64_t nkids = kid_ptr[u(k + 1)] - kid_ptr[u(k)];
         idx.clear();
         for (std::int64_t j = f; j < l; ++j) {
             idx.push_back(static_cast<std::int32_t>(j));
         }
-        for (std::int64_t c : kids[u(k)]) {
-            const Contribution<T>& ch = cb[u(c)];
-            idx.insert(idx.end(), ch.idx.begin(), ch.idx.begin() + ch.delayed);
+        for (std::int64_t c = 0; c < nkids; ++c) {
+            const Contribution& ch = cb[u(kid[c])];
+            idx.insert(idx.end(), cb_idx.begin() + ch.idx, cb_idx.begin() + ch.idx + ch.delayed);
         }
         auto npc = static_cast<std::int64_t>(idx.size());
         for (std::int64_t t = 0; t < npc; ++t) {
@@ -327,9 +348,10 @@ void factor_fronts(const Symbolic& s, const T* avals, Output<T>& out, const char
                 add_rest(s.lrow[u(q)]);
             }
         }
-        for (std::int64_t c : kids[u(k)]) {
-            for (std::int32_t i : cb[u(c)].idx) {
-                add_rest(i);
+        for (std::int64_t c = 0; c < nkids; ++c) {
+            const Contribution& ch = cb[u(kid[c])];
+            for (std::int64_t t = 0; t < ch.m; ++t) {
+                add_rest(cb_idx[u(ch.idx + t)]);
             }
         }
         std::sort(rest.begin(), rest.end());
@@ -353,21 +375,27 @@ void factor_fronts(const Symbolic& s, const T* avals, Output<T>& out, const char
                 }
             }
         }
-        for (std::int64_t c : kids[u(k)]) {
-            Contribution<T>& ch = cb[u(c)];
-            auto m = static_cast<std::int64_t>(ch.idx.size());
+        for (std::int64_t c = 0; c < nkids; ++c) {
+            const Contribution& ch = cb[u(kid[c])];
+            const std::int32_t* ci = cb_idx.data() + ch.idx;
+            const T* cv = cb_values.data() + ch.values;
+            std::int64_t m = ch.m;
             for (std::int64_t b = 0; b < m; ++b) {
-                std::int64_t pb = where[u(ch.idx[u(b)])];
+                std::int64_t pb = where[u(ci[b])];
                 for (std::int64_t a = 0; a < m; ++a) {
-                    F[u(where[u(ch.idx[u(a)])] + pb * nf)] += ch.values[u(a + b * m)];
+                    F[u(where[u(ci[a])] + pb * nf)] += cv[a + b * m];
                 }
             }
-            ch = Contribution<T>{};
         }
-        FrontWork<T> w(nf, npc, idx, F);
+        if (nkids > 0) {
+            const Contribution& first = cb[u(kid[0])];
+            cb_idx.resize(u(first.idx));
+            cb_values.resize(u(first.values));
+        }
+        FrontWork<T> work(nf, npc, idx, F, w, l1, l2);
         std::size_t first_pivot = out.psize.size();
-        std::int64_t p = w.eliminate(s.sparent[u(k)] < 0, out.psize, function);
-        w.finish(p, out.psize.data() + first_pivot);
+        std::int64_t p = work.eliminate(s.sparent[u(k)] < 0, out.psize, function);
+        work.finish(p, out.psize.data() + first_pivot);
         // The front's results: variables, the L block, D.
         out.idx.insert(out.idx.end(), idx.begin(), idx.end());
         out.front_ptr.push_back(static_cast<std::int64_t>(out.idx.size()));
@@ -389,13 +417,17 @@ void factor_fronts(const Symbolic& s, const T* avals, Output<T>& out, const char
         }
         // The contribution block for the parent: delayed columns first, then the rows below.
         if (s.sparent[u(k)] >= 0) {
-            Contribution<T>& mine = cb[u(k)];
-            mine.idx.assign(idx.begin() + p, idx.end());
-            mine.delayed = npc - p;
+            Contribution& mine = cb[u(k)];
             std::int64_t m = nf - p;
-            mine.values.resize(u(m * m));
+            mine = {.idx = static_cast<std::int64_t>(cb_idx.size()),
+                    .values = static_cast<std::int64_t>(cb_values.size()),
+                    .m = m,
+                    .delayed = npc - p};
+            cb_idx.insert(cb_idx.end(), idx.begin() + p, idx.end());
+            cb_values.resize(cb_values.size() + u(m * m));
+            T* dst = cb_values.data() + mine.values;
             for (std::int64_t b = 0; b < m; ++b) {
-                std::memcpy(mine.values.data() + b * m, F.data() + (p + (p + b) * nf),
+                std::memcpy(dst + b * m, F.data() + (p + (p + b) * nf),
                             static_cast<std::size_t>(m) * sizeof(T));
             }
         }
