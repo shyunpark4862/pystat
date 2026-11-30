@@ -666,6 +666,12 @@ double log_gamma(double x) {
     if (x < 8.0) {
         return std::log(detail::piecewise_indexed<kGammaMid>(x));
     }
+    if (x < 172.5) {
+        // The Taylor series at the nearest integer: shorter dependency chains than Stirling's sum,
+        // and its absolute error of 1e-17 is below 0.1 ULP of log Gamma(8) = 8.5.
+        DD l = lgamma_table(x);
+        return l.hi + l.lo;
+    }
     if (x < 0x1p52) {
         return to_double(lgamma_ext(x));
     }

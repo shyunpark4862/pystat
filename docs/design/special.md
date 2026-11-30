@@ -188,8 +188,10 @@ function. Functions are added in dependency order; each section is written when 
   log Γ at the nearest integer n, `log Γ(n) + ψ(n) f + f² P(f)` with f = x − n exact, log Γ(n)
   and ψ(n) as double-doubles and the 12 coefficients of P tabulated per n (`lgamma_table`: an
   absolute error below 10⁻¹⁷, so the result is within 0.51 ULP; `reciprocal_gamma` takes its
-  negative up to 171). `log_gamma` takes Stirling's sum with `log_ext` and the remainder
-  `μ(x) = P(1/x²)/x` fitted up to 2⁵². The positive path is inlined into the batched loop and
+  negative up to 171). `log_gamma` takes the same Taylor series from 8 to 172.5 (its absolute
+  error is below 0.1 ULP of log Γ(8), and its chains are shorter than Stirling's sum), then
+  Stirling's sum with `log_ext` and the remainder `μ(x) = P(1/x²)/x` fitted up to 2⁵². The
+  positive path is inlined into the batched loop and
   the rest is out of line. For x < 0 the
   reflection `π / (sin(πx) Γ(1 − x))` with `1 − x` split exactly and its low part applied through
   `digamma`, or the same formula in logarithms below −170. Poles give `nan`, `±0` give `±inf`.
