@@ -138,6 +138,24 @@ std::array<std::uint64_t, kGcdLanes> gcd_lanes(std::array<std::uint64_t, kGcdLan
     return a;
 }
 
+/** The gcds of kGcdLanes pairs: gcd_lanes, or binary_gcd per pair where an operand is at most
+ * kSmallGcdLimit (a scalar such as 12, or 0), which it reads from its table after one division. */
+std::array<std::uint64_t, kGcdLanes> gcd_group(const std::array<std::uint64_t, kGcdLanes>& a,
+                                               const std::array<std::uint64_t, kGcdLanes>& b) {
+    bool small = false;
+    for (std::size_t k = 0; k < kGcdLanes; ++k) {
+        small |= std::min(a[k], b[k]) <= kSmallGcdLimit;
+    }
+    if (!small) {
+        return gcd_lanes(a, b);
+    }
+    std::array<std::uint64_t, kGcdLanes> g{};
+    for (std::size_t k = 0; k < kGcdLanes; ++k) {
+        g[k] = binary_gcd(a[k], b[k]);
+    }
+    return g;
+}
+
 } // namespace
 
 namespace {
@@ -295,7 +313,7 @@ void gcd(const std::int64_t* a, const std::int64_t* b, std::int64_t* r, std::int
             u[k] = magnitude(a[i + static_cast<std::int64_t>(k)]);
             v[k] = magnitude(b[i + static_cast<std::int64_t>(k)]);
         }
-        std::array<std::uint64_t, kGcdLanes> g = gcd_lanes(u, v);
+        std::array<std::uint64_t, kGcdLanes> g = gcd_group(u, v);
         for (std::size_t k = 0; k < kGcdLanes; ++k) {
             r[i + static_cast<std::int64_t>(k)] = static_cast<std::int64_t>(g[k]);
         }
@@ -315,7 +333,7 @@ void lcm(const std::int64_t* a, const std::int64_t* b, std::int64_t* r, std::int
             u[k] = magnitude(a[i + static_cast<std::int64_t>(k)]);
             v[k] = magnitude(b[i + static_cast<std::int64_t>(k)]);
         }
-        std::array<std::uint64_t, kGcdLanes> g = gcd_lanes(u, v);
+        std::array<std::uint64_t, kGcdLanes> g = gcd_group(u, v);
         for (std::size_t k = 0; k < kGcdLanes; ++k) {
             // lcm is 0 when either operand is 0 (the gcd is then the other one, or 0).
             bool zero = u[k] == 0 || v[k] == 0;
