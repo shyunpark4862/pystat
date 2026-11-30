@@ -25,6 +25,7 @@ dev = [
     # Comparators and cross-checks in tests and benchmarks.
     "numpy",
     "scipy",
+    "pyspqr",  # SuiteSparseQR, the sparse QR comparator (bench/spqr.py)
     "polars",
     "pyarrow",
     "ruff==0.16.6",

@@ -6,9 +6,14 @@ there is no faster widely used one in Python. Direct solvers are compared with S
 splu and spsolve); Cholesky with SuperLU in its symmetric mode (minimum degree on a + a^T and
 diagonal pivots), the setting its documentation gives for positive definite matrices, since no
 sparse Cholesky ships with scipy and Accelerate's sparse solvers have no widely used binding.
+Sparse QR is compared with SuiteSparseQR (SPQR), the standard multifrontal sparse QR, from the
+pyspqr wheel through its C interface (bench/spqr.py).
 Iterative methods and partial decompositions are compared with scipy.sparse.linalg (ARPACK for
 eigsh and svds) at the same tolerances.
 """
+
+import importlib.util
+import pathlib
 
 import numpy as np
 import scipy.sparse as sp
@@ -25,6 +30,21 @@ SUPERLU = "SuperLU through scipy (splu), the standard sparse direct solver in Py
 SUPERLU_SPD = "SuperLU in symmetric mode (MMD_AT_PLUS_A, diag_pivot_thresh=0), scipy's best for SPD"
 ITERATIVE = "scipy.sparse.linalg, the standard iterative solvers, at the same tolerance"
 REASON = {"scipy": SCIPY}
+SPQR = (
+    "SuiteSparseQR 4.3 with Accelerate's BLAS (pyspqr wheel, C interface), the standard "
+    "multifrontal sparse QR, in its default ordering (COLAMD here)"
+)
+
+
+def _load_spqr():
+    path = pathlib.Path(__file__).resolve().parent.parent / "spqr.py"
+    spec = importlib.util.spec_from_file_location("_bench_spqr", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+spqr = _load_spqr()
 
 
 def _to_pystat(a):
@@ -429,6 +449,79 @@ def _complex_factor_setup(k):
     return d
 
 
+def _gradient(k):
+    # Forward differences along both grid directions: 2 k (k - 1) rows.
+    d = sp.diags_array([-np.ones(k - 1), np.ones(k - 1)], offsets=[0, 1], shape=(k - 1, k))
+    eye = sp.eye_array(k)
+    return sp.vstack([sp.kron(eye, d), sp.kron(d, eye)])
+
+
+def _qr_system(tall):
+    def setup(k):
+        a = _unsymmetric(k)
+        if tall:
+            # A regularized least-squares problem of about 3 n rows: the grid operator stacked
+            # on the discrete gradient.
+            a = sp.vstack([a, _gradient(k)])
+        csc = a.tocsc()
+        csc.sort_indices()
+        b = np.random.default_rng(53).standard_normal(a.shape[0])
+        d = {"csc": csc, "p": _to_pystat(csc), "b": b, "pb": own(b)}
+        d["factor"] = S.factorize(d["p"], kind="qr")
+        d["spqr"] = spqr.Factor(csc)
+        return d
+
+    return setup
+
+
+def _qr_case(name, setup, ours, theirs):
+    return Case(
+        name=name,
+        sizes=GRID,
+        setup=setup,
+        impls={"pystat": ours, "spqr": theirs},
+        reasons={"spqr": SPQR},
+    )
+
+
+def _qr_cases():
+    if not spqr.available():
+        return []
+    square, tall = _qr_system(False), _qr_system(True)
+    return [
+        _qr_case(
+            "factorize qr",
+            square,
+            lambda d: lambda: S.factorize(d["p"], kind="qr"),
+            lambda d: lambda: spqr.Factor(d["csc"]),
+        ),
+        _qr_case(
+            "factor_solve qr",
+            square,
+            lambda d: lambda: S.factor_solve(d["factor"], d["pb"]),
+            lambda d: lambda: d["spqr"].solve(d["b"]),
+        ),
+        _qr_case(
+            "factorize qr tall",
+            tall,
+            lambda d: lambda: S.factorize(d["p"], kind="qr"),
+            lambda d: lambda: spqr.Factor(d["csc"]),
+        ),
+        _qr_case(
+            "factor_solve qr tall",
+            tall,
+            lambda d: lambda: S.factor_solve(d["factor"], d["pb"]),
+            lambda d: lambda: d["spqr"].solve(d["b"]),
+        ),
+        _qr_case(
+            "least_squares tall",
+            tall,
+            lambda d: lambda: pyst.linalg.least_squares(d["p"], d["pb"]),
+            lambda d: lambda: spqr.least_squares(d["csc"], d["b"]),
+        ),
+    ]
+
+
 def _iterative_cases():
     def operator_setup(k):
         d = _system("spd")(k)
@@ -502,5 +595,6 @@ def cases() -> list[Case]:
         + _structure_cases()
         + _product_cases()
         + _direct_cases()
+        + _qr_cases()
         + _iterative_cases()
     )
