@@ -5,14 +5,15 @@
  *
  * Strings sort by their bytes, which for UTF-8 is code point order. Each string gets a key of
  * its first 8 bytes (big-endian, zero after the end); a parallel counting pass distributes the
- * keys by their top 16 bits into buckets, and each bucket is sorted by (key, index). Strings with
- * equal keys are split into those that end within the key, which sort by length and are equal
- * when their lengths are, and the others, which are sorted again by their next 8 bytes. Indices
- * break ties, so the order is stable and unique: it does not depend on how buckets were assigned
- * to threads.
+ * keys by their top 8 to 16 bits (about one bucket per 16 strings) into buckets, and each bucket
+ * is sorted by (key, index). Strings with equal keys are split into those that end within the key,
+ * which sort by length and are equal when their lengths are, and the others, which are sorted again
+ * by their next 8 bytes. Indices break ties, so the order is stable and unique: it does not depend
+ * on how buckets were assigned to threads.
  */
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <vector>
 
@@ -158,8 +159,11 @@ Sorted sorted_entries(const Column& c) {
     out.same.assign(static_cast<std::size_t>(n), 0);
     Entry* a = out.a.data();
     std::uint8_t* same = out.same.data();
-    constexpr int kBits = 16;
-    constexpr std::size_t kBuckets = std::size_t{1} << kBits;
+    // Buckets of the top bits of the key, about one per 16 strings and at most 2^16: the
+    // partition passes over every bucket of every block, a serial cost at small n.
+    const int bits =
+        std::clamp(static_cast<int>(std::bit_width(static_cast<std::uint64_t>(n))) - 4, 8, 16);
+    const std::size_t buckets = std::size_t{1} << bits;
     if (n < (std::int64_t{1} << 14)) {
         for (std::int64_t i = 0; i < n; ++i) {
             a[i] = {sort_key(e[i], heap, 0), static_cast<std::uint32_t>(i), e[i].length};
@@ -169,30 +173,30 @@ Sorted sorted_entries(const Column& c) {
         sort_bucket(a, same, static_cast<std::size_t>(n), e, heap, stack, scratch, tmp);
         return out;
     }
-    // Distributed by the top 16 bits of the key, in at most 16 blocks of the input.
+    // Distributed by the top bits of the key, in at most 16 blocks of the input.
     std::int64_t per = std::max<std::int64_t>(kValueBlock, (n + 15) / 16);
     std::vector<std::uint64_t> keys(static_cast<std::size_t>(n));
     std::vector<std::size_t> starts = parallel_stable_partition<std::uint32_t>(
-        n, per, kBuckets,
+        n, per, buckets,
         [&](std::int64_t i) {
             std::uint64_t k = sort_key(e[i], heap, 0);
             keys[static_cast<std::size_t>(i)] = k;
-            return k >> (64 - kBits);
+            return k >> (64 - bits);
         },
-        [&](std::int64_t i) { return keys[static_cast<std::size_t>(i)] >> (64 - kBits); },
+        [&](std::int64_t i) { return keys[static_cast<std::size_t>(i)] >> (64 - bits); },
         [&](std::int64_t i, std::uint32_t at) {
             a[at] = {keys[static_cast<std::size_t>(i)], static_cast<std::uint32_t>(i), e[i].length};
         });
     // Buckets in groups of about n / 256 entries, sorted in parallel.
     std::vector<std::size_t> group_start{0};
     std::size_t target = std::max<std::size_t>(static_cast<std::size_t>(n) / 256, 4096);
-    for (std::size_t k = 0; k < kBuckets; ++k) {
+    for (std::size_t k = 0; k < buckets; ++k) {
         if (starts[k + 1] - starts[group_start.back()] >= target) {
             group_start.push_back(k + 1);
         }
     }
-    if (group_start.back() != kBuckets) {
-        group_start.push_back(kBuckets);
+    if (group_start.back() != buckets) {
+        group_start.push_back(buckets);
     }
     auto groups = static_cast<std::int64_t>(group_start.size() - 1);
     parallel_for(groups, [&](std::int64_t g) {
