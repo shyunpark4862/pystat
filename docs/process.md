@@ -126,6 +126,34 @@ Commits are small, go to `main`, and have English messages.
   `numpy.asarray`), and the cost of a warning that the conventions require, paid only when the
   warning is emitted.
 - Baselines are stored as JSON; a slowdown fails.
+- **Rules for cases**, checked when a case is written and in each review:
+  1. *Coverage.* Every public function and method has a case. A function whose cost is a
+     constant of the call path (settings, dtype objects, shape arithmetic) may instead name the
+     case that measures its path; the exemption list with those reasons is checked by a tool.
+  2. *Variants.* Every option value, dtype family and layout that selects a different kernel or
+     path has its own case: `out=`, `axis`, `keepdims`, `structure=`, methods, `return_*` flags,
+     float32 and complex where a kernel differs, strided and transposed input, broadcasting. A
+     feature or option added after the benchmark step gets its cases in the same commit.
+  3. *Same work.* Both sides compute the same result from the same input: equal parameters
+     wherever the defaults differ (tolerances, ddof, normalization), the same output allocation
+     (both allocate, or both write into a given array), no precomputed state on one side only,
+     and no conversion cost on one side only. Where the comparator lacks an option, the case
+     composes the closest equivalent from its public functions and the reason says so. Data for
+     functions with an early exit (`allclose`, `any`, searches) makes both sides do the full work
+     unless the early exit itself is what is measured.
+  4. *Representative data.* Values inside the function's domain and in the regime it is used
+     in; enough distinct values and unpredictable order where the kernel branches on the data, so
+     that small sizes do not hide branch mispredictions; no fast path that only one side has,
+     unless that path is the point of the case and its name says so.
+  5. *Sizes.* At least three sizes from 10 to 10⁷ elements, the smallest included so that call
+     overhead is measured; a heavy function stops where one call exceeds about a second, and the
+     case says so.
+  6. *Per-size results.* The geometric mean is the pass criterion, but a size below 1.0 is a
+     shortfall of its own: the shortfall table lists it with its size, so that a large margin at
+     one size cannot hide a loss at another.
+  7. *Checked results.* A case is run once with its outputs compared between pystat and each
+     comparator (equal, or within the function's tolerance) before its first baseline, so that a
+     case that measures different work is caught.
 - Benchmarks take an exclusive lock: nothing else may build or test while they run.
 
 ### 5.5 Build
