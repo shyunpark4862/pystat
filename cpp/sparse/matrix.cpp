@@ -582,15 +582,64 @@ SparseMatrix from_diagonals(const NDArray& diagonals_in, const NDArray& offsets_
     with_item_word(diagonals.itemsize(), [&]<class W>() {
         const W* v = as<W>(diagonals);
         W* data = as<W>(result.data);
-        parallel_lines(m, nnz, [&](std::int64_t i) {
-            std::int64_t at = ptr[i];
-            if (i >= lo && i < hi) {
-                for (std::int64_t t = 0; t < k; ++t) {
-                    data[at + t] = v[src[static_cast<std::size_t>(t)] + i];
-                    idx[at + t] = static_cast<std::int32_t>(i + so[static_cast<std::size_t>(t)]);
-                }
-                return;
+        // The rows that hold every diagonal, in blocks: with the number of diagonals known at
+        // compile time, their sources and offsets stay in registers (stores to the result could
+        // otherwise be taken to change them).
+        auto full_rows = [&]<std::int64_t K>(std::int64_t first, std::int64_t last) {
+            std::int64_t s[K], o[K];
+            for (std::int64_t t = 0; t < K; ++t) {
+                s[t] = src[static_cast<std::size_t>(t)];
+                o[t] = so[static_cast<std::size_t>(t)];
             }
+            W* d = data + before + K * (first - lo);
+            std::int32_t* x = idx + before + K * (first - lo);
+            for (std::int64_t i = first; i < last; ++i, d += K, x += K) {
+                for (std::int64_t t = 0; t < K; ++t) {
+                    d[t] = v[s[t] + i];
+                    x[t] = static_cast<std::int32_t>(i + o[t]);
+                }
+            }
+        };
+        bool fixed = k >= 1 && k <= 8;
+        if (fixed) {
+            parallel_blocks(hi - lo, kBlockElements / k,
+                            [&](std::int64_t, std::int64_t b, std::int64_t e) {
+                                switch (k) {
+                                case 1:
+                                    full_rows.template operator()<1>(lo + b, lo + e);
+                                    break;
+                                case 2:
+                                    full_rows.template operator()<2>(lo + b, lo + e);
+                                    break;
+                                case 3:
+                                    full_rows.template operator()<3>(lo + b, lo + e);
+                                    break;
+                                case 4:
+                                    full_rows.template operator()<4>(lo + b, lo + e);
+                                    break;
+                                case 5:
+                                    full_rows.template operator()<5>(lo + b, lo + e);
+                                    break;
+                                case 6:
+                                    full_rows.template operator()<6>(lo + b, lo + e);
+                                    break;
+                                case 7:
+                                    full_rows.template operator()<7>(lo + b, lo + e);
+                                    break;
+                                default:
+                                    full_rows.template operator()<8>(lo + b, lo + e);
+                                    break;
+                                }
+                            });
+        }
+        // The other rows (all of them when the number of diagonals is not fixed): the rows
+        // before lo, then those from hi.
+        std::int64_t head = std::min(lo, m);
+        std::int64_t tail_from = fixed ? std::max(hi, lo) : head;
+        std::int64_t others = head + (m - tail_from);
+        parallel_lines(others, others * k, [&](std::int64_t r) {
+            std::int64_t i = r < head ? r : tail_from + (r - head);
+            std::int64_t at = ptr[i];
             for (std::int64_t t = 0; t < k; ++t) {
                 std::int64_t j = i + so[static_cast<std::size_t>(t)];
                 if (j >= 0 && j < n) {
