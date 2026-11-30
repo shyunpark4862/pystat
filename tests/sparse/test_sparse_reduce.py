@@ -27,6 +27,15 @@ def matrices():
         yield f"{shape}-int64", np.nan_to_num(x * 3).round().astype(np.int64)
         yield f"{shape}-bool", np.nan_to_num(x) != 0
         yield f"{shape}-complex", x + 1j * np.roll(x, 1)
+    # Infinities: a column with one infinity, one with both signs, one with an infinity and a NaN.
+    x = rng.standard_normal((6, 4))
+    x[1, 0] = np.inf
+    x[2, 1], x[4, 1] = np.inf, -np.inf
+    x[0, 2], x[3, 2] = -np.inf, np.nan
+    yield "infinities-float64", x
+    z = np.empty(x.shape, np.complex128)
+    z.real, z.imag = x, np.roll(x, 1)
+    yield "infinities-complex", z
 
 
 def call(f, x, **kw):
@@ -58,7 +67,14 @@ def test_matches_dense(label, x, f):
                     assert type(got) is type(want), (format, kw)
                     w, g = np.asarray(want), np.asarray(got)
                     assert g.dtype == w.dtype and g.shape == w.shape, (format, kw)
-                    assert np.allclose(g, w, rtol=1e-12, atol=1e-14, equal_nan=True), (format, kw)
+                    # Complex parts separately: one infinite part would make the difference NaN.
+                    for gp, wp in (
+                        [(g.real, w.real), (g.imag, w.imag)] if g.dtype.kind == "c" else [(g, w)]
+                    ):
+                        assert np.allclose(gp, wp, rtol=1e-12, atol=1e-14, equal_nan=True), (
+                            format,
+                            kw,
+                        )
 
 
 def test_implicit_zeros_count_as_observations():

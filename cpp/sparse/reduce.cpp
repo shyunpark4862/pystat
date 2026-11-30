@@ -10,7 +10,9 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <cstddef>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -386,13 +388,23 @@ struct Compensated {
             step(sum, err, x);
         }
     }
-    M value() const { return sum + err; }
+    /** The correction: the accumulated error while the sum is finite, zero once it is not (an
+     * infinite or NaN sum makes the error NaN, and the sum alone is the result then). */
+    M correction() const {
+        if constexpr (requires { sum.real(); }) {
+            return M(std::isfinite(sum.real()) ? err.real() : 0.0,
+                     std::isfinite(sum.imag()) ? err.imag() : 0.0);
+        } else {
+            return std::isfinite(sum) ? err : M(0);
+        }
+    }
+    M value() const { return sum + correction(); }
     static void step(double& s, double& e, double x) {
-        // Both corrections are computed and one is selected, without a branch on the data.
+        // The exact rounding error of s + x by Knuth's TwoSum, without a comparison of the
+        // magnitudes: the same error as Neumaier's selected correction, in fewer operations.
         double t = s + x;
-        double big_s = (s - t) + x;
-        double big_x = (x - t) + s;
-        e += std::fabs(s) >= std::fabs(x) ? big_s : big_x;
+        double z = t - s;
+        e += (s - (t - z)) + (x - z);
         s = t;
     }
 };
@@ -558,14 +570,17 @@ NDArray cross_moments(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int6
         parallel_blocks(
             width, kTile,
             [&](std::int64_t, std::int64_t lo, std::int64_t hi) {
-                Compensated<M> c[kTile];
+                // Raw storage, so that only the n entries in use are initialized (a default
+                // initialized array would clear all kTile of them on every call).
+                alignas(Compensated<M>) std::byte raw[kTile * sizeof(Compensated<M>)];
+                auto* c = reinterpret_cast<Compensated<M>*>(raw);
                 std::int64_t n = hi - lo;
-                std::fill(c, c + n, Compensated<M>{});
+                std::uninitialized_fill(c, c + n, Compensated<M>{});
                 for (std::int64_t b = 0; b < blocks; ++b) {
                     const Compensated<M>* x = buf + b * width + lo;
                     for (std::int64_t i = 0; i < n; ++i) {
                         c[i].add(x[i].sum);
-                        c[i].add(x[i].err);
+                        c[i].add(x[i].correction());
                     }
                 }
                 for (std::int64_t i = 0; i < n; ++i) {
