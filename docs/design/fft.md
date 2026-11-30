@@ -75,6 +75,8 @@ transforms and the algorithm of each kernel.
   first (4 · 8^(e/3 − 1) · 4: 7 to 16 % faster at 128, 1024, 8192 and 2¹⁹ points, up to 27 % for
   the real transform of 2¹⁷; moving the 4 first for e mod 3 = 2 gave 0 to 10 % at short lengths
   but lost 9 % at 2²⁰, so it is not done); then odd primes in increasing order.
+- **Short rows.** A single row of radices 2, 4 and 8 only, up to 256 points, runs its stages
+  with their strides and lengths as constants, so that the loops unroll (the same operations).
 - **Vectorization.** The butterflies operate on clang vector types: one complex value per 128-bit
   register in double precision, two in single precision when the stride s is even. A twiddle is
   broadcast as (re w, re w) and (−im w, im w), so a complex product is two multiply-adds and one
@@ -126,6 +128,12 @@ transforms and the algorithm of each kernel.
   with k and n/2 − k computed together in place. The inverse runs the same steps backwards:
   Z_k = (X_k + conj X_(n/2−k)) + i (X_k − conj X_(n/2−k)) conj(ω_n^k), whose inverse transform of
   length n/2 is n (x_(2j) + i x_(2j+1)), written straight into the real output.
+- **Groups of short rows.** Real rows of an even length from 4 to 512 whose half length has
+  radices 2, 4 and 8 only go through `rfft` two at a time in double precision and four in single,
+  one row per vector lane with real and imaginary parts in separate registers. Each part goes
+  through the operations the interleaved kernels apply to it (rotations as exact negations), so
+  every row keeps the bits of its own transform; the rows left over run alone. 1024 rows of 64
+  values take 42 against 75 µs at one thread.
 - **Odd lengths** use a complex transform of length n (forward: of the real row; inverse: of the
   Hermitian extension). The imaginary parts of X_0 and, for even n, X_(n/2) are ignored by
   `irfft`.

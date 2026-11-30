@@ -48,7 +48,26 @@ void real_rows(RealKind kind, const NDArray& src, const NDArray& dst, std::int64
     auto f = static_cast<T>(factor);
     std::int64_t half = n / 2 + 1;
     std::int64_t width = kind == RealKind::Half ? half : n;
-    each_row(dst.size() / width, n, [&](std::int64_t r) {
+    std::int64_t rows = dst.size() / width;
+    std::int64_t group = kind == RealKind::Half ? p->row_group() : 0;
+    if (group > 0 && rows >= group) {
+        // Groups of rows at once, each row with the bits of its own transform; the last few
+        // rows one at a time.
+        const T* in = reinterpret_cast<const T*>(src.data());
+        C* out = reinterpret_cast<C*>(dst.data());
+        std::int64_t groups = rows / group;
+        each_row(groups + rows % group, n * group, [&](std::int64_t g) {
+            if (g < groups) {
+                p->forward_rows(in + g * group * n, n, out + g * group * half, half, f);
+                return;
+            }
+            std::int64_t r = groups * group + (g - groups);
+            auto work = workspace<C, kFftSlots + 0>(p->work_size());
+            p->forward(in + r * n, out + r * half, work, 1, f);
+        });
+        return;
+    }
+    each_row(rows, n, [&](std::int64_t r) {
         auto work = workspace<C, kFftSlots + 0>(p->work_size());
         if (kind == RealKind::Inverse) {
             const C* in = reinterpret_cast<const C*>(src.data()) + r * half;

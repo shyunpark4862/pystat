@@ -12,6 +12,8 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <type_traits>
+#include <utility>
 
 #include "base/double_double.hpp"
 #include "base/thread_pool.hpp"
@@ -286,6 +288,122 @@ inline Pack<T, L> output(Pack<T, L> z, T c) {
         return z * c;
     } else {
         return z;
+    }
+}
+
+/**
+ * Complex values of `L` rows at once, one row per vector lane, real and imaginary parts apart
+ * (structure of arrays). Every operation below is, on each part, the operation the interleaved
+ * kernels perform on that part, so a row in a lane gets the bits of its transform alone.
+ */
+template <class T>
+struct Split {
+    static constexpr int L = 16 / static_cast<int>(sizeof(T));
+    using E = typename Ext<T, L>::type;
+    E re;
+    E im;
+    friend Split operator+(Split a, Split b) { return {a.re + b.re, a.im + b.im}; }
+    friend Split operator-(Split a, Split b) { return {a.re - b.re, a.im - b.im}; }
+    friend Split operator*(Split a, T c) { return {a.re * c, a.im * c}; }
+};
+
+/** i z (Inverse) or -i z, as rotate. */
+template <bool Inverse, class T>
+inline Split<T> rotate(Split<T> z) {
+    if constexpr (Inverse) {
+        return {-z.im, z.re};
+    } else {
+        return {z.im, -z.re};
+    }
+}
+
+/** z w with the roundings of twiddle: each part fuses its first product. */
+template <class T>
+inline Split<T> twiddle(Split<T> z, std::complex<T> w) {
+    using E = typename Split<T>::E;
+    E wr = E{} + w.real();
+    E second_re = z.im * -w.imag();
+    E second_im = z.re * w.imag();
+    return {__builtin_elementwise_fma(z.re, wr, second_re),
+            __builtin_elementwise_fma(z.im, wr, second_im)};
+}
+
+/**
+ * One Stockham stage of radix R (2, 4 or 8) on one row per lane, of stride S and remaining
+ * length M: for p < M, q < S the R values src[(p + t M) S + q] are transformed and written,
+ * times the twiddles w^(p u), to dst[(R p + u) S + q], as stage_small and stage8 do for one
+ * row (the last stage, M = 1, has no twiddles).
+ */
+template <bool Inverse, int R, std::int64_t S, std::int64_t M, class T>
+inline void split_stage(const Split<T>* __restrict src, Split<T>* __restrict dst,
+                        const std::complex<T>* tw) {
+    using V = Split<T>;
+    constexpr bool Tw = M != 1;
+    auto out = [&](V z, int u, std::int64_t p) {
+        if constexpr (Tw) {
+            return u == 0 ? z : twiddle(z, tw[p * (R - 1) + (u - 1)]);
+        } else {
+            return z;
+        }
+    };
+    for (std::int64_t p = 0; p < M; ++p) {
+        for (std::int64_t q = 0; q < S; ++q) {
+            const V* in = src + p * S + q;
+            V* to = dst + R * p * S + q;
+            if constexpr (R == 2) {
+                V a0 = in[0];
+                V a1 = in[M * S];
+                to[0] = a0 + a1;
+                to[S] = out(a0 - a1, 1, p);
+            } else if constexpr (R == 4) {
+                V a0 = in[0];
+                V a1 = in[M * S];
+                V a2 = in[2 * M * S];
+                V a3 = in[3 * M * S];
+                V t0 = a0 + a2;
+                V t1 = a0 - a2;
+                V t2 = a1 + a3;
+                V t3 = rotate<Inverse>(a1 - a3);
+                to[0] = t0 + t2;
+                to[S] = out(t1 + t3, 1, p);
+                to[2 * S] = out(t0 - t2, 2, p);
+                to[3 * S] = out(t1 - t3, 3, p);
+            } else {
+                static_assert(R == 8);
+                const T h = static_cast<T>(0.70710678118654752440); // 1 / √2
+                auto dft4 = [](V& b0, V& b1, V& b2, V& b3) {
+                    V t0 = b0 + b2;
+                    V t1 = b0 - b2;
+                    V t2 = b1 + b3;
+                    V t3 = rotate<Inverse>(b1 - b3);
+                    b0 = t0 + t2;
+                    b1 = t1 + t3;
+                    b2 = t0 - t2;
+                    b3 = t1 - t3;
+                };
+                V e0 = in[0];
+                V o0 = in[M * S];
+                V e1 = in[2 * M * S];
+                V o1 = in[3 * M * S];
+                V e2 = in[4 * M * S];
+                V o2 = in[5 * M * S];
+                V e3 = in[6 * M * S];
+                V o3 = in[7 * M * S];
+                dft4(e0, e1, e2, e3);
+                dft4(o0, o1, o2, o3);
+                o1 = (o1 + rotate<Inverse>(o1)) * h;
+                o2 = rotate<Inverse>(o2);
+                o3 = (rotate<Inverse>(o3) - o3) * h;
+                to[0] = e0 + o0;
+                to[S] = out(e1 + o1, 1, p);
+                to[2 * S] = out(e2 + o2, 2, p);
+                to[3 * S] = out(e3 + o3, 3, p);
+                to[4 * S] = out(e0 - o0, 4, p);
+                to[5 * S] = out(e1 - o1, 5, p);
+                to[6 * S] = out(e2 - o2, 6, p);
+                to[7 * S] = out(e3 - o3, 7, p);
+            }
+        }
     }
 }
 
@@ -746,6 +864,7 @@ Plan<T>::Plan(std::int64_t n) : n_(n) {
         rest /= r;
     }
     work_ = n;
+    fixed_ = fixed_for(factors);
     if (n >= kSplitLength && stages_.size() >= 2) {
         // The split whose two group lengths are closest: both passes keep a block of groups in
         // the core's cache.
@@ -761,6 +880,36 @@ Plan<T>::Plan(std::int64_t n) : n_(n) {
             }
         }
     }
+}
+
+template <class T>
+typename Plan<T>::FixedRow Plan<T>::fixed_for(const std::vector<std::int64_t>& radices) {
+    using F = std::vector<std::int64_t>;
+    if (radices == F{2}) {
+        return &fixed_row<2>;
+    }
+    if (radices == F{4}) {
+        return &fixed_row<4>;
+    }
+    if (radices == F{8}) {
+        return &fixed_row<8>;
+    }
+    if (radices == F{4, 4}) {
+        return &fixed_row<4, 4>;
+    }
+    if (radices == F{8, 4}) {
+        return &fixed_row<8, 4>;
+    }
+    if (radices == F{8, 8}) {
+        return &fixed_row<8, 8>;
+    }
+    if (radices == F{4, 8, 4}) {
+        return &fixed_row<4, 8, 4>;
+    }
+    if (radices == F{8, 8, 4}) {
+        return &fixed_row<8, 8, 4>;
+    }
+    return nullptr;
 }
 
 template <class T>
@@ -893,6 +1042,10 @@ void Plan<T>::stockham(const C* in, std::int64_t in_stride, C* out, std::int64_t
     // value j of column b at j count + b is lane q count + b of a stage of stride s, so a stage
     // between interleaved buffers runs s count lanes of stride 1. The first stage (s = 1) reads
     // values in_stride apart and the last writes them out_stride apart.
+    if (fixed_ != nullptr && count == 1 && in_stride == 1 && out_stride == 1) {
+        fixed_(stages_.data(), in, out, work, inverse, scale);
+        return;
+    }
     std::int64_t n = n_ * count;
     std::size_t stages = stages_.size();
     auto lanes = [&](std::size_t si, std::int64_t ls, std::int64_t ld) {
@@ -927,6 +1080,63 @@ void Plan<T>::stockham(const C* in, std::int64_t in_stride, C* out, std::int64_t
         return;
     }
     columns(0, stages, 1, in, in_stride, out, out_stride, count, inverse, work, scale);
+}
+
+template <class T>
+template <int... R>
+__attribute__((flatten)) void Plan<T>::fixed_row(const Stage* stages, const C* in, C* out, C* work,
+                                                 bool inverse, T scale) {
+    // The steps of stockham for one interleaved column, every stage inlined with its stride and
+    // length as constants: the loops over p and the lanes unroll.
+    constexpr int radices[] = {R...};
+    constexpr std::size_t k = sizeof...(R);
+    constexpr std::int64_t n = (std::int64_t{1} * ... * R);
+    const T sign = inverse ? T(1) : T(-1);
+    const C* src = in;
+    C* dst = k % 2 == 1 ? out : work;
+    if (in == out) {
+        std::copy(in, in + n, work);
+        src = work;
+        dst = out;
+    }
+    auto step = [&]<std::size_t I>() {
+        constexpr int r = radices[I];
+        constexpr std::int64_t s = [] {
+            std::int64_t p = 1;
+            for (std::size_t i = 0; i < I; ++i) {
+                p *= radices[i];
+            }
+            return p;
+        }();
+        constexpr std::int64_t m = n / (s * r);
+        constexpr bool last = I + 1 == k;
+        const Stage& st = stages[I];
+        const C* tw = inverse ? st.inverse.data() : st.twiddle.data();
+        using V = std::conditional_t<sizeof(T) == 4 && s % 2 == 0, Pack<T, 2>, Pack<T, 1>>;
+        auto run = [&]<bool Tw, bool Sc>() {
+            Geo g{1, s, s, s, 0, 0, 0, static_cast<double>(last ? scale : T(1))};
+            if constexpr (r == 8) {
+                stage8<V, Tw, false, Sc>(src, dst, m, g, tw, sign);
+            } else {
+                stage_small<V, Tw, false, Sc, r>(src, dst, m, g, tw, sign);
+            }
+        };
+        if constexpr (m != 1) {
+            run.template operator()<true, false>();
+        } else if (last && scale != T(1)) {
+            run.template operator()<false, true>();
+        } else {
+            run.template operator()<false, false>();
+        }
+        src = dst;
+        dst = dst == out ? work : out;
+    };
+    [&]<std::size_t... I>(std::index_sequence<I...>) {
+        (step.template operator()<I>(), ...);
+    }(std::make_index_sequence<k>{});
+    if (src != out) {
+        std::copy(src, src + n, out);
+    }
 }
 
 template <class T>
@@ -1138,6 +1348,138 @@ std::shared_ptr<const Plan<T>> plan(std::int64_t n) {
 }
 
 template <class T>
+template <int... R>
+void RealPlan<T>::split_forward(const RealPlan& rp, const T* in, std::int64_t in_row, C* out,
+                                std::int64_t out_row, T scale) {
+    // The steps of forward for one row (count 1), on kRowGroup rows in the lanes: the packed
+    // values z_j, the stages of the complex plan of length h, then the separation.
+    using V = Split<T>;
+    constexpr int L = V::L;
+    constexpr int radices[] = {R...};
+    constexpr std::size_t k = sizeof...(R);
+    constexpr std::int64_t h = (std::int64_t{1} * ... * R);
+    using E = typename V::E;
+    V buffer[2][h];
+    if constexpr (L == 2) {
+        for (std::int64_t j = 0; j < h; ++j) {
+            E a;
+            E b;
+            std::memcpy(&a, in + 2 * j, sizeof(E));
+            std::memcpy(&b, in + in_row + 2 * j, sizeof(E));
+            buffer[0][j] = {__builtin_shufflevector(a, b, 0, 2),
+                            __builtin_shufflevector(a, b, 1, 3)};
+        }
+    } else {
+        // Two values of each of the four rows, transposed.
+        for (std::int64_t j = 0; j < h; j += 2) {
+            E r[4];
+            for (int l = 0; l < 4; ++l) {
+                std::memcpy(&r[l], in + l * in_row + 2 * j, sizeof(E));
+            }
+            E t0 = __builtin_shufflevector(r[0], r[1], 0, 4, 1, 5);
+            E t1 = __builtin_shufflevector(r[0], r[1], 2, 6, 3, 7);
+            E t2 = __builtin_shufflevector(r[2], r[3], 0, 4, 1, 5);
+            E t3 = __builtin_shufflevector(r[2], r[3], 2, 6, 3, 7);
+            buffer[0][j] = {__builtin_shufflevector(t0, t2, 0, 1, 4, 5),
+                            __builtin_shufflevector(t0, t2, 2, 3, 6, 7)};
+            buffer[0][j + 1] = {__builtin_shufflevector(t1, t3, 0, 1, 4, 5),
+                                __builtin_shufflevector(t1, t3, 2, 3, 6, 7)};
+        }
+    }
+    const auto& stages = rp.complex_->stages_;
+    auto step = [&]<std::size_t I>() {
+        constexpr std::int64_t s = [] {
+            std::int64_t p = 1;
+            for (std::size_t i = 0; i < I; ++i) {
+                p *= radices[i];
+            }
+            return p;
+        }();
+        constexpr int r = radices[I];
+        split_stage<false, r, s, h / (s * r)>(buffer[I % 2], buffer[(I + 1) % 2],
+                                              stages[I].twiddle.data());
+    };
+    [&]<std::size_t... I>(std::index_sequence<I...>) {
+        (step.template operator()<I>(), ...);
+    }(std::make_index_sequence<k>{});
+    const V* z = buffer[k % 2];
+    auto put = [&](std::int64_t i, V x) {
+        if constexpr (L == 2) {
+            E a = __builtin_shufflevector(x.re, x.im, 0, 2);
+            E b = __builtin_shufflevector(x.re, x.im, 1, 3);
+            std::memcpy(out + i, &a, sizeof(E));
+            std::memcpy(out + out_row + i, &b, sizeof(E));
+        } else {
+            E lo = __builtin_shufflevector(x.re, x.im, 0, 4, 1, 5);
+            E hi = __builtin_shufflevector(x.re, x.im, 2, 6, 3, 7);
+            std::memcpy(out + i, &lo, sizeof(C));
+            std::memcpy(out + out_row + i, reinterpret_cast<const char*>(&lo) + sizeof(C),
+                        sizeof(C));
+            std::memcpy(out + 2 * out_row + i, &hi, sizeof(C));
+            std::memcpy(out + 3 * out_row + i, reinterpret_cast<const char*>(&hi) + sizeof(C),
+                        sizeof(C));
+        }
+    };
+    const bool scaled = scale != T(1);
+    V first{z[0].re + z[0].im, E{}};
+    V last{z[0].re - z[0].im, E{}};
+    put(0, scaled ? first * scale : first);
+    put(h, scaled ? last * scale : last);
+    // separate, part by part.
+    for (std::int64_t i = 1; i <= h / 2; ++i) {
+        std::int64_t j = h - i;
+        C w = rp.twiddle_[static_cast<std::size_t>(i)];
+        V a = z[i];
+        V b{z[j].re, -z[j].im};
+        V ha = a * T(0.5);
+        V hb = b * T(0.5);
+        V e = ha + hb;
+        V d = ha - hb;
+        E second_re = d.re * w.imag();
+        E second_im = d.re * -w.real();
+        V wo{__builtin_elementwise_fma(d.im, E{} + w.real(), second_re),
+             __builtin_elementwise_fma(d.im, E{} + w.imag(), second_im)};
+        V vk = e + wo;
+        put(i, scaled ? vk * scale : vk);
+        if (j != i) {
+            V dif = e - wo;
+            V vj{dif.re, -dif.im};
+            put(j, scaled ? vj * scale : vj);
+        }
+    }
+}
+
+template <class T>
+typename RealPlan<T>::Rows RealPlan<T>::rows_for(const std::vector<std::int64_t>& radices) {
+    using F = std::vector<std::int64_t>;
+    if (radices == F{2}) {
+        return &split_forward<2>;
+    }
+    if (radices == F{4}) {
+        return &split_forward<4>;
+    }
+    if (radices == F{8}) {
+        return &split_forward<8>;
+    }
+    if (radices == F{4, 4}) {
+        return &split_forward<4, 4>;
+    }
+    if (radices == F{8, 4}) {
+        return &split_forward<8, 4>;
+    }
+    if (radices == F{8, 8}) {
+        return &split_forward<8, 8>;
+    }
+    if (radices == F{4, 8, 4}) {
+        return &split_forward<4, 8, 4>;
+    }
+    if (radices == F{8, 8, 4}) {
+        return &split_forward<8, 8, 4>;
+    }
+    return nullptr;
+}
+
+template <class T>
 RealPlan<T>::RealPlan(std::int64_t n) : n_(n) {
     if (n % 2 == 1) {
         complex_ = plan<T>(n);
@@ -1152,6 +1494,13 @@ RealPlan<T>::RealPlan(std::int64_t n) : n_(n) {
     }
     // The packed input and the packed output of the half-length transform, then its workspace.
     work_ = 2 * h + complex_->work_size();
+    if (!complex_->bluestein_ && complex_->split_ == 0) {
+        std::vector<std::int64_t> radices;
+        for (const auto& st : complex_->stages_) {
+            radices.push_back(st.radix);
+        }
+        rows_ = rows_for(radices);
+    }
 }
 
 template <class T>
@@ -1201,27 +1550,54 @@ void RealPlan<T>::forward(const T* in, C* out, C* work, std::int64_t count, T sc
 template <class T>
 void RealPlan<T>::separate(C* out, std::int64_t k0, std::int64_t k1, std::int64_t h,
                            std::int64_t count, T scale) const {
-    for (std::int64_t k = k0; k < k1; ++k) {
-        std::int64_t j = h - k;
-        C w = twiddle_[static_cast<std::size_t>(k)];
-        C* xk = out + k * count;
-        C* xj = out + j * count;
-        for (std::int64_t c = 0; c < count; ++c) {
-            C a = xk[c];
-            C b = std::conj(xj[c]);
-            // Halved before the sum: a + b overflows for finite spectra near the largest value.
-            C e = a * T(0.5) + b * T(0.5);
-            C d = a * T(0.5) - b * T(0.5);
-            C o(d.imag(), -d.real()); // d / i
-            C wo = mul(o, w);
-            C vk = e + wo;
-            xk[c] = scale != T(1) ? vk * scale : vk;
-            // E_(h-k) = conj E_k, O_(h-k) = conj O_k and w^(h-k) = -conj w^k.
-            if (j != k) {
-                C vj = std::conj(e - wo);
-                xj[c] = scale != T(1) ? vj * scale : vj;
+    // One complex value per vector (re, im), with the roundings of the complex arithmetic: the
+    // halves and their sums round separately, and o w = (d / i) w rounds as mul does, the
+    // second product of each part before the fused first.
+    using E = typename Pack<T, 1>::E;
+    const E conj{T(1), T(-1)};
+    auto run = [&]<bool Sc>() {
+        for (std::int64_t k = k0; k < k1; ++k) {
+            std::int64_t j = h - k;
+            C w = twiddle_[static_cast<std::size_t>(k)];
+            const E wv{w.real(), w.imag()};
+            const E wq{w.imag(), -w.real()};
+            C* xk = out + k * count;
+            C* xj = out + j * count;
+            for (std::int64_t c = 0; c < count; ++c) {
+                E a = Pack<T, 1>::load(xk + c).v;
+                E b = Pack<T, 1>::load(xj + c).v * conj;
+                // Halved before the sum: a + b overflows for finite spectra near the largest
+                // value.
+                E ha = a * T(0.5);
+                E hb = b * T(0.5);
+                E e = ha + hb;
+                E d = ha - hb;
+                // o = d / i = (im d, -re d); o w = (im d re w + re d im w,
+                // im d im w - re d re w).
+                E dre = __builtin_shufflevector(d, d, 0, 0);
+                E dim = __builtin_shufflevector(d, d, 1, 1);
+                E second = dre * wq;
+                E wo = __builtin_elementwise_fma(dim, wv, second);
+                E vk = e + wo;
+                if constexpr (Sc) {
+                    vk = vk * scale;
+                }
+                store(xk + c, Pack<T, 1>{vk});
+                // E_(h-k) = conj E_k, O_(h-k) = conj O_k and w^(h-k) = -conj w^k.
+                if (j != k) {
+                    E vj = (e - wo) * conj;
+                    if constexpr (Sc) {
+                        vj = vj * scale;
+                    }
+                    store(xj + c, Pack<T, 1>{vj});
+                }
             }
         }
+    };
+    if (scale != T(1)) {
+        run.template operator()<true>();
+    } else {
+        run.template operator()<false>();
     }
 }
 

@@ -17,6 +17,9 @@
 
 namespace pyst::fft {
 
+template <class T>
+class RealPlan;
+
 /** A plan for complex transforms of one length in precision T (float or double). */
 template <class T>
 class Plan {
@@ -53,6 +56,8 @@ public:
     std::int64_t strided_work_size() const;
 
 private:
+    friend class RealPlan<T>;
+
     struct Stage {
         int radix;
         std::int64_t m;         // remaining length after this stage, n / (s r)
@@ -83,6 +88,12 @@ private:
 
     void stockham(const C* in, std::int64_t in_stride, C* out, std::int64_t out_stride,
                   std::int64_t count, bool inverse, C* work, T scale) const;
+    /** stockham for one contiguous row of radices R..., all known at compile time. */
+    template <int... R>
+    static void fixed_row(const Stage* stages, const C* in, C* out, C* work, bool inverse, T scale);
+    using FixedRow = void (*)(const Stage*, const C*, C*, C*, bool, T);
+    /** The fixed_row of these radices, or null. */
+    static FixedRow fixed_for(const std::vector<std::int64_t>& radices);
     void columns(std::size_t first, std::size_t last, std::int64_t base, const C* in,
                  std::int64_t in_stride, C* out, std::int64_t out_stride, std::int64_t count,
                  bool inverse, C* work, T scale) const;
@@ -98,6 +109,8 @@ private:
     std::int64_t n_;
     std::int64_t work_ = 0;
     std::vector<Stage> stages_;
+    // Short rows of radices 2, 4 and 8: the stages with constant loop bounds, or null.
+    FixedRow fixed_ = nullptr;
     // Long rows: the first split_ stages (radices of product base_) and the others run as two
     // passes over blocks of independent groups; 0 when the row runs stage by stage.
     std::size_t split_ = 0;
@@ -141,7 +154,30 @@ public:
     /** The workspace of one column, in complex values. */
     std::int64_t work_size() const { return work_; }
 
+    /** The number of rows forward_rows transforms at once, or 0 for a length without that
+     * kernel. */
+    std::int64_t row_group() const { return rows_ == nullptr ? 0 : kRowGroup; }
+
+    /**
+     * forward for row_group() rows at once, row r at in + r in_row and its half spectrum at
+     * out + r out_row, multiplied by `scale`: each row gets the bits of forward of that row
+     * alone.
+     */
+    void forward_rows(const T* in, std::int64_t in_row, C* out, std::int64_t out_row,
+                      T scale) const {
+        rows_(*this, in, in_row, out, out_row, scale);
+    }
+
 private:
+    // One row per lane of a 128-bit vector.
+    static constexpr std::int64_t kRowGroup = 16 / static_cast<std::int64_t>(sizeof(T));
+    using Rows = void (*)(const RealPlan&, const T*, std::int64_t, C*, std::int64_t, T);
+    template <int... R>
+    static void split_forward(const RealPlan& p, const T* in, std::int64_t in_row, C* out,
+                              std::int64_t out_row, T scale);
+    /** The split_forward of these radices of the half length, or null. */
+    static Rows rows_for(const std::vector<std::int64_t>& radices);
+
     /** The separation of the pairs k, h - k for k0 <= k < k1 of the half-length spectrum. */
     void separate(C* out, std::int64_t k0, std::int64_t k1, std::int64_t h, std::int64_t count,
                   T scale) const;
@@ -150,6 +186,8 @@ private:
     std::int64_t work_ = 0;
     std::shared_ptr<const Plan<T>> complex_;
     std::vector<C> twiddle_; // exp(-2πi k/n) for k <= n/2 (even n)
+    // Short even lengths whose half length has radices 2, 4 and 8: forward_rows, or null.
+    Rows rows_ = nullptr;
 };
 
 /** The cached real plan for length n (thread-safe). */
