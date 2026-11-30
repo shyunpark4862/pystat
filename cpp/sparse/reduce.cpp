@@ -21,6 +21,7 @@
 #include "array/iterate.hpp"
 #include "base/error.hpp"
 #include "base/thread_pool.hpp"
+#include "base/workspace.hpp"
 
 namespace pyst::sparse {
 
@@ -525,14 +526,18 @@ NDArray cross_moments(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int6
             return result.dtype() == out ? result : cast(result, out, ignored);
         }
     }
-    auto accumulate = [&](auto value_of, std::vector<Compensated<M>>& buf,
-                          std::vector<std::int64_t>* dropped) {
-        buf.assign(static_cast<std::size_t>(std::max<std::int64_t>(blocks, 1) * width), {});
+    // The block buffers live in a per-thread workspace reused from call to call (a fresh
+    // allocation of the large ones costs page faults comparable to the scatter itself); each
+    // block clears its own part.
+    auto buffers = workspace<Compensated<M>, kSparseSlots + 2>(blocks * width);
+    Compensated<M>* buf = buffers;
+    auto accumulate = [&](auto value_of, std::vector<std::int64_t>* dropped) {
         if (dropped) {
             dropped->assign(static_cast<std::size_t>(std::max<std::int64_t>(blocks, 1) * width), 0);
         }
         parallel_for(blocks, [&](std::int64_t b) {
-            Compensated<M>* r = buf.data() + b * width;
+            Compensated<M>* r = buf + b * width;
+            std::fill(r, r + width, Compensated<M>{});
             std::int64_t* d = dropped ? dropped->data() + b * width : nullptr;
             for (std::int64_t t = p[bounds[static_cast<std::size_t>(b)]];
                  t < p[bounds[static_cast<std::size_t>(b + 1)]]; ++t) {
@@ -546,18 +551,40 @@ NDArray cross_moments(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int6
             }
         });
     };
-    auto combine = [&](const std::vector<Compensated<M>>& buf, std::int64_t j) {
-        Compensated<M> c;
-        for (std::int64_t b = 0; b < blocks; ++b) {
-            const Compensated<M>& x = buf[static_cast<std::size_t>(b * width + j)];
-            c.add(x.sum);
-            c.add(x.err);
-        }
-        return c.value();
+    // put(j, value) for every position j: the block buffers added in block order, in tiles of
+    // positions so that each buffer is read contiguously; tiles are independent.
+    auto combine = [&](auto put) {
+        constexpr std::int64_t kTile = 512;
+        parallel_blocks(
+            width, kTile,
+            [&](std::int64_t, std::int64_t lo, std::int64_t hi) {
+                Compensated<M> c[kTile];
+                std::int64_t n = hi - lo;
+                std::fill(c, c + n, Compensated<M>{});
+                for (std::int64_t b = 0; b < blocks; ++b) {
+                    const Compensated<M>* x = buf + b * width + lo;
+                    for (std::int64_t i = 0; i < n; ++i) {
+                        c[i].add(x[i].sum);
+                        c[i].add(x[i].err);
+                    }
+                }
+                for (std::int64_t i = 0; i < n; ++i) {
+                    put(lo + i, c[i].value());
+                }
+            },
+            kSerialElements / std::max<std::int64_t>(blocks, 1));
     };
-    std::vector<Compensated<M>> sums;
+    if (!mean_like) {
+        accumulate([&](std::int64_t t, std::int32_t) { return static_cast<M>(v[t]); }, nullptr);
+        NDArray result =
+            NDArray::allocate(is_complex_v<T> ? DType::Complex128 : DType::Float64, {width});
+        M* o = reinterpret_cast<M*>(result.data());
+        combine([&](std::int64_t j, M value) { o[j] = value; });
+        WarningFlags ignored;
+        return result.dtype() == out ? result : cast(result, out, ignored);
+    }
     std::vector<std::int64_t> dropped;
-    accumulate([&](std::int64_t t, std::int32_t) { return static_cast<M>(v[t]); }, sums,
+    accumulate([&](std::int64_t t, std::int32_t) { return static_cast<M>(v[t]); },
                omit ? &dropped : nullptr);
     std::vector<M> total(static_cast<std::size_t>(width));
     std::vector<double> count(static_cast<std::size_t>(width), static_cast<double>(lines));
@@ -567,9 +594,9 @@ NDArray cross_moments(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int6
             stored[static_cast<std::size_t>(ix[t])] += keep(t) ? 1 : 0;
         }
     }
-    for (std::int64_t j = 0; j < width; ++j) {
-        total[static_cast<std::size_t>(j)] = combine(sums, j);
-        if (omit) {
+    combine([&](std::int64_t j, M value) { total[static_cast<std::size_t>(j)] = value; });
+    if (omit) {
+        for (std::int64_t j = 0; j < width; ++j) {
             for (std::int64_t b = 0; b < blocks; ++b) {
                 count[static_cast<std::size_t>(j)] -=
                     static_cast<double>(dropped[static_cast<std::size_t>(b * width + j)]);
@@ -577,10 +604,7 @@ NDArray cross_moments(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int6
         }
     }
     NDArray result;
-    if (!mean_like) {
-        result = NDArray::allocate(is_complex_v<T> ? DType::Complex128 : DType::Float64, {width});
-        std::copy(total.begin(), total.end(), reinterpret_cast<M*>(result.data()));
-    } else {
+    {
         std::vector<M> mean(static_cast<std::size_t>(width));
         for (std::int64_t j = 0; j < width; ++j) {
             mean[static_cast<std::size_t>(j)] =
@@ -603,17 +627,18 @@ NDArray cross_moments(const SparseMatrix& a, Reduce op, NanPolicy nan, std::int6
                     return d * d;
                 }
             };
-            std::vector<Compensated<M>> devs;
             accumulate(
                 [&](std::int64_t t, std::int32_t j) {
                     return square(static_cast<M>(v[t]) - mean[static_cast<std::size_t>(j)]);
                 },
-                devs, nullptr);
+                nullptr);
+            std::vector<M> devs(static_cast<std::size_t>(width));
+            combine([&](std::int64_t j, M value) { devs[static_cast<std::size_t>(j)] = value; });
             result = NDArray::allocate(DType::Float64, {width});
             auto* o = reinterpret_cast<double*>(result.data());
             for (std::int64_t j = 0; j < width; ++j) {
                 auto ju = static_cast<std::size_t>(j);
-                M dev = combine(devs, j) + (count[ju] - stored[ju]) * square(mean[ju]);
+                M dev = devs[ju] + (count[ju] - stored[ju]) * square(mean[ju]);
                 double var;
                 if constexpr (is_complex_v<T>) {
                     var = dev.real() / (count[ju] - static_cast<double>(ddof));
