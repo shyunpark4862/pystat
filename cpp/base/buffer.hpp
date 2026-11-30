@@ -89,12 +89,13 @@ private:
 
     /** A header block with room for `storage_bytes` bytes after the header. */
     static void* header_with_storage(std::size_t storage_bytes);
-    /** Return a block of header_with_storage. */
-    static void free_header(void* block) noexcept;
+    /** Return a block of header_with_storage(storage_bytes). */
+    static void free_header(void* block, std::size_t storage_bytes) noexcept;
     /** The storage of a header block. */
     static void* storage_of(void* block) noexcept;
     /** The buffer of an initialized header block. */
-    static BufferRef adopt_in_place(void* block, const Memory& memory, StorageRelease release);
+    static BufferRef adopt_in_place(void* block, std::size_t storage_bytes, const Memory& memory,
+                                    StorageRelease release);
 
     Buffer(void* data, std::size_t size, bool writeable, Kind kind)
         : data_(data), size_(size), writeable_(writeable), kind_(kind) {}
@@ -117,6 +118,7 @@ private:
     std::size_t size_;
     bool writeable_;
     Kind kind_;
+    std::uint8_t storage_units_ = 0;           ///< In-place buffers only: the block's storage size.
     std::function<void()>* release_ = nullptr; ///< External buffers only.
     StorageRelease storage_release_ = nullptr; ///< In-place buffers only.
 };
@@ -183,10 +185,10 @@ BufferRef Buffer::wrap_in_place(std::size_t storage_bytes, StorageRelease releas
     try {
         memory = init(storage_of(block));
     } catch (...) {
-        free_header(block);
+        free_header(block, storage_bytes);
         throw;
     }
-    return adopt_in_place(block, memory, release);
+    return adopt_in_place(block, storage_bytes, memory, release);
 }
 
 } // namespace pyst

@@ -143,6 +143,23 @@ def test_aligned_buffers_are_not_copied():
     assert np.shares_memory(pyst.asarray(a).to_numpy(), a)
 
 
+def _set_dlpack_device(capsule, device_type):
+    """Mark the tensor of a fresh DLPack capsule as living on another device."""
+    import ctypes
+
+    get = ctypes.pythonapi.PyCapsule_GetPointer
+    get.restype = ctypes.c_void_p
+    get.argtypes = [ctypes.py_object, ctypes.c_char_p]
+    versioned = ctypes.pythonapi.PyCapsule_IsValid(
+        ctypes.py_object(capsule), ctypes.c_char_p(b"dltensor_versioned")
+    )
+    name = b"dltensor_versioned" if versioned else b"dltensor"
+    # The DLTensor's device follows its data pointer; in the versioned managed tensor the
+    # DLTensor follows the version, the context, the deleter and the flags (8 bytes each).
+    offset = 40 if versioned else 8
+    ctypes.c_int32.from_address(get(capsule, name) + offset).value = device_type
+
+
 class DLPackOnly:
     """A producer with DLPack only (no buffer protocol), handing on the capsules of an array."""
 
@@ -155,8 +172,12 @@ class DLPackOnly:
         if self.legacy:
             if options:
                 raise TypeError("__dlpack__() takes no keyword arguments")
-            return self.array.__dlpack__()
-        return self.array.__dlpack__(**options)
+            capsule = self.array.__dlpack__()
+        else:
+            capsule = self.array.__dlpack__(**options)
+        if self.device[0] != 1:
+            _set_dlpack_device(capsule, self.device[0])
+        return capsule
 
     def __dlpack_device__(self):
         return self.device
@@ -248,6 +269,15 @@ def test_asarray_dlpack_keeps_the_producer_alive():
 def test_asarray_dlpack_errors():
     with pytest.raises(ValueError, match="device type 2.*CPU memory only"):
         pyst.asarray(DLPackOnly(np.arange(3.0), device=(2, 0)))
+    with pytest.raises(ValueError, match="device type 2.*CPU memory only"):
+        pyst.asarray(DLPackOnly(np.arange(3.0), device=(2, 0), legacy=True))
+
+    class Failing:
+        def __dlpack__(self, **options):
+            raise AttributeError("inner failure")
+
+    with pytest.raises(AttributeError, match="inner failure"):
+        pyst.asarray(Failing())
     with pytest.raises(ValueError, match="zero-dimensional"):
         pyst.asarray(DLPackOnly(np.array(1.0)))
     capsule = np.arange(3.0).__dlpack__()

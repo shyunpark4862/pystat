@@ -727,44 +727,71 @@ BufferElement dlpack_element(DLDataType t) {
     return e;
 }
 
-/** The device type of a DLPack producer, from `__dlpack_device__()`. */
-std::int64_t dlpack_device(nb::handle obj) {
-    nb::object device = obj.attr("__dlpack_device__")();
-    if (!PyTuple_Check(device.ptr()) || PyTuple_GET_SIZE(device.ptr()) != 2 ||
-        !PyLong_Check(PyTuple_GET_ITEM(device.ptr(), 0))) {
-        throw TypeError("asarray: __dlpack_device__ of " + type_of(obj) +
-                        " did not return a (device_type, device_id) tuple; convert the object "
-                        "with its own library first");
-    }
-    const long long type = PyLong_AsLongLong(PyTuple_GET_ITEM(device.ptr(), 0));
-    if (type == -1 && PyErr_Occurred()) {
-        throw nb::python_error();
-    }
-    return type;
+/**
+ * The names and arguments of the DLPack calls, made once: the calls of asarray take a few hundred
+ * nanoseconds, of which building them anew would be a large part.
+ */
+struct DLPackNames {
+    PyObject* dlpack = PyUnicode_InternFromString("__dlpack__");
+    /** The keyword names of `__dlpack__(max_version=(1, 0))`, and its value. */
+    PyObject* keywords = PyTuple_Pack(1, PyUnicode_InternFromString("max_version"));
+    PyObject* version = Py_BuildValue("(ii)", 1, 0);
+};
+
+const DLPackNames& dlpack_names() {
+    static const DLPackNames names;
+    return names;
 }
 
-/** The managed tensor of `obj.__dlpack__()`, versioned when the producer offers it. */
+/** The message of asarray for an object it cannot import. */
+[[noreturn]] void not_importable(nb::handle obj) {
+    throw TypeError("asarray: expected an object with the buffer protocol or __dlpack__, got " +
+                    type_of(obj) + "; use pyst.array for lists and tuples");
+}
+
+/**
+ * The managed tensor of `obj.__dlpack__()`, versioned when the producer offers it. The method is
+ * called by name, without a bound method; only when the call fails is it checked that `obj` has
+ * one at all.
+ */
 DLPackTensor take_dlpack(nb::handle obj) {
-    nb::object capsule;
-    try {
-        capsule = obj.attr("__dlpack__")("max_version"_a = nb::make_tuple(1, 0));
-    } catch (nb::python_error& e) {
-        // A producer older than DLPack 1.0 takes no max_version and offers the legacy capsule.
-        if (!e.matches(PyExc_TypeError)) {
-            throw;
+    const DLPackNames& names = dlpack_names();
+    // The slot before the arguments lets the call put a bound self there without copying them.
+    PyObject* args[3] = {nullptr, obj.ptr(), names.version};
+    nb::object capsule = nb::steal(PyObject_VectorcallMethod(
+        names.dlpack, args + 1, 1 | PY_VECTORCALL_ARGUMENTS_OFFSET, names.keywords));
+    if (!capsule.is_valid()) {
+        if (PyErr_ExceptionMatches(PyExc_AttributeError)) {
+            nb::python_error error;
+            if (PyObject_HasAttrWithError(obj.ptr(), names.dlpack) == 0) {
+                not_importable(obj);
+            }
+            PyErr_Clear();
+            throw error;
         }
-        capsule = obj.attr("__dlpack__")();
+        // A producer older than DLPack 1.0 takes no max_version and offers the legacy capsule.
+        if (!PyErr_ExceptionMatches(PyExc_TypeError)) {
+            throw nb::python_error();
+        }
+        PyErr_Clear();
+        capsule = nb::steal(PyObject_CallMethodNoArgs(obj.ptr(), names.dlpack));
+        if (!capsule.is_valid()) {
+            throw nb::python_error();
+        }
     }
     // A consumed capsule is renamed, so that its destructor leaves the tensor to the consumer.
+    // The name is compared once here. PyCapsule_GetPointer compares names with strcmp, which took
+    // a tenth of the import's time with PyCapsule_IsValid; between clearing the name and setting
+    // the consumed one it compares two null names, which needs no string comparison.
     DLPackTensor t;
     PyObject* c = capsule.ptr();
-    if (PyCapsule_IsValid(c, "dltensor_versioned")) {
-        t.managed = PyCapsule_GetPointer(c, "dltensor_versioned");
-        t.versioned = true;
-        PyCapsule_SetName(c, "used_dltensor_versioned");
-    } else if (PyCapsule_IsValid(c, "dltensor")) {
-        t.managed = PyCapsule_GetPointer(c, "dltensor");
-        PyCapsule_SetName(c, "used_dltensor");
+    const char* name = PyCapsule_CheckExact(c) ? PyCapsule_GetName(c) : nullptr;
+    const std::string_view label = name != nullptr ? name : "";
+    if (label == "dltensor_versioned" || label == "dltensor") {
+        t.versioned = label == "dltensor_versioned";
+        PyCapsule_SetName(c, nullptr);
+        t.managed = PyCapsule_GetPointer(c, nullptr);
+        PyCapsule_SetName(c, t.versioned ? "used_dltensor_versioned" : "used_dltensor");
     } else {
         throw TypeError("asarray: __dlpack__ of " + type_of(obj) +
                         " returned no unused DLPack capsule; pass the array object itself");
@@ -773,13 +800,9 @@ DLPackTensor take_dlpack(nb::handle obj) {
 }
 
 // Out of line, so that the buffer path of asarray, the common one, stays as short as without it.
+// The device is read from the tensor rather than asked of __dlpack_device__ first: the tensor
+// states it too, and the extra call would be a sixth of the import's time.
 [[gnu::noinline]] NDArray from_dlpack(nb::handle obj) {
-    const std::int64_t device = dlpack_device(obj);
-    if (device != kDLCPU) {
-        throw ValueError("asarray: the DLPack object is on device type " + std::to_string(device) +
-                         ", and pystat reads CPU memory only; copy it to the CPU with its own "
-                         "library first");
-    }
     const DLPackTensor t = take_dlpack(obj);
     BufferRef buffer;
     try {
@@ -808,7 +831,7 @@ DLPackTensor take_dlpack(nb::handle obj) {
     }
     const DLTensor& d = t.tensor();
     if (d.device.device_type != kDLCPU) {
-        throw ValueError("asarray: the DLPack tensor is on device type " +
+        throw ValueError("asarray: the DLPack object is on device type " +
                          std::to_string(d.device.device_type) +
                          ", and pystat reads CPU memory only; copy it to the CPU with its own "
                          "library first");
@@ -1189,12 +1212,9 @@ NDArray asarray(nb::handle obj, nb::handle dtype_value) {
         a = *given;
     } else if (PyObject_CheckBuffer(obj.ptr())) {
         a = from_buffer(obj);
-    } else if (nb::hasattr(obj, "__dlpack__")) {
-        a = from_dlpack(obj);
     } else {
-        throw TypeError("asarray: expected an object with the buffer protocol or __dlpack__, "
-                        "got " +
-                        type_of(obj) + "; use pyst.array for lists and tuples");
+        // from_dlpack raises the TypeError for objects without __dlpack__.
+        a = from_dlpack(obj);
     }
     if (dtype_value.is_none()) {
         return a;

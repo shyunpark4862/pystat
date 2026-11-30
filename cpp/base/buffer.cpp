@@ -167,25 +167,35 @@ BufferRef Buffer::wrap(void* data, std::size_t bytes, bool writeable,
     return BufferRef(b);
 }
 
+// A header block with storage has the size of a heap block with as many data units, so the two
+// share the block cache: imports, which make one such block each, then skip the system allocator.
 void* Buffer::header_with_storage(std::size_t storage_bytes) {
-    void* block = aligned_block(kHeaderBytes + std::max<std::size_t>(storage_bytes, 1));
+    void* block = take_cached(data_units(storage_bytes));
+    if (block == nullptr) {
+        block = aligned_block(kHeaderBytes + std::max<std::size_t>(storage_bytes, 1));
+    }
     if (block == nullptr) {
         allocation_failed(kHeaderBytes + storage_bytes);
     }
     return block;
 }
 
-void Buffer::free_header(void* block) noexcept {
-    std::free(block);
+void Buffer::free_header(void* block, std::size_t storage_bytes) noexcept {
+    release_block(block, data_units(storage_bytes));
 }
 
 void* Buffer::storage_of(void* block) noexcept {
     return static_cast<char*>(block) + kHeaderBytes;
 }
 
-BufferRef Buffer::adopt_in_place(void* block, const Memory& memory, StorageRelease release) {
+BufferRef Buffer::adopt_in_place(void* block, std::size_t storage_bytes, const Memory& memory,
+                                 StorageRelease release) {
+    static_assert(kCachedUnits < std::numeric_limits<std::uint8_t>::max());
     auto* b = ::new (block) Buffer(memory.data, memory.bytes, memory.writeable, Kind::InPlace);
     b->storage_release_ = release;
+    // Any count above kCachedUnits sends the block back to the system allocator.
+    b->storage_units_ =
+        static_cast<std::uint8_t>(std::min(data_units(storage_bytes), kCachedUnits + 1));
     return BufferRef(b);
 }
 
@@ -203,9 +213,13 @@ void Buffer::destroy() noexcept {
     case Kind::Zeroed:
         std::free(data_);
         break;
-    case Kind::InPlace:
+    case Kind::InPlace: {
         storage_release_(storage_of(this));
-        break;
+        const std::size_t units = storage_units_;
+        this->~Buffer();
+        release_block(this, units);
+        return;
+    }
     case Kind::External: {
         std::unique_ptr<std::function<void()>> release(release_);
         if (*release) {
