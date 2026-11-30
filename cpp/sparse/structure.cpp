@@ -156,10 +156,15 @@ SparseMatrix select_minor(const SparseMatrix& a, const std::vector<std::int64_t>
             targets[static_cast<std::size_t>(next[j]++)] = static_cast<std::int32_t>(q);
         }
     }
+    // The count pass marks the stored entries whose column is selected (one byte each), so that
+    // the fill pass visits only those.
+    auto marks = workspace<std::uint8_t, kSparseSlots + 4>(nnz + 8);
+    std::uint8_t* selected = marks;
     std::vector<std::int64_t> counts(static_cast<std::size_t>(a.major() + 1), 0);
     parallel_lines(a.major(), a.nnz(), [&](std::int64_t i) {
         std::int64_t c = 0;
         const std::int32_t* first = start.data();
+        std::uint8_t* mark = selected;
         std::int64_t t_end = p[i + 1];
         for (std::int64_t t = p[i]; t < t_end; ++t) {
             // The lookups are random: beyond the core's cache, fetch the one a few entries
@@ -168,7 +173,9 @@ SparseMatrix select_minor(const SparseMatrix& a, const std::vector<std::int64_t>
                 __builtin_prefetch(first + ix[t + kAhead]);
             }
             std::int32_t j = ix[t];
-            c += first[j + 1] - first[j];
+            std::int32_t times = first[j + 1] - first[j];
+            c += times;
+            mark[t] = times > 0 ? 1 : 0;
         }
         counts[static_cast<std::size_t>(i + 1)] = c;
     });
@@ -179,45 +186,57 @@ SparseMatrix select_minor(const SparseMatrix& a, const std::vector<std::int64_t>
     with_item_word(item, [&]<class V>() {
         const V* src = reinterpret_cast<const V*>(a.data.data());
         V* od = reinterpret_cast<V*>(out.data.data());
-        parallel_lines(a.major(), nnz, [&](std::int64_t i) {
+        // Blocks of consecutive lines, each one run over the marks of its stored entries eight
+        // at a time (the lines of the result follow one another, so the position in the result
+        // crosses line boundaries by itself): most columns are not selected, at random, and the
+        // selected entries are found without a branch per entry.
+        auto block = [&](std::int64_t lo, std::int64_t hi) {
             // Locals, so that the stores below cannot be taken to change them.
             const std::int32_t* first = start.data();
             const std::int32_t* target = targets.data();
             const std::int32_t* index = ix;
             const V* value = src;
-            std::int64_t q0 = counts[static_cast<std::size_t>(i)];
-            std::int64_t t_end = p[i + 1];
-            // The line in chunks of 64 entries: a mask of the selected entries is formed
-            // without stores or branches (most columns are not selected, at random, and a
-            // store whose address depends on the previous lookups would hold up the next
-            // ones), then the selected entries are written.
-            std::int64_t q = q0;
-            for (std::int64_t base = p[i]; base < t_end; base += 64) {
-                std::int64_t stop = std::min<std::int64_t>(base + 64, t_end);
-                std::uint64_t mask = 0;
-                for (std::int64_t t = base; t < stop; ++t) {
-                    if (far && t + kAhead < nnz) {
-                        __builtin_prefetch(first + index[t + kAhead]);
-                    }
-                    std::int32_t j = index[t];
-                    mask |= static_cast<std::uint64_t>(first[j + 1] > first[j])
-                            << static_cast<unsigned>(t - base);
+            const std::uint8_t* mark = selected;
+            std::int64_t q = counts[static_cast<std::size_t>(lo)];
+            std::int64_t t_end = p[hi];
+            for (std::int64_t base = p[lo]; base < t_end; base += 8) {
+                std::uint64_t word;
+                std::memcpy(&word, mark + base, sizeof(word));
+                word &= 0x0101010101010101ULL;
+                if (t_end - base < 8) {
+                    word &= ~std::uint64_t{0} >> (8 * (8 - (t_end - base)));
                 }
-                while (mask != 0) {
-                    std::int64_t t = base + std::countr_zero(mask);
-                    mask &= mask - 1;
+                while (word != 0) {
+                    std::int64_t t = base + (std::countr_zero(word) >> 3);
+                    word &= word - 1;
                     std::int32_t j = index[t];
+                    V x = value[t];
                     for (std::int32_t r = first[j]; r < first[j + 1]; ++r) {
                         oi[q] = target[r];
-                        od[q] = value[t];
+                        od[q] = x;
                         ++q;
                     }
                 }
             }
-            if (!increasing && q - q0 > 1) {
-                sort_line(oi + q0, od + q0, q - q0);
+            if (!increasing) {
+                for (std::int64_t i = lo; i < hi; ++i) {
+                    std::int64_t q0 = counts[static_cast<std::size_t>(i)];
+                    std::int64_t n = counts[static_cast<std::size_t>(i + 1)] - q0;
+                    if (n > 1) {
+                        sort_line(oi + q0, od + q0, n);
+                    }
+                }
             }
-        });
+        };
+        std::int64_t lines = a.major();
+        std::int64_t total = nnz + lines;
+        if (total < kSerialElements) {
+            block(0, lines);
+            return;
+        }
+        std::int64_t per = std::max<std::int64_t>(1, kBlockElements * lines / total);
+        parallel_for((lines + per - 1) / per,
+                     [&](std::int64_t b) { block(b * per, std::min(lines, (b + 1) * per)); });
     });
     return out;
 }
