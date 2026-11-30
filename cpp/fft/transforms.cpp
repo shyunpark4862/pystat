@@ -150,6 +150,69 @@ void complex_lines(const NDArray& src, int axis, const NDArray& dst, std::int64_
     });
 }
 
+/** Whether x is a matrix whose rows are its columns in memory (a transposed C-contiguous array):
+ * values of a row are `stride` apart, neighbouring rows next to each other. */
+bool transposed_rows(const NDArray& x) {
+    if (x.ndim() != 2 || x.shape()[0] < 2) {
+        return false;
+    }
+    std::int64_t item = x.itemsize();
+    return x.strides()[0] == item && x.strides()[1] >= x.shape()[0] * item &&
+           x.strides()[1] % item == 0;
+}
+
+/** Transform the rows of `src` (transposed_rows, complex of precision T, length n) into the
+ * C-contiguous `dst`, scaled by `factor`: blocks of neighbouring rows are columns of the memory,
+ * which the first stage reads in place; the last writes an interleaved buffer that is then
+ * stored row by row. */
+template <class T>
+void complex_transposed(const NDArray& src, const NDArray& dst, std::int64_t n, bool inverse,
+                        double factor) {
+    using C = std::complex<T>;
+    std::int64_t rows = src.shape()[0];
+    std::int64_t ld = src.strides()[1] / src.itemsize();
+    auto p = plan<T>(n);
+    auto f = static_cast<T>(factor);
+    const C* in = reinterpret_cast<const C*>(src.data());
+    C* out = reinterpret_cast<C*>(dst.data());
+    // Narrow blocks, whose buffers stay in the core's first-level cache, read the columns
+    // fastest (1024 points: 4 lines take half the time of 32).
+    constexpr std::int64_t kBufferBytes = std::int64_t{1} << 16;
+    std::int64_t width = std::clamp<std::int64_t>(
+        kBufferBytes / (std::max<std::int64_t>(n, 1) * static_cast<std::int64_t>(sizeof(C))), 4,
+        32);
+    std::int64_t blocks = (rows + width - 1) / width;
+    // About four groups of blocks per thread, however small (64 rows of 1024 points at ten
+    // threads: 47 us with one block per group, 88 us with four).
+    std::int64_t per = rows * n < kSerialElements
+                           ? blocks
+                           : std::max<std::int64_t>(1, blocks / independent_blocks(4));
+    parallel_blocks(
+        blocks, per,
+        [&](std::int64_t, std::int64_t lo, std::int64_t hi) {
+            for (std::int64_t i = lo; i < hi; ++i) {
+                std::int64_t r0 = i * width;
+                std::int64_t w = std::min(width, rows - r0);
+                auto y = workspace<C, kFftSlots + 1>(n * width);
+                p->execute_strided(in + r0, ld, y, w, w, inverse,
+                                   workspace<C, kFftSlots + 0>(p->strided_work_size() * width), f);
+                // Rows of a power-of-two length are as many cache sets apart: each row gets
+                // runs of kTile values at a time.
+                constexpr std::int64_t kTile = 8;
+                C* to = out + r0 * n;
+                for (std::int64_t k0 = 0; k0 < n; k0 += kTile) {
+                    std::int64_t k1 = std::min(n, k0 + kTile);
+                    for (std::int64_t l = 0; l < w; ++l) {
+                        for (std::int64_t k = k0; k < k1; ++k) {
+                            to[l * n + k] = y[k * w + l];
+                        }
+                    }
+                }
+            }
+        },
+        0);
+}
+
 } // namespace
 
 namespace detail {
@@ -166,6 +229,17 @@ NDArray complex_axes(const NDArray& x_in, const AxesSpec& spec, Norm norm, bool 
             // Real input takes the real plan along the first axis.
             DType real = out == DType::Complex64 ? DType::Float32 : DType::Float64;
             x = real_to_complex(x, axis, n, inverse, factor, real);
+            owned = true;
+            continue;
+        }
+        if (axis == x.ndim() - 1 && x.dtype() == out && n == x.shape()[1] && transposed_rows(x)) {
+            NDArray dst = NDArray::allocate(out, x.shape());
+            if (out == DType::Complex64) {
+                complex_transposed<float>(x, dst, n, inverse, factor);
+            } else {
+                complex_transposed<double>(x, dst, n, inverse, factor);
+            }
+            x = dst;
             owned = true;
             continue;
         }

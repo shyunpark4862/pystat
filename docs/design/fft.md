@@ -24,7 +24,10 @@ transforms and the algorithm of each kernel.
   column b at j·inner + b, so its first Stockham stage reads the array and its last writes the
   result directly, with one or two interleaved buffers in between (section 2). Padding, the real
   and the trigonometric kernels go through a buffer of the block instead, whose pre- and
-  post-twiddles run across the lines of the block. Temporaries of a multi-axis call and copies
+  post-twiddles run across the lines of the block. A matrix whose rows are columns in memory (a
+  transposed C-contiguous array) is transformed along its rows the same way, without a copy: the
+  first stage reads blocks of 4 to 32 neighbouring rows in place (narrow blocks whose buffers
+  stay in the first-level cache), and the interleaved result is stored row by row. Temporaries of a multi-axis call and copies
   are transformed in place. `rfft` transforms the last of `axis` first (real to half spectrum)
   and the others as complex FFTs; `irfft` does the complex inverses first and the real inverse
   along the last axis last.

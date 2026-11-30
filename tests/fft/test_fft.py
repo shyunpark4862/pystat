@@ -263,6 +263,18 @@ def test_every_axis_gives_the_bits_of_the_last(rng):
                 assert np.array_equal(along, last)
 
 
+def test_transposed_rows_give_the_bits_of_contiguous_rows(rng):
+    # Rows that are columns in memory are read in place, in blocks of neighbouring rows.
+    for rows, n in ((2, 16), (5, 61), (37, 97), (64, 1024), (9, 1031), (3, 2**15)):
+        z = rng.standard_normal((n, rows)) + 1j * rng.standard_normal((n, rows))
+        for data in (z, z.astype(np.complex64)):
+            t = pyst.asarray(data).T
+            c = pyst.asarray(np.ascontiguousarray(data.T))
+            for inverse in (False, True):
+                f = F.ifft if inverse else F.fft
+                assert np.array_equal(f(t, norm="ortho").to_numpy(), f(c, norm="ortho").to_numpy())
+
+
 def test_trailing_unit_axes(rng):
     z = rng.standard_normal((3, 16, 1)) + 1j * rng.standard_normal((3, 16, 1))
     x = z.real.copy()
