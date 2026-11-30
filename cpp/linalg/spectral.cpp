@@ -555,11 +555,13 @@ void eig_tridiagonal(const NDArray& d_in, const NDArray& e_in, bool vectors, con
             std::int64_t width = range.by_index ? range.last - range.first : n;
             std::vector<T> diag;
             std::vector<T> off;
+            std::vector<T> signs;
             std::vector<T> values(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
-            // Workspace without initialization: LAPACK writes before it reads.
-            auto z_buffer = std::make_unique_for_overwrite<T[]>(
-                static_cast<std::size_t>(std::max<std::int64_t>(n * n, 1)));
-            T* z = z_buffer.get();
+            // A workspace kept between calls, so that its pages are not faulted in again (it is
+            // not cleared: LAPACK writes before it reads).
+            auto z_buffer =
+                workspace<T, kTridiagonalSlot>(vectors ? std::max<std::int64_t>(n * n, 1) : 1);
+            T* z = z_buffer.data();
             for (std::int64_t t = 0; t < count; ++t) {
                 const T* dp = reinterpret_cast<const T*>(dd.data()) + t * n;
                 const T* ep =
@@ -601,19 +603,16 @@ void eig_tridiagonal(const NDArray& d_in, const NDArray& e_in, bool vectors, con
                 std::copy(values.begin(), values.begin() + out_cols, wo);
                 if (vectors) {
                     T* vo = reinterpret_cast<T*>(v.data()) + t * n * out_cols;
-                    // The sign rule of section 3 (the largest entry positive), then the
-                    // column-major z into C order.
+                    // The sign rule of section 3 (the largest entry positive), applied while
+                    // the column-major z is transposed into C order.
+                    signs.resize(static_cast<std::size_t>(out_cols));
                     for (std::int64_t j = 0; j < out_cols; ++j) {
-                        T* col = z + j * n;
-                        std::int64_t best = first_largest(col, n);
-                        if (col[best] < 0) {
-                            for (std::int64_t i = 0; i < n; ++i) {
-                                col[i] = -col[i];
-                            }
-                        }
+                        const T* col = z + j * n;
+                        signs[static_cast<std::size_t>(j)] =
+                            col[first_largest(col, n)] < 0 ? T(-1) : T(1);
                     }
                     if (out_cols > 0) {
-                        transpose_copy(z, out_cols, n, n, vo, out_cols);
+                        transpose_copy(z, out_cols, n, n, vo, out_cols, signs.data());
                     }
                 }
             }

@@ -158,7 +158,8 @@ inline constexpr std::int64_t kTransposeTile = 32;
 
 /**
  * Columns [j0, j1) of dst = op(src)ᵀ for a row-major rows x cols src (leading dimension lds) and
- * a row-major cols x rows dst (leading dimension ldd); op conjugates with `Conj`.
+ * a row-major cols x rows dst (leading dimension ldd); op conjugates with `Conj` and, given
+ * `scale`, multiplies row i of src by scale[i].
  *
  * The loop runs over 32-column panels of the destination, inside them over 32-row tiles, and
  * full tiles move as 8 x 8 blocks held in registers: every destination row of a tile is written
@@ -166,11 +167,15 @@ inline constexpr std::int64_t kTransposeTile = 32;
  * stride, where the naive loop thrashes the cache) this is about 6 times faster than the naive
  * loop and 5 times faster than tiles walked in source order (measured, float64).
  */
-template <bool Conj, class T>
+template <bool Conj, bool Scaled, class T>
 void transpose_panel(const T* src, std::int64_t rows_, std::int64_t lds, T* dst, std::int64_t ldd,
-                     std::int64_t j0, std::int64_t j1) {
-    auto op = [](T v) {
-        return Conj ? conj_of(v) : v;
+                     std::int64_t j0, std::int64_t j1, const T* scale) {
+    auto op = [&](T v, std::int64_t i) {
+        T x = Conj ? conj_of(v) : v;
+        if constexpr (Scaled) {
+            x *= scale[i];
+        }
+        return x;
     };
     for (std::int64_t i0 = 0; i0 < rows_; i0 += kTransposeTile) {
         std::int64_t i1 = std::min(rows_, i0 + kTransposeTile);
@@ -187,7 +192,7 @@ void transpose_panel(const T* src, std::int64_t rows_, std::int64_t lds, T* dst,
                     for (int b = 0; b < 8; ++b) {
                         T* out = dst + (jj + b) * ldd + ii;
                         for (int a = 0; a < 8; ++a) {
-                            out[a] = op(block[a][b]);
+                            out[a] = op(block[a][b], ii + a);
                         }
                     }
                 }
@@ -197,7 +202,7 @@ void transpose_panel(const T* src, std::int64_t rows_, std::int64_t lds, T* dst,
         for (std::int64_t j = j0; j < j1; ++j) {
             T* out = dst + j * ldd;
             for (std::int64_t i = i0; i < i1; ++i) {
-                out[i] = op(src[i * lds + j]);
+                out[i] = op(src[i * lds + j], i);
             }
         }
     }
@@ -206,16 +211,22 @@ void transpose_panel(const T* src, std::int64_t rows_, std::int64_t lds, T* dst,
 /**
  * dst = op(src)ᵀ: src is a row-major rows x cols matrix with leading dimension lds, dst a
  * row-major cols x rows matrix with leading dimension ldd (equivalently, dst holds src
- * column-major). op conjugates with `Conj`. Large matrices are split into destination panels run
+ * column-major). op conjugates with `Conj` and, given `scale` (rows entries), multiplies row i of
+ * src by scale[i]. Large matrices are split into destination panels run
  * in parallel; a copy gives the same bits for any split.
  */
 template <class T, bool Conj = false>
 void transpose_copy(const T* src, std::int64_t rows_, std::int64_t cols_, std::int64_t lds, T* dst,
-                    std::int64_t ldd) {
+                    std::int64_t ldd, const T* scale = nullptr) {
     std::int64_t panels = (cols_ + kTransposeTile - 1) / kTransposeTile;
     auto panel = [&](std::int64_t p) {
         std::int64_t j0 = p * kTransposeTile;
-        transpose_panel<Conj>(src, rows_, lds, dst, ldd, j0, std::min(cols_, j0 + kTransposeTile));
+        std::int64_t j1 = std::min(cols_, j0 + kTransposeTile);
+        if (scale != nullptr) {
+            transpose_panel<Conj, true>(src, rows_, lds, dst, ldd, j0, j1, scale);
+        } else {
+            transpose_panel<Conj, false>(src, rows_, lds, dst, ldd, j0, j1, scale);
+        }
     };
     if (rows_ * cols_ >= kParallelTransposeElements && panels > 1) {
         parallel_for(panels, panel);
