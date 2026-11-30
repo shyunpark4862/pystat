@@ -448,9 +448,8 @@ NanPolicy nan_arg(nb::handle value, const char* function) {
     constexpr NanPolicy kPolicies[] = {NanPolicy::Propagate, NanPolicy::Omit, NanPolicy::Raise};
     // The default (def interns it) and the values written in Python code are interned strings,
     // found by identity before any text is read.
-    static PyObject* const kInterned[] = {PyUnicode_InternFromString("propagate"),
-                                          PyUnicode_InternFromString("omit"),
-                                          PyUnicode_InternFromString("raise")};
+    static PyObject* const kInterned[] = {interned("propagate"), interned("omit"),
+                                          interned("raise")};
     for (std::size_t i = 0; i < std::size(kPolicies); ++i) {
         if (value.ptr() == kInterned[i]) {
             return kPolicies[i];

@@ -12,6 +12,7 @@
 #include <optional>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 
 #include "base/assert.hpp"
 
@@ -287,6 +288,18 @@ decltype(auto) with_item_word(std::int64_t itemsize, F&& f) {
         PYST_ASSERT(itemsize == 16);
         return f.template operator()<Word16>();
     }
+}
+
+/**
+ * with_item_word for units of any `size` in bytes: W is the word of an element's size (1, 4, 8
+ * or 16), and void for other sizes, whose units the caller copies as `size` bytes.
+ */
+template <class F>
+decltype(auto) with_unit_word(std::int64_t size, F&& f) {
+    if (size == 1 || size == 4 || size == 8 || size == 16) {
+        return with_item_word(size, std::forward<F>(f));
+    }
+    return f.template operator()<void>();
 }
 
 // Visitors from a dtype to its C++ element type: each calls f.template operator()<T>() and

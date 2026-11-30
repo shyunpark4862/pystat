@@ -70,6 +70,19 @@ inline nb::object to_python(NDArray&& a) {
 nb::object result_object(NDArray&& a);
 
 /**
+ * The interned str `text`, made once by each caller and kept for the life of the process: the
+ * names of parameters and methods and the option values that calls find by identity or pass to
+ * CPython's call functions. The reference is never released.
+ */
+inline PyObject* interned(const char* text) {
+    PyObject* s = PyUnicode_InternFromString(text);
+    if (s == nullptr) {
+        throw nb::python_error();
+    }
+    return s;
+}
+
+/**
  * Set the Python error for the C++ exception being handled, translated exactly as nanobind
  * translates exceptions that leave a bound function. For entry points that CPython calls
  * directly (type slots); call it only inside a catch block.

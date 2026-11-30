@@ -732,9 +732,9 @@ BufferElement dlpack_element(DLDataType t) {
  * nanoseconds, of which building them anew would be a large part.
  */
 struct DLPackNames {
-    PyObject* dlpack = PyUnicode_InternFromString("__dlpack__");
+    PyObject* dlpack = interned("__dlpack__");
     /** The keyword names of `__dlpack__(max_version=(1, 0))`, and its value. */
-    PyObject* keywords = PyTuple_Pack(1, PyUnicode_InternFromString("max_version"));
+    PyObject* keywords = PyTuple_Pack(1, interned("max_version"));
     PyObject* version = Py_BuildValue("(ii)", 1, 0);
 };
 

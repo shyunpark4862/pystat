@@ -223,7 +223,7 @@ void define(nb::handle scope, const char* name, F&& body, const Extra&... extra)
         } else if constexpr (kIsArgument<E>) {
             std::size_t i = f->parameters++;
             f->names[i] = e.name_;
-            f->interned[i] = PyUnicode_InternFromString(e.name_);
+            f->interned[i] = interned(e.name_);
             f->positional += keyword ? 0 : 1;
             signature += std::string(separator) + e.name_;
             if constexpr (requires { e.value; }) {

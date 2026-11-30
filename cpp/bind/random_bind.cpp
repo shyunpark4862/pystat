@@ -11,6 +11,7 @@
 #include <cstring>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include <nanobind/nanobind.h>
@@ -136,19 +137,20 @@ NDArray broadcast_to(const NDArray& a, const Shape& shape) {
 void gather_units(char* dst, const char* src, const std::int64_t* idx, std::int64_t count,
                   std::int64_t size) {
     auto range = [&](std::int64_t lo, std::int64_t hi) {
-        if (size == 1 || size == 4 || size == 8 || size == 16) {
-            with_item_word(size, [&]<class W>() {
+        with_unit_word(size, [&]<class W>() {
+            if constexpr (std::is_void_v<W>) {
+                for (std::int64_t k = lo; k < hi; ++k) {
+                    std::memcpy(dst + k * size, src + idx[k] * size,
+                                static_cast<std::size_t>(size));
+                }
+            } else {
                 auto* d = reinterpret_cast<W*>(dst);
                 const auto* s = reinterpret_cast<const W*>(src);
                 for (std::int64_t k = lo; k < hi; ++k) {
                     std::memcpy(d + k, s + idx[k], sizeof(W));
                 }
-            });
-            return;
-        }
-        for (std::int64_t k = lo; k < hi; ++k) {
-            std::memcpy(dst + k * size, src + idx[k] * size, static_cast<std::size_t>(size));
-        }
+            }
+        });
     };
     // Blocks and the serial threshold count bytes, in units of 8-byte elements.
     std::int64_t unit = std::max<std::int64_t>(size, 1);

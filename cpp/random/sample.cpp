@@ -317,7 +317,8 @@ void shuffle_lanes(const Draws& d, std::int64_t lanes, std::int64_t n, std::int6
         std::memcpy(dst, src, static_cast<std::size_t>(lanes * size));
         return;
     }
-    // Item i of a lane moves to place t: copied as one word W, or as `size` bytes (W void).
+    // Item i of a lane moves to place t: copied as one word W, or as `size` bytes (W void, as
+    // with_unit_word gives for sizes other than an element's).
     auto run = [&]<class W>() {
         // The mover of a lane holds its pointers by value, so that they stay in registers while
         // the items are stored.
@@ -363,11 +364,7 @@ void shuffle_lanes(const Draws& d, std::int64_t lanes, std::int64_t n, std::int6
             },
             1);
     };
-    if (size == 1 || size == 4 || size == 8 || size == 16) {
-        with_item_word(size, run);
-    } else {
-        run.template operator()<void>();
-    }
+    with_unit_word(size, run);
 }
 
 void random_order_prefix(const Draws& d, std::int64_t n, std::int64_t k, std::int64_t* out) {
