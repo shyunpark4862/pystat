@@ -978,6 +978,54 @@ std::int64_t small_cholesky(const T* a, std::int64_t n, T* c, bool upper) {
     return 0;
 }
 
+/** The largest order factored by small_cholesky_columns instead of LAPACK. */
+constexpr std::int64_t kSmallCholeskyColumns = 16;
+
+/**
+ * The Cholesky factor of a real n x n matrix (kSmallCholesky < n <= kSmallCholeskyColumns) from
+ * the lower triangle of the C-order a into the C-order c (lower, or its transpose when `upper`),
+ * right-looking as potf2: column k is scaled by the reciprocal of its pivot and updates the
+ * columns after it, whose entries are contiguous (in a local column-major copy), so the updates
+ * vectorize and the chain of dependent operations is one pivot per column. Returns 0, or the
+ * order of the first leading minor that is not positive.
+ */
+template <class T>
+std::int64_t small_cholesky_columns(const T* a, std::int64_t n, T* c, bool upper) {
+    constexpr std::int64_t m = kSmallCholeskyColumns;
+    T l[m][m]; // l[j][i]: entry (i, j), i >= j
+    for (std::int64_t i = 0; i < n; ++i) {
+        for (std::int64_t j = 0; j <= i; ++j) {
+            l[j][i] = a[i * n + j];
+        }
+    }
+    for (std::int64_t k = 0; k < n; ++k) {
+        T s = l[k][k];
+        if (!(s > T(0))) {
+            return k + 1;
+        }
+        T d = std::sqrt(s);
+        T r = T(1) / d;
+        l[k][k] = d;
+        for (std::int64_t i = k + 1; i < n; ++i) {
+            l[k][i] *= r;
+        }
+        for (std::int64_t j = k + 1; j < n; ++j) {
+            T t = l[k][j];
+            for (std::int64_t i = j; i < n; ++i) {
+                l[j][i] -= l[k][i] * t;
+            }
+        }
+    }
+    for (std::int64_t i = 0; i < n; ++i) {
+        for (std::int64_t j = 0; j < n; ++j) {
+            T lower = j <= i ? l[j][i] : T(0);
+            T other = i <= j ? l[i][j] : T(0);
+            c[i * n + j] = upper ? other : lower;
+        }
+    }
+    return 0;
+}
+
 } // namespace
 
 NDArray cholesky(const NDArray& a_in, bool upper) {
@@ -986,12 +1034,17 @@ NDArray cholesky(const NDArray& a_in, bool upper) {
     std::int64_t n = rows(a_in);
     DType d = compute_dtype(a_in.dtype(), name);
     Shape batch = batch_of(a_in, 2);
-    NDArray a = contiguous(a_in, a_in.shape(), d);
+    // One F-order matrix of the computation dtype is transposed by the tiled kernel into the
+    // output, where it is factored, instead of a strided conversion to C order and a copy.
+    std::int64_t item = info(d).itemsize;
+    bool f_order = a_in.ndim() == 2 && a_in.dtype() == d && n > kSmallCholeskyColumns &&
+                   a_in.strides()[0] == item && a_in.strides()[1] == n * item;
+    NDArray a = f_order ? a_in : contiguous(a_in, a_in.shape(), d);
     NDArray out = NDArray::allocate(d, a_in.shape());
     std::int64_t count = shape_size(batch, name);
     visit_float(d, [&]<class T>() {
         if constexpr (!is_complex_v<T>) {
-            if (n <= kSmallCholesky) {
+            if (n <= kSmallCholeskyColumns) {
                 for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
                     for (std::int64_t t = lo; t < hi; ++t) {
                         const T* src = matrix_at<T>(a, t, n);
@@ -999,7 +1052,9 @@ NDArray cholesky(const NDArray& a_in, bool upper) {
                             fail_not_finite(name, t, count);
                         }
                         T* dst = reinterpret_cast<T*>(out.data()) + t * n * n;
-                        std::int64_t info = small_cholesky(src, n, dst, upper);
+                        std::int64_t info = n <= kSmallCholesky
+                                                ? small_cholesky(src, n, dst, upper)
+                                                : small_cholesky_columns(src, n, dst, upper);
                         if (info > 0) {
                             fail_not_positive_definite(
                                 name, t, count, static_cast<Int>(info),
@@ -1010,30 +1065,38 @@ NDArray cholesky(const NDArray& a_in, bool upper) {
                 return;
             }
         }
+        auto failed = [&](std::int64_t t, Int info) {
+            if (info > 0) {
+                fail_not_positive_definite(name, t, count, info,
+                                           "use pivoting=True for positive semidefinite matrices");
+            }
+        };
         for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
             std::vector<T> w;
             for (std::int64_t t = lo; t < hi; ++t) {
-                // Read column-major, the C-order matrix holds the lower triangle of a in its
-                // upper triangle, as conj(a): potrf('U') gives conj(a) = Uᴴ U, so a = Uᵀ conj(U)
-                // and the lower factor Uᵀ is U read back in C order. No transposition is needed.
-                if (!triangle_finite(matrix_at<T>(a, t, n), n, true)) {
+                T* dst = reinterpret_cast<T*>(out.data()) + t * n * n;
+                const T* src = f_order ? dst : matrix_at<T>(a, t, n);
+                if (f_order) {
+                    // The F-order data read as C order is aᵀ: one tiled transposed copy.
+                    transpose_copy(reinterpret_cast<const T*>(a_in.data()), n, n, n, dst, n);
+                }
+                if (!triangle_finite(src, n, true)) {
                     fail_not_finite(name, t, count);
                 }
-                load_transposed(a, t, n, w);
-                Int info = n == 0 ? 0 : lapack::potrf<T>('U', n, w.data(), n);
-                if (info > 0) {
-                    fail_not_positive_definite(
-                        name, t, count, info,
-                        "use pivoting=True for positive semidefinite matrices");
+                // Read column-major, the C-order matrix holds the lower triangle of a in its
+                // upper triangle, as conj(a): potrf('U') gives conj(a) = Uᴴ U, so a = Uᵀ conj(U)
+                // and the lower factor Uᵀ is U read back in C order. It is formed in place in the
+                // output, without a transposition.
+                if (!f_order) {
+                    std::copy(src, src + n * n, dst);
                 }
-                zero_triangle(w.data(), n, true);
-                T* dst = reinterpret_cast<T*>(out.data()) + t * n * n;
-                if (!upper) {
-                    std::copy(w.begin(), w.end(), dst);
-                    continue;
+                failed(t, n == 0 ? 0 : lapack::potrf<T>('U', n, dst, n));
+                zero_triangle(dst, n, true);
+                if (upper) {
+                    // The upper factor (Uᵀ)ᴴ = conj(U): U read column-major, conjugated.
+                    w.assign(dst, dst + n * n);
+                    transpose_copy<T, true>(w.data(), n, n, n, dst, n);
                 }
-                // The upper factor (Uᵀ)ᴴ = conj(U): U read column-major, conjugated.
-                transpose_copy<T, true>(w.data(), n, n, n, dst, n);
             }
         });
     });

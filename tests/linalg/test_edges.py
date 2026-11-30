@@ -335,6 +335,23 @@ def test_keyword_only_options():
     assert L.block_diag((i, i)).shape == (4, 4)
 
 
+def test_cholesky_paths():
+    # Orders of the small kernels and of LAPACK, C- and F-order input.
+    rng = np.random.default_rng(4)
+    for n in (8, 9, 12, 16, 17, 40):
+        m = rng.standard_normal((n, n))
+        a = m @ m.T / n + np.eye(n)
+        expected = np.linalg.cholesky(a)
+        # The transposed view of the symmetric a is a in F order.
+        for given in (arr(a), arr(a).T):
+            assert np.allclose(L.cholesky(given).to_numpy(), expected)
+            assert np.allclose(L.cholesky(given, output="upper").to_numpy(), expected.T)
+        bad = a.copy()
+        bad[n - 1, n - 1] = -1.0
+        with pytest.raises(pyst.LinAlgError, match=f"leading minor of order {n}"):
+            L.cholesky(arr(bad))
+
+
 def test_triangular_factors():
     a = np.array([[4.0, 2.0, 0.0], [2.0, 5.0, 1.0], [0.0, 1.0, 3.0]])
     c = L.cholesky(arr(a))
