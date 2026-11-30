@@ -181,6 +181,17 @@ def test_set_functions_of_strings_match_python_sets():
         assert values(pyst.set_union(x, y)) == sorted(set(a) | set(b), key=key)
 
 
+def test_isin_of_short_and_long_vocabularies():
+    rng = np.random.default_rng(5)
+    words = ["a", "ab", "abc", "abcdefghijkl", "abcdefghijklm", "é", "한국어", "x" * 12, ""]
+    texts = ["".join(words[i] for i in row) for row in rng.integers(0, 9, (20000, 2)).tolist()]
+    for size in (0, 1, 3, 9, 40, 400):
+        vocabulary = ["".join(words[i] for i in row) for row in rng.integers(0, 9, (size, 2))]
+        for chosen in (vocabulary, [v for v in vocabulary if len(v.encode()) <= 12]):
+            got = values(pyst.isin(pyst.array(texts), pyst.array(chosen + ["q"])[: len(chosen)]))
+            assert got == [t in set(chosen) for t in texts]
+
+
 def test_integer_text_reads_as_python_int():
     rng = np.random.default_rng(6)
     texts = [str(v) for v in rng.integers(-(10**18), 10**18, 3000).tolist()]

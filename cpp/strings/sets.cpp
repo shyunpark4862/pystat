@@ -89,6 +89,55 @@ NDArray isin(const NDArray& x, const NDArray& values) {
     NDArray out = NDArray::allocate(DType::Bool, x.shape());
     bool* o = reinterpret_cast<bool*>(out.data());
     std::size_t mask = table.size() - 1;
+    if (!any_long && (short_lengths >> (kInlineBytes + 1)) == 0) {
+        // Only short values: a table of their elements (equal short strings have equal
+        // elements), at most a quarter full. Every element is looked up without a test of its
+        // length, as a long one has a head no short value has. Two slots are compared without a
+        // branch; a third is rarely needed.
+        std::size_t size = 16;
+        while (size < 4 * firsts.size()) {
+            size *= 2;
+        }
+        constexpr std::uint64_t kNone = ~std::uint64_t{0}; // No element has this head.
+        std::vector<std::uint64_t> heads(size, kNone), tails(size, 0);
+        std::size_t short_mask = size - 1;
+        for (std::uint32_t f : firsts) {
+            const StringElement& e = ve[f];
+            std::size_t s = hash_element(e, vh) & short_mask;
+            while (heads[s] != kNone) {
+                s = (s + 1) & short_mask;
+            }
+            heads[s] = head_of(e);
+            tails[s] = tail_of(e);
+        }
+        parallel_blocks(
+            c.size(), kValueBlock,
+            [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+                for (std::int64_t i = begin; i < end; ++i) {
+                    std::uint64_t hd = head_of(xe[i]), tl = tail_of(xe[i]);
+                    std::size_t s = mix(hd ^ kSeed0, tl ^ kSeed1) & short_mask;
+                    std::size_t s1 = (s + 1) & short_mask;
+                    auto at_first =
+                        static_cast<int>(heads[s] == hd) & static_cast<int>(tails[s] == tl);
+                    auto at_second = static_cast<int>(heads[s] != kNone) &
+                                     static_cast<int>(heads[s1] == hd) &
+                                     static_cast<int>(tails[s1] == tl);
+                    bool found = (at_first | at_second) != 0;
+                    if (!found && heads[s] != kNone && heads[s1] != kNone) [[unlikely]] {
+                        for (std::size_t t = (s1 + 1) & short_mask; heads[t] != kNone;
+                             t = (t + 1) & short_mask) {
+                            if (heads[t] == hd && tails[t] == tl) {
+                                found = true;
+                                break;
+                            }
+                        }
+                    }
+                    o[i] = found;
+                }
+            },
+            kSerialCheap);
+        return out;
+    }
     parallel_blocks(
         c.size(), kValueBlock,
         [&](std::int64_t, std::int64_t begin, std::int64_t end) {
