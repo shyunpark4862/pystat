@@ -356,6 +356,22 @@ void shuffle_lanes(const Draws& d, std::int64_t lanes, std::int64_t n, std::int6
             }
             return;
         }
+        if (lanes == 1) {
+            // One shorter lane: ordered on this thread, the items moved in parallel blocks that
+            // count bytes, in units of 8-byte elements.
+            std::vector<std::int64_t> idx(static_cast<std::size_t>(n));
+            random_order(d, 0, n, idx.data());
+            auto move = mover(0);
+            parallel_blocks(
+                n, std::max<std::int64_t>(1, kBlockElements * 8 / size),
+                [&](std::int64_t, std::int64_t begin, std::int64_t end) {
+                    for (std::int64_t t = begin; t < end; ++t) {
+                        move(t, idx[static_cast<std::size_t>(t)]);
+                    }
+                },
+                (kSerialElements * 8 + size - 1) / size);
+            return;
+        }
         // Every lane draws from its own place in the stream, so the blocks only split the work;
         // the lanes of a block share their scratch space.
         const std::int64_t per = std::max<std::int64_t>(1, kBlockElements / n);
