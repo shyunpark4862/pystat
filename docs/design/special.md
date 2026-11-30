@@ -113,13 +113,13 @@ function. Functions are added in dependency order; each section is written when 
 
 | Function | Algorithm |
 |---|---|
-| `logistic(x)` | `1 / (1 + e)` for x ≥ 0, `e / (1 + e)` otherwise, with `e = exp(−|x|)` and the numerator selected without a branch |
+| `logistic(x)` | `1 / (1 + e)` for x ≥ 0, `e / (1 + e)` otherwise, with `e = exp(−|x|)` (`exp_inline` up to |x| = 708) and the numerator selected without a branch |
 | `logit(p)` | `log(r_hi) + d` for `r = p / (1 − p) = r_hi (1 + d)`, with `1 − p` exact as a pair and d from the exact residual; near p = 1/2 the logarithm of r_hi keeps its relative accuracy, so no branch is needed; `nan` outside [0, 1] |
 | `softplus(x)` | `x + log1p(exp(−x))` for x > 0, `log1p(exp(x))` otherwise |
 | `log_add_exp(x, y)` | `m + log1p(exp(−|x − y|))` with `m = max(x, y)`; equal infinities return themselves |
 | `log_sub_exp(x, y)` | `x + log(−expm1(y − x))` when `y − x > −log 2`, `x + log1p(−exp(y − x))` otherwise; `−inf` for x = y, `nan` for x < y |
 | `x_log_y(x, y)`, `x_log1p_y(x, y)` | `0` when x = 0 and y is not `nan`, otherwise `x · log(y)` and `x · log1p(y)` |
-| `gcd(a, b)`, `lcm(a, b)` | Integers and `bool`, cast like the operators (section 1). Binary GCD of the absolute values; `lcm = |a / gcd · b|`, `0` when either is 0. Results wrap like integer arithmetic (conventions section 3), so `gcd(INT64_MIN, 0)` is `INT64_MIN` |
+| `gcd(a, b)`, `lcm(a, b)` | Integers and `bool`, cast like the operators (section 1). Stein's binary steps on the absolute values; where they are 4 or more bits apart, or the smaller u is at most 64, one Euclidean step first (the larger modulo u), then a table for u ≤ 64 and a loop of fixed length `bit_width(u)` up to 16 bits; `lcm = |a / gcd · b|`, `0` when either is 0. Results wrap like integer arithmetic (conventions section 3), so `gcd(INT64_MIN, 0)` is `INT64_MIN` |
 
 - Contracts: `log_add_exp` and `log_sub_exp` are guaranteed on the whole plane; where the result
   crosses zero the error is divided by the condition number (process section 5.2).
@@ -402,6 +402,7 @@ function. Functions are added in dependency order; each section is written when 
   fits and all terms positive (fits from 2F1 by `tools/approx.py`). For m < 0 the imaginary-modulus
   transformation (DLMF 19.7.5) `K(m) = K(m′)/√(1 − m)`, `E(m) = √(1 − m) E(m′)`,
   `m′ = −m/(1 − m)`, `1 − m′ = 1/(1 − m)`, with the rounding of `1 − m` applied to first order.
+  Both forms are formed and one is selected, without a branch on the sign of m.
   With `phi`: φ = kπ + r (r formed with
   π in double-double), `F = sin r R_F(cos² r, cos² r + (1 − m) sin² r, 1) + 2k K`, and likewise
   E with R_D and Π with R_J (the float64 duplication of R_J; its principal value for

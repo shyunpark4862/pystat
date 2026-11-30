@@ -739,7 +739,7 @@ namespace {
  * above it the forms K = P(p) - log(p) K(p) / pi and E = P(p) - p log(p) Q(p), whose terms are
  * positive, so that the logarithmic singularity at m = 1 costs no accuracy.
  */
-double complete_unit(double m, double p, bool k) {
+[[gnu::always_inline]] inline double complete_unit(double m, double p, bool k) {
     if (m < 0.875) {
         return k ? detail::piecewise_indexed<kEllipticKDirect>(m)
                  : detail::piecewise_indexed<kEllipticEDirect>(m);
@@ -759,25 +759,28 @@ double complete_unit(double m, double p, bool k) {
  * in [0, 1) and 1 - m' = 1 / (1 - m). The rounding of 1 - m = t + e enters the factor to first
  * order, sqrt(t + e) = sqrt(t) (1 + e / (2t)), so that one reciprocal serves every step.
  */
-double complete_float64(double m, bool k) {
-    if (m >= 0) {
-        return complete_unit(m, 1.0 - m, k);
-    }
+[[gnu::always_inline]] inline double complete_float64(double m, bool k) {
+    // Both forms are formed and one is selected: with random arguments a branch on the sign of m
+    // would be mispredicted often enough to cost more than the transformation.
+    bool negative = m < 0;
     DD t = two_sum(1.0, -m);
     double p = 1.0 / t.hi;
-    // m' = -m p below 1/2, else 1 - p, which rounds less; the log form needs p itself.
-    double v = m > -1.0 ? complete_unit(-m * p, 0.5, k) : complete_unit(1.0 - p, p, k);
+    // m' = -m p below 1/2, else 1 - p, which rounds less; the log form needs p itself. For
+    // m >= 0, t.hi = 1 - m.
+    double mu = !negative ? m : (m > -1.0 ? -m * p : 1.0 - p);
+    double pu = !negative ? t.hi : (m > -1.0 ? 0.5 : p);
+    double v = complete_unit(mu, pu, k);
     double half_e = 0.5 * t.lo * p;
     if (k) {
         double f = v * std::sqrt(p);
-        return std::fma(f, -half_e, f);
+        return negative ? std::fma(f, -half_e, f) : v;
     }
     // E carries the tighter contract: v sqrt(t + e) with one rounding, the square root corrected
     // by its residual t - s^2 (1/s = s p).
     double r = std::sqrt(t.hi);
     double correction = std::fma(-r, r, t.hi) * 0.5 * (r * p) + r * half_e;
     DD f = two_prod(v, r);
-    return f.hi + std::fma(v, correction, f.lo);
+    return negative ? f.hi + std::fma(v, correction, f.lo) : v;
 }
 
 } // namespace

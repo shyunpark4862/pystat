@@ -50,13 +50,17 @@ constexpr auto kSmallGcd = [] {
     return table;
 }();
 
+/** Bit widths apart from which the Euclidean step precedes the binary steps. */
+constexpr int kEuclidGap = 4;
+
 /**
- * gcd(u, v) by one Euclidean step and Stein's binary algorithm. The binary steps shed about one
- * bit of the larger value each, so a small operand against a large one (a scalar such as 12)
- * would take dozens; after v mod u (u the smaller) they take at most bit_width(u) steps. A small
- * u reads the result from a table; up to kFixedGcdWidth bits the steps run that many times
- * without a data-dependent exit (a step on v = 0 leaves both unchanged), so that a fixed small
- * operand costs no mispredicted branch.
+ * gcd(u, v) by Stein's binary algorithm, whose steps shed about one bit of the larger value each:
+ * where the operands are of similar size it needs no division. A small operand against a large
+ * one (a scalar such as 12) would take dozens of steps, so where their widths are kEuclidGap or
+ * more apart, or the smaller u is at most kSmallGcdLimit, one Euclidean step (v mod u) comes
+ * first; then a small u reads the result from a table, and up to kFixedGcdWidth bits the at most
+ * bit_width(u) remaining steps run that many times without a data-dependent exit (a step on
+ * v = 0 leaves both unchanged), so that a fixed small operand costs no mispredicted branch.
  */
 std::uint64_t binary_gcd(std::uint64_t u, std::uint64_t v) {
     if (u == 0) {
@@ -68,28 +72,32 @@ std::uint64_t binary_gcd(std::uint64_t u, std::uint64_t v) {
     if (u > v) {
         std::swap(u, v);
     }
-    v %= u;
-    if (v == 0) {
-        return u;
-    }
-    if (u <= kSmallGcdLimit) {
-        return kSmallGcd[u][v];
+    int width = std::bit_width(u);
+    if (u <= kSmallGcdLimit || std::bit_width(v) - width >= kEuclidGap) {
+        v %= u;
+        if (v == 0) {
+            return u;
+        }
+        if (u <= kSmallGcdLimit) {
+            return kSmallGcd[u][v];
+        }
+        if (width <= kFixedGcdWidth) {
+            int shift = std::countr_zero(u | v);
+            u >>= std::countr_zero(u);
+            for (int i = 0; i < width; ++i) {
+                // countr_zero(0) = 64; the mask keeps the shift defined, and v = 0 stays 0.
+                std::uint64_t t = v >> (static_cast<unsigned>(std::countr_zero(v)) & 63U);
+                std::uint64_t lo = std::min(u, t);
+                std::uint64_t hi = std::max(u, t);
+                bool live = v != 0;
+                u = live ? lo : u;
+                v = live ? hi - lo : 0;
+            }
+            return u << shift;
+        }
     }
     int shift = std::countr_zero(u | v);
-    int steps = std::bit_width(u);
     u >>= std::countr_zero(u);
-    if (steps <= kFixedGcdWidth) {
-        for (int i = 0; i < steps; ++i) {
-            // countr_zero(0) = 64; the mask keeps the shift defined, and v = 0 stays 0.
-            std::uint64_t t = v >> (static_cast<unsigned>(std::countr_zero(v)) & 63U);
-            std::uint64_t lo = std::min(u, t);
-            std::uint64_t hi = std::max(u, t);
-            bool live = v != 0;
-            u = live ? lo : u;
-            v = live ? hi - lo : 0;
-        }
-        return u << shift;
-    }
     do {
         v >>= std::countr_zero(v);
         if (u > v) {
