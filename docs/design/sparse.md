@@ -199,7 +199,7 @@ Sections are written when their group lands.
   so `factor_solve` refines: while the normwise backward error of some column exceeds n ε and
   decreases, it solves for the residual (from a's lower triangle, kept in the factor) and
   corrects x, at most twice.
-- **LU** of a matrix whose pattern is at least 90% symmetric (matched off-diagonal entries) is
+- **LU** of a matrix whose pattern is at least 50% symmetric (matched off-diagonal entries) is
   multifrontal with the default ordering: AMD on a + aᵀ and its supernodes as dense square
   fronts, which gather a's entries and their children's contribution blocks (extend-add),
   eliminate their fully summed columns in panels of 32 and update the rest by triangular solves
@@ -207,7 +207,11 @@ Sections are written when their group lands.
   is the largest in its whole column (threshold 1: partial pivoting; 0.1 lost up to 5 n ε of
   backward error on convection-diffusion grids); a column without one is delayed, with a row, to
   the parent front (Duff and Reid 1983). A root cannot delay, and then the factorization falls
-  back to the column-by-column path.
+  back to the column-by-column path. The 50% bound is measured: on 2-D grids with one-sided
+  convection or random couplings (57% to 80% symmetric) and on random matrices made 67%
+  symmetric, the fronts of a + aᵀ were 4 to 30 times faster than the column-by-column path with
+  COLAMD, whose fill grew faster than the symmetrized pattern's; a triangular pattern (0%) is
+  the opposite case, nine times faster column by column.
 - That path, for other patterns and orderings, is the left-looking Gilbert–Peierls
   factorization: column k solves L x = a[:, q[k]] by a sparse triangular solve on the reach of
   its pattern, and takes the entry of largest magnitude among unpivoted rows as pivot (the

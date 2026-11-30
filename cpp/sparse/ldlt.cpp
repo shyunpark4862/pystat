@@ -39,6 +39,10 @@ namespace {
 
 constexpr double kThreshold = 0.01;
 
+/** Fronts with at most this many pivots are solved on the rows of y in place; larger ones on a
+ * gathered dense block. */
+constexpr std::int64_t kInPlace = 1;
+
 template <class T>
 struct Contribution {
     std::vector<std::int32_t> idx; // the first `delayed` entries are delayed columns
@@ -439,9 +443,36 @@ void solve_typed(const Factor& f, B* y, std::int64_t k) {
     const T* e = data_of<T>(parts.e);
     const T* L = data_of<T>(f.values);
     std::int64_t fronts = parts.npiv.size();
+    // Each front gathers its rows of y into a dense block x (nf x k, row-major), works on it
+    // with contiguous columns of L, and scatters it back. Every entry of y receives the same
+    // operations in the same order as a column-by-column sweep over the sparse rows.
+    std::int64_t widest = 0;
+    for (std::int64_t q = 0; q < fronts; ++q) {
+        widest = std::max(widest, front_ptr[q + 1] - front_ptr[q]);
+    }
+    std::vector<B> x(u(widest * k));
     std::vector<B> acc(u(2 * k));
-    auto row = [&](std::int64_t var) {
-        return y + var * k;
+    auto gather = [&](const std::int32_t* fi, std::int64_t nf) {
+        if (k == 1) {
+            for (std::int64_t i = 0; i < nf; ++i) {
+                x[u(i)] = y[fi[i]];
+            }
+            return;
+        }
+        for (std::int64_t i = 0; i < nf; ++i) {
+            std::copy(y + fi[i] * k, y + (fi[i] + 1) * k, x.data() + i * k);
+        }
+    };
+    auto scatter = [&](const std::int32_t* fi, std::int64_t nf) {
+        if (k == 1) {
+            for (std::int64_t i = 0; i < nf; ++i) {
+                y[fi[i]] = x[u(i)];
+            }
+            return;
+        }
+        for (std::int64_t i = 0; i < nf; ++i) {
+            std::copy(x.data() + i * k, x.data() + (i + 1) * k, y + fi[i] * k);
+        }
     };
     // Forward: L z = b, front by front, column by column.
     std::int64_t pivot = 0;
@@ -451,26 +482,52 @@ void solve_typed(const Factor& f, B* y, std::int64_t k) {
         const std::int32_t* fi = idx + front_ptr[q];
         std::int64_t nf = front_ptr[q + 1] - front_ptr[q], p = npiv[q];
         const T* Lq = L + lptr[q];
+        if (k == 1 && p <= kInPlace) {
+            // A few pivots update the rows in place, without the gathered block.
+            for (std::int64_t c = 0; c < p; ++c) {
+                std::uint8_t size = psize[pivot + c];
+                if (size == 0) {
+                    continue;
+                }
+                std::int64_t cols = size == 2 ? 2 : 1;
+                for (std::int64_t t = 0; t < cols; ++t) {
+                    const T* lc = Lq + (c + t) * nf;
+                    B v0 = y[fi[c + t]];
+                    for (std::int64_t i = c + cols; i < nf; ++i) {
+                        y[fi[i]] -= widen<B>(lc[i]) * v0;
+                    }
+                }
+            }
+            pivot += p;
+            continue;
+        }
+        gather(fi, nf);
         for (std::int64_t c = 0; c < p; ++c) {
             std::uint8_t size = psize[pivot + c];
             if (size == 0) {
                 continue;
             }
             std::int64_t cols = size == 2 ? 2 : 1;
-            for (std::int64_t i = c + cols; i < nf; ++i) {
-                B* yi = row(fi[i]);
-                for (std::int64_t t = 0; t < cols; ++t) {
-                    B v = widen<B>(Lq[i + (c + t) * nf]);
-                    if (v == B{}) {
-                        continue;
+            for (std::int64_t t = 0; t < cols; ++t) {
+                const T* lc = Lq + (c + t) * nf;
+                const B* xc = x.data() + (c + t) * k;
+                if (k == 1) {
+                    B v0 = xc[0];
+                    for (std::int64_t i = c + cols; i < nf; ++i) {
+                        x[u(i)] -= widen<B>(lc[i]) * v0;
                     }
-                    const B* yc = row(fi[c + t]);
-                    for (std::int64_t s = 0; s < k; ++s) {
-                        yi[s] -= v * yc[s];
+                } else {
+                    for (std::int64_t i = c + cols; i < nf; ++i) {
+                        B v = widen<B>(lc[i]);
+                        B* xi = x.data() + i * k;
+                        for (std::int64_t s = 0; s < k; ++s) {
+                            xi[s] -= v * xc[s];
+                        }
                     }
                 }
             }
         }
+        scatter(fi, nf);
         pivot += p;
     }
     // D.
@@ -481,7 +538,7 @@ void solve_typed(const Factor& f, B* y, std::int64_t k) {
             std::uint8_t size = psize[pivot + c];
             if (size == 1) {
                 B dv = widen<B>(d[pivot + c]);
-                B* yc = row(fi[c]);
+                B* yc = y + fi[c] * k;
                 for (std::int64_t s = 0; s < k; ++s) {
                     yc[s] /= dv;
                 }
@@ -489,8 +546,8 @@ void solve_typed(const Factor& f, B* y, std::int64_t k) {
                 B a = widen<B>(d[pivot + c]), b = widen<B>(e[pivot + c]);
                 B cc = widen<B>(d[pivot + c + 1]);
                 B det = a * cc - b * conj_of(b);
-                B* y1 = row(fi[c]);
-                B* y2 = row(fi[c + 1]);
+                B* y1 = y + fi[c] * k;
+                B* y2 = y + fi[c + 1] * k;
                 for (std::int64_t s = 0; s < k; ++s) {
                     B v1 = y1[s], v2 = y2[s];
                     y1[s] = (cc * v1 - conj_of(b) * v2) / det;
@@ -505,6 +562,37 @@ void solve_typed(const Factor& f, B* y, std::int64_t k) {
         const std::int32_t* fi = idx + front_ptr[q];
         std::int64_t nf = front_ptr[q + 1] - front_ptr[q], p = npiv[q];
         const T* Lq = L + lptr[q];
+        if (k == 1 && p <= kInPlace) {
+            // A few pivots read and write the rows in place.
+            for (std::int64_t c = p - 1; c >= 0; --c) {
+                std::uint8_t size = psize[first[u(q)] + c];
+                if (size == 0) {
+                    continue;
+                }
+                std::int64_t cols = size == 2 ? 2 : 1;
+                B sums[2];
+                for (std::int64_t t = 0; t < cols; ++t) {
+                    const T* lc = Lq + (c + t) * nf;
+                    B a0{}, a1{}, a2{}, a3{};
+                    std::int64_t i = c + cols;
+                    for (; i + 4 <= nf; i += 4) {
+                        a0 += widen<B>(conj_of(lc[i])) * y[fi[i]];
+                        a1 += widen<B>(conj_of(lc[i + 1])) * y[fi[i + 1]];
+                        a2 += widen<B>(conj_of(lc[i + 2])) * y[fi[i + 2]];
+                        a3 += widen<B>(conj_of(lc[i + 3])) * y[fi[i + 3]];
+                    }
+                    for (; i < nf; ++i) {
+                        a0 += widen<B>(conj_of(lc[i])) * y[fi[i]];
+                    }
+                    sums[t] = (a0 + a1) + (a2 + a3);
+                }
+                for (std::int64_t t = 0; t < cols; ++t) {
+                    y[fi[c + t]] -= sums[t];
+                }
+            }
+            continue;
+        }
+        gather(fi, nf);
         for (std::int64_t c = p - 1; c >= 0; --c) {
             std::uint8_t size = psize[first[u(q)] + c];
             if (size == 0) {
@@ -512,26 +600,41 @@ void solve_typed(const Factor& f, B* y, std::int64_t k) {
             }
             std::int64_t cols = size == 2 ? 2 : 1;
             for (std::int64_t t = 0; t < cols; ++t) {
+                const T* lc = Lq + (c + t) * nf;
                 B* a = acc.data() + t * k;
+                if (k == 1) {
+                    // A dot product with four partial sums, as the Cholesky solve.
+                    B a0{}, a1{}, a2{}, a3{};
+                    std::int64_t i = c + cols;
+                    for (; i + 4 <= nf; i += 4) {
+                        a0 += widen<B>(conj_of(lc[i])) * x[u(i)];
+                        a1 += widen<B>(conj_of(lc[i + 1])) * x[u(i + 1)];
+                        a2 += widen<B>(conj_of(lc[i + 2])) * x[u(i + 2)];
+                        a3 += widen<B>(conj_of(lc[i + 3])) * x[u(i + 3)];
+                    }
+                    for (; i < nf; ++i) {
+                        a0 += widen<B>(conj_of(lc[i])) * x[u(i)];
+                    }
+                    a[0] = (a0 + a1) + (a2 + a3);
+                    continue;
+                }
                 std::fill(a, a + k, B{});
                 for (std::int64_t i = c + cols; i < nf; ++i) {
-                    B v = widen<B>(conj_of(Lq[i + (c + t) * nf]));
-                    if (v == B{}) {
-                        continue;
-                    }
-                    const B* yi = row(fi[i]);
+                    B v = widen<B>(conj_of(lc[i]));
+                    const B* xi = x.data() + i * k;
                     for (std::int64_t s = 0; s < k; ++s) {
-                        a[s] += v * yi[s];
+                        a[s] += v * xi[s];
                     }
                 }
             }
             for (std::int64_t t = 0; t < cols; ++t) {
-                B* yc = row(fi[c + t]);
+                B* xc = x.data() + (c + t) * k;
                 for (std::int64_t s = 0; s < k; ++s) {
-                    yc[s] -= acc[u(t * k + s)];
+                    xc[s] -= acc[u(t * k + s)];
                 }
             }
         }
+        scatter(fi, p);
     }
 }
 

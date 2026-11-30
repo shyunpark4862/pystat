@@ -568,7 +568,7 @@ void numeric_of_kind(Factor& out, const SparseMatrix& a, const char* function) {
 }
 
 /** The fraction of matched off-diagonal entries from which LU takes the symmetric analysis. */
-constexpr double kSymmetricPattern = 0.9;
+constexpr double kSymmetricPattern = 0.5;
 
 void check_square(const SparseMatrix& a, const char* function) {
     if (a.rows != a.cols) {
@@ -649,7 +649,7 @@ Factor factorize(const SparseMatrix& a, const std::string& kind_name, const std:
     Factor out;
     out.kind = kind;
     out.ordering = ordering != "default" ? ordering : lu ? "colamd" : "amd";
-    // LU of a matrix whose pattern is nearly symmetric is multifrontal on the analysis of
+    // LU of a matrix whose pattern is at least half symmetric is multifrontal on the analysis of
     // a + a^T, ordered by AMD; other patterns are ordered for the column-by-column LU.
     if (kind == FactorKind::Lu && ordering == "default" &&
         pattern_symmetry(a) >= kSymmetricPattern) {
@@ -946,17 +946,37 @@ NDArray refine_ldlt(const Factor& f, const NDArray& b, NDArray x) {
             if constexpr ((is_complex_v<B> || !is_complex_v<T>) &&
                           sizeof(lp::Real<B>) >= sizeof(lp::Real<T>)) {
                 using R = lp::Real<B>;
-                // y = a z from the lower triangle.
-                auto apply = [&](const B* z, B* y) {
+                // y = a z from the lower triangle; with Norm, also the row sums of |a| over both
+                // triangles, accumulated in the same order.
+                std::vector<R> rows(u(n), R{});
+                auto apply = [&]<bool Norm>(const B* z, B* y) {
                     std::fill(y, y + n * k, B{});
                     for (std::int64_t major = 0; major < n; ++major) {
                         for (std::int64_t t = ptr[major]; t < ptr[major + 1]; ++t) {
                             std::int64_t i = s.a_csr ? major : idx[t];
                             std::int64_t j = s.a_csr ? idx[t] : major;
                             if (i < j) {
+                                // The rest of a sorted row is above the diagonal.
+                                if (s.a_csr) {
+                                    break;
+                                }
                                 continue;
                             }
                             B v = widen<B>(av[t]);
+                            if constexpr (Norm) {
+                                R m = static_cast<R>(std::abs(v));
+                                rows[u(i)] += m;
+                                if (i != j) {
+                                    rows[u(j)] += m;
+                                }
+                            }
+                            if (k == 1) {
+                                y[i] += v * z[j];
+                                if (i != j) {
+                                    y[j] += conj_of(v) * z[i];
+                                }
+                                continue;
+                            }
                             for (std::int64_t c = 0; c < k; ++c) {
                                 y[i * k + c] += v * z[j * k + c];
                                 if (i != j) {
@@ -966,30 +986,21 @@ NDArray refine_ldlt(const Factor& f, const NDArray& b, NDArray x) {
                         }
                     }
                 };
-                // ||a||_inf: row sums of |a| over both triangles.
-                std::vector<R> rows(u(n), R{});
-                for (std::int64_t major = 0; major < n; ++major) {
-                    for (std::int64_t t = ptr[major]; t < ptr[major + 1]; ++t) {
-                        std::int64_t i = s.a_csr ? major : idx[t];
-                        std::int64_t j = s.a_csr ? idx[t] : major;
-                        if (i < j) {
-                            continue;
-                        }
-                        R m = static_cast<R>(std::abs(widen<B>(av[t])));
-                        rows[u(i)] += m;
-                        if (i != j) {
-                            rows[u(j)] += m;
-                        }
-                    }
-                }
                 R anorm = 0;
-                for (R r : rows) {
-                    anorm = std::max(anorm, r);
-                }
                 const B* bv = reinterpret_cast<const B*>(bc.data());
                 NDArray r = NDArray::allocate(d, b.shape());
+                // ||a||_inf comes from the first product.
+                bool first = true;
                 auto backward_error = [&](const B* xv, B* rv) {
-                    apply(xv, rv);
+                    if (first) {
+                        apply.template operator()<true>(xv, rv);
+                        for (R m : rows) {
+                            anorm = std::max(anorm, m);
+                        }
+                        first = false;
+                    } else {
+                        apply.template operator()<false>(xv, rv);
+                    }
                     R worst = 0;
                     for (std::int64_t c = 0; c < k; ++c) {
                         R rn = 0, xn = 0, bn = 0;

@@ -2,7 +2,7 @@
 /**
  * @file
  * Multifrontal LU with threshold partial pivoting on the symmetric analysis of a + a^T
- * (docs/design/sparse.md section 7), for matrices whose pattern is nearly symmetric.
+ * (docs/design/sparse.md section 7), for matrices whose pattern is at least half symmetric.
  *
  * Each supernode of the elimination tree of a + a^T is a dense square front: its columns and
  * rows (fully summed) and the rows below them, column-major. The front gathers the entries of a

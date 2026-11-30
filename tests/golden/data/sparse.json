@@ -2900,29 +2900,29 @@
     "float": "0x1.0000000000000p+0"
    },
    {
-    "float": "0x1.18ef2e31a2feap+14"
+    "float": "0x1.18ef2e31a315ap+14"
    }
   ]
  },
  "linalg solve general": {
   "head": [
    {
-    "float": "0x1.4b0bc09d14b30p-2"
+    "float": "0x1.4b0bc09d14b32p-2"
    },
    {
     "float": "0x1.3e1f430c055e3p-3"
    },
    {
-    "float": "0x1.a873576a5477fp-2"
+    "float": "0x1.a873576a5477dp-2"
    },
    {
-    "float": "0x1.943630b70761cp-2"
+    "float": "0x1.943630b70761dp-2"
    },
    {
-    "float": "0x1.4e0f50704ab81p-2"
+    "float": "0x1.4e0f50704ab82p-2"
    },
    {
-    "float": "0x1.f6c417282db13p-2"
+    "float": "0x1.f6c417282db10p-2"
    },
    {
     "float": "0x1.3a2a26708684ep-1"
@@ -2932,7 +2932,7 @@
    }
   ],
   "ndarray": "float64",
-  "sha256": "03489830e764edede752ec1b8c37d90b20d141cd45b2bf821d948588b3cdc96c",
+  "sha256": "e35669ca02bb3ae4b7cb9ed7cf2f55de924ec058e5f0c7479ab31db896765fe4",
   "shape": [
    14400,
    3
@@ -3090,29 +3090,29 @@
     "float": "0x1.0000000000000p+0"
    },
    {
-    "float": "0x1.18ef2e31a2feap+14"
+    "float": "0x1.18ef2e31a315ap+14"
    }
   ]
  },
  "lu solve": {
   "head": [
    {
-    "float": "0x1.4b0bc09d14b30p-2"
+    "float": "0x1.4b0bc09d14b32p-2"
    },
    {
     "float": "0x1.3e1f430c055e3p-3"
    },
    {
-    "float": "0x1.a873576a5477fp-2"
+    "float": "0x1.a873576a5477dp-2"
    },
    {
-    "float": "0x1.943630b70761cp-2"
+    "float": "0x1.943630b70761dp-2"
    },
    {
-    "float": "0x1.4e0f50704ab81p-2"
+    "float": "0x1.4e0f50704ab82p-2"
    },
    {
-    "float": "0x1.f6c417282db13p-2"
+    "float": "0x1.f6c417282db10p-2"
    },
    {
     "float": "0x1.3a2a26708684ep-1"
@@ -3122,7 +3122,7 @@
    }
   ],
   "ndarray": "float64",
-  "sha256": "03489830e764edede752ec1b8c37d90b20d141cd45b2bf821d948588b3cdc96c",
+  "sha256": "e35669ca02bb3ae4b7cb9ed7cf2f55de924ec058e5f0c7479ab31db896765fe4",
   "shape": [
    14400,
    3
@@ -3134,29 +3134,29 @@
     "float": "0x1.2de4d1cfcbbb4p-2"
    },
    {
-    "float": "0x1.217db8d830dccp-3"
+    "float": "0x1.217db8d830dcbp-3"
    },
    {
-    "float": "0x1.9d93c97f37cd9p-2"
+    "float": "0x1.9d93c97f37cd6p-2"
    },
    {
-    "float": "0x1.621fc28987068p-2"
+    "float": "0x1.621fc28987067p-2"
    },
    {
     "float": "0x1.283df55274b96p-2"
    },
    {
-    "float": "0x1.bb181ecb1e52ep-2"
+    "float": "0x1.bb181ecb1e529p-2"
    },
    {
-    "float": "0x1.21d4fc48ecd57p-1"
+    "float": "0x1.21d4fc48ecd56p-1"
    },
    {
-    "float": "0x1.361027d42e7d4p-2"
+    "float": "0x1.361027d42e7d5p-2"
    }
   ],
   "ndarray": "float64",
-  "sha256": "b4b48c80d8fa75e84f0a18c91b7da3a75b60499c48c0707ef6a426ec5601e4f5",
+  "sha256": "72adf9c93e51fc3e5dc4bb856f6eb78bfbd7115a08cf92f170b4de1a8d79d81b",
   "shape": [
    14400,
    3
