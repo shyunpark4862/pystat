@@ -699,6 +699,13 @@ def _factors_agree(ours, theirs):
     return _normwise(_solution(ours, n), _solution(theirs, n), 1e-8)
 
 
+def _qr_factors_agree(ours, theirs):
+    """Least-squares solutions of one right-hand side through each library's QR factor."""
+    m = ours.shape[0]
+    b = np.random.default_rng(41).standard_normal(m)
+    return _normwise(np.asarray(S.factor_solve(ours, own(b))), theirs.solve(b), 1e-8)
+
+
 def _vectors_agree(rtol):
     def compare(ours, theirs):
         return _normwise(_vector(ours), _vector(theirs), rtol)
@@ -777,6 +784,11 @@ def _shared_compares():
     ):
         table[name] = (_iterates_agree, iterates)
     table["iterative_least_squares"] = (_iterates_agree, iterates)
+    for name in ("factorize qr", "factorize qr tall"):
+        table[name] = (
+            _qr_factors_agree,
+            "factor objects of two libraries: compared by the least-squares solution of one b",
+        )
     table["* dense row"] = (
         lambda o, t: close()(o, t.tocsr()),
         "scipy's multiply returns a COO array, compared as CSR",
