@@ -59,9 +59,10 @@ another element. Element `i`'s value therefore depends on the key, the position,
   of `halton`): element `j` gets the key word 0, and elements are ordered by `(key, j)`. The order
   is total, so any sorting algorithm and any thread count give the same result. The keys are
   uniform, so a stable counting sort on the bits after those the items share leaves about one
-  item per bucket, and an insertion pass finishes in expected O(n); from 2¹⁷ items the leading
-  key bits first split the items into parts by the parallel stable partition of base, and each
-  part is ordered on its own. `permutation(x, *, axis=-1, independent=False)` applies one order
+  item per bucket, and an insertion pass finishes in expected O(n); from 2¹⁵ items the leading 8
+  key bits first split the items into parts, each ordered on its own, and from 2¹⁷ items the
+  leading 10 bits do so by the parallel stable partition of base. The items of a single order are
+  moved as their places are found. `permutation(x, *, axis=-1, independent=False)` applies one order
   to the slices along `axis`, or with `independent=True` an order of its own to each line along
   `axis` (line i takes the keys of elements i·n onward, n the length of `axis`).
 - Unweighted choice without replacement of `k` from `n` with `16 k <= n`: Floyd's algorithm. Step
