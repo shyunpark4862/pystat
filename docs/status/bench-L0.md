@@ -29,6 +29,9 @@ CastWarning, and CPython's warning machinery alone costs more than the comparato
 lengths, about three times the memory traffic of Arrow's int32 offsets and int32 output.
 `linalg/eig_tridiagonal` with vectors near 10^3: new arrays are always C-contiguous, so the
 column-major eigenvectors from LAPACK are transposed, while scipy returns them F-ordered.
+`linalg/cholesky complex128` at 1024 to 2048, 1 thread: the recursive factorization is 3 to 9%
+slower than one zpotrf call at 1 thread but 13 to 36% faster at 10 threads, and the bits may
+not depend on the thread count, so one algorithm serves both.
 
 ## Summary
 
