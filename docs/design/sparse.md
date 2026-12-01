@@ -135,8 +135,11 @@ Sections are written when their group lands.
   (select rows, then columns: `a[rows, :][:, cols]`). Lists are not indices
   (`pyst.array(list)`); item assignment is not supported (change values through `a.data`).
 - **Selection** gathers the selected major lines, then maps minor indices through a table of the
-  selected positions: a counting pass marks the stored entries whose minor index is selected, and
-  the filling pass visits only the marked ones, eight marks at a time; a strictly increasing
+  selected positions: a counting pass marks the stored entries whose minor index is selected
+  (over a block's entries in one loop, with a running count whose differences at the line ends
+  give the lines' counts, so that lines of random lengths cost no mispredicted branch), and the
+  filling pass visits only the marked ones, eight marks at a time; selected major lines are
+  copied with their data fetched a few lines ahead; a strictly increasing
   selection keeps the order of each line, any other is sorted per line. Selecting on the minor axis of a CSC matrix works on its CSR transpose.
 - `pyst.concat(matrices, axis=)` stacks sparse matrices only (all of them sparse), `pyst.linalg.kron(a,
   b)` and `pyst.linalg.block_diag(matrices)` take sparse operands only; the result has the format

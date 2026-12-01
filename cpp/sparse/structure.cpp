@@ -67,27 +67,58 @@ SparseMatrix build(std::int64_t rows, std::int64_t cols, bool csr, DType d,
     return out;
 }
 
-/** The lines of a in the order of `which` (all lines when empty). */
+/** The lines of a in the order of `which`. */
 SparseMatrix select_major(const SparseMatrix& a, const std::vector<std::int64_t>& which) {
     auto lines = static_cast<std::int64_t>(which.size());
     const std::int64_t* p = a.ptr();
+    // The selected lines lie anywhere in a, so both passes fetch the line kAhead places ahead:
+    // the count pass its pointers, the copy pass its indices and values.
+    constexpr std::int64_t kAhead = 8;
     std::vector<std::int64_t> counts(static_cast<std::size_t>(lines + 1), 0);
+    std::vector<std::int64_t> from(static_cast<std::size_t>(lines));
     for (std::int64_t r = 0; r < lines; ++r) {
+        if (r + kAhead < lines) {
+            __builtin_prefetch(p + which[static_cast<std::size_t>(r + kAhead)]);
+        }
         std::int64_t i = which[static_cast<std::size_t>(r)];
+        from[static_cast<std::size_t>(r)] = p[i];
         counts[static_cast<std::size_t>(r + 1)] = p[i + 1] - p[i];
     }
-    std::int64_t item = a.data.itemsize();
+    std::partial_sum(counts.begin(), counts.end(), counts.begin());
     std::int64_t rows = a.csr ? lines : a.rows;
     std::int64_t cols = a.csr ? a.cols : lines;
-    return build(rows, cols, a.csr, a.dtype(), counts, a.nnz(),
-                 [&](SparseMatrix& out, std::int64_t r, std::int64_t q) {
-                     std::int64_t i = which[static_cast<std::size_t>(r)];
-                     std::int64_t n = p[i + 1] - p[i];
-                     std::memcpy(idx_of(out) + q, a.idx() + p[i],
-                                 static_cast<std::size_t>(n) * sizeof(std::int32_t));
-                     std::memcpy(out.data.data() + q * item, a.data.data() + p[i] * item,
-                                 static_cast<std::size_t>(n * item));
-                 });
+    SparseMatrix out = allocate(rows, cols, a.csr, a.dtype(), counts.back());
+    std::copy(counts.begin(), counts.end(), ptr_of(out));
+    std::int32_t* oi = idx_of(out);
+    with_item_word(a.data.itemsize(), [&]<class V>() {
+        const V* src = reinterpret_cast<const V*>(a.data.data());
+        const std::int32_t* ix = a.idx();
+        V* od = reinterpret_cast<V*>(out.data.data());
+        const std::int64_t* start = from.data();
+        const std::int64_t* q = counts.data();
+        auto block = [&](std::int64_t lo, std::int64_t hi) {
+            for (std::int64_t r = lo; r < hi; ++r) {
+                if (r + kAhead < hi) {
+                    std::int64_t s = start[r + kAhead];
+                    __builtin_prefetch(ix + s);
+                    __builtin_prefetch(src + s);
+                    __builtin_prefetch(src + s + (q[r + kAhead + 1] - q[r + kAhead]) - 1);
+                }
+                std::int64_t s = start[r], n = q[r + 1] - q[r];
+                std::copy(ix + s, ix + s + n, oi + q[r]);
+                std::copy(src + s, src + s + n, od + q[r]);
+            }
+        };
+        std::int64_t total = counts.back() + lines;
+        if (total < kSerialElements) {
+            block(0, lines);
+            return;
+        }
+        std::int64_t per = std::max<std::int64_t>(1, kBlockElements * lines / total);
+        parallel_for((lines + per - 1) / per,
+                     [&](std::int64_t b) { block(b * per, std::min(lines, (b + 1) * per)); });
+    });
+    return out;
 }
 
 /** Sort the n entries of a line by their distinct indices, moving the values along: insertion
@@ -161,23 +192,53 @@ SparseMatrix select_minor(const SparseMatrix& a, const std::vector<std::int64_t>
     auto marks = workspace<std::uint8_t, kSparseSlots + 4>(nnz + 8);
     std::uint8_t* selected = marks;
     std::vector<std::int64_t> counts(static_cast<std::size_t>(a.major() + 1), 0);
-    parallel_lines(a.major(), a.nnz(), [&](std::int64_t i) {
-        std::int64_t c = 0;
+    // Both passes run over blocks of consecutive lines; the blocks depend on the data only.
+    std::int64_t lines = a.major();
+    auto in_blocks = [&](auto&& block) {
+        std::int64_t total = nnz + lines;
+        if (total < kSerialElements) {
+            block(0, lines);
+            return;
+        }
+        std::int64_t per = std::max<std::int64_t>(1, kBlockElements * lines / total);
+        parallel_for((lines + per - 1) / per,
+                     [&](std::int64_t b) { block(b * per, std::min(lines, (b + 1) * per)); });
+    };
+    // The count pass runs over a block's entries in one loop, without a branch at the end of
+    // each line (lines of random lengths would mispredict it): it keeps a running count per
+    // entry, and each line's count is the difference at its ends. The running counts wrap in 32
+    // bits, which leaves the differences exact: a line holds each minor index once, so it counts
+    // at most `count` < 2^31 selections.
+    auto running = workspace<std::uint32_t, kSparseSlots + 5>(nnz);
+    in_blocks([&](std::int64_t lo, std::int64_t hi) {
+        // Locals, so that the stores of the marks (bytes, which may alias anything) do not make
+        // the loop reload them.
         const std::int32_t* first = start.data();
+        const std::int32_t* index = ix;
         std::uint8_t* mark = selected;
-        std::int64_t t_end = p[i + 1];
-        for (std::int64_t t = p[i]; t < t_end; ++t) {
+        std::uint32_t* sum = running;
+        const bool ahead = far;
+        std::uint32_t c = 0;
+        std::int64_t t0 = p[lo], t_end = p[hi];
+        for (std::int64_t t = t0; t < t_end; ++t) {
             // The lookups are random: beyond the core's cache, fetch the one a few entries
             // ahead.
-            if (far && t + kAhead < nnz) {
-                __builtin_prefetch(first + ix[t + kAhead]);
+            if (ahead && t + kAhead < nnz) {
+                __builtin_prefetch(first + index[t + kAhead]);
             }
-            std::int32_t j = ix[t];
+            std::int32_t j = index[t];
             std::int32_t times = first[j + 1] - first[j];
-            c += times;
+            c += static_cast<std::uint32_t>(times);
             mark[t] = times > 0 ? 1 : 0;
+            sum[t] = c;
         }
-        counts[static_cast<std::size_t>(i + 1)] = c;
+        std::uint32_t before = 0;
+        for (std::int64_t i = lo; i < hi; ++i) {
+            std::int64_t e = p[i + 1];
+            std::uint32_t after = e > t0 ? sum[e - 1] : 0;
+            counts[static_cast<std::size_t>(i + 1)] = after - before;
+            before = after;
+        }
     });
     std::partial_sum(counts.begin(), counts.end(), counts.begin());
     SparseMatrix out = allocate(rows, cols, a.csr, a.dtype(), counts.back());
@@ -228,15 +289,7 @@ SparseMatrix select_minor(const SparseMatrix& a, const std::vector<std::int64_t>
                 }
             }
         };
-        std::int64_t lines = a.major();
-        std::int64_t total = nnz + lines;
-        if (total < kSerialElements) {
-            block(0, lines);
-            return;
-        }
-        std::int64_t per = std::max<std::int64_t>(1, kBlockElements * lines / total);
-        parallel_for((lines + per - 1) / per,
-                     [&](std::int64_t b) { block(b * per, std::min(lines, (b + 1) * per)); });
+        in_blocks(block);
     });
     return out;
 }
