@@ -2,7 +2,8 @@
 /**
  * @file
  * sin, cos, sinh, cosh and tanh of complex<double> in NEON lanes, two elements per register, from
- * the float64 kernels sincos_lanes and sinh_cosh_lanes of real_math.hpp.
+ * the float64 kernels sincos_lanes and sinh_cosh_lanes of real_math.hpp; complex<float> takes the
+ * same lanes on its parts widened to double and rounds each part of the result once.
  *
  * sin(x + iy) = sin x cosh y + i cos x sinh y, cos(x + iy) = cos x cosh y - i sin x sinh y,
  * sinh(x + iy) = sinh x cos y + i cosh x sin y and cosh(x + iy) = cosh x cos y + i sinh x sin y,
@@ -130,6 +131,46 @@ bool fast_block(const std::complex<double>* x, std::complex<double>* out, std::i
     for (; i < n; ++i) {
         out[i] = fast<K>(x[i]);
         found = found || rare<K>(x[i]);
+    }
+    return found;
+}
+
+/**
+ * The function K of complex<float> elements on the fast path: the float64 lanes on the widened
+ * parts, each rounded once to float.
+ */
+template <Kind K>
+std::complex<float> fast_float(std::complex<float> v) {
+    const std::complex<double> r =
+        fast<K>({static_cast<double>(v.real()), static_cast<double>(v.imag())});
+    return {static_cast<float>(r.real()), static_cast<float>(r.imag())};
+}
+
+/** Whether one complex<float> element needs the scalar function. */
+template <Kind K>
+bool rare_float(std::complex<float> v) {
+    return rare<K>({static_cast<double>(v.real()), static_cast<double>(v.imag())});
+}
+
+/** out[i] = fast_float(x[i]) over n elements, two at a time; whether some element is rare. */
+template <Kind K>
+bool fast_block_float(const std::complex<float>* x, std::complex<float>* out, std::int64_t n) {
+    const float* in = reinterpret_cast<const float*>(x);
+    float* o = reinterpret_cast<float*>(out);
+    uint64x2_t any = vdupq_n_u64(0);
+    std::int64_t i = 0;
+    for (; i + 2 <= n; i += 2) {
+        const float32x2x2_t v = vld2_f32(in + 2 * i);
+        const F2 re = vcvt_f64_f32(v.val[0]);
+        const F2 im = vcvt_f64_f32(v.val[1]);
+        any = vorrq_u64(any, rare_lanes<K>(re, im));
+        const Lanes r = lanes<K>(re, im);
+        vst2_f32(o + 2 * i, (float32x2x2_t{vcvt_f32_f64(r.re), vcvt_f32_f64(r.im)}));
+    }
+    bool found = vmaxvq_u32(vreinterpretq_u32_u64(any)) != 0;
+    for (; i < n; ++i) {
+        out[i] = fast_float<K>(x[i]);
+        found = found || rare_float<K>(x[i]);
     }
     return found;
 }
