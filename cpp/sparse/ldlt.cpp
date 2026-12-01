@@ -567,11 +567,25 @@ double ldlt_residual(const Factor& f, const NDArray& b, const NDArray& x, NDArra
                         }
                     },
                     serial);
-                // The maxima of |x| and |b| by column, in one pass each.
+                // The maxima of |x| and |b| by column, in one pass over the rows.
                 std::vector<Re> xmax(u(k), Re{}), bmax(u(k), Re{});
-                for (std::int64_t i = 0; i < n * k; ++i) {
-                    xmax[u(i % k)] = std::max(xmax[u(i % k)], static_cast<Re>(std::abs(xv[i])));
-                    bmax[u(i % k)] = std::max(bmax[u(i % k)], static_cast<Re>(std::abs(bv[i])));
+                if (k == 1) {
+                    Re xm = 0, bm = 0;
+                    for (std::int64_t i = 0; i < n; ++i) {
+                        xm = std::max(xm, static_cast<Re>(std::abs(xv[i])));
+                        bm = std::max(bm, static_cast<Re>(std::abs(bv[i])));
+                    }
+                    xmax[0] = xm;
+                    bmax[0] = bm;
+                } else {
+                    for (std::int64_t i = 0; i < n; ++i) {
+                        for (std::int64_t c = 0; c < k; ++c) {
+                            xmax[u(c)] =
+                                std::max(xmax[u(c)], static_cast<Re>(std::abs(xv[i * k + c])));
+                            bmax[u(c)] =
+                                std::max(bmax[u(c)], static_cast<Re>(std::abs(bv[i * k + c])));
+                        }
+                    }
                 }
                 Re anorm = static_cast<Re>(parts.a_norm);
                 for (std::int64_t c = 0; c < k; ++c) {
