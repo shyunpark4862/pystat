@@ -10,6 +10,8 @@
 #include <cmath>
 #include <complex>
 #include <limits>
+#include <memory>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -45,9 +47,12 @@ Shape batch_of_vector(const NDArray& a) {
     return Shape(a.shape().begin(), a.shape().end() - 1);
 }
 
+/** c = a b for n x n row-major matrices with leading dimensions lda, ldb and ldc. */
 template <class T>
-void gemm_plain(std::int64_t n, const T* a, const T* b, T* c) {
-    blas::gemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, n, n, n, T(1), a, n, b, n, T(0), c, n);
+void gemm_plain(std::int64_t n, const T* a, std::int64_t lda, const T* b, std::int64_t ldb, T* c,
+                std::int64_t ldc) {
+    blas::gemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, n, n, n, T(1), a, lda, b, ldb, T(0), c,
+               ldc);
 }
 
 /** |re| + |im| (|x| for real), LAPACK's cabs1 for pivot comparisons. */
@@ -888,55 +893,84 @@ NDArray matrix_power(const NDArray& a_in, std::int64_t power, Conditioning& cond
         // No products: gemm does not take empty operands.
         return out;
     }
-    visit_float(d, [&]<class T>() {
-        for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
-            // Three buffers for the squares (one may hold the product so far) and two for the
-            // products, besides the output.
-            auto scratch = workspace<T, kTridiagonalSlot>(5 * n * n);
-            T* squares[3] = {scratch, scratch + n * n, scratch + 2 * n * n};
-            T* products[2] = {scratch + 3 * n * n, scratch + 4 * n * n};
-            for (std::int64_t t = lo; t < hi; ++t) {
-                // Repeated squaring: a^e from the binary digits of e, low to high. The current
-                // square lives in the input or in `squares`, the product so far in the input,
-                // `squares` or `products`; the last product (or the last square, for a power of
-                // two) is written into the output, so that no result is copied.
-                T* o = at<T>(out) + t * n * n;
-                const T* square = at<T>(base) + t * n * n;
-                const T* result = nullptr;
-                int next_product = 0;
-                for (std::uint64_t k = e; k > 0; k >>= 1) {
-                    if ((k & 1) != 0) {
-                        if (result == nullptr) {
-                            result = square;
-                        } else {
-                            T* to = k == 1 ? o : products[next_product];
-                            next_product ^= 1;
-                            gemm_plain<T>(n, result, square, to);
-                            result = to;
-                        }
-                    }
-                    if (k > 1) {
-                        bool last = k == 2 && result == nullptr;
-                        T* to = o;
-                        if (!last) {
-                            // A square buffer that holds neither the square nor the product.
-                            int free = 0;
-                            while (squares[free] == square || squares[free] == result) {
-                                ++free;
-                            }
-                            to = squares[free];
-                        }
-                        gemm_plain<T>(n, square, square, to);
-                        square = to;
-                    }
+    // Repeated squaring: a^e from the binary digits of e, low to high. The current square lives
+    // in the input or in a scratch buffer, the product so far in the input or a scratch buffer;
+    // the last product (or the last square, for a power of two) is written into the output, so
+    // that no result is copied. A dry run counts the scratch buffers e needs (at most five).
+    // `step(dry, mul)` walks the digits and calls mul(x, y, to) for every product, where x, y
+    // and to are buffer indices: -1 the input, -2 the output, 0 and up the scratch buffers.
+    auto step = [&](auto&& mul) {
+        int square = -1;
+        int result = -3;
+        int used = 0;
+        auto take = [&](int busy0, int busy1) {
+            int b = 0;
+            while (b == busy0 || b == busy1) {
+                ++b;
+            }
+            used = std::max(used, b + 1);
+            return b;
+        };
+        for (std::uint64_t k = e; k > 0; k >>= 1) {
+            if ((k & 1) != 0) {
+                if (result == -3) {
+                    result = square;
+                } else {
+                    int to = k == 1 ? -2 : take(square, result);
+                    mul(result, square, to);
+                    result = to;
                 }
-                if (result == nullptr) {
+            }
+            if (k > 1) {
+                int to = k == 2 && result == -3 ? -2 : take(square, result);
+                mul(square, square, to);
+                square = to;
+            }
+        }
+        return std::pair{result, used};
+    };
+    int buffers = step([](int, int, int) {}).second;
+    visit_float(d, [&]<class T>() {
+        // Scratch columns are padded (padded_ld): gemm is up to 13% faster so at order 1024.
+        std::int64_t ld = padded_ld<T>(n, true);
+        std::int64_t size = ld * n * buffers;
+        for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
+            // Buffers beyond the workspace cap are allocated for the call without being cleared.
+            bool large = size * static_cast<std::int64_t>(sizeof(T)) >
+                         static_cast<std::int64_t>(kWorkspaceCap);
+            std::unique_ptr<T[]> own;
+            std::optional<Workspace<T, kTridiagonalSlot>> scratch;
+            T* base_ptr = nullptr;
+            if (large) {
+                own = std::make_unique_for_overwrite<T[]>(static_cast<std::size_t>(size));
+                base_ptr = own.get();
+            } else {
+                scratch.emplace(std::max<std::int64_t>(size, 1));
+                base_ptr = scratch->data();
+            }
+            for (std::int64_t t = lo; t < hi; ++t) {
+                T* o = at<T>(out) + t * n * n;
+                const T* in = at<T>(base) + t * n * n;
+                auto ptr = [&](int b) -> T* {
+                    return b == -1 ? const_cast<T*>(in) : b == -2 ? o : base_ptr + b * ld * n;
+                };
+                auto stride = [&](int b) {
+                    return b < 0 ? n : ld;
+                };
+                int result =
+                    step([&](int x, int y, int to) {
+                        gemm_plain<T>(n, ptr(x), stride(x), ptr(y), stride(y), ptr(to), stride(to));
+                    }).first;
+                if (result == -3) {
                     std::fill(o, o + n * n, T(0));
                     for (std::int64_t i = 0; i < n; ++i) {
                         o[i * n + i] = T(1);
                     }
-                } else if (result != o) {
-                    std::copy(result, result + n * n, o);
+                } else if (result != -2) {
+                    const T* r = ptr(result);
+                    for (std::int64_t i = 0; i < n; ++i) {
+                        std::copy(r + i * stride(result), r + i * stride(result) + n, o + i * n);
+                    }
                 }
             }
         });
