@@ -5,8 +5,18 @@ A case's outputs are checked before it is measured (docs/process.md 5.4, rule 7)
 the output of pystat and that of one comparator and returns None when they agree, or a short
 description of the difference. `close()` is the default; `same_shape_and_dtype` serves cases whose
 values cannot agree, such as random sampling.
+
+Each size is timed on several independently drawn inputs, cycled call by call (rule 4), so that
+the branch predictor cannot learn one fixed input of a small size. A setup draws its random data
+from `rng(seed)`, which gives variant 0 the stream of `seed` itself and variant k > 0 an
+independent stream of the same distribution; shapes and work stay the same. `inputs()` builds
+the variants of one size: `VARIANTS` of them, or `Case.variants` when the case sets fewer, and
+one when the setup draws nothing from `rng` (the variants would be equal) or when one input holds
+more than `VARIANT_BYTES`: such data is far beyond what a predictor can learn, and the cycled
+copies would not fit in the L2 cache (16 MiB) that holds a single input of that size.
 """
 
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -140,13 +150,58 @@ def same_shape_and_dtype(ours, theirs) -> str | None:
 
 DEFAULT_COMPARE = close()
 
+VARIANTS = 8
+VARIANT_BYTES = 1 << 20
+
+_variant = 0
+_drawn = False
+
+
+def rng(seed: int):
+    """The NumPy generator a case's setup draws its data from: the stream of `seed` for variant 0
+    and an independent stream for each later variant of the input."""
+    import numpy as np
+
+    global _drawn
+    _drawn = True
+    return np.random.default_rng(seed if _variant == 0 else [seed, _variant])
+
+
+def footprint(value) -> int:
+    """An estimate of the bytes held by an input: its arrays, sparse matrices, frames, strings,
+    and the containers and objects that hold them."""
+    nbytes = getattr(value, "nbytes", None)
+    if isinstance(nbytes, int):
+        return nbytes
+    if callable(getattr(value, "estimated_size", None)):
+        return int(value.estimated_size())
+    if _is_sparse(value):
+        return sum(footprint(getattr(value, k)) for k in ("data", "indices", "indptr"))
+    dtype = getattr(value, "dtype", None)
+    if isinstance(getattr(value, "size", None), int) and hasattr(dtype, "itemsize"):
+        return value.size * dtype.itemsize
+    if isinstance(value, (str, bytes)):
+        return len(value)
+    if isinstance(value, dict):
+        return sum(footprint(v) for v in value.values())
+    if isinstance(value, (list, tuple)):
+        # Long lists of Python objects are estimated from their first elements.
+        head = value[:64]
+        total = sum(footprint(v) + 8 for v in head)
+        return total * len(value) // max(1, len(head))
+    if hasattr(value, "__dict__") and not isinstance(value, type):
+        return sum(footprint(v) for v in vars(value).values() if not callable(v))
+    return sys.getsizeof(value)
+
 
 @dataclass
 class Case:
     """One benchmarked function over a sweep of input sizes.
 
     `setup(size)` builds the input outside the timed region; it is deterministic, so that every
-    implementation can be given a fresh copy of the same input. Each implementation is a factory
+    implementation can be given a fresh copy of the same input. Its random data comes from
+    `rng(seed)`, which makes the variants of the input that the timing cycles through (see the
+    module docstring). Each implementation is a factory
     that takes that input and returns a zero-argument callable to time. The key ``"pystat"`` is
     the implementation under test; every other key is a comparator and needs a one-line reason in
     `reasons` saying why it is the right comparison.
@@ -154,6 +209,9 @@ class Case:
     `compare` checks pystat's output against each comparator's (see the module docstring); None
     means the outputs are not compared. Any `compare` other than the default needs a one-line
     `compare_reason`.
+
+    `variants` lowers the number of input variants, to 1 for data that must not vary (a fixed
+    matrix with a known answer); it needs a one-line `variants_reason`.
     """
 
     name: str
@@ -163,6 +221,8 @@ class Case:
     reasons: dict[str, str] = field(default_factory=dict)
     compare: Compare | None = DEFAULT_COMPARE
     compare_reason: str = ""
+    variants: int = VARIANTS
+    variants_reason: str = ""
 
     def __post_init__(self) -> None:
         if "pystat" not in self.impls:
@@ -172,6 +232,28 @@ class Case:
             raise ValueError(f"case {self.name!r}: give a reason for comparators {missing}")
         if self.compare is not DEFAULT_COMPARE and not self.compare_reason:
             raise ValueError(f"case {self.name!r}: give a compare_reason for its compare")
+        if not 1 <= self.variants <= VARIANTS:
+            raise ValueError(f"case {self.name!r}: variants must be from 1 to {VARIANTS}")
+        if self.variants != VARIANTS and not self.variants_reason:
+            raise ValueError(f"case {self.name!r}: give a variants_reason for its variants")
+
+    def input(self, size: int, variant: int = 0) -> object:
+        """The input of one size; `variant` selects the stream of `rng`."""
+        global _variant
+        _variant = variant
+        try:
+            return self.setup(size)
+        finally:
+            _variant = 0
+
+    def inputs(self, size: int) -> list:
+        """The variants of the input of one size that the timing cycles through."""
+        global _drawn
+        _drawn = False
+        first = self.input(size)
+        if not _drawn or self.variants == 1 or footprint(first) > VARIANT_BYTES:
+            return [first]
+        return [first] + [self.input(size, k) for k in range(1, self.variants)]
 
 
 def threads() -> int:

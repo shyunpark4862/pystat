@@ -1,11 +1,14 @@
 # SPDX-License-Identifier: MIT
-"""The output comparison of benchmark cases (docs/process.md 5.4, rule 7)."""
+"""The output comparison of benchmark cases (docs/process.md 5.4, rule 7) and the input variants
+the timing cycles through (rule 4)."""
 
+import benchkit
 import numpy as np
 import pytest
 import scipy.sparse as sp
 from benchkit import Case, close, same_shape_and_dtype
 
+import bench
 import pystat
 
 compare = close()
@@ -49,3 +52,47 @@ def test_case_needs_a_reason_for_another_compare():
     with pytest.raises(ValueError, match="compare_reason"):
         Case(**kwargs, compare=None)
     Case(**kwargs, compare=same_shape_and_dtype, compare_reason="random draws")
+
+
+def _drawing_case(variants=benchkit.VARIANTS, reason=""):
+    def setup(n):
+        return benchkit.rng(5).uniform(0.0, 1.0, n)
+
+    impls = {"pystat": lambda d: lambda: d}
+    return Case(
+        name="x", sizes=[8], setup=setup, impls=impls, variants=variants, variants_reason=reason
+    )
+
+
+def test_inputs_are_independent_draws_of_one_shape():
+    inputs = _drawing_case().inputs(8)
+    assert len(inputs) == benchkit.VARIANTS
+    assert np.array_equal(inputs[0], np.random.default_rng(5).uniform(0.0, 1.0, 8))
+    assert all(v.shape == (8,) for v in inputs)
+    assert len({v.tobytes() for v in inputs}) == len(inputs)
+    assert np.array_equal(_drawing_case().input(8, 3), inputs[3])
+
+
+def test_inputs_fall_to_one_variant():
+    assert len(_drawing_case(1, "a fixed matrix with a known answer").inputs(8)) == 1
+    assert len(_drawing_case().inputs(benchkit.VARIANT_BYTES // 8 + 1)) == 1
+    fixed = Case(name="x", sizes=[8], setup=np.arange, impls={"pystat": lambda d: lambda: d})
+    assert len(fixed.inputs(8)) == 1
+    with pytest.raises(ValueError, match="variants_reason"):
+        _drawing_case(2)
+
+
+def test_timing_cycles_through_the_variants():
+    seen = []
+    functions = [lambda k=k: seen.append(k) for k in range(3)]
+    best, median = bench.time_callable(functions, rounds=2)
+    assert 0 < best <= median
+    assert len(seen) % 3 == 0
+    assert seen[:12] == [0, 1, 2] * 4
+
+
+def test_case_files_draw_their_data_from_benchkit():
+    for path in bench.CASES.glob("*.py"):
+        lines = [line for line in path.read_text().splitlines() if "default_rng(" in line]
+        # A comparator's own generator is state of the implementation, not input data.
+        assert all('"numpy_pcg64"' in line for line in lines), path.name

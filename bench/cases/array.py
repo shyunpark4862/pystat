@@ -13,7 +13,7 @@ import cmath
 import math
 
 import numpy as np
-from benchkit import Case, close, own, threads
+from benchkit import Case, close, own, rng, threads
 
 import pystat as pyst
 
@@ -43,7 +43,7 @@ def _bind(function, *args, **kwargs):
 
 
 def _rng():
-    return np.random.default_rng(20261129)
+    return rng(20261129)
 
 
 def _side(n):

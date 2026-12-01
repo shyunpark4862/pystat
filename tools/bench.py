@@ -9,16 +9,20 @@ Results go to ``build/bench/<module>.json``, or to ``--out`` when one module is 
 is no ``--jobs``: cases run one at a time, since parallel runs would disturb the timings.
 
 Every case runs in a fresh process under two conditions: 1 thread and the default thread count
-(10), with the comparators' threads set to the same value. For each comparator the geometric mean
+(10), with the comparators' threads set to the same value. Each size is timed on the variants of
+its input that tools/benchkit.py draws (up to 8 independently drawn data sets of the same shape),
+cycled call by call and identical for every implementation, so that the branch predictor cannot
+learn one input. For each comparator the geometric mean
 of time(comparator) / time(pystat) over the size sweep must be at least 1.0 in both conditions.
 ``--compare`` also fails when pystat is more than 10% slower than the stored baseline;
 ``--promote`` stores the run as the new baseline. Only one benchmark may run at a time.
 
 ``--check-results`` measures nothing: it runs every case once at its smallest size and once at its
 middle size, in this process, and compares pystat's output with each comparator's by the case's
-`compare` (tools/benchkit.py). It exits with 1 and lists the mismatches when any output differs
-or an implementation raises. Each implementation gets its own fresh input from the case's setup,
-so in-place work on one side cannot change the input of the other.
+`compare` (tools/benchkit.py), on input variant 0 and, at the smallest size, also on variant 1.
+It exits with 1 and lists the mismatches when any output differs or an implementation raises.
+Each implementation gets its own fresh input from the case's setup, so in-place work on one side
+cannot change the input of the other.
 
 The table of shortfalls in docs/status/ is written from the baselines by tools/bench_table.py.
 """
@@ -62,23 +66,36 @@ def load_cases(module: str) -> list:
     return loaded.cases()
 
 
-def time_callable(function, rounds: int) -> tuple[float, float]:
-    function()
-    number = 1
-    while True:
+def _cycle(functions: list, passes: int) -> float:
+    """Seconds for `passes` passes over `functions`, one call of each per pass."""
+    if len(functions) == 1:
+        function = functions[0]
         start = time.perf_counter()
-        for _ in range(number):
+        for _ in range(passes):
             function()
-        elapsed = time.perf_counter() - start
+        return time.perf_counter() - start
+    start = time.perf_counter()
+    for _ in range(passes):
+        for function in functions:
+            function()
+    return time.perf_counter() - start
+
+
+def time_callable(functions: list, rounds: int) -> tuple[float, float]:
+    """The minimum and median over `rounds` of the seconds per call, where consecutive calls
+    cycle through `functions` (the variants of one input) and each round makes enough passes to
+    last at least MIN_SECONDS."""
+    _cycle(functions, 1)
+    passes = 1
+    while True:
+        elapsed = _cycle(functions, passes)
         if elapsed >= MIN_SECONDS:
             break
-        number *= 2 if elapsed == 0 else max(2, int(MIN_SECONDS / elapsed * 1.2))
-    samples = [elapsed / number]
+        passes *= 2 if elapsed == 0 else max(2, int(MIN_SECONDS / elapsed * 1.2))
+    calls = passes * len(functions)
+    samples = [elapsed / calls]
     for _ in range(rounds - 1):
-        start = time.perf_counter()
-        for _ in range(number):
-            function()
-        samples.append((time.perf_counter() - start) / number)
+        samples.append(_cycle(functions, passes) / calls)
     return min(samples), statistics.median(samples)
 
 
@@ -91,10 +108,12 @@ def worker(module: str, name: str, rounds: int | str) -> int:
         return 0
     rows = []
     for size in case.sizes:
-        data = case.setup(size)
+        inputs = case.inputs(size)
         for impl, factory in case.impls.items():
-            best, median = time_callable(factory(data), rounds)
-            rows.append({"size": size, "impl": impl, "min": best, "median": median})
+            best, median = time_callable([factory(data) for data in inputs], rounds)
+            rows.append(
+                {"size": size, "impl": impl, "variants": len(inputs), "min": best, "median": median}
+            )
     json.dump(rows, sys.stdout)
     return 0
 
@@ -119,15 +138,20 @@ def check_case(case) -> list[str]:
     if case.compare is None:
         return []
     problems = []
-    for size in check_sizes(case):
+    sizes = check_sizes(case)
+    runs = [(size, 0) for size in sizes]
+    if case.variants > 1:
+        runs.insert(1, (sizes[0], 1))
+    for size, variant in runs:
+        where = f"size {size}" + (f" variant {variant}" if variant else "")
         outputs = {}
         for impl, factory in case.impls.items():
             try:
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
-                    outputs[impl] = factory(case.setup(size))()
+                    outputs[impl] = factory(case.input(size, variant))()
             except Exception as error:
-                problems.append(f"size {size}: {impl} raised {type(error).__name__}: {error}")
+                problems.append(f"{where}: {impl} raised {type(error).__name__}: {error}")
         if "pystat" not in outputs:
             continue
         for impl, output in outputs.items():
@@ -138,7 +162,7 @@ def check_case(case) -> list[str]:
             except Exception as error:
                 problem = f"compare raised {type(error).__name__}: {error}"
             if problem is not None:
-                problems.append(f"size {size}: against {impl}: {problem}")
+                problems.append(f"{where}: against {impl}: {problem}")
     return problems
 
 

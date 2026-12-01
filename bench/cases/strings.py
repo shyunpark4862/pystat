@@ -11,7 +11,7 @@ import numpy as np
 import polars as pl
 import pyarrow as pa
 import pyarrow.compute as pc
-from benchkit import Case, close, same_shape_and_dtype
+from benchkit import Case, close, rng, same_shape_and_dtype
 
 import pystat as pyst
 
@@ -37,7 +37,7 @@ _WORDS = (
 
 
 def _rng(seed):
-    return np.random.default_rng(seed)
+    return rng(seed)
 
 
 def _arrow_texts(n, seed=1, words=(1, 6)):

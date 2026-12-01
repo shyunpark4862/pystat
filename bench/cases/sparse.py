@@ -22,7 +22,7 @@ import pathlib
 import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.linalg as spl
-from benchkit import Case, close, own, same_shape_and_dtype
+from benchkit import Case, close, own, rng, same_shape_and_dtype
 
 import pystat as pyst
 
@@ -72,7 +72,7 @@ def _to_pystat(a):
 
 
 def _random(n, seed=23, per_row=10):
-    g = np.random.default_rng(seed)
+    g = rng(seed)
     rows = np.repeat(np.arange(n), per_row)
     cols = g.integers(0, n, n * per_row)
     values = g.standard_normal(n * per_row)
@@ -100,7 +100,7 @@ def _unsymmetric(k):
 
 def _one(n):
     a = _random(n)
-    x = np.random.default_rng(1).standard_normal(n)
+    x = rng(1).standard_normal(n)
     return {"a": a, "p": _to_pystat(a), "x": x, "px": own(x), "n": n}
 
 
@@ -109,10 +109,10 @@ def _two(n):
     b = _random(n, seed=29)
     d["b"] = b
     d["pb"] = _to_pystat(b)
-    block = np.random.default_rng(2).standard_normal((n, 16))
+    block = rng(2).standard_normal((n, 16))
     d["block"] = block
     d["pblock"] = own(block)
-    picks = np.random.default_rng(3).integers(0, n, max(1, n // 10))
+    picks = rng(3).integers(0, n, max(1, n // 10))
     d["picks"] = picks
     d["ppicks"] = own(picks)
     return d
@@ -130,14 +130,14 @@ def _case(name, sizes, setup, ours, theirs, reason=SCIPY):
 
 def _construction_cases():
     def coordinates(n):
-        g = np.random.default_rng(31)
+        g = rng(31)
         r = g.integers(0, n, 10 * n)
         c = g.integers(0, n, 10 * n)
         v = g.standard_normal(10 * n)
         return (r, c, v), (own(r), own(c), own(v)), n
 
     def dense(n):
-        g = np.random.default_rng(37)
+        g = rng(37)
         x = g.standard_normal((n, n))
         x[g.random((n, n)) < 0.95] = 0.0
         return x, own(x)
@@ -355,7 +355,7 @@ def _system(kind):
             a = _laplacian(k, shift=-0.5)
         else:
             a = _unsymmetric(k)
-        b = np.random.default_rng(41).standard_normal(a.shape[0])
+        b = rng(41).standard_normal(a.shape[0])
         csc = a.tocsc()
         csc.sort_indices()
         return {"a": a, "csc": csc, "p": _to_pystat(a), "b": b, "pb": own(b)}
@@ -367,7 +367,7 @@ def _dominant(n):
     # An unsymmetric, diagonally dominant matrix: Krylov methods converge in a few dozen steps.
     a = (_random(n) + 30.0 * sp.eye_array(n)).tocsr()
     a.sort_indices()
-    b = np.random.default_rng(43).standard_normal(n)
+    b = rng(43).standard_normal(n)
     return {"a": a, "p": _to_pystat(a), "b": b, "pb": own(b)}
 
 
@@ -436,7 +436,7 @@ def _complex_system(k):
     a = _unsymmetric(k).astype(np.complex128)
     a = (a + 0.25j * sp.diags_array(np.ones(a.shape[0] - 1), offsets=1)).tocsr()
     a.sort_indices()
-    b = np.random.default_rng(47).standard_normal(a.shape[0]) * (1 + 0.5j)
+    b = rng(47).standard_normal(a.shape[0]) * (1 + 0.5j)
     csc = a.tocsc()
     csc.sort_indices()
     csc_h = a.conj().T.tocsc()
@@ -467,7 +467,7 @@ def _qr_system(tall):
             a = sp.vstack([a, _gradient(k)])
         csc = a.tocsc()
         csc.sort_indices()
-        b = np.random.default_rng(53).standard_normal(a.shape[0])
+        b = rng(53).standard_normal(a.shape[0])
         d = {"csc": csc, "p": _to_pystat(csc), "b": b, "pb": own(b)}
         d["factor"] = S.factorize(d["p"], kind="qr")
         d["spqr"] = _spqr().Factor(csc)
@@ -665,7 +665,7 @@ def _cholmod_refactorize(factor, a):
 
 def _solution(output, n):
     """The solution of output x = b for a fixed b, for factor objects of every library."""
-    b = np.random.default_rng(41).standard_normal(n)
+    b = rng(41).standard_normal(n)
     if type(output).__name__ == "Factor":
         return np.asarray(S.factor_solve(output, own(b)))
     if hasattr(output, "perm_r"):
@@ -702,7 +702,7 @@ def _factors_agree(ours, theirs):
 def _qr_factors_agree(ours, theirs):
     """Least-squares solutions of one right-hand side through each library's QR factor."""
     m = ours.shape[0]
-    b = np.random.default_rng(41).standard_normal(m)
+    b = rng(41).standard_normal(m)
     return _normwise(np.asarray(S.factor_solve(ours, own(b))), theirs.solve(b), 1e-8)
 
 
@@ -856,7 +856,7 @@ def _hermitian(k):
 def _direct_setup(build):
     def setup(k):
         a = build(k)
-        b = np.random.default_rng(41).standard_normal(a.shape[0])
+        b = rng(41).standard_normal(a.shape[0])
         csc = a.tocsc()
         csc.sort_indices()
         return {"a": a, "csc": csc, "p": _to_pystat(a), "b": b, "pb": own(b)}
@@ -1104,7 +1104,7 @@ def _refactor_setup(kind):
 def _sparse_variant_cases():
     def complex_one(n):
         d = _one(n)
-        g = np.random.default_rng(7)
+        g = rng(7)
         a = d["a"].astype(np.complex128)
         a.data = a.data + 1j * g.standard_normal(a.nnz)
         b = _random(n, seed=29).astype(np.complex128)
@@ -1118,7 +1118,7 @@ def _sparse_variant_cases():
         csc.sort_indices()
         bcsc = d["b"].tocsc()
         bcsc.sort_indices()
-        w = np.random.default_rng(4).standard_normal(n)
+        w = rng(4).standard_normal(n)
         d.update(csc=csc, pcsc=d["p"].asformat("csc"), bcsc=bcsc, pbcsc=d["pb"].asformat("csc"))
         d.update(w=w, pw=own(w))
         return d
@@ -1127,7 +1127,7 @@ def _sparse_variant_cases():
         # A bool matrix with about half of its stored values True: any along columns reads every
         # stored value, since no column can stop early in CSR order.
         a = _random(n)
-        a.data = np.random.default_rng(8).random(a.nnz) < 0.5
+        a.data = rng(8).random(a.nnz) < 0.5
         return {"a": a, "p": _to_pystat(a)}
 
     def squares(n):
@@ -1296,7 +1296,7 @@ def _krylov_variant_cases():
         return d
 
     def tall(n):
-        g = np.random.default_rng(53)
+        g = rng(53)
         rows = np.repeat(np.arange(2 * n), 5)
         cols = g.integers(0, n, 10 * n)
         a = sp.coo_array((g.standard_normal(10 * n), (rows, cols)), shape=(2 * n, n)).tocsr()
@@ -1358,7 +1358,7 @@ def _function_cases():
     def zeros(n):
         # Half of the stored values set to zero, in an unpredictable order.
         a = _random(n)
-        a.data[np.random.default_rng(9).random(a.nnz) < 0.5] = 0.0
+        a.data[rng(9).random(a.nnz) < 0.5] = 0.0
         return {"a": a, "p": _to_pystat(a)}
 
     def components(n):
@@ -1375,7 +1375,7 @@ def _function_cases():
         return run
 
     def diagonals(n):
-        g = np.random.default_rng(10)
+        g = rng(10)
         offsets = np.array([-2, -1, 0, 1, 2])
         values = g.standard_normal((5, n))
         parts = [values[t, : n - abs(o)] for t, o in enumerate(offsets)]

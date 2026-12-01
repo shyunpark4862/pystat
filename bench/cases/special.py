@@ -13,7 +13,7 @@ import math
 
 import numpy as np
 import scipy.special as sc
-from benchkit import Case, close, own
+from benchkit import Case, close, own, rng
 
 import pystat as pyst
 
@@ -69,7 +69,7 @@ def _draw(g, spec, n, dtype):
 
 def _setup(specs, dtype=None):
     def setup(n):
-        g = np.random.default_rng(11)
+        g = rng(11)
         args = [_draw(g, s, n, dtype) for s in specs]
         return args, [own(a) for a in args]
 
@@ -81,7 +81,7 @@ def _boxes(*boxes):
     box chosen at random, so that the kernel's branches between regions are unpredictable."""
 
     def setup(n):
-        g = np.random.default_rng(11)
+        g = rng(11)
         which = g.integers(0, len(boxes), n)
         args = []
         for k in range(len(boxes[0])):
@@ -145,7 +145,7 @@ def _elliptic_pi_incomplete(n, m, phi):
 
 
 def _log_sub_exp_setup(n):
-    g = np.random.default_rng(11)
+    g = rng(11)
     x = g.uniform(-5.0, 5.0, n)
     y = x - np.exp(g.uniform(np.log(1e-3), np.log(10.0), n))
     return [x, y], [own(x), own(y)]
@@ -383,7 +383,7 @@ def _numpy_cases():
 
 
 def _out_setup(n):
-    x = np.random.default_rng(11).uniform(-5.0, 5.0, n)
+    x = rng(11).uniform(-5.0, 5.0, n)
     return x, own(x), np.empty(n), own(np.empty(n))
 
 
@@ -419,7 +419,7 @@ def _other_cases():
 
 
 def _complex(n):
-    g = np.random.default_rng(13)
+    g = rng(13)
     a = g.uniform(0.5, 5.0, n) + 1j * g.uniform(-5.0, 5.0, n)
     return [a], [own(a)]
 

@@ -8,7 +8,7 @@ libraries. Multi-dimensional transforms use pystat's tuple `axis`.
 
 import numpy as np
 import scipy.fft as sf
-from benchkit import Case, own, same_shape_and_dtype, threads
+from benchkit import Case, own, rng, same_shape_and_dtype, threads
 
 import pystat as pyst
 
@@ -20,7 +20,7 @@ REASONS = {"scipy": SCIPY, "numpy": NUMPY}
 
 
 def _rng():
-    return np.random.default_rng(19)
+    return rng(19)
 
 
 def _complex(dtype="complex128", shape=None):

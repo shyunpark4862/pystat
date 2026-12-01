@@ -183,7 +183,10 @@ Commits are small, go to `main`, and have English messages.
 ### 5.4 Benchmarks
 - **Harness**: pystat's own, with warm-up, automatic repetition count, minimum and median, noise
   estimate, size sweeps from 10 to 10⁷, separate measurement processes, shuffled cases, several
-  rounds. Benchmarks take an exclusive lock: nothing else may build or test while they run.
+  rounds. Each size is timed on up to 8 independently drawn inputs of the same shape, cycled call
+  by call and identical for every implementation; an input above 1 MiB, or one whose setup draws
+  nothing at random, is timed alone (`tools/benchkit.py`). Benchmarks take an exclusive lock:
+  nothing else may build or test while they run.
 - **Comparators are chosen per function** in the design step: the fastest widely used
   implementations of the same functionality, usually Python libraries and, where a package is the
   standard of the field, R. Each choice is recorded with a one-line reason. Comparators run in
@@ -217,7 +220,10 @@ Commits are small, go to `main`, and have English messages.
   4. *Representative data.* Values inside the function's domain and in the regime it is used
      in; enough distinct values and unpredictable order where the kernel branches on the data, so
      that small sizes do not hide branch mispredictions; no fast path that only one side has,
-     unless that path is the point of the case and its name says so.
+     unless that path is the point of the case and its name says so. Random data is drawn from
+     `benchkit.rng(seed)`, so that each call of the timing loop sees another variant of the input
+     and the branch predictor cannot learn one input of a small size; a case whose data must not
+     vary (a fixed matrix with a known answer) sets `variants=1` and says why.
   5. *Sizes.* At least three sizes from 10 to 10⁷ elements, the smallest included so that call
      overhead is measured; a heavy function stops where one call exceeds about a second, and the
      case says so.

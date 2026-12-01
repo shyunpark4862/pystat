@@ -7,7 +7,7 @@ implementation; construction of the engine is timed with the draw, as pystat's c
 """
 
 import numpy as np
-from benchkit import Case, own, same_shape_and_dtype, threads
+from benchkit import Case, own, rng, same_shape_and_dtype, threads
 
 import pystat as pyst
 
@@ -21,7 +21,7 @@ QMC = "scipy.stats.qmc, the standard quasi-Monte Carlo implementation"
 
 def _setup(n):
     x = np.arange(n, dtype=np.float64)
-    p = np.random.default_rng(5).uniform(0.0, 1.0, n)
+    p = rng(5).uniform(0.0, 1.0, n)
     p /= p.sum()
     pp = own(p)
     # pystat accepts p summing to 1 within sqrt(eps) and divides by its sum.
@@ -197,7 +197,7 @@ def _qmc_cases():
     from scipy.stats import qmc
 
     def points(n):
-        x = np.random.default_rng(7).uniform(0.0, 1.0, (n, 4))
+        x = rng(7).uniform(0.0, 1.0, (n, 4))
         return x, own(x), threads() if n >= 1000 else 1
 
     return [

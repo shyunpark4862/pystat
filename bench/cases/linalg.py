@@ -13,7 +13,7 @@ matrix, schur, sqrtm, logm and pinv take 2 to 6 s at 2048), less for qz and the 
 import numpy as np
 import scipy.linalg as sl
 import scipy.sparse.linalg as spl
-from benchkit import Case, own
+from benchkit import Case, own, rng
 from sklearn.utils.extmath import randomized_svd
 
 import pystat as pyst
@@ -31,7 +31,7 @@ DTYPES = {"float32": np.float32, "complex128": np.complex128}
 
 
 def _rng():
-    return np.random.default_rng(17)
+    return rng(17)
 
 
 def _normal(g, shape, dtype):
@@ -645,7 +645,7 @@ def _tenth(d):
 
 def _pencil(n):
     a, _, pa, _ = _spd(n)
-    g = np.random.default_rng(19)
+    g = rng(19)
     m = g.standard_normal((n, n))
     b = m @ m.T / n + np.eye(n)
     return a, b, pa, own(b)
@@ -1124,7 +1124,7 @@ def _factor_update_cases():
     def cholesky_update(n):
         a, _, _, _ = _spd(n)
         c = np.linalg.cholesky(a)
-        v = np.random.default_rng(5).standard_normal(n)
+        v = rng(5).standard_normal(n)
         return (a + np.outer(v, v), c, v), (own(c), own(v))
 
     def qr_complete(n):
