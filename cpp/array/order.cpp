@@ -66,14 +66,17 @@ bool same(T a, T b) {
     return a == b;
 }
 
-/** `x` with `axis` moved last, as a contiguous array, and the permutation used. */
+/**
+ * `x` with `axis` moved last, as a contiguous array, and the permutation used. `data` is a copy
+ * the caller may write into, or with `read_only` a view of `x` itself when that is contiguous.
+ */
 struct Rows {
     NDArray data;
     std::int64_t rows = 0, cols = 0;
     std::vector<int> order;
 };
 
-Rows rows_of(const NDArray& x, int axis) {
+Rows rows_of(const NDArray& x, int axis, bool read_only = false) {
     Rows r;
     for (int d = 0; d < x.ndim(); ++d) {
         if (d != axis) {
@@ -82,7 +85,7 @@ Rows rows_of(const NDArray& x, int axis) {
     }
     r.order.push_back(axis);
     NDArray view = x.transposed(r.order);
-    r.data = view.copy();
+    r.data = read_only && view.c_contiguous() ? view : view.copy();
     r.cols = x.shape()[static_cast<std::size_t>(axis)];
     r.rows = r.cols == 0 ? 0 : x.size() / r.cols;
     return r;
@@ -203,9 +206,23 @@ NDArray sort_numeric(const NDArray& x, int axis, bool descending) {
 }
 
 NDArray argsort_numeric(std::span<const NDArray> keys, int axis, bool descending, bool stable) {
+    const bool vectors = std::ranges::all_of(keys, [](const NDArray& k) {
+        return k.ndim() == 1 && k.c_contiguous() && radix_sortable(k.dtype());
+    });
+    if (vectors) {
+        // Contiguous vectors are their own single row: sorted where they lie, as below.
+        const std::int64_t n = keys.front().size();
+        NDArray out = NDArray::allocate(DType::Int64, keys.front().shape());
+        auto* idx = reinterpret_cast<std::int64_t*>(out.data());
+        std::iota(idx, idx + n, std::int64_t{0});
+        for (std::size_t q = keys.size(); q-- > 0;) {
+            argsort_values(keys[q].dtype(), keys[q].data(), n, descending, idx);
+        }
+        return out;
+    }
     std::vector<Rows> rows;
     for (const NDArray& k : keys) {
-        rows.push_back(rows_of(k, axis));
+        rows.push_back(rows_of(k, axis, true));
     }
     const Rows& first = rows.front();
     NDArray out = NDArray::allocate(DType::Int64, first.data.shape());
@@ -533,7 +550,7 @@ constexpr std::int64_t kRadixElements = 8;
  */
 Unique unique_keys_along(const NDArray& keys, int axis, bool first_order, bool inverse) {
     // Row c of `r` holds element c of every sub-array: element c of sub-array i is p[c * n + i].
-    Rows r = rows_of(keys, axis);
+    Rows r = rows_of(keys, axis, true);
     const std::int64_t n = r.cols, m = r.rows;
     std::vector<std::int64_t> order(static_cast<std::size_t>(n));
     std::iota(order.begin(), order.end(), std::int64_t{0});
@@ -678,6 +695,9 @@ NDArray argsort(std::span<const NDArray> keys, int axis, bool descending, bool s
     if (keys.size() == 1 && keys[0].dtype() == DType::String && keys[0].ndim() == 1 &&
         !descending) {
         return string_kernels().sort_order(keys[0]);
+    }
+    if (std::ranges::none_of(keys, [](const NDArray& k) { return k.dtype() == DType::String; })) {
+        return argsort_numeric(keys, axis, descending, stable);
     }
     std::vector<NDArray> numeric(keys.begin(), keys.end());
     for (NDArray& k : numeric) {

@@ -286,7 +286,9 @@ void bind_sort(nb::module_& m) {
                             nb::handle stable) {
                 std::vector<NDArray> keys;
                 if (lexical) {
-                    for (nb::handle h : sequence_arg(data, name, "keys")) {
+                    nb::tuple items = sequence_arg(data, name, "keys");
+                    keys.reserve(items.size());
+                    for (nb::handle h : items) {
                         keys.push_back(array_arg(h, name, "keys"));
                     }
                 } else {

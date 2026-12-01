@@ -685,6 +685,15 @@ void sort_typed(T* data, std::int64_t n, bool descending) {
 template <class T>
 void argsort_typed(const T* data, std::int64_t n, bool descending, std::int64_t* index) {
     using K = Key<T>;
+    if (n < kSmallSort) {
+        // Few keys: on the stack, since an allocation costs more than sorting them.
+        std::array<K, kSmallSort> keys;
+        for (std::int64_t i = 0; i < n; ++i) {
+            keys[static_cast<std::size_t>(i)] = rank_key(data[index[i]], descending);
+        }
+        sort_keys<K, true>(keys.data(), index, n);
+        return;
+    }
     std::vector<K> keys(static_cast<std::size_t>(n));
     for (std::int64_t i = 0; i < n; ++i) {
         keys[static_cast<std::size_t>(i)] = rank_key(data[index[i]], descending);
