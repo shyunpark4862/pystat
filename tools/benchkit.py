@@ -10,10 +10,12 @@ Each size is timed on several independently drawn inputs, cycled call by call (r
 the branch predictor cannot learn one fixed input of a small size. A setup draws its random data
 from `rng(seed)`, which gives variant 0 the stream of `seed` itself and variant k > 0 an
 independent stream of the same distribution; shapes and work stay the same. `inputs()` builds
-the variants of one size: `VARIANTS` of them, or `Case.variants` when the case sets fewer, and
-one when the setup draws nothing from `rng` (the variants would be equal) or when one input holds
-more than `VARIANT_BYTES`: such data is far beyond what a predictor can learn, and the cycled
-copies would not fit in the L2 cache (16 MiB) that holds a single input of that size.
+the variants of one size: enough that one pass over them holds `CYCLE_BYTES` (about 64K float64
+values), at least `VARIANTS` and at most `MAX_VARIANTS`, so that a predictor cannot learn the
+inputs of a small size either; `Case.variants` when the case sets a number; and one when the setup
+draws nothing from `rng` (the variants would be equal) or when one input holds more than
+`VARIANT_BYTES`: such data is far beyond what a predictor can learn, and the cycled copies would
+not fit in the L2 cache (16 MiB) that holds a single input of that size.
 """
 
 import sys
@@ -151,6 +153,8 @@ def same_shape_and_dtype(ours, theirs) -> str | None:
 DEFAULT_COMPARE = close()
 
 VARIANTS = 8
+MAX_VARIANTS = 64
+CYCLE_BYTES = 1 << 19
 VARIANT_BYTES = 1 << 20
 
 _variant = 0
@@ -210,8 +214,8 @@ class Case:
     means the outputs are not compared. Any `compare` other than the default needs a one-line
     `compare_reason`.
 
-    `variants` lowers the number of input variants, to 1 for data that must not vary (a fixed
-    matrix with a known answer); it needs a one-line `variants_reason`.
+    `variants` sets the number of input variants instead of the automatic one, 1 for data that
+    must not vary (a fixed matrix with a known answer); it needs a one-line `variants_reason`.
     """
 
     name: str
@@ -221,7 +225,7 @@ class Case:
     reasons: dict[str, str] = field(default_factory=dict)
     compare: Compare | None = DEFAULT_COMPARE
     compare_reason: str = ""
-    variants: int = VARIANTS
+    variants: int | None = None
     variants_reason: str = ""
 
     def __post_init__(self) -> None:
@@ -232,9 +236,9 @@ class Case:
             raise ValueError(f"case {self.name!r}: give a reason for comparators {missing}")
         if self.compare is not DEFAULT_COMPARE and not self.compare_reason:
             raise ValueError(f"case {self.name!r}: give a compare_reason for its compare")
-        if not 1 <= self.variants <= VARIANTS:
-            raise ValueError(f"case {self.name!r}: variants must be from 1 to {VARIANTS}")
-        if self.variants != VARIANTS and not self.variants_reason:
+        if self.variants is not None and not 1 <= self.variants <= MAX_VARIANTS:
+            raise ValueError(f"case {self.name!r}: variants must be from 1 to {MAX_VARIANTS}")
+        if self.variants is not None and not self.variants_reason:
             raise ValueError(f"case {self.name!r}: give a variants_reason for its variants")
 
     def input(self, size: int, variant: int = 0) -> object:
@@ -251,9 +255,11 @@ class Case:
         global _drawn
         _drawn = False
         first = self.input(size)
-        if not _drawn or self.variants == 1 or footprint(first) > VARIANT_BYTES:
+        nbytes = footprint(first)
+        if not _drawn or self.variants == 1 or nbytes > VARIANT_BYTES:
             return [first]
-        return [first] + [self.input(size, k) for k in range(1, self.variants)]
+        count = self.variants or min(MAX_VARIANTS, max(VARIANTS, -(-CYCLE_BYTES // max(1, nbytes))))
+        return [first] + [self.input(size, k) for k in range(1, count)]
 
 
 def threads() -> int:

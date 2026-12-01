@@ -222,7 +222,8 @@ Commits are small, go to `main`, and have English messages.
      that small sizes do not hide branch mispredictions; no fast path that only one side has,
      unless that path is the point of the case and its name says so. Random data is drawn from
      `benchkit.rng(seed)`, so that each call of the timing loop sees another variant of the input
-     and the branch predictor cannot learn one input of a small size; a case whose data must not
+     and the branch predictor cannot learn the inputs of a small size (one pass over the variants
+     holds about 64K float64 values, from 8 to 64 variants); a case whose data must not
      vary (a fixed matrix with a known answer) sets `variants=1` and says why.
   5. *Sizes.* At least three sizes from 10 to 10⁷ elements, the smallest included so that call
      overhead is measured; a heavy function stops where one call exceeds about a second, and the

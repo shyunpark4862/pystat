@@ -54,7 +54,7 @@ def test_case_needs_a_reason_for_another_compare():
     Case(**kwargs, compare=same_shape_and_dtype, compare_reason="random draws")
 
 
-def _drawing_case(variants=benchkit.VARIANTS, reason=""):
+def _drawing_case(variants=None, reason=""):
     def setup(n):
         return benchkit.rng(5).uniform(0.0, 1.0, n)
 
@@ -66,11 +66,20 @@ def _drawing_case(variants=benchkit.VARIANTS, reason=""):
 
 def test_inputs_are_independent_draws_of_one_shape():
     inputs = _drawing_case().inputs(8)
-    assert len(inputs) == benchkit.VARIANTS
+    assert len(inputs) == benchkit.MAX_VARIANTS
     assert np.array_equal(inputs[0], np.random.default_rng(5).uniform(0.0, 1.0, 8))
     assert all(v.shape == (8,) for v in inputs)
     assert len({v.tobytes() for v in inputs}) == len(inputs)
     assert np.array_equal(_drawing_case().input(8, 3), inputs[3])
+
+
+def test_one_pass_over_the_variants_holds_the_cycle_bytes():
+    def count(n):
+        return len(_drawing_case().inputs(n))
+
+    assert count(benchkit.CYCLE_BYTES // 8 // 16) == 16
+    assert count(benchkit.CYCLE_BYTES // 8) == benchkit.VARIANTS
+    assert len(_drawing_case(3, "three fixed matrices").inputs(8)) == 3
 
 
 def test_inputs_fall_to_one_variant():
@@ -80,6 +89,8 @@ def test_inputs_fall_to_one_variant():
     assert len(fixed.inputs(8)) == 1
     with pytest.raises(ValueError, match="variants_reason"):
         _drawing_case(2)
+    with pytest.raises(ValueError, match="from 1 to"):
+        _drawing_case(benchkit.MAX_VARIANTS + 1, "too many")
 
 
 def test_timing_cycles_through_the_variants():
