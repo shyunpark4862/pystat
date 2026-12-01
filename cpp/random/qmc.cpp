@@ -56,18 +56,19 @@ std::vector<std::array<std::uint64_t, 64>> sobol_directions(std::int64_t dim) {
 constexpr std::size_t kScrambleRounds = 4;
 
 /**
- * Nested (Owen-type) scrambling of a 64-bit fraction: in bit-reversed order, adding a constant
- * and `x ^= x * m` with m even change each bit by a function of the bits below it only, which in
- * the original order is a flip decided by the more significant bits: the structure of a nested
- * scramble. The constants are random per dimension; `s` holds them, the multipliers made even.
+ * Nested (Owen-type) scrambling of a 64-bit fraction given in bit-reversed order (`r`, the bits
+ * of x reversed): adding a constant and `r ^= r * m` with m even change each bit by a function
+ * of the bits below it only, which in the original order is a flip decided by the more
+ * significant bits: the structure of a nested scramble. The constants are random per dimension;
+ * `s` holds them, the multipliers made even. Returns the scrambled x in the original order.
  */
-std::uint64_t scramble(std::uint64_t x, const std::array<std::uint64_t, 2 * kScrambleRounds>& s) {
-    x = __builtin_bitreverse64(x);
-    for (std::size_t r = 0; r < kScrambleRounds; ++r) {
-        x += s[2 * r];
-        x ^= x * s[2 * r + 1];
+inline std::uint64_t scramble_reversed(std::uint64_t r,
+                                       const std::array<std::uint64_t, 2 * kScrambleRounds>& s) {
+    for (std::size_t k = 0; k < kScrambleRounds; ++k) {
+        r += s[2 * k];
+        r ^= r * s[2 * k + 1];
     }
-    return __builtin_bitreverse64(x);
+    return __builtin_bitreverse64(r);
 }
 
 /** The first `count` primes. */
@@ -284,23 +285,26 @@ void sobol(std::int64_t n, std::int64_t dim, std::int64_t start, const Draws* dr
             for (std::uint64_t& w : seeds[static_cast<std::size_t>(d)]) {
                 w = words.next();
             }
-            // The multipliers of scramble() are even.
+            // The multipliers of scramble_reversed() are even.
             for (std::size_t r = 0; r < kScrambleRounds; ++r) {
                 seeds[static_cast<std::size_t>(d)][2 * r + 1] &= ~std::uint64_t{1};
             }
         }
     }
-    // The direction numbers by bit, then dimension, so that a point's update reads one row.
-    auto ud = static_cast<std::size_t>(dim);
-    std::vector<std::uint64_t> rows(64 * ud);
-    for (std::size_t d = 0; d < ud; ++d) {
-        for (std::size_t bit = 0; bit < 64; ++bit) {
-            rows[bit * ud + d] = v[d][bit];
+    // Scrambled points are kept with their bits reversed, the order in which the scramble
+    // works, so that their direction numbers are reversed once here instead of every point.
+    if (draws != nullptr) {
+        for (auto& row : v) {
+            for (std::uint64_t& w : row) {
+                w = __builtin_bitreverse64(w);
+            }
         }
     }
     // Points in blocks: the first point of a block directly from the Gray code of its index,
-    // the others by one direction number per dimension (Antonov and Saleev), all dimensions of
-    // a point together.
+    // the others by one direction number per dimension (Antonov and Saleev). Within a block,
+    // chunks of points run one dimension at a time, with that dimension's constants in registers.
+    constexpr std::int64_t kChunk = 256;
+    auto ud = static_cast<std::size_t>(dim);
     std::int64_t per = std::max<std::int64_t>(1, kBlockElements / dim);
     parallel_blocks(
         n, per,
@@ -311,27 +315,29 @@ void sobol(std::int64_t n, std::int64_t dim, std::int64_t start, const Draws* dr
             for (std::size_t bit = 0; gray != 0; ++bit, gray >>= 1U) {
                 if ((gray & 1U) != 0) {
                     for (std::size_t d = 0; d < ud; ++d) {
-                        x[d] ^= rows[bit * ud + d];
+                        x[d] ^= v[d][bit];
                     }
                 }
             }
-            std::uint64_t* xs = x.data();
-            for (std::int64_t i = begin; i < end; ++i) {
-                double* o = out + i * dim;
-                if (draws != nullptr) {
-                    for (std::size_t d = 0; d < ud; ++d) {
-                        o[d] = unit_double(scramble(xs[d], seeds[d]));
-                    }
-                } else {
-                    for (std::size_t d = 0; d < ud; ++d) {
-                        o[d] = unit_double(xs[d]);
-                    }
-                }
-                auto next = static_cast<std::uint64_t>(start + i + 1);
-                const std::uint64_t* row =
-                    rows.data() + static_cast<std::size_t>(__builtin_ctzll(next)) * ud;
+            for (std::int64_t c0 = begin; c0 < end; c0 += kChunk) {
+                const std::int64_t c1 = std::min(end, c0 + kChunk);
                 for (std::size_t d = 0; d < ud; ++d) {
-                    xs[d] ^= row[d];
+                    const std::uint64_t* dir = v[d].data();
+                    std::uint64_t xd = x[d];
+                    double* o = out + c0 * dim + static_cast<std::int64_t>(d);
+                    if (draws != nullptr) {
+                        const std::array<std::uint64_t, 2 * kScrambleRounds> s = seeds[d];
+                        for (std::int64_t i = c0; i < c1; ++i, o += dim) {
+                            *o = unit_double(scramble_reversed(xd, s));
+                            xd ^= dir[__builtin_ctzll(static_cast<std::uint64_t>(start + i + 1))];
+                        }
+                    } else {
+                        for (std::int64_t i = c0; i < c1; ++i, o += dim) {
+                            *o = unit_double(xd);
+                            xd ^= dir[__builtin_ctzll(static_cast<std::uint64_t>(start + i + 1))];
+                        }
+                    }
+                    x[d] = xd;
                 }
             }
         },
