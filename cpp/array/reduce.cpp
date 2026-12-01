@@ -669,6 +669,9 @@ struct ExtremePolicy {
             if constexpr (!Omit) {
                 best = P{at(0), lo};
                 i = 1;
+                if (is_nan(best.value)) {
+                    return best;
+                }
             }
             for (; i < n; ++i) {
                 T v = at(i);

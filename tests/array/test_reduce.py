@@ -309,6 +309,17 @@ def test_min_max_keep_the_first_nan_and_zero(dtype, n):
         assert np.array_equal(f(pyst.asarray(m), axis=1).to_numpy(), ref(m, axis=1))
 
 
+@pytest.mark.parametrize("dtype", ["float64", "complex128"])
+def test_arg_extremes_keep_the_first_of_leading_nans(dtype):
+    nan = float("nan")
+    for x, want in (([nan, nan], 0), ([nan, nan, 1], 0), ([1, nan, nan], 1), ([[nan], [nan]], 0)):
+        a = pyst.asarray(np.array(x, dtype))
+        assert pyst.argmax(a) == pyst.argmin(a) == want
+    m = pyst.asarray(np.array([[0, 0, 0], [nan, nan, 5]], dtype))
+    assert pyst.argmax(m, axis=1).to_numpy().tolist() == [0, 0]
+    assert pyst.argmax(m) == 3
+
+
 def _pairwise_rows(x):
     """The pairwise tree of the row reductions over axis 0, lane by lane, in float64."""
     n = x.shape[0]

@@ -831,13 +831,29 @@ std::optional<NDArray> whole_extreme(const SparseMatrix& a, bool largest, NanPol
         raise_nan(name);
     }
     if (total.nan && nan == NanPolicy::Propagate) {
-        // The first nan in storage order, as the line-wise path returns.
-        for (std::int64_t t = 0; t < n; ++t) {
-            if (is_nan(v[t])) {
-                *o = v[t];
-                return out;
+        // The first nan in C order, as for dense input (complex nan values differ in their
+        // other part): in CSR the first in storage order, in CSC the one with the smallest flat
+        // index among the first nan of each column.
+        const std::int64_t* p = a.ptr();
+        const std::int32_t* ix = a.idx();
+        std::int64_t first = -1, flat = 0;
+        for (std::int64_t j = 0; j < a.major(); ++j) {
+            for (std::int64_t t = p[j]; t < p[j + 1]; ++t) {
+                if (is_nan(v[t])) {
+                    std::int64_t f = a.csr ? 0 : ix[t] * a.cols + j;
+                    if (first < 0 || f < flat) {
+                        first = t;
+                        flat = f;
+                    }
+                    break;
+                }
+            }
+            if (a.csr && first >= 0) {
+                break;
             }
         }
+        *o = v[first];
+        return out;
     }
     if (zeros) {
         if (total.values > 0 && total.best == T(0)) {

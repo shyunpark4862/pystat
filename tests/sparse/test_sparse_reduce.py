@@ -91,6 +91,31 @@ def test_implicit_zeros_count_as_observations():
     assert pyst.sum(a != 0, axis=0).to_numpy().tolist() == [1, 0, 0, 1]
 
 
+def test_complex_nan_order_matches_dense():
+    # Complex nan values with an infinite or finite other part, among implicit zeros: the whole
+    # matrix result is the first nan in C order, for both formats.
+    nan, inf = float("nan"), float("inf")
+    rows = [
+        [0, 1j * nan, 1j, 0],
+        [nan, complex(nan, inf), 1j * inf, 0],
+        [0, complex(-inf, nan), 0, complex(nan, -inf)],
+    ]
+    x = np.array(rows, complex)
+    for k in range(x.size + 1):
+        y = x.copy().ravel()
+        y[:k] = np.where(np.isnan(y[:k]), 0, y[:k])
+        y = y.reshape(x.shape)
+        dense = pyst.asarray(y)
+        for format in ("csr", "csc"):
+            a = S.from_dense(dense, format=format)
+            for f in ("argmax", "argmin", "max", "min"):
+                for axis in (None, 0, 1):
+                    want, got = call(f, dense, axis=axis), call(f, a, axis=axis)
+                    w, g = np.asarray(want), np.asarray(got)
+                    assert np.array_equal(g.real, w.real, equal_nan=True), (f, format, axis, k)
+                    assert np.array_equal(g.imag, w.imag, equal_nan=True), (f, format, axis, k)
+
+
 def test_rejected():
     a = S.random((5, 5), 0.5)
     with pytest.raises(TypeError, match="to_dense"):
