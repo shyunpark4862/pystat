@@ -1132,13 +1132,27 @@ void eig(const NDArray& a_in, const NDArray* b_in, bool hermitian, bool vectors,
                         // The whole spectrum by divide and conquer: better orthogonality than
                         // the relatively robust representations of syevr when eigenvalues
                         // cluster.
+                        // From columns of 8 KiB on in a buffer with padded columns (padded_ld):
+                        // 1.1 to 1.7 times as fast at orders 1024 to 2048 (one and ten threads),
+                        // no faster below.
+                        std::int64_t ld = n * static_cast<std::int64_t>(sizeof(T)) >= 8192
+                                              ? padded_ld<T>(n, true)
+                                              : n;
+                        if (ld != n) {
+                            load_padded(a, t, n, n, ld, wa);
+                        }
                         Int info =
-                            lapack::syevd<T>(vectors ? 'V' : 'N', n, wa.data(), n, values.data());
+                            lapack::syevd<T>(vectors ? 'V' : 'N', n, wa.data(), ld, values.data());
                         if (info > 0) {
                             fail(name, t, count, "did not converge in the eigenvalue solver",
                                  "check the input for extreme values");
                         }
-                        if (vectors) {
+                        if (vectors && ld != n) {
+                            z.resize(static_cast<std::size_t>(n * n));
+                            for (std::int64_t j = 0; j < n; ++j) {
+                                std::copy_n(wa.data() + j * ld, n, z.data() + j * n);
+                            }
+                        } else if (vectors) {
                             z.swap(wa);
                         }
                         got = n;

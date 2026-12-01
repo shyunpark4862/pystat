@@ -55,8 +55,9 @@ lands.
   `geev`/`ggev` (eig of general matrices and pencils) and `pstrf` (pivoted `cholesky` above
   order 64) from columns of 2 KiB on, 5 to 35% faster, `geev` and `gees` up to 2.4 times at
   orders 512 and 1024 and `pstrf` 1.3 to 2 times at orders 256 to 2048 (measured at one and ten
-  threads). `potrf` and `syevd` are left unpadded: padding slows `potrf` at most orders and
-  changes the bits of `syevd`. `geqrf` and `orgqr` with padded columns were swept under
+  threads). `syevd` (eig of Hermitian matrices, whole spectrum) is padded from columns of
+  8 KiB on: 1.1 to 1.7 times as fast at orders 1024 to 2048, with other bits than unpadded, and
+  no faster below. `potrf` is left unpadded: padding slows it at most orders. `geqrf` and `orgqr` with padded columns were swept under
   libgmalloc outside the band of the blocked `geqrf` and on its panels without a write past an
   allocation.
 - **Batches.** Matrices up to order 64 (and solves whose right-hand sides have at most 64
