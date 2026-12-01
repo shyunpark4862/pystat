@@ -182,6 +182,10 @@ def test_diagonals_and_triangles():
     assert values(pyst.triu(pyst.full((2, 2), 1))) == [[1, 1], [0, 1]]
     r, c = pyst.triu_indices(3)
     assert values(r) == [0, 0, 0, 1, 1, 2] and values(c) == [0, 1, 2, 1, 2, 2]
+    r, c = pyst.triu_indices(3, k=-1, m=2)
+    assert values(r) == [0, 0, 1, 1, 2] and values(c) == [0, 1, 0, 1, 1]
+    r, c = pyst.triu_indices(2, k=5)
+    assert values(r) == [] and values(c) == []
 
 
 def test_grids_and_index_conversion():

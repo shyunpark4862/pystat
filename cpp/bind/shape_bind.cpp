@@ -854,19 +854,31 @@ void bind_shape(nb::module_& m) {
             std::int64_t n = index_arg(n_value, "triu_indices", "n");
             std::int64_t k = index_arg(k_value, "triu_indices", "k");
             std::int64_t mm = m_value.is_none() ? n : index_arg(m_value, "triu_indices", "m");
-            std::vector<std::int64_t> r, c;
+            mm = std::max<std::int64_t>(mm, 0);
+            // Row i holds columns max(0, i + k) .. mm - 1; each row is written in place at the
+            // count of the rows before it.
+            std::vector<std::int64_t> start(static_cast<std::size_t>(std::max<std::int64_t>(n, 0)) +
+                                            1);
             for (std::int64_t i = 0; i < n; ++i) {
-                for (std::int64_t j = std::max<std::int64_t>(0, i + k); j < mm; ++j) {
-                    r.push_back(i);
-                    c.push_back(j);
-                }
+                const std::int64_t row = mm - std::clamp<std::int64_t>(i + k, 0, mm);
+                start[static_cast<std::size_t>(i + 1)] = start[static_cast<std::size_t>(i)] + row;
             }
-            auto make = [](const std::vector<std::int64_t>& v) {
-                NDArray a = NDArray::allocate(DType::Int64, {static_cast<std::int64_t>(v.size())});
-                std::memcpy(a.data(), v.data(), v.size() * sizeof(std::int64_t));
-                return a;
-            };
-            return to_tuple({make(r), make(c)});
+            const std::int64_t total = start.back();
+            NDArray r = NDArray::allocate(DType::Int64, {total});
+            NDArray c = NDArray::allocate(DType::Int64, {total});
+            maybe_without_gil(total, [&] {
+                auto* rp = reinterpret_cast<std::int64_t*>(r.data());
+                auto* cp = reinterpret_cast<std::int64_t*>(c.data());
+                parallel_lines(std::max<std::int64_t>(n, 0), total, [&](std::int64_t i) {
+                    const std::int64_t at = start[static_cast<std::size_t>(i)];
+                    const std::int64_t first = std::clamp<std::int64_t>(i + k, 0, mm);
+                    for (std::int64_t j = first; j < mm; ++j) {
+                        rp[at + j - first] = i;
+                        cp[at + j - first] = j;
+                    }
+                });
+            });
+            return to_tuple({r, c});
         },
         nb::arg("n"), nb::kw_only(), nb::arg("k") = 0, nb::arg("m") = nb::none(),
         "Row and column indices of the upper triangle from diagonal k of an n x m matrix; use the "
