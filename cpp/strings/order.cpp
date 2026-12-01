@@ -88,6 +88,9 @@ struct Task {
     std::size_t begin, count, depth;
 };
 
+/** Most strings whose ranks are found on the stack. */
+constexpr std::int64_t kSmallRanks = 64;
+
 /**
  * Sort a[0, n) whose keys are those at depth 0, completing the order of every group of equal
  * keys. Uses an explicit stack: equal long strings would otherwise nest one level per 8 bytes.
@@ -96,10 +99,9 @@ void sort_bucket(Entry* a, std::uint8_t* same, std::size_t n, const StringElemen
                  const StringHeap* heap, std::vector<Task>& stack, std::vector<Entry>& scratch,
                  std::vector<Entry>& tmp) {
     stack.clear();
-    stack.push_back({0, n, 0});
-    while (!stack.empty()) {
-        Task t = stack.back();
-        stack.pop_back();
+    // The first task is not pushed, so that a sort without ties beyond the first key allocates
+    // nothing.
+    for (Task t{0, n, 0};; t = stack.back(), stack.pop_back()) {
         Entry* r = a + t.begin;
         sort_entries(r, t.count, tmp);
         std::size_t limit = 8 * (t.depth + 1);
@@ -138,6 +140,9 @@ void sort_bucket(Entry* a, std::uint8_t* same, std::size_t n, const StringElemen
                 }
             }
             i = j;
+        }
+        if (stack.empty()) {
+            break;
         }
     }
 }
@@ -245,12 +250,31 @@ NDArray sorted(const NDArray& x) {
 
 NDArray ranks(const NDArray& x) {
     Column c(x.reshaped({x.size()}));
-    Sorted sorted_c = sorted_entries(c);
-    const std::vector<Entry>& a = sorted_c.a;
-    const std::vector<std::uint8_t>& same = sorted_c.same;
     std::int64_t n = c.size();
     NDArray out = NDArray::allocate(DType::Int64, x.shape());
     auto* o = reinterpret_cast<std::int64_t*>(out.data());
+    if (n <= kSmallRanks) {
+        // On the stack and in one pass: at this size the allocations and the parallel running
+        // count would cost more than the sort.
+        Entry a[kSmallRanks];
+        std::uint8_t same[kSmallRanks] = {};
+        const StringElement* e = c.elements();
+        for (std::int64_t i = 0; i < n; ++i) {
+            a[i] = {sort_key(e[i], c.heap(), 0), static_cast<std::uint32_t>(i), e[i].length};
+        }
+        std::vector<Task> stack;
+        std::vector<Entry> scratch, tmp;
+        sort_bucket(a, same, static_cast<std::size_t>(n), e, c.heap(), stack, scratch, tmp);
+        std::int64_t distinct = 0;
+        for (std::int64_t k = 0; k < n; ++k) {
+            distinct += same[k] == 0 ? 1 : 0;
+            o[a[k].index] = distinct - 1;
+        }
+        return out;
+    }
+    Sorted sorted_c = sorted_entries(c);
+    const std::vector<Entry>& a = sorted_c.a;
+    const std::vector<std::uint8_t>& same = sorted_c.same;
     // The rank of a string is the number of distinct strings up to it in the sorted order.
     running_count(
         n, kValueBlock, [&](std::int64_t k) { return same[static_cast<std::size_t>(k)] == 0; },

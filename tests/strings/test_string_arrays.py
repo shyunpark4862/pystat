@@ -139,6 +139,18 @@ def test_sorting_and_distinct_values_of_many_strings(n):
     ]
 
 
+@pytest.mark.parametrize("n", [1, 10, 64, 65, 300])
+def test_string_keys_rank_with_ties(n):
+    # Up to 64 strings are ranked on the stack, more through the general sort.
+    items = tricky_strings(n, seed=n)
+    second = [i % 3 for i in range(n)]
+    order = sorted(range(n), key=lambda i: (items[i], second[i], i))
+    keys = (pyst.array(items), pyst.asarray(np.array(second)))
+    assert values(pyst.lexical_argsort(keys)) == order
+    k = n // 2
+    assert values(pyst.partition(pyst.array(items), k))[k] == sorted(items)[k]
+
+
 def test_comparisons_of_many_strings():
     items = tricky_strings(20_000, seed=1)
     others = tricky_strings(20_000, seed=2)
