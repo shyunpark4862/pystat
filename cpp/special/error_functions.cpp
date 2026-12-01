@@ -5,13 +5,19 @@
  * (docs/design/special.md section 4).
  */
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <utility>
+
+#include <arm_neon.h>
 
 #include "special/approx.hpp"
 #include "special/batch.hpp"
 #include "special/kernels.hpp"
+#include "special/kernels_neon.hpp"
 #include "special/special.hpp"
 
 namespace pyst::special {
@@ -69,14 +75,20 @@ double double_factorial_series(double u, bool alternating) {
     return r;
 }
 
-/** erfcx(x) for x >= 0.5. */
-double erfcx_large(double x) {
-    if (x < 12.0) {
-        return detail::piecewise_indexed<kErfcx>(x);
-    }
-    // Asymptotic series; 1 / (2 x^2) is at most 1/288, where 14 terms reach 1e-20.
+/** erfcx(x) for x >= 12 by its asymptotic series; 1 / (2 x^2) is at most 1/288, where 14 terms
+ * reach 1e-20. */
+double erfcx_series(double x) {
     double u = 0.5 / (x * x);
     return kInvSqrtPi / x * double_factorial_series(u, true);
+}
+
+/** erfcx(x) for x >= 0.5: the fit below 12, evaluated by the scheme S, then the series. */
+template <detail::Scheme S>
+double erfcx_large(double x) {
+    if (x < 12.0) {
+        return detail::piecewise_indexed<kErfcx, S>(x);
+    }
+    return erfcx_series(x);
 }
 
 // erf and erfc evaluate both of their forms and select one: with random arguments a branch on
@@ -95,7 +107,7 @@ double erfcx_large(double x) {
 [[gnu::always_inline]] inline double erf_large(double x, double a) {
     double b = std::fmin(a, 6.0);
     double h = b * b;
-    double c = detail::piecewise_indexed<kErfcx, true>(b);
+    double c = detail::piecewise_indexed<kErfcx, detail::Scheme::Estrin>(b);
     double tail = detail::exp_inline(-h) * tail_factor(b, h, c);
     return std::copysign(1.0 - tail, x);
 }
@@ -121,7 +133,8 @@ double erf_one(double x) {
 [[gnu::always_inline]] inline double erfc_large(double x, double a) {
     double b = std::fmin(a, 27.3);
     double h = b * b;
-    double tail = detail::exp_inline_times(-h, tail_factor(b, h, erfcx_large(b)));
+    double tail =
+        detail::exp_inline_times(-h, tail_factor(b, h, erfcx_large<detail::Scheme::Split>(b)));
     double large = x < 0 ? 2.0 - tail : tail;
     double limit = x < 0 ? 2.0 : 0.0;
     return a <= 27.3 ? large : limit;
@@ -156,7 +169,7 @@ double erfcx(double x) {
         return x;
     }
     if (x >= 0.5) {
-        return erfcx_large(x);
+        return erfcx_large<detail::Scheme::Horner>(x);
     }
     if (x >= 0) {
         return exp_square(x) * (1.0 - erf_small(x));
@@ -238,8 +251,73 @@ namespace {
     detail::batch<1>(kDomainErf, [](double a) { return erf_kernel(a); }, {x}, y, n, count);
 }
 
+/** erfc_kernel of both lanes, in the same operations, where each lane is below 12 in magnitude
+ * or nan: there erfcx is its fit, and the exponential's argument is a normal number. */
+[[gnu::always_inline]] inline float64x2_t erfc_lanes(float64x2_t x) {
+    float64x2_t one = vdupq_n_f64(1.0);
+    float64x2_t a = vabsq_f64(x);
+    float64x2_t small = vsubq_f64(
+        one, vmulq_f64(x, detail::polynomial_lanes(kErfSmall.pieces[0], vmulq_f64(x, x))));
+    float64x2_t b = vminnmq_f64(vmaxnmq_f64(a, vdupq_n_f64(0.5)), vdupq_n_f64(27.3));
+    float64x2_t h = vmulq_f64(b, b);
+    float64x2_t c = detail::piecewise_indexed_lanes<kErfcx, detail::Scheme::Split>(b);
+    float64x2_t l = vfmaq_f64(vnegq_f64(h), b, b);
+    float64x2_t tail = detail::exp_inline_times_lanes(vnegq_f64(h), vfmsq_f64(c, c, l));
+    float64x2_t large = vbslq_f64(vcltzq_f64(x), vsubq_f64(vdupq_n_f64(2.0), tail), tail);
+    return vbslq_f64(vcgeq_f64(a, vdupq_n_f64(0.5)), large, small);
+}
+
+/** erfc_lanes over the m elements of x (m even, each below 12 in magnitude or nan), returning the
+ * number that count for the domain. A function of its own without calls, so that the constants
+ * of the loop stay in registers. */
+[[gnu::noinline]] std::int64_t erfc_pairs(const double* x, double* y, std::int64_t m) {
+    // The lanes that count for the domain, each adding 1 as the mask's -1 is subtracted.
+    uint64x2_t outside = vdupq_n_u64(0);
+    std::int64_t i = 0;
+    for (; i + 4 <= m; i += 4) {
+        float64x2_t a0 = vld1q_f64(x + i);
+        float64x2_t a1 = vld1q_f64(x + i + 2);
+        float64x2_t v0 = erfc_lanes(a0);
+        float64x2_t v1 = erfc_lanes(a1);
+        vst1q_f64(y + i, v0);
+        vst1q_f64(y + i + 2, v1);
+        outside = vsubq_u64(outside, detail::outside_lanes<kDomainErfc>(a0, v0));
+        outside = vsubq_u64(outside, detail::outside_lanes<kDomainErfc>(a1, v1));
+    }
+    for (; i < m; i += 2) {
+        float64x2_t a = vld1q_f64(x + i);
+        float64x2_t v = erfc_lanes(a);
+        vst1q_f64(y + i, v);
+        outside = vsubq_u64(outside, detail::outside_lanes<kDomainErfc>(a, v));
+    }
+    return static_cast<std::int64_t>(vaddvq_u64(outside));
+}
+
+/** erfc_kernel over x, a block at a time: erfc_pairs for the pairs of a block whose elements all
+ * lie below 12 in magnitude (or are nan), erfc_kernel element by element for other blocks and the
+ * last odd element. */
 [[gnu::noinline]] void erfc_many(const double* x, double* y, std::int64_t n, DomainCount& count) {
-    detail::batch<1>(kDomainErfc, [](double a) { return erfc_kernel(a); }, {x}, y, n, count);
+    constexpr std::int64_t kBlock = 256;
+    const float64x2_t limit = vdupq_n_f64(12.0);
+    for (std::int64_t start = 0; start < n; start += kBlock) {
+        const std::int64_t m = std::min(kBlock, n - start) & ~std::int64_t{1};
+        const double* xs = x + start;
+        double* ys = y + start;
+        uint64x2_t far = vdupq_n_u64(0);
+        for (std::int64_t i = 0; i < m; i += 2) {
+            far = vorrq_u64(far, vcgeq_f64(vabsq_f64(vld1q_f64(xs + i)), limit));
+        }
+        if ((vgetq_lane_u64(far, 0) | vgetq_lane_u64(far, 1)) == 0) {
+            count.outside += erfc_pairs(xs, ys, m);
+        } else {
+            detail::batch<1>(
+                kDomainErfc, [](double a) { return erfc_kernel(a); }, {xs}, ys, m, count);
+        }
+    }
+    if (n % 2 != 0) {
+        detail::batch<1>(
+            kDomainErfc, [](double a) { return erfc_kernel(a); }, {x + n - 1}, y + n - 1, 1, count);
+    }
 }
 
 } // namespace

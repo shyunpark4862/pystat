@@ -127,20 +127,60 @@ template <const auto& F>
     }
 }
 
+/** The evaluation schemes of a polynomial piece. */
+enum class Scheme {
+    /** Horner's rule. */
+    Horner,
+    /** Estrin's scheme (pyst::estrin): the shortest dependency chain, about twice the rounding
+     * error of Horner's rule on these fits. */
+    Estrin,
+    /** Horner's rule on the lower and the upper half of the coefficients, the upper half times
+     * s^(N/2) added last (split_horner): half the dependency chain of Horner's rule, with its
+     * rounding where the terms decrease, since the upper half is then small. */
+    Split,
+};
+
+/** The polynomial p at t by Scheme::Split; N / 2 is a power of two. */
+template <std::size_t N>
+[[nodiscard]] inline double split_horner(const Polynomial<N>& p, double t) {
+    constexpr std::size_t kHalf = N / 2;
+    static_assert(kHalf >= 1 && (kHalf & (kHalf - 1)) == 0);
+    double s = (t - p.mid) * p.scale;
+    double lo = p.c[kHalf - 1];
+    for (std::size_t i = kHalf - 1; i-- > 0;) {
+        lo = std::fma(lo, s, p.c[i]);
+    }
+    double hi = p.c[N - 1];
+    for (std::size_t i = N - 1; i-- > kHalf;) {
+        hi = std::fma(hi, s, p.c[i]);
+    }
+    double power = s;
+    for (std::size_t e = 1; e < kHalf; e *= 2) {
+        power *= power;
+    }
+    return std::fma(hi, power, lo);
+}
+
 /**
- * piecewise(F, t) with the piece from piece_index: the same piece, so the same bits. With
- * `Estrin` the polynomial is evaluated by Estrin's scheme, whose shorter dependency chain lets
- * the elements of a loop overlap, for kernels whose error budget has room for its roundings.
+ * piecewise(F, t) with the piece from piece_index: the same piece, so the same bits with
+ * Scheme::Horner. The other schemes shorten the dependency chain, which lets the elements of a
+ * loop overlap, for kernels whose error budget has room for their roundings.
  */
-template <const auto& F, bool Estrin = false>
+template <const auto& F, Scheme S = Scheme::Horner>
 [[nodiscard]] inline double piecewise_indexed(double t) {
     static constexpr auto kGrid = piece_grid(F);
     if constexpr (kGrid.cells == 0) {
-        static_assert(!Estrin);
+        static_assert(S == Scheme::Horner);
         return piecewise(F, t);
     } else {
-        std::size_t k = piece_index<F>(t);
-        return Estrin ? F.pieces[k].estrin(t) : F.pieces[k](t);
+        const auto& p = F.pieces[piece_index<F>(t)];
+        if constexpr (S == Scheme::Estrin) {
+            return p.estrin(t);
+        } else if constexpr (S == Scheme::Split) {
+            return split_horner(p, t);
+        } else {
+            return p(t);
+        }
     }
 }
 
