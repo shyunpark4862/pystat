@@ -95,14 +95,24 @@ public:
         std::swap(idx_[u(a)], idx_[u(b)]);
     }
 
-    /** max |F(i, k)| over rows i >= from, i not in {k, skip}, and the row of the largest one
-     * among rows < limit. */
+    /** max |F(i, k)| over rows i >= from, i not in {k, skip} (skip may be -1): the ranges
+     * between the excluded rows, each without a branch per row. */
     R<T> column_max(std::int64_t k, std::int64_t from, std::int64_t skip) {
         R<T> m = 0;
-        for (std::int64_t i = from; i < nf_; ++i) {
-            if (i != k && i != skip) {
-                m = std::max(m, mag(at(i, k)));
+        const T* col = &at(0, k);
+        auto range = [&](std::int64_t lo, std::int64_t hi) {
+            for (std::int64_t i = std::max(lo, from); i < hi; ++i) {
+                m = std::max(m, mag(col[i]));
             }
+        };
+        std::int64_t e1 = std::min(k, skip), e2 = std::max(k, skip);
+        if (e1 < 0) {
+            range(0, e2);
+            range(e2 + 1, nf_);
+        } else {
+            range(0, e1);
+            range(e1 + 1, e2);
+            range(e2 + 1, nf_);
         }
         return m;
     }
@@ -317,6 +327,7 @@ void factor_fronts(const Symbolic& s, const T* avals, Output<T>& out, const char
     std::vector<T> cb_values;
     std::vector<std::int64_t> where(u(s.n), -1);
     std::vector<std::int32_t> idx;
+    std::vector<std::int64_t> rel;
     std::vector<T> F, w, l1, l2;
     out.L.reserve(u(s.value_ptr[u(ns)]));
     out.idx.reserve(u(s.rows_ptr[u(ns)]));
@@ -364,10 +375,16 @@ void factor_fronts(const Symbolic& s, const T* avals, Output<T>& out, const char
             const std::int32_t* ci = cb_idx.data() + ch.idx;
             const T* cv = cb_values.data() + ch.values;
             std::int64_t m = ch.m;
+            // The front positions of the child's variables, looked up once.
+            rel.resize(u(m));
+            for (std::int64_t a = 0; a < m; ++a) {
+                rel[u(a)] = where[u(ci[a])];
+            }
             for (std::int64_t b = 0; b < m; ++b) {
-                std::int64_t pb = where[u(ci[b])];
+                T* column = F.data() + rel[u(b)] * nf;
+                const T* src = cv + b * m;
                 for (std::int64_t a = 0; a < m; ++a) {
-                    F[u(where[u(ci[a])] + pb * nf)] += cv[a + b * m];
+                    column[rel[u(a)]] += src[a];
                 }
             }
         }
