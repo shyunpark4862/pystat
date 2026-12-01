@@ -179,8 +179,11 @@ struct Inner {
 };
 
 /**
- * Fixed blocks over `items` positions of `inner` elements each. Long inner runs are cut into
- * segments so that a few large positions still run in parallel.
+ * Blocks over `items` positions of `inner` elements each. Long inner runs are cut into segments
+ * so that a few large positions still run in parallel. Every block writes its own elements and
+ * per-block results combine exactly (first fault, lowest and highest offset), so short positions
+ * are grouped by the thread count: at least two blocks per thread, of at most kBlockElements
+ * elements.
  */
 struct Blocks {
     std::int64_t count = 0;
@@ -199,8 +202,12 @@ struct Blocks {
             count = items * segments;
             return;
         }
-        per = items * inner < kSerialElements ? items
-                                              : std::max<std::int64_t>(1, kBlockElements / inner);
+        if (items * inner < kSerialElements) {
+            per = items;
+        } else {
+            const std::int64_t spread = (items + independent_blocks(2) - 1) / independent_blocks(2);
+            per = std::max<std::int64_t>(1, std::min(kBlockElements / inner, spread));
+        }
         count = (items + per - 1) / per;
     }
 
@@ -1054,10 +1061,12 @@ IndexFault Selection::scatter(char* base, const char* value, bool scalar, std::i
             return {};
         }
         // Blocks run in order on one thread, which is the specified result; repeats matter
-        // only when blocks run concurrently.
+        // only when blocks run concurrently and write different values (a scalar writes the
+        // same bits to an element however often and in whatever order it is written).
         RepeatCheck repeats;
-        bool exact = count == 1 || num_threads() == 1 || repeats.start(0, 1, extent, count);
-        if (exact && count > 1 && num_threads() > 1) {
+        const bool check_repeats = !scalar && count > 1 && num_threads() > 1;
+        bool exact = !check_repeats || repeats.start(0, 1, extent, count);
+        if (exact && check_repeats) {
             std::int64_t lanes = repeats.lanes();
             parallel_for(lanes, [&](std::int64_t lane) {
                 auto [first, last] = lane_range(lane, lanes, count);
@@ -1094,8 +1103,9 @@ IndexFault Selection::scatter(char* base, const char* value, bool scalar, std::i
     }
     const std::int64_t* where = io.offsets.data();
     bool in_order = false;
-    if (io.any_integer && count > 1 && num_threads() > 1) {
-        // Equal offsets are the only way two positions reach the same elements.
+    if (io.any_integer && !scalar && count > 1 && num_threads() > 1) {
+        // Equal offsets are the only way two positions reach the same elements; a scalar writes
+        // the same bits whatever the order.
         RepeatCheck repeats;
         if (io.step == 0 ||
             !repeats.start(io.low, io.step, (io.high - io.low) / io.step + 1, count)) {
