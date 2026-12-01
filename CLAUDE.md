@@ -50,6 +50,9 @@ All tools build on tools/_cli.py and offer those of its options they support (`M
   `| tail`, `| head` or a redirection shows nothing until the run ends. Start such runs in the
   background with their full output in a log file.
 - Benchmarks take a lock shared by every worktree; only one runs on the machine at a time.
+- Wait for a background process by its PID (`while kill -0 PID; do sleep 5; done`), never by
+  `pgrep -f <pattern>`: the waiting shell's own command line contains the pattern, so the loop
+  never ends.
 
 ## Before each commit
 The done criteria in docs/process.md section 4. Commit small, to `main`, with an English message.
