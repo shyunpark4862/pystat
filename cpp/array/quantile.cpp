@@ -286,7 +286,16 @@ NDArray quantile(const NDArray& x, std::span<const double> ps, const Shape& q_sh
             }
             double value = std::numeric_limits<double>::quiet_NaN();
             if (count > 0 && !(has_nan && nan == NanPolicy::Propagate)) {
-                sort_values(DType::Float64, s.data(), count, false);
+                // An insertion sort, stable as sort_values is (zeros of either sign keep their
+                // order), without its passes over the values for so few.
+                for (std::int64_t i = 1; i < count; ++i) {
+                    const double v = s[static_cast<std::size_t>(i)];
+                    std::int64_t j = i;
+                    for (; j > 0 && s[static_cast<std::size_t>(j - 1)] > v; --j) {
+                        s[static_cast<std::size_t>(j)] = s[static_cast<std::size_t>(j - 1)];
+                    }
+                    s[static_cast<std::size_t>(j)] = v;
+                }
                 value =
                     sample_quantile([&](std::int64_t i) { return s[static_cast<std::size_t>(i)]; },
                                     count, ps[0], type);
