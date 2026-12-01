@@ -31,6 +31,22 @@ inline constexpr std::int64_t kSerialWork = std::int64_t{1} << 17;
 /** The fewest elements of a block, however expensive the elements are. */
 inline constexpr std::int64_t kMinBlockElements = std::int64_t{1} << 10;
 
+/**
+ * Below this much work strided_loop runs its blocks on the calling thread. Handing blocks to the
+ * pool and waiting for them adds about a microsecond on the target machine (one extra block of a
+ * single element after 2^16 additions), the time of some 8 000 additions in cache; a loop of
+ * 2^15 units split as plan_blocks splits it gains more than that.
+ */
+inline constexpr std::int64_t kLoopSerialWork = std::int64_t{1} << 15;
+
+/**
+ * A loop with a stated cost and less work than kSplitBlocks full blocks is cut into kSplitBlocks
+ * blocks of at least kMinSplitElements elements, so that loops of 10^4 to 10^5 elements, which
+ * fit in the caches of a few cores, use more than one or two of them.
+ */
+inline constexpr std::int64_t kSplitBlocks = 8;
+inline constexpr std::int64_t kMinSplitElements = std::int64_t{1} << 13;
+
 /** Elements per block of a loop whose elements cost `cost` units each. */
 constexpr std::int64_t block_elements(std::int64_t cost) {
     return std::clamp(kBlockWork / std::max<std::int64_t>(cost, 1), kMinBlockElements,
@@ -97,16 +113,28 @@ struct BlockPlan {
 /**
  * Blocks for `rows` rows of `n` elements costing `cost` units each. Rows shorter than a block are
  * grouped whole; longer rows are cut into segments of one block each, so a one-dimensional loop
- * runs in parallel too. The plan depends on the data and the cost only.
+ * runs in parallel too. A stated cost cuts a loop of a few blocks finer (kSplitBlocks). The plan
+ * depends on the data and the cost only.
  */
 constexpr BlockPlan plan_blocks(std::int64_t rows, std::int64_t n, std::int64_t cost) {
-    const std::int64_t per_block = block_elements(cost);
+    std::int64_t per_block = block_elements(cost);
+    if (cost > 0) {
+        per_block = std::min(
+            per_block, std::max(kMinSplitElements, (rows * n + kSplitBlocks - 1) / kSplitBlocks));
+    }
     if (n >= per_block) {
         const std::int64_t segments = (n + per_block - 1) / per_block;
         return {1, segments, per_block, rows * segments};
     }
     const std::int64_t rows_per_block = std::max<std::int64_t>(1, per_block / n);
     return {rows_per_block, 1, per_block, (rows + rows_per_block - 1) / rows_per_block};
+}
+
+/** True when strided_loop runs the blocks of `plan` (for `rows` by `n` elements) in order on the
+ * calling thread. */
+constexpr bool runs_serially(const BlockPlan& plan, std::int64_t rows, std::int64_t n,
+                             std::int64_t cost) {
+    return plan.n_blocks == 1 || (cost > 0 && rows * n * cost < kLoopSerialWork);
 }
 
 /** Kinds of inner runs an operand can present to a typed loop. */
@@ -133,7 +161,7 @@ inline Layout classify(std::int64_t step, std::int64_t itemsize) {
  * results (sums, warning counts) indexed by it can be combined in order afterwards.
  *
  * @param cost  Work per element in units of one addition: it sets the block size (block_elements)
- *              and, with kSerialWork, whether the blocks run in parallel. The default 0 stands
+ *              and, with kLoopSerialWork, whether the blocks run in parallel. The default 0 stands
  *              for a cost not stated: blocks of kBlockElements, parallel whenever there are two.
  * @return The number of blocks used.
  */
@@ -189,7 +217,7 @@ std::int64_t strided_loop(const Shape& shape, const std::array<char*, N>& base,
             }
         }
     };
-    if (plan.n_blocks == 1 || (cost > 0 && rows * n * cost < kSerialWork)) {
+    if (runs_serially(plan, rows, n, cost)) {
         // The same blocks, in order on this thread: per-block results do not change.
         for (std::int64_t block = 0; block < plan.n_blocks; ++block) {
             run_block(block);

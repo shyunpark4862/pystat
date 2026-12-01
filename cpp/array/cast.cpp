@@ -951,8 +951,9 @@ void run_cast(CastLoop kernel, const NDArray& target, const char* source, std::i
         }
         return real_to_int_losses(src, count, step, from, target.dtype());
     };
-    if (n > 0 && n <= block_elements(kCastCost) && contiguous && target.c_contiguous()) {
-        // The one run strided_loop would make, without building the iteration.
+    if (n > 0 && runs_serially(plan_blocks(1, n, kCastCost), 1, n, kCastCost) && contiguous &&
+        target.c_contiguous()) {
+        // The runs strided_loop would walk on this thread, as one, without building the iteration.
         const std::int64_t changed = kernel(target.data(), target.itemsize(), source, itemsize, n);
         flags.add(Warning::Cast, changed);
         flags.total += n;

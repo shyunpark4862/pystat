@@ -116,13 +116,14 @@ std::int64_t single_run_step(const NDArray& x, const NDArray& out) {
 }
 
 /**
- * True when strided_loop would make a single run of `n` elements of a loop of `cost` over
- * operands that are single runs and a C-contiguous `out`: one block on the calling thread. The
- * drivers then call dispatch on it directly, with the same pointers, steps and length, which
- * skips building the iteration on small calls.
+ * True when strided_loop would walk `n` elements of a loop of `cost` over operands that are
+ * single runs and a C-contiguous `out` on the calling thread. The drivers then call dispatch on
+ * them directly as one run, with the same pointers and steps, which skips building the iteration
+ * on small calls; an element-wise loop gives the same values for any split of its runs.
  */
 bool single_run(const NDArray& out, std::int64_t n, std::int64_t cost) {
-    return n > 0 && n <= block_elements(cost) && out.ndim() > 0 && out.c_contiguous();
+    return n > 0 && runs_serially(plan_blocks(1, n, cost), 1, n, cost) && out.ndim() > 0 &&
+           out.c_contiguous();
 }
 
 } // namespace
