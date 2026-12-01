@@ -54,11 +54,9 @@ inline DDPair log_ext_pair(float64x2_t x) {
     return quick_two_sum_pair(u.hi, low);
 }
 
-/** log1p_ext in both lanes, in the same operations. */
-inline DDPair log1p_ext_pair(float64x2_t u) {
-    DDPair s = two_sum_pair(vdupq_n_f64(1.0), u);
-    uint64x2_t series = vcltq_f64(vabsq_f64(u), vdupq_n_f64(kLog1pSeries));
-    uint64x2_t bits = vreinterpretq_u64_f64(s.hi);
+/** log1p_sum in both lanes, in the same operations. */
+inline DDPair log1p_sum_pair(float64x2_t s, float64x2_t u, float64x2_t d, uint64x2_t series) {
+    uint64x2_t bits = vreinterpretq_u64_f64(s);
     float64x2_t e =
         vcvtq_f64_s64(vsubq_s64(vreinterpretq_s64_u64(vshrq_n_u64(bits, 52)), vdupq_n_s64(1023)));
     std::uint64_t i0 = (vgetq_lane_u64(bits, 0) >> 45U) & 127U;
@@ -73,7 +71,6 @@ inline DDPair log1p_ext_pair(float64x2_t u) {
     e = vbslq_f64(series, zero, e);
     table_hi = vbslq_f64(series, zero, table_hi);
     table_lo = vbslq_f64(series, zero, table_lo);
-    float64x2_t d = vbslq_f64(series, zero, vdivq_f64(s.lo, s.hi));
     auto step = [&](float64x2_t acc, double k) {
         return vfmaq_f64(vdupq_n_f64(k), r, acc);
     };
@@ -93,6 +90,14 @@ inline DDPair log1p_ext_pair(float64x2_t u) {
                   vaddq_f64(v.lo, q));
     DDPair l = quick_two_sum_pair(v.hi, low);
     return {l.hi, vaddq_f64(l.lo, d)};
+}
+
+/** log1p_ext in both lanes, in the same operations. */
+inline DDPair log1p_ext_pair(float64x2_t u) {
+    DDPair s = two_sum_pair(vdupq_n_f64(1.0), u);
+    uint64x2_t series = vcltq_f64(vabsq_f64(u), vdupq_n_f64(kLog1pSeries));
+    float64x2_t d = vbslq_f64(series, vdupq_n_f64(0.0), vdivq_f64(s.lo, s.hi));
+    return log1p_sum_pair(s.hi, u, d, series);
 }
 
 /**

@@ -258,6 +258,72 @@ namespace {
     return fast ? log_add_exp_fast(x, y) : log_add_exp_rest(x, y);
 }
 
+/** The range of d = y - x that log_sub_exp_fast covers: e^d and 1 - e^d stay normal numbers.
+ * Arguments outside it (equal, ordered the wrong way, infinite, nan or far apart) are rare. */
+constexpr double kLogSubExpLowest = -708.0;
+constexpr double kLogSubExpHighest = -0x1p-1000;
+
+/** The cases of log_sub_exp outside log_sub_exp_fast, with the library's functions. Out of
+ * line. */
+[[gnu::noinline]] double log_sub_exp_rest(double x, double y) {
+    if (std::isnan(x) || std::isnan(y) || x < y || (x == y && std::isinf(x) && x > 0)) {
+        return kNan;
+    }
+    if (x == y) {
+        return -std::numeric_limits<double>::infinity();
+    }
+    if (std::isinf(y) || std::isinf(x)) {
+        return x;
+    }
+    double d = y - x;
+    if (d > -std::numbers::ln2) {
+        return x + std::log(-std::expm1(d));
+    }
+    return x + std::log1p(-std::exp(d));
+}
+
+/**
+ * x + log(1 - e^d) for d = y - x in [kLogSubExpLowest, kLogSubExpHighest], inline and without a
+ * branch. e^d = 2^n (T + c) with the reduction and series of exp_parts: T = 2^(j/64) rounded and
+ * c = T q + T_lo (1 + q), q = expm1 of the reduced argument (|q| < 0.0055). w = 1 - e^d is
+ * (1 - 2^n T) - 2^n c with the first difference split exactly, as a double-double: where w is
+ * not small its error is that of 2^n c, about 2^-60 of w, and where it is small (|d| below
+ * 0.017) its relative error is about 2^-53 against |log w| > 4. log w is log1p_sum of w, or for
+ * e^d < 2^-9 the series of log1p(u) of u = w - 1 = -e^d (exact as a double-double), so that it
+ * keeps its relative accuracy as w approaches 1; the sum with x is rounded once.
+ */
+[[gnu::always_inline]] inline double log_sub_exp_fast(double x, double y) {
+    double d = y - x;
+    double kd = std::nearbyint(d * detail::kInvLn2x64);
+    double r = std::fma(-kd, detail::kLn2Over64A, d);
+    r = std::fma(-kd, detail::kLn2Over64B, r);
+    r = std::fma(-kd, detail::kLn2Over64C, r);
+    double poly = std::fma(
+        r, std::fma(r, std::fma(r, std::fma(r, 1.0 / 720.0, 1.0 / 120.0), 1.0 / 24.0), 1.0 / 6.0),
+        0.5);
+    double q = std::fma(r * r, poly, r);
+    auto k = static_cast<std::int64_t>(kd);
+    auto j = static_cast<std::size_t>(k & 63);
+    double scale = detail::pow2(k >> 6);
+    double table = kExp2CoarseHi[j];
+    double s = table * scale;
+    double c = std::fma(table, q, kExp2CoarseLo[j] * (1.0 + q)) * scale;
+    double a = 1.0 - s;
+    double t = ((1.0 - a) - s) - c;
+    DD w = quick_two_sum(a, t);
+    DD u = quick_two_sum(w.hi - 1.0, w.lo);
+    bool series = std::fabs(u.hi) < detail::kLog1pSeries;
+    DD l = detail::log1p_sum(w.hi, u.hi, series ? u.lo : w.lo / w.hi, series);
+    DD sum = two_sum(x, l.hi);
+    return sum.hi + (sum.lo + l.lo);
+}
+
+[[gnu::always_inline]] inline double log_sub_exp_value(double x, double y) {
+    double d = y - x;
+    bool fast = d >= kLogSubExpLowest && d <= kLogSubExpHighest;
+    return fast ? log_sub_exp_fast(x, y) : log_sub_exp_rest(x, y);
+}
+
 /** x log y (or x log1p y) for y outside the range of the inline logarithm, or x infinite or nan,
  * with the library's logarithm. Out of line. */
 [[gnu::noinline]] double x_log_y_rest(double x, double y) {
@@ -304,20 +370,7 @@ double log_add_exp(double x, double y) {
 }
 
 double log_sub_exp(double x, double y) {
-    if (std::isnan(x) || std::isnan(y) || x < y || (x == y && std::isinf(x) && x > 0)) {
-        return kNan;
-    }
-    if (x == y) {
-        return -std::numeric_limits<double>::infinity();
-    }
-    if (std::isinf(y) || std::isinf(x)) {
-        return x;
-    }
-    double d = y - x;
-    if (d > -std::numbers::ln2) {
-        return x + std::log(-std::expm1(d));
-    }
-    return x + std::log1p(-std::exp(d));
+    return log_sub_exp_value(x, y);
 }
 
 double x_log_y(double x, double y) {
@@ -376,6 +429,40 @@ inline float64x2_t exp_inline_pair(float64x2_t t) {
     int64x2_t n = vshrq_n_s64(k, 6);
     float64x2_t scale = vreinterpretq_f64_s64(vshlq_n_s64(vaddq_s64(n, vdupq_n_s64(1023)), 52));
     return vmulq_f64(m, scale);
+}
+
+/** log_sub_exp_fast in both lanes, in the same operations. */
+inline float64x2_t log_sub_exp_pair(float64x2_t x, float64x2_t y) {
+    float64x2_t d = vsubq_f64(y, x);
+    float64x2_t kd = vrndnq_f64(vmulq_n_f64(d, detail::kInvLn2x64));
+    float64x2_t r = vfmsq_f64(d, kd, vdupq_n_f64(detail::kLn2Over64A));
+    r = vfmsq_f64(r, kd, vdupq_n_f64(detail::kLn2Over64B));
+    r = vfmsq_f64(r, kd, vdupq_n_f64(detail::kLn2Over64C));
+    float64x2_t poly = vfmaq_f64(vdupq_n_f64(1.0 / 120.0), r, vdupq_n_f64(1.0 / 720.0));
+    poly = vfmaq_f64(vdupq_n_f64(1.0 / 24.0), r, poly);
+    poly = vfmaq_f64(vdupq_n_f64(1.0 / 6.0), r, poly);
+    poly = vfmaq_f64(vdupq_n_f64(0.5), r, poly);
+    float64x2_t q = vfmaq_f64(r, vmulq_f64(r, r), poly);
+    int64x2_t k = vcvtq_s64_f64(kd);
+    int64x2_t j = vandq_s64(k, vdupq_n_s64(63));
+    auto j0 = static_cast<std::size_t>(vgetq_lane_s64(j, 0));
+    auto j1 = static_cast<std::size_t>(vgetq_lane_s64(j, 1));
+    float64x2_t table = {kExp2CoarseHi[j0], kExp2CoarseHi[j1]};
+    float64x2_t table_lo = {kExp2CoarseLo[j0], kExp2CoarseLo[j1]};
+    int64x2_t n = vshrq_n_s64(k, 6);
+    float64x2_t scale = vreinterpretq_f64_s64(vshlq_n_s64(vaddq_s64(n, vdupq_n_s64(1023)), 52));
+    float64x2_t one = vdupq_n_f64(1.0);
+    float64x2_t s = vmulq_f64(table, scale);
+    float64x2_t c = vmulq_f64(vfmaq_f64(vmulq_f64(table_lo, vaddq_f64(one, q)), table, q), scale);
+    float64x2_t a = vsubq_f64(one, s);
+    float64x2_t t = vsubq_f64(vsubq_f64(vsubq_f64(one, a), s), c);
+    DDPair w = quick_two_sum_pair(a, t);
+    DDPair u = quick_two_sum_pair(vsubq_f64(w.hi, one), w.lo);
+    uint64x2_t series = vcltq_f64(vabsq_f64(u.hi), vdupq_n_f64(detail::kLog1pSeries));
+    DDPair l =
+        detail::log1p_sum_pair(w.hi, u.hi, vbslq_f64(series, u.lo, vdivq_f64(w.lo, w.hi)), series);
+    DDPair sum = two_sum_pair(x, l.hi);
+    return vaddq_f64(sum.hi, vaddq_f64(sum.lo, l.lo));
 }
 
 /**
@@ -451,8 +538,14 @@ void log_add_exp(const double* x, const double* y, double* r, std::int64_t n, Do
 }
 
 void log_sub_exp(const double* x, const double* y, double* r, std::int64_t n, DomainCount& count) {
-    detail::batch<2>(
-        kDomainLogSubExp, [](double a, double b) { return log_sub_exp(a, b); }, {x, y}, r, n,
+    batch_pairs<1>(
+        kDomainLogSubExp,
+        [](float64x2_t a, float64x2_t b) {
+            float64x2_t d = vsubq_f64(b, a);
+            return vandq_u64(vcgeq_f64(d, vdupq_n_f64(kLogSubExpLowest)),
+                             vcleq_f64(d, vdupq_n_f64(kLogSubExpHighest)));
+        },
+        log_sub_exp_pair, [](double a, double b) { return log_sub_exp_value(a, b); }, x, y, r, n,
         count);
 }
 

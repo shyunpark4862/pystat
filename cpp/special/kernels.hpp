@@ -291,17 +291,11 @@ inline DD log_ext(double x) {
 inline constexpr double kLog1pSeries = 0x1p-9;
 
 /**
- * log(1 + u) for u > -1 with 1 + u below the overflow, as a double-double of about 70 bits, in
- * the operations of log_ext: 1 + u = s + d exactly (two-sum) and log_ext's reduction of s, with
- * d / s added to first order. log_ext's error is absolute, so for |u| < 2^-9 the reduction is
- * replaced without a branch by r = u with no exponent or table term: the same polynomial is then
- * the series of log1p (its remainder below 2^-75 of the result). From 2^-9 on the absolute error
- * stays below 2^-58 of the result.
+ * The steps of log1p_ext after the sum: log s + d for a normal positive s (d to first order),
+ * or, where `series` holds, the series of log1p(u) + d with no exponent or table term.
  */
-inline DD log1p_ext(double u) {
-    DD s = two_sum(1.0, u);
-    bool series = std::fabs(u) < kLog1pSeries;
-    auto bits = std::bit_cast<std::uint64_t>(s.hi);
+inline DD log1p_sum(double s, double u, double d, bool series) {
+    auto bits = std::bit_cast<std::uint64_t>(s);
     double e = static_cast<double>(static_cast<std::int64_t>(bits >> 52U) - 1023);
     auto i = static_cast<std::size_t>((bits >> 45U) & 127U);
     double m = std::bit_cast<double>((bits & 0x000fffffffffffffULL) | 0x3ff0000000000000ULL);
@@ -309,7 +303,6 @@ inline DD log1p_ext(double u) {
     e = series ? 0.0 : e;
     double table_hi = series ? 0.0 : kLogTableHi[i];
     double table_lo = series ? 0.0 : kLogTableLo[i];
-    double d = series ? 0.0 : s.lo / s.hi;
     double q = std::fma(
         r,
         std::fma(
@@ -330,6 +323,20 @@ inline DD log1p_ext(double u) {
     double low = ((a.lo + e * kLn2.lo) + (b.lo + table_lo)) + (v.lo + q);
     DD l = quick_two_sum(v.hi, low);
     return {l.hi, l.lo + d};
+}
+
+/**
+ * log(1 + u) for u > -1 with 1 + u below the overflow, as a double-double of about 70 bits, in
+ * the operations of log_ext: 1 + u = s + d exactly (two-sum) and log_ext's reduction of s, with
+ * d / s added to first order. log_ext's error is absolute, so for |u| < 2^-9 the reduction is
+ * replaced without a branch by r = u with no exponent or table term: the same polynomial is then
+ * the series of log1p (its remainder below 2^-75 of the result). From 2^-9 on the absolute error
+ * stays below 2^-58 of the result.
+ */
+inline DD log1p_ext(double u) {
+    DD s = two_sum(1.0, u);
+    bool series = std::fabs(u) < kLog1pSeries;
+    return log1p_sum(s.hi, u, series ? 0.0 : s.lo / s.hi, series);
 }
 
 /** 64 / log 2, for the reduction of exp_ext_dd and its vector forms. */
