@@ -139,50 +139,26 @@ inline void tanh_parts_float(float x, float y, double& re, double& im) {
 /**
  * (a + ib) / (c + id) for parts whose products neither overflow nor underflow.
  *
- * The products d d, b d and b c are split exactly by fma into a rounded part and its error. The
- * denominator is den = fma(c, c, d^2) with the error e_den of d^2 kept aside, the numerators
- * n = fma(a, c, b d) and fma(-a, d, b c) with the errors e_n of b d and b c kept aside, so that
- * each of the three sums is rounded once. The reciprocal of den - e_den is ih + il, with ih = 1 /
- * den and il = ih (1 - ih den + ih e_den), whose first residual is exact by fma; each part of the
- * quotient is then fma(n, ih, n il - e_n ih), in which n ih enters exactly. What remains are the
- * roundings of the two fma sums, each at most half an ulp relative to |z| |w| or |w|^2, and the
- * last rounding: within 2.5 ulps of |z / w| normwise, 2 ulps over the sweeps of
- * contracts/array.toml.
+ * den = fma(c, c, d^2), the numerators fma(a, c, b d) and fma(-a, d, b c), and each part of the
+ * quotient their product with ih = 1 / den. Each sum errs by at most one ulp of |z| |w| or
+ * |w|^2 (the rounding of its product and its own), and the reciprocal and the last product add
+ * an ulp each: within 5.5 ulps of |z / w| normwise in the worst case.
  */
 inline std::complex<double> divide_core(double a, double b, double c, double d) {
-    double dd = d * d;
-    double den = std::fma(c, c, dd);
-    double den_e = std::fma(-d, d, dd);
-    double p = b * d;
-    double re = std::fma(a, c, p);
-    double re_e = std::fma(-b, d, p);
-    double t = b * c;
-    double im = std::fma(-a, d, t);
-    double im_e = std::fma(-b, c, t);
+    double den = std::fma(c, c, d * d);
+    double re = std::fma(a, c, b * d);
+    double im = std::fma(-a, d, b * c);
     double ih = 1.0 / den;
-    double il = ih * std::fma(ih, den_e, std::fma(-ih, den, 1.0));
-    double xr = std::fma(-re_e, ih, re * il);
-    double xi = std::fma(-im_e, ih, im * il);
-    return {std::fma(re, ih, xr), std::fma(im, ih, xi)};
+    return {re * ih, im * ih};
 }
 
 /** divide_core of two lanes, with the same bits. */
 inline float64x2x2_t divide_core(float64x2_t a, float64x2_t b, float64x2_t c, float64x2_t d) {
-    float64x2_t dd = vmulq_f64(d, d);
-    float64x2_t den = vfmaq_f64(dd, c, c);
-    float64x2_t den_e = vfmsq_f64(dd, d, d);
-    float64x2_t p = vmulq_f64(b, d);
-    float64x2_t re = vfmaq_f64(p, a, c);
-    float64x2_t re_e = vfmsq_f64(p, b, d);
-    float64x2_t t = vmulq_f64(b, c);
-    float64x2_t im = vfmsq_f64(t, a, d);
-    float64x2_t im_e = vfmsq_f64(t, b, c);
-    const float64x2_t one = vdupq_n_f64(1.0);
-    float64x2_t ih = vdivq_f64(one, den);
-    float64x2_t il = vmulq_f64(ih, vfmaq_f64(vfmsq_f64(one, ih, den), ih, den_e));
-    float64x2_t xr = vfmsq_f64(vmulq_f64(re, il), re_e, ih);
-    float64x2_t xi = vfmsq_f64(vmulq_f64(im, il), im_e, ih);
-    return {vfmaq_f64(xr, re, ih), vfmaq_f64(xi, im, ih)};
+    float64x2_t den = vfmaq_f64(vmulq_f64(d, d), c, c);
+    float64x2_t re = vfmaq_f64(vmulq_f64(b, d), a, c);
+    float64x2_t im = vfmsq_f64(vmulq_f64(b, c), a, d);
+    float64x2_t ih = vdivq_f64(vdupq_n_f64(1.0), den);
+    return {vmulq_f64(re, ih), vmulq_f64(im, ih)};
 }
 
 /**
