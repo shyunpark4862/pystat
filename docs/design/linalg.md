@@ -226,7 +226,9 @@ lands.
   `ValueError` in all three norm functions.
 - `vector_norm(x, *, ord, axis, keepdims, out)`: any `ord > 0` or inf, over all axes or the given
   ones (moved last and made contiguous). Sums of squares use Accelerate's dot products for
-  float64 and complex128 and pystat's blocks of `kBlockElements` with eight double accumulators
+  float64 and complex128 (from 2^20 values in parallel chunks of 2^18 added in order: one core's
+  dot product is bound by its memory bandwidth there, up to twice as fast at ten threads for a
+  2048 x 2048 matrix) and pystat's blocks of `kBlockElements` with eight double accumulators
   otherwise (combined in block order); when a plain sum over- or underflows the norm is
   recomputed scaled by the largest magnitude. The largest magnitude (`ord=inf`) of float64 and
   float32 values is four NEON maxima, whose order does not matter.

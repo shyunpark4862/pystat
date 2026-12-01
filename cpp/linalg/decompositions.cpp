@@ -793,6 +793,43 @@ double reduce_values(const T* v, std::int64_t n, Reduce kind, bool parallel) {
     return total;
 }
 
+/** The sum of squares of n double or complex double values by Accelerate's dot product. */
+template <class T>
+double dot_accelerate(const T* v, std::int64_t n) {
+    if constexpr (std::is_same_v<T, double>) {
+        return cblas_ddot(n, v, 1, v, 1);
+    } else {
+        std::complex<double> dot;
+        cblas_zdotc_sub(n, v, 1, v, 1, &dot);
+        return dot.real();
+    }
+}
+
+/**
+ * The sum of squares of n double or complex double values by Accelerate's dot product: in one
+ * call below kDotChunk values, above in chunks of kDotChunk run in parallel and added in chunk
+ * order, so the bits depend on n only. One core's dot product is bound by its memory bandwidth
+ * there; the chunks read at the rate of several.
+ */
+template <class T>
+double squares_accelerate(const T* v, std::int64_t n) {
+    constexpr std::int64_t kDotChunk = std::int64_t{1} << 18;
+    if (n < 4 * kDotChunk) {
+        return dot_accelerate(v, n);
+    }
+    std::int64_t chunks = (n + kDotChunk - 1) / kDotChunk;
+    std::vector<double> parts(static_cast<std::size_t>(chunks));
+    parallel_for(chunks, [&](std::int64_t c) {
+        std::int64_t lo = c * kDotChunk;
+        parts[static_cast<std::size_t>(c)] = dot_accelerate(v + lo, std::min(kDotChunk, n - lo));
+    });
+    double total = 0;
+    for (double part : parts) {
+        total += part;
+    }
+    return total;
+}
+
 /** The p-norm of n contiguous values: fast sums, and the scaled form only when the plain sum
  * over- or underflows. */
 template <class T>
@@ -807,16 +844,13 @@ double norm_of(const T* v, std::int64_t n, double p, bool parallel) {
     if (p == 2) {
         // Accelerate's dot products are the fastest sums of squares in double precision (on
         // the matrix coprocessor, twice the rate of NEON on one core); float32 and complex64
-        // accumulate in double in pystat's own blocks. Accelerate is not called from inside
-        // parallel loops.
+        // accumulate in double in pystat's own blocks. Matrices of a batch (not `parallel`)
+        // already run in parallel and sum in pystat's blocks.
         if constexpr (std::is_same_v<T, double>) {
-            sum =
-                parallel ? cblas_ddot(n, v, 1, v, 1) : reduce_values(v, n, Reduce::Squares, false);
+            sum = parallel ? squares_accelerate(v, n) : reduce_values(v, n, Reduce::Squares, false);
         } else if constexpr (std::is_same_v<T, std::complex<double>>) {
             if (parallel) {
-                std::complex<double> dot;
-                cblas_zdotc_sub(n, v, 1, v, 1, &dot);
-                sum = dot.real();
+                sum = squares_accelerate(v, n);
             } else {
                 sum = reduce_values(v, n, Reduce::Squares, false);
             }
