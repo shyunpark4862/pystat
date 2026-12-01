@@ -78,6 +78,15 @@ bool count_distinct(DType dtype, const void* data, std::int64_t n,
                     std::vector<std::int64_t>& values, std::vector<std::int64_t>& counts);
 
 /**
+ * Sorted distinct values of `n` contiguous values of a radix-sortable `dtype` and their counts,
+ * by hashing, when they number at most `most`: each value is the first occurrence of its group in
+ * input order (zeros of either sign alike, every nan alike, nan last), as unique gives them after
+ * a stable sort. `values` receives the values' bytes. Returns false when there are more.
+ */
+bool few_distinct_values(DType dtype, const void* data, std::int64_t n, std::int64_t most,
+                         std::vector<char>& values, std::vector<std::int64_t>& counts);
+
+/**
  * For each of the `n` values `x` of a radix-sortable `dtype`, whether it occurs among the `m`
  * values `values` of the same dtype (zeros of either sign alike, every nan alike).
  */

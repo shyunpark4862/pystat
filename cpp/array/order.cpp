@@ -452,7 +452,9 @@ void group_runs(const std::vector<std::int64_t>& order, Equal&& equal, bool firs
 
 Unique unique_numeric(const NDArray& x, bool first_order, bool positions, bool inverse,
                       bool counts) {
-    NDArray f = flat(x);
+    // Only the sorting path below writes into f; it copies a contiguous vector first.
+    const bool lies_flat = x.ndim() == 1 && x.c_contiguous();
+    NDArray f = lies_flat ? x : flat(x);
     std::int64_t n = f.size();
     Unique u;
     std::vector<std::int64_t> counted;
@@ -469,9 +471,29 @@ Unique unique_numeric(const NDArray& x, bool first_order, bool positions, bool i
         }
         return u;
     }
+    // Up to an eighth of the values distinct, at most kFewDistinct of them: counted in a hash
+    // table and only the distinct values sorted. A table that fills up stops at most `most`
+    // values after its start, a small part of the sort that then runs. Short inputs sort at once.
+    constexpr std::int64_t kFewDistinct = 4096;
+    constexpr std::int64_t kFewFrom = 1024;
+    const std::int64_t most = std::min(kFewDistinct, n / 8);
+    std::vector<char> few;
+    if (!first_order && !positions && !inverse && radix_sortable(f.dtype()) && n >= kFewFrom &&
+        few_distinct_values(f.dtype(), f.data(), n, most, few, u.counts)) {
+        const auto groups = static_cast<std::int64_t>(u.counts.size());
+        u.values = NDArray::allocate(f.dtype(), {groups});
+        std::memcpy(u.values.data(), few.data(), few.size());
+        if (!counts) {
+            u.counts.clear();
+        }
+        return u;
+    }
     if (!first_order && !positions && !inverse && radix_sortable(f.dtype())) {
         // Values (and counts) alone: sort the copy and keep the first of each run of equal
         // values, which is the first in input order since the sort keeps equal values in order.
+        if (lies_flat) {
+            f = f.copy();
+        }
         sort_values(f.dtype(), f.data(), n, false);
         visit_numeric(f.dtype(), [&]<class T>() {
             const T* p = reinterpret_cast<const T*>(f.data());

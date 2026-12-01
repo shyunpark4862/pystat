@@ -1414,6 +1414,141 @@ bool order_statistics_typed(const T* data, std::int64_t n, const std::int64_t* r
     return true;
 }
 
+/**
+ * An open-addressing table of up to `limit` groups of values (by rank key), each with its first
+ * value in insertion order and its count. It starts small and doubles, so that values that turn
+ * out to be many distinct cost little before the table gives up.
+ */
+template <class T>
+struct FirstCounts {
+    using K = Key<T>;
+    struct Slot {
+        K key;
+        T first;
+        std::int64_t count;
+    };
+    int bits = 8;
+    std::int64_t limit;
+    std::vector<Slot> slots;
+    std::int64_t distinct = 0;
+
+    explicit FirstCounts(std::int64_t most) : limit(most) {
+        slots.assign(std::size_t{1} << bits, Slot{K{}, T{}, 0});
+    }
+
+    std::size_t home(K x) const {
+        // Fibonacci hashing: the high bits of the product mix every bit of the key.
+        return static_cast<std::size_t>((static_cast<std::uint64_t>(x) * 0x9E3779B97F4A7C15ULL) >>
+                                        (64 - bits));
+    }
+
+    /** Double the slots: at least eight per group keep probes short. */
+    void grow() {
+        std::vector<Slot> old(std::size_t{1} << ++bits, Slot{K{}, T{}, 0});
+        old.swap(slots);
+        const std::size_t mask = slots.size() - 1;
+        for (const Slot& s : old) {
+            if (s.count != 0) {
+                std::size_t h = home(s.key);
+                while (slots[h].count != 0) {
+                    h = (h + 1) & mask;
+                }
+                slots[h] = s;
+            }
+        }
+    }
+
+    /** Count the values [begin, end) of p; false when they hold more than `limit` groups. */
+    bool add(const T* p, std::int64_t begin, std::int64_t end) {
+        std::size_t mask = slots.size() - 1;
+        for (std::int64_t i = begin; i < end; ++i) {
+            const T v = p[i];
+            const K x = rank_key(v, false);
+            std::size_t h = home(x);
+            while (slots[h].count != 0 && slots[h].key != x) {
+                h = (h + 1) & mask;
+            }
+            if (slots[h].count == 0) {
+                if (++distinct > limit) {
+                    return false;
+                }
+                if (8 * distinct > static_cast<std::int64_t>(slots.size())) {
+                    grow();
+                    mask = slots.size() - 1;
+                    h = home(x);
+                    while (slots[h].count != 0) {
+                        h = (h + 1) & mask;
+                    }
+                }
+                slots[h] = Slot{x, v, 0};
+            }
+            ++slots[h].count;
+        }
+        return true;
+    }
+};
+
+template <class T>
+bool few_distinct_typed(const T* p, std::int64_t n, std::int64_t most, std::vector<char>& values,
+                        std::vector<std::int64_t>& counts) {
+    using K = Key<T>;
+    // Blocks count in parallel for long inputs. Groups are merged in block order, so the first
+    // value of a group is its first occurrence whatever the split, and counts add exactly.
+    const bool parallel = n >= kParallelSort && num_threads() > 1;
+    const std::int64_t per = parallel ? 4 * kSortBlock : std::max<std::int64_t>(n, 1);
+    const std::int64_t blocks = (n + per - 1) / per;
+    std::vector<FirstCounts<T>> tables;
+    tables.reserve(static_cast<std::size_t>(blocks));
+    for (std::int64_t b = 0; b < blocks; ++b) {
+        tables.emplace_back(most);
+    }
+    std::vector<char> fits(static_cast<std::size_t>(blocks), 0);
+    parallel_blocks(
+        n, per,
+        [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
+            fits[static_cast<std::size_t>(b)] =
+                tables[static_cast<std::size_t>(b)].add(p, begin, end);
+        },
+        parallel ? 0 : n + 1);
+    struct Group {
+        K key;
+        T first;
+        std::int64_t count;
+    };
+    std::vector<Group> groups;
+    for (std::size_t b = 0; b < tables.size(); ++b) {
+        if (fits[b] == 0) {
+            return false;
+        }
+        for (const auto& slot : tables[b].slots) {
+            if (slot.count != 0) {
+                groups.push_back({slot.key, slot.first, slot.count});
+            }
+        }
+    }
+    // Stable: equal keys of different blocks stay in block order, the first value first.
+    std::stable_sort(groups.begin(), groups.end(),
+                     [](const Group& a, const Group& b) { return a.key < b.key; });
+    std::size_t m = 0;
+    for (std::size_t r = 0; r < groups.size(); ++r) {
+        if (m > 0 && groups[m - 1].key == groups[r].key) {
+            groups[m - 1].count += groups[r].count;
+        } else {
+            groups[m++] = groups[r];
+        }
+    }
+    if (static_cast<std::int64_t>(m) > most) {
+        return false;
+    }
+    values.resize(m * sizeof(T));
+    counts.resize(m);
+    for (std::size_t r = 0; r < m; ++r) {
+        std::memcpy(values.data() + r * sizeof(T), &groups[r].first, sizeof(T));
+        counts[r] = groups[r].count;
+    }
+    return true;
+}
+
 } // namespace
 
 bool radix_sortable(DType dtype) {
@@ -1444,6 +1579,15 @@ void isin_values(DType dtype, const void* x, std::int64_t n, const void* values,
     visit_real(dtype, [&]<class T>() {
         isin_typed(static_cast<const T*>(x), n, static_cast<const T*>(values), m, out);
     });
+}
+
+bool few_distinct_values(DType dtype, const void* data, std::int64_t n, std::int64_t most,
+                         std::vector<char>& values, std::vector<std::int64_t>& counts) {
+    bool done = false;
+    visit_real(dtype, [&]<class T>() {
+        done = few_distinct_typed(static_cast<const T*>(data), n, most, values, counts);
+    });
+    return done;
 }
 
 bool count_distinct(DType dtype, const void* data, std::int64_t n,

@@ -430,6 +430,32 @@ def test_unique_against_reference(dtype, n):
         assert np.array_equal(inv.to_numpy(), rank[codes])
 
 
+@pytest.mark.parametrize("dtype", ["int32", "int64", "float32", "float64"])
+@pytest.mark.parametrize("n", [2000, 300000])
+def test_unique_of_few_distinct_values(dtype, n):
+    # A few hundred distinct values spread over a wide range: counted by hashing. The first zero
+    # and the first nan in input order represent theirs.
+    g = np.random.default_rng(3)
+    if dtype.startswith("int"):
+        pool = g.integers(np.iinfo(dtype).min, np.iinfo(dtype).max, 200, dtype=dtype)
+    else:
+        pool = g.standard_normal(200).astype(dtype)
+        pool[:4] = [0.0, -0.0, np.nan, -np.nan]
+    a = pool[g.integers(0, len(pool), n)]
+    index, counts, _ = _first_order(a)
+    order = _stable_order(a[index], False)
+    before = pyst.get_num_threads()
+    try:
+        for threads in (1, 3, 10):
+            pyst.set_num_threads(threads)
+            v, c = pyst.unique(pyst.asarray(a), return_counts=True)
+            expected = a[index][order]
+            assert v.to_numpy().tobytes() == expected.tobytes()
+            assert np.array_equal(c.to_numpy(), counts[order])
+    finally:
+        pyst.set_num_threads(before)
+
+
 def _element_key(v):
     """The sort key of one element: nan last and all nan equal, zeros of either sign equal."""
     if isinstance(v, str):
