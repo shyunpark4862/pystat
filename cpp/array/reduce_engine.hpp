@@ -47,6 +47,9 @@ inline constexpr std::int64_t kChunk = 8192;
 /** Rows fetched ahead by the lane kernel. */
 inline constexpr std::int64_t kAhead = 8;
 
+/** Rows a folding policy's rows_fold takes in one pass over the partial row. */
+inline constexpr std::int64_t kFoldRows = 8;
+
 /** Rows of a tile up to this many bytes are fetched ahead in software. */
 inline constexpr std::int64_t kPrefetchSpan = 2048;
 
@@ -206,7 +209,12 @@ using Steps = std::array<std::int64_t, K>;
  *   - `P line(ptrs, steps, lo, n) const`: the reduction of n elements along the axis, starting at
  *     ptrs (element lo of the axis);
  *   - `void row(ptrs, lane_steps, i, nl, dst, init) const`: the leaves of row i (element i of the
- *     axis) for nl lanes into dst, as for pairwise_rows.
+ *     axis) for nl lanes into dst, as for pairwise_rows;
+ *   - optionally, for trees, `bool rows_leaf(first, row_step, lane_step, n, nl, out, scratch,
+ *     total) const`: a leaf of pairwise_rows in one call, in a reduction of `total` elements;
+ *   - optionally, for folds, `bool rows_fold(first, row_step, lane_step, count, nl, dst) const`:
+ *     `count` rows from `first` folded into dst in their order.
+ *   The optional members decline with false.
  */
 
 /**
@@ -485,22 +493,28 @@ void run_pass(const Source<Policy::kOperands>& src, int axis, const Policy& poli
             // runs streaming (long runs, and rows that follow each other without a gap, the
             // hardware prefetches by itself, and fetching them again only costs).
             const std::int64_t span = lane_step[0] * nl;
-            auto row = [&](std::int64_t i, P* d, bool init) {
+            auto prefetch_ahead = [&](std::int64_t i) {
                 if (span > 0 && span <= kPrefetchSpan && span != step[0] && i + kAhead < len) {
                     const char* q = p[0] + (i + kAhead) * step[0];
                     for (std::int64_t b = 0; b < span; b += 64) {
                         __builtin_prefetch(q + b);
                     }
                 }
+            };
+            auto row = [&](std::int64_t i, P* d, bool init) {
+                prefetch_ahead(i);
                 policy.row(advance<K>(p, step, i), lane_step, lo + i, nl, d, init);
             };
             if constexpr (Policy::kTree) {
+                // A leaf may use the first 8 nl values of the scratch, which pairwise_rows keeps
+                // for its own leaves.
                 auto leaf = [&](std::int64_t i, std::int64_t m, P* d) {
                     if constexpr (requires {
-                                      policy.rows_leaf(p[0], step[0], lane_step[0], m, nl, d);
+                                      policy.rows_leaf(p[0], step[0], lane_step[0], m, nl, d, d,
+                                                       total);
                                   }) {
                         return policy.rows_leaf(advance<K>(p, step, i)[0], step[0], lane_step[0], m,
-                                                nl, d);
+                                                nl, d, scratch.get(), total);
                     } else {
                         return false;
                     }
@@ -508,7 +522,23 @@ void run_pass(const Source<Policy::kOperands>& src, int axis, const Policy& poli
                 pairwise_rows<P>(0, len, nl, identity, row, combine, dst, scratch.get(), 0, leaf);
             } else {
                 row(0, dst, true);
-                for (std::int64_t i = 1; i < len; ++i) {
+                std::int64_t i = 1;
+                // A policy may fold several rows in one pass over the partial row, in their order
+                // for every lane, or decline.
+                if constexpr (requires {
+                                  policy.rows_fold(p[0], step[0], lane_step[0], i, nl, dst);
+                              }) {
+                    for (; i + kFoldRows <= len; i += kFoldRows) {
+                        for (std::int64_t r = i; r < i + kFoldRows; ++r) {
+                            prefetch_ahead(r);
+                        }
+                        if (!policy.rows_fold(advance<K>(p, step, i)[0], step[0], lane_step[0],
+                                              kFoldRows, nl, dst)) {
+                            break;
+                        }
+                    }
+                }
+                for (; i < len; ++i) {
                     row(i, dst, false);
                 }
             }

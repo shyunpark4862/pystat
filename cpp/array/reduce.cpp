@@ -199,37 +199,61 @@ struct SumPolicy {
     }
     /**
      * The tree of pairwise_rows over the n <= 128 rows from `first`, `row_step` bytes apart, for
-     * nl adjacent lanes of float32 or float64 summed in double, into out: four lanes at a time,
-     * whose eight partial rows stay in registers while every row passes, instead of a pass over
-     * the partial rows per row. Each lane gets the operations of the tree in their order, so the
-     * bits are those of row(). The lines a few ahead along every row are fetched in advance, as
-     * the rows are read side by side. False, doing nothing, for other sums, other lanes and
-     * leaves of more than kLeafBytes.
+     * nl adjacent lanes of float32 or float64 summed in double, into out, with 8 nl values of
+     * `scratch`, in a reduction of `total` elements. The tree keeps eight running sums per lane,
+     * the k-th over rows k, k + 8, k + 16, ...; they advance in passes of kRun rows each, one sum
+     * at a time along all the lanes, eight lanes at a time in registers. Every line read is so
+     * used whole before the next (rows a power of two apart share cache sets, and a pass that read
+     * part of a line of many rows would find it evicted when it came back for the rest), and a
+     * pass reads kRun long runs side by side. Short rows instead pass one at a time, in their
+     * order, into their running sums; or, when the input is small enough to be in cache, the eight
+     * sums of four lanes stay in registers while all the rows pass. Each lane gets the operations
+     * of the tree in their order, so the bits are those of row(). False, doing nothing, for other
+     * sums and other lanes.
      */
     bool rows_leaf(const char* first, std::int64_t row_step, std::int64_t lane_step, std::int64_t n,
-                   std::int64_t nl, P* out) const {
+                   std::int64_t nl, P* out, P* scratch, std::int64_t total) const {
         if constexpr (Omit || Product || !std::is_floating_point_v<T> ||
                       !std::is_same_v<A, double>) {
             return false;
         } else {
-            // Rows read side by side stream from memory less well than one at a time, so leaves
-            // much larger than the second-level cache keep the row passes.
-            constexpr std::int64_t kLeafBytes = std::int64_t{2} << 20;
-            if (lane_step != static_cast<std::int64_t>(sizeof(T)) ||
-                n * nl * static_cast<std::int64_t>(sizeof(T)) > kLeafBytes) {
+            if (lane_step != static_cast<std::int64_t>(sizeof(T))) {
                 return false;
             }
-            constexpr std::int64_t kLine = 64 / static_cast<std::int64_t>(sizeof(T));
-            constexpr std::int64_t kAheadLines = 4;
-            auto load = [&](std::int64_t i, std::int64_t l, float64x2_t& a, float64x2_t& b) {
+            // Rows of at most a kilobyte follow each other closely enough that passes over the
+            // rows in their order stream better.
+            constexpr std::int64_t kShortRow = 1024;
+            const bool short_rows = nl * static_cast<std::int64_t>(sizeof(T)) <= kShortRow;
+            // An input of at most this many bytes is taken to be in cache.
+            constexpr std::int64_t kResidentBytes = std::int64_t{2} << 20;
+            const bool resident = total * static_cast<std::int64_t>(sizeof(T)) <= kResidentBytes;
+            // Eight lanes in four pairs of double.
+            using Lanes = std::array<float64x2_t, 4>;
+            auto load = [&](std::int64_t i, std::int64_t l) {
                 const T* q = reinterpret_cast<const T*>(first + i * row_step) + l;
+                Lanes v;
                 if constexpr (std::is_same_v<T, float>) {
-                    const float32x4_t v = vld1q_f32(q);
-                    a = vcvt_f64_f32(vget_low_f32(v));
-                    b = vcvt_high_f64_f32(v);
+                    const float32x4_t lo = vld1q_f32(q), hi = vld1q_f32(q + 4);
+                    v[0] = vcvt_f64_f32(vget_low_f32(lo));
+                    v[1] = vcvt_high_f64_f32(lo);
+                    v[2] = vcvt_f64_f32(vget_low_f32(hi));
+                    v[3] = vcvt_high_f64_f32(hi);
                 } else {
-                    a = vld1q_f64(q);
-                    b = vld1q_f64(q + 2);
+                    v[0] = vld1q_f64(q);
+                    v[1] = vld1q_f64(q + 2);
+                    v[2] = vld1q_f64(q + 4);
+                    v[3] = vld1q_f64(q + 6);
+                }
+                return v;
+            };
+            auto add = [](Lanes& s, const Lanes& v) {
+                for (std::size_t j = 0; j < 4; ++j) {
+                    s[j] = vaddq_f64(s[j], v[j]);
+                }
+            };
+            auto store = [](double* d, const Lanes& s) {
+                for (std::size_t j = 0; j < 4; ++j) {
+                    vst1q_f64(d + 2 * static_cast<std::int64_t>(j), s[j]);
                 }
             };
             auto at = [&](std::int64_t i, std::int64_t l) {
@@ -237,53 +261,107 @@ struct SumPolicy {
                 std::memcpy(&v, first + i * row_step + l * lane_step, sizeof(T));
                 return static_cast<A>(v);
             };
-            std::int64_t l = 0;
-            for (; l + 4 <= nl; l += 4) {
-                if (l % kLine == 0 && l + (kAheadLines + 1) * kLine <= nl) {
+            const std::int64_t vector_lanes = nl - nl % 8;
+            if (n < 8) {
+                for (std::int64_t l = 0; l < vector_lanes; l += 8) {
+                    Lanes s;
+                    s.fill(vdupq_n_f64(0.0));
                     for (std::int64_t i = 0; i < n; ++i) {
-                        __builtin_prefetch(first + i * row_step +
-                                           (l + kAheadLines * kLine) * lane_step);
+                        add(s, load(i, l));
+                    }
+                    store(out + l, s);
+                }
+            } else if (short_rows && resident) {
+                // Rows in cache: four lanes at a time, whose eight running sums stay in
+                // registers while every row passes.
+                for (std::int64_t l = 0; l < vector_lanes; l += 4) {
+                    auto pair = [&](std::int64_t i) {
+                        const T* q = reinterpret_cast<const T*>(first + i * row_step) + l;
+                        if constexpr (std::is_same_v<T, float>) {
+                            const float32x4_t v = vld1q_f32(q);
+                            return std::array<float64x2_t, 2>{vcvt_f64_f32(vget_low_f32(v)),
+                                                              vcvt_high_f64_f32(v)};
+                        } else {
+                            return std::array<float64x2_t, 2>{vld1q_f64(q), vld1q_f64(q + 2)};
+                        }
+                    };
+                    std::array<std::array<float64x2_t, 2>, 8> r;
+                    for (std::size_t k = 0; k < 8; ++k) {
+                        r[k] = pair(static_cast<std::int64_t>(k));
+                    }
+                    std::int64_t i = 8;
+                    for (; i + 8 <= n; i += 8) {
+                        for (std::size_t k = 0; k < 8; ++k) {
+                            const auto v = pair(i + static_cast<std::int64_t>(k));
+                            r[k][0] = vaddq_f64(r[k][0], v[0]);
+                            r[k][1] = vaddq_f64(r[k][1], v[1]);
+                        }
+                    }
+                    for (std::size_t h = 0; h < 2; ++h) {
+                        float64x2_t s = vaddq_f64(
+                            vaddq_f64(vaddq_f64(r[0][h], r[1][h]), vaddq_f64(r[2][h], r[3][h])),
+                            vaddq_f64(vaddq_f64(r[4][h], r[5][h]), vaddq_f64(r[6][h], r[7][h])));
+                        for (std::int64_t t = i; t < n; ++t) {
+                            s = vaddq_f64(s, pair(t)[h]);
+                        }
+                        vst1q_f64(out + l + 2 * static_cast<std::int64_t>(h), s);
                     }
                 }
-                float64x2_t a, b;
-                if (n < 8) {
-                    float64x2_t sa = vdupq_n_f64(0.0), sb = vdupq_n_f64(0.0);
-                    for (std::int64_t i = 0; i < n; ++i) {
-                        load(i, l, a, b);
-                        sa = vaddq_f64(sa, a);
-                        sb = vaddq_f64(sb, b);
-                    }
-                    vst1q_f64(out + l, sa);
-                    vst1q_f64(out + l + 2, sb);
-                    continue;
-                }
-                std::array<float64x2_t, 8> ra, rb;
-                for (int k = 0; k < 8; ++k) {
-                    load(k, l, ra[static_cast<std::size_t>(k)], rb[static_cast<std::size_t>(k)]);
-                }
-                std::int64_t i = 8;
-                for (; i + 8 <= n; i += 8) {
-                    for (int k = 0; k < 8; ++k) {
-                        const auto u = static_cast<std::size_t>(k);
-                        load(i + k, l, a, b);
-                        ra[u] = vaddq_f64(ra[u], a);
-                        rb[u] = vaddq_f64(rb[u], b);
+            } else {
+                // Rows [0, full) feed the eight running sums; the rest add to the tree's result.
+                const std::int64_t full = n - n % 8;
+                constexpr std::int64_t kRun = 8;
+                for (std::int64_t i = 0; short_rows && i < full; ++i) {
+                    double* d = scratch + (i % 8) * nl;
+                    for (std::int64_t l = 0; l < vector_lanes; l += 8) {
+                        Lanes s = load(i, l);
+                        if (i >= 8) {
+                            Lanes v;
+                            for (std::size_t j = 0; j < 4; ++j) {
+                                v[j] = vld1q_f64(d + l + 2 * static_cast<std::int64_t>(j));
+                            }
+                            add(v, s);
+                            s = v;
+                        }
+                        store(d + l, s);
                     }
                 }
-                auto tree = [](const std::array<float64x2_t, 8>& r) {
-                    return vaddq_f64(vaddq_f64(vaddq_f64(r[0], r[1]), vaddq_f64(r[2], r[3])),
-                                     vaddq_f64(vaddq_f64(r[4], r[5]), vaddq_f64(r[6], r[7])));
-                };
-                float64x2_t sa = tree(ra), sb = tree(rb);
-                for (; i < n; ++i) {
-                    load(i, l, a, b);
-                    sa = vaddq_f64(sa, a);
-                    sb = vaddq_f64(sb, b);
+                for (std::int64_t i0 = 0; !short_rows && i0 < full; i0 += 8 * kRun) {
+                    const std::int64_t i1 = std::min(full, i0 + 8 * kRun);
+                    for (std::int64_t k = 0; k < 8; ++k) {
+                        double* d = scratch + k * nl;
+                        for (std::int64_t l = 0; l < vector_lanes; l += 8) {
+                            Lanes s;
+                            if (i0 == 0) {
+                                s = load(k, l);
+                            } else {
+                                for (std::size_t j = 0; j < 4; ++j) {
+                                    s[j] = vld1q_f64(d + l + 2 * static_cast<std::int64_t>(j));
+                                }
+                            }
+                            for (std::int64_t i = i0 == 0 ? k + 8 : i0 + k; i < i1; i += 8) {
+                                add(s, load(i, l));
+                            }
+                            store(d + l, s);
+                        }
+                    }
                 }
-                vst1q_f64(out + l, sa);
-                vst1q_f64(out + l + 2, sb);
+                for (std::int64_t l = 0; l < vector_lanes; l += 2) {
+                    auto r = [&](std::int64_t k) {
+                        return vld1q_f64(scratch + k * nl + l);
+                    };
+                    float64x2_t s =
+                        vaddq_f64(vaddq_f64(vaddq_f64(r(0), r(1)), vaddq_f64(r(2), r(3))),
+                                  vaddq_f64(vaddq_f64(r(4), r(5)), vaddq_f64(r(6), r(7))));
+                    for (std::int64_t i = full; i < n; ++i) {
+                        const T* q = reinterpret_cast<const T*>(first + i * row_step) + l;
+                        s = vaddq_f64(
+                            s, float64x2_t{static_cast<double>(q[0]), static_cast<double>(q[1])});
+                    }
+                    vst1q_f64(out + l, s);
+                }
             }
-            for (; l < nl; ++l) {
+            for (std::int64_t l = vector_lanes; l < nl; ++l) {
                 if (n < 8) {
                     A sum{};
                     for (std::int64_t i = 0; i < n; ++i) {
@@ -716,6 +794,85 @@ struct ValuePolicy {
             }
             return best;
         });
+    }
+    /**
+     * `count` rows of adjacent float64 lanes from `first`, `row_step` bytes apart, folded into
+     * dst in their order, each partial value loaded and stored once. Eight lanes at a time take
+     * the vector maximum (minimum) of the rows in any order; it is the fold's result unless it is
+     * nan or zero, where the first nan and the first of zeros of either sign matter, and those
+     * eight lanes are folded again with the select of row(). False, doing nothing, for other types
+     * and lanes.
+     */
+    bool rows_fold(const char* first, std::int64_t row_step, std::int64_t lane_step,
+                   std::int64_t count, std::int64_t nl, P* dst) const {
+        if constexpr (!std::is_same_v<T, double>) {
+            return false;
+        } else {
+            if (lane_step != static_cast<std::int64_t>(sizeof(T))) {
+                return false;
+            }
+            auto take = [](float64x2_t b, float64x2_t v) {
+                const uint64x2_t kept = Max ? vcleq_f64(v, b) : vcgeq_f64(v, b);
+                return vbslq_f64(vbicq_u64(vceqq_f64(b, b), kept), v, b);
+            };
+            auto at = [&](std::int64_t r, std::int64_t l) {
+                return vld1q_f64(reinterpret_cast<const T*>(first + r * row_step) + l);
+            };
+            std::int64_t l = 0;
+            for (; l + 8 <= nl; l += 8) {
+                std::array<float64x2_t, 4> b0, b, c;
+                for (std::size_t j = 0; j < 4; ++j) {
+                    b0[j] = vld1q_f64(dst + l + 2 * static_cast<std::int64_t>(j));
+                    b[j] = b0[j];
+                    c[j] = b0[j];
+                }
+                // Extremes of values that are neither nan nor zero do not depend on the order:
+                // two running extremes per pair of lanes, over alternate rows, hide the latency.
+                auto extreme = [](float64x2_t x, float64x2_t y) {
+                    return Max ? vmaxq_f64(x, y) : vminq_f64(x, y);
+                };
+                std::int64_t even = 0;
+                for (; even + 2 <= count; even += 2) {
+                    for (std::size_t j = 0; j < 4; ++j) {
+                        const auto o = 2 * static_cast<std::int64_t>(j);
+                        b[j] = extreme(b[j], at(even, l + o));
+                        c[j] = extreme(c[j], at(even + 1, l + o));
+                    }
+                }
+                for (std::size_t j = 0; j < 4; ++j) {
+                    if (even < count) {
+                        b[j] = extreme(b[j], at(even, l + 2 * static_cast<std::int64_t>(j)));
+                    }
+                    b[j] = extreme(b[j], c[j]);
+                }
+                // Lanes whose result is nan or zero: not (b == b and b != 0).
+                uint64x2_t odd = vdupq_n_u64(0);
+                for (std::size_t j = 0; j < 4; ++j) {
+                    odd = vorrq_u64(odd, vorrq_u64(vceqzq_f64(b[j]),
+                                                   veorq_u64(vceqq_f64(b[j], b[j]),
+                                                             vdupq_n_u64(~std::uint64_t{0}))));
+                }
+                if ((vgetq_lane_u64(odd, 0) | vgetq_lane_u64(odd, 1)) != 0) {
+                    b = b0;
+                    for (std::int64_t r = 0; r < count; ++r) {
+                        for (std::size_t j = 0; j < 4; ++j) {
+                            b[j] = take(b[j], at(r, l + 2 * static_cast<std::int64_t>(j)));
+                        }
+                    }
+                }
+                for (std::size_t j = 0; j < 4; ++j) {
+                    vst1q_f64(dst + l + 2 * static_cast<std::int64_t>(j), b[j]);
+                }
+            }
+            for (; l < nl; ++l) {
+                for (std::int64_t r = 0; r < count; ++r) {
+                    T v;
+                    std::memcpy(&v, first + r * row_step + l * lane_step, sizeof(T));
+                    dst[l] = replaces(dst[l], v) ? v : dst[l];
+                }
+            }
+            return true;
+        }
     }
     void row(const Ptrs<1>& p, const Steps<1>& s, std::int64_t, std::int64_t nl, P* dst,
              bool init) const {

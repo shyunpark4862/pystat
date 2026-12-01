@@ -335,7 +335,24 @@ def _pairwise_rows(x):
 
 @pytest.mark.parametrize("dtype", ["float32", "float64"])
 @pytest.mark.parametrize(
-    "shape", [(3, 5), (8, 9), (13, 4), (127, 33), (129, 6), (300, 17), (1000, 3)]
+    "shape",
+    [
+        (3, 5),
+        (8, 9),
+        (13, 4),
+        (127, 33),
+        (129, 6),
+        (300, 17),
+        (1000, 3),
+        # Short rows of an input larger than the cache.
+        (6000, 100),
+        # Rows of more than a kilobyte, also a power of two apart, and lanes beyond the vectors.
+        (5, 300),
+        (127, 300),
+        (300, 260),
+        (256, 512),
+        (200, 1027),
+    ],
 )
 def test_axis_0_sums_follow_the_pairwise_rows(dtype, shape):
     g = np.random.default_rng(shape[0])
@@ -349,3 +366,31 @@ def test_axis_0_sums_follow_the_pairwise_rows(dtype, shape):
         pyst.set_num_threads(before)
     want = _pairwise_rows(a.astype(np.float64)).astype(dtype)
     assert got.tobytes() == want.tobytes()
+
+
+def _fold_extreme(x, largest):
+    """max or min over axis 0 folded in row order: the first nan, else the first best value."""
+    out = x[0].copy()
+    for row in x[1:]:
+        for j, v in enumerate(row):
+            b = out[j]
+            better = v > b if largest else v < b
+            if b == b and (v != v or better):
+                out[j] = v
+    return out
+
+
+@pytest.mark.parametrize("largest", [True, False])
+@pytest.mark.parametrize("shape", [(9, 8), (40, 33), (130, 21)])
+def test_axis_0_extremes_keep_the_first_nan_and_zero(largest, shape):
+    g = np.random.default_rng(shape[0])
+    a = g.standard_normal(shape)
+    a[g.random(shape) < 0.3] = 0.0
+    a[g.random(shape) < 0.3] = -0.0
+    a[:, ::3] = np.abs(a[:, ::3]) * (-1.0 if largest else 1.0)
+    bits = a.view(np.uint64)
+    nan = g.random(shape) < 0.02
+    bits[nan] = 0x7FF8000000000000 | g.integers(1, 1 << 40, nan.sum()).astype(np.uint64)
+    f = pyst.max if largest else pyst.min
+    got = f(pyst.asarray(a), axis=0).to_numpy()
+    assert got.tobytes() == _fold_extreme(a, largest).tobytes()
