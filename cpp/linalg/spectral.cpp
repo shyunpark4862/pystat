@@ -69,35 +69,39 @@ __LAPACK_bool select_complex_pencil(C* a, C* b) {
                : 0;
 }
 
-/** Schur form a = z t zᴴ in place (a becomes t, vs gets z); returns info, sdim the count. */
+/** Schur form a = z t zᴴ in place (a becomes t, vs gets z), both with leading dimension ld;
+ * returns info, sdim the count. */
 template <class T>
-Int gees(Int n, T* a, T* vs, Int& sdim) {
+Int gees(Int n, T* a, T* vs, Int ld, Int& sdim) {
     char sort = current_sort == SchurSort::None ? 'N' : 'S';
     std::size_t len = static_cast<std::size_t>(std::max<Int>(n, 1));
     std::vector<T> w(len);
     if constexpr (is_complex_v<T>) {
-        return lapack::gees('V', sort, &select_complex<T>, n, a, n, sdim, w.data(),
-                            static_cast<Real<T>*>(nullptr), vs, n);
+        return lapack::gees('V', sort, &select_complex<T>, n, a, ld, sdim, w.data(),
+                            static_cast<Real<T>*>(nullptr), vs, ld);
     } else {
         std::vector<T> wi(len);
-        return lapack::gees('V', sort, &select_real<T>, n, a, n, sdim, w.data(), wi.data(), vs, n);
+        return lapack::gees('V', sort, &select_real<T>, n, a, ld, sdim, w.data(), wi.data(), vs,
+                            ld);
     }
 }
 
-/** Generalized Schur form a = q aa zᴴ, b = q bb zᴴ in place (a, b become aa, bb). */
+/** Generalized Schur form a = q aa zᴴ, b = q bb zᴴ in place (a, b become aa, bb), all with
+ * leading dimension ld. */
 template <class T>
-Int gges(Int n, T* a, T* b, T* vsl, T* vsr, Int& sdim) {
+Int gges(Int n, T* a, T* b, T* vsl, T* vsr, Int ld, Int& sdim) {
     char sort = current_sort == SchurSort::None ? 'N' : 'S';
     std::size_t len = static_cast<std::size_t>(std::max<Int>(n, 1));
     std::vector<T> alpha(len);
     std::vector<T> beta(len);
     if constexpr (is_complex_v<T>) {
-        return lapack::gges('V', sort, &select_complex_pencil<T>, n, a, n, b, n, sdim, alpha.data(),
-                            static_cast<Real<T>*>(nullptr), beta.data(), vsl, n, vsr, n);
+        return lapack::gges('V', sort, &select_complex_pencil<T>, n, a, ld, b, ld, sdim,
+                            alpha.data(), static_cast<Real<T>*>(nullptr), beta.data(), vsl, ld, vsr,
+                            ld);
     } else {
         std::vector<T> alphai(len);
-        return lapack::gges('V', sort, &select_real_pencil<T>, n, a, n, b, n, sdim, alpha.data(),
-                            alphai.data(), beta.data(), vsl, n, vsr, n);
+        return lapack::gges('V', sort, &select_real_pencil<T>, n, a, ld, b, ld, sdim, alpha.data(),
+                            alphai.data(), beta.data(), vsl, ld, vsr, ld);
     }
 }
 
@@ -125,10 +129,11 @@ void gemm_rows(bool ta, bool tb, std::int64_t m, std::int64_t n, std::int64_t k,
                lda, b, ldb, T(0), c, ldc);
 }
 
-/** Store a column-major n x n buffer into matrix t of a C-order stack. */
+/** Store a column-major n x n buffer (leading dimension ld) into matrix t of a C-order stack. */
 template <class T>
-void put(const std::vector<T>& w, std::int64_t n, std::int64_t t, const NDArray& out) {
-    store(w, n, t, n, n, out);
+void put(const std::vector<T>& w, std::int64_t ld, std::int64_t n, std::int64_t t,
+         const NDArray& out) {
+    store(w, ld, t, n, n, out);
 }
 
 /** LinAlgError unless every matrix of the stack a is finite, before a decomposition that names
@@ -184,32 +189,34 @@ void hessenberg(const NDArray& a_in, NDArray& h, NDArray& q) {
     q = NDArray::allocate(d, a_in.shape());
     std::int64_t count = shape_size(batch, name);
     visit_float(d, [&]<class T>() {
+        // Padded columns (padded_ld): gehrd is 10 to 30% faster so, with the same bits.
+        std::int64_t ld = padded_ld<T>(n, true);
         for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
             std::vector<T> w;
             std::vector<T> tau(static_cast<std::size_t>(std::max<std::int64_t>(n, 1)));
             for (std::int64_t t = lo; t < hi; ++t) {
                 need_finite<T>(a, t, n * n, name, count);
-                load(a, t, n, n, w);
+                load_padded(a, t, n, n, ld, w);
                 Int nn = n;
                 Int ilo = 1;
                 Int ihi = n;
                 if (n > 1) {
-                    lapack::gehrd(nn, ilo, ihi, w.data(), nn, tau.data());
+                    lapack::gehrd(nn, ilo, ihi, w.data(), ld, tau.data());
                 }
                 std::vector<T> qw = w;
                 // H is w with the reflectors below the subdiagonal cleared.
                 for (std::int64_t j = 0; j < n; ++j) {
                     for (std::int64_t i = j + 2; i < n; ++i) {
-                        w[static_cast<std::size_t>(i + j * n)] = T(0);
+                        w[static_cast<std::size_t>(i + j * ld)] = T(0);
                     }
                 }
                 if (n > 1) {
-                    lapack::orghr(nn, ilo, ihi, qw.data(), nn, tau.data());
+                    lapack::orghr(nn, ilo, ihi, qw.data(), ld, tau.data());
                 } else if (n == 1) {
                     qw[0] = T(1);
                 }
-                put(w, n, t, h);
-                put(qw, n, t, q);
+                put(w, ld, n, t, h);
+                put(qw, ld, n, t, q);
             }
         });
     });
@@ -236,16 +243,19 @@ void schur(const NDArray& a_in, bool complex_output, SchurSort sort, NDArray& t_
     std::int64_t count = shape_size(batch, name);
     visit_float(d, [&]<class T>() {
         auto* c = reinterpret_cast<std::int64_t*>(count_out.data());
+        // Padded columns (padded_ld): gees and gges are up to twice as fast so, with the same
+        // bits.
+        std::int64_t ld = padded_ld<T>(n, true);
         for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
             // The selection is thread-local: every block sets it on the thread that runs it.
             SortScope scope(sort);
             std::vector<T> w;
-            std::vector<T> vs(static_cast<std::size_t>(std::max<std::int64_t>(n * n, 1)));
+            std::vector<T> vs(static_cast<std::size_t>(std::max<std::int64_t>(ld * n, 1)));
             for (std::int64_t t = lo; t < hi; ++t) {
                 need_finite<T>(a, t, n * n, name, count);
-                load(a, t, n, n, w);
+                load_padded(a, t, n, n, ld, w);
                 Int sdim = 0;
-                Int info = n == 0 ? 0 : gees<T>(n, w.data(), vs.data(), sdim);
+                Int info = n == 0 ? 0 : gees<T>(n, w.data(), vs.data(), ld, sdim);
                 if (info > 0 && info <= n) {
                     fail(name, t, count, "did not converge in the QR algorithm",
                          "check the input for extreme values");
@@ -255,8 +265,8 @@ void schur(const NDArray& a_in, bool complex_output, SchurSort sort, NDArray& t_
                          "could not be reordered (eigenvalues too close to separate)",
                          "the selected eigenvalues are ill-conditioned");
                 }
-                put(w, n, t, t_out);
-                put(vs, n, t, z_out);
+                put(w, ld, n, t, t_out);
+                put(vs, ld, n, t, z_out);
                 c[t] = sdim;
             }
         });
@@ -294,20 +304,23 @@ void qz(const NDArray& a_in, const NDArray& b_in, bool complex_output, SchurSort
     std::int64_t count = shape_size(batch, name);
     visit_float(d, [&]<class T>() {
         auto* c = reinterpret_cast<std::int64_t*>(count_out.data());
+        // Padded columns (padded_ld): gees and gges are up to twice as fast so, with the same
+        // bits.
+        std::int64_t ld = padded_ld<T>(n, true);
         for_each_matrix(count, n, [&](std::int64_t lo, std::int64_t hi) {
             SortScope scope(sort);
             std::vector<T> wa;
             std::vector<T> wb;
-            std::vector<T> vl(static_cast<std::size_t>(std::max<std::int64_t>(n * n, 1)));
-            std::vector<T> vr(static_cast<std::size_t>(std::max<std::int64_t>(n * n, 1)));
+            std::vector<T> vl(static_cast<std::size_t>(std::max<std::int64_t>(ld * n, 1)));
+            std::vector<T> vr(static_cast<std::size_t>(std::max<std::int64_t>(ld * n, 1)));
             for (std::int64_t t = lo; t < hi; ++t) {
                 need_finite<T>(a, t, n * n, name, count);
                 need_finite<T>(b, t, n * n, name, count);
-                load(a, t, n, n, wa);
-                load(b, t, n, n, wb);
+                load_padded(a, t, n, n, ld, wa);
+                load_padded(b, t, n, n, ld, wb);
                 Int sdim = 0;
                 Int info =
-                    n == 0 ? 0 : gges<T>(n, wa.data(), wb.data(), vl.data(), vr.data(), sdim);
+                    n == 0 ? 0 : gges<T>(n, wa.data(), wb.data(), vl.data(), vr.data(), ld, sdim);
                 if (info > 0 && info <= n + 1) {
                     fail(name, t, count, "did not converge in the QZ algorithm",
                          "check the input for extreme values");
@@ -317,10 +330,10 @@ void qz(const NDArray& a_in, const NDArray& b_in, bool complex_output, SchurSort
                          "could not be reordered (eigenvalues too close to separate)",
                          "the selected eigenvalues are ill-conditioned");
                 }
-                put(wa, n, t, aa);
-                put(wb, n, t, bb);
-                put(vl, n, t, q);
-                put(vr, n, t, z);
+                put(wa, ld, n, t, aa);
+                put(wb, ld, n, t, bb);
+                put(vl, ld, n, t, q);
+                put(vr, ld, n, t, z);
                 c[t] = sdim;
             }
         });

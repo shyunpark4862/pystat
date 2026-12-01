@@ -346,10 +346,12 @@ constexpr const char* kDependent = "check for linearly dependent rows or columns
  * overflows), so that the norm doubles as the finiteness check of the matrix. A complex
  * magnitude is √(re² + im²), without hypot's scaling (several times faster): the caller
  * recomputes the norm when this overflows on finite input. With `copy`, each column is also
- * copied there while it is in cache, which saves a pass over the matrix.
+ * copied there (leading dimension `ld`, or n) while it is in cache, which saves a pass over the
+ * matrix.
  */
 template <class T>
-double general_norm(const T* w, std::int64_t n, bool columns, T* copy = nullptr) {
+double general_norm(const T* w, std::int64_t n, bool columns, T* copy = nullptr,
+                    std::int64_t ld = 0) {
     using R = Real<T>;
     auto mag = [](T x) {
         if constexpr (is_complex_v<T>) {
@@ -381,7 +383,7 @@ double general_norm(const T* w, std::int64_t n, bool columns, T* copy = nullptr)
             }
         }
         if (copy != nullptr) {
-            std::copy(col, col + n, copy + j * n);
+            std::copy(col, col + n, copy + j * (ld > 0 ? ld : n));
         }
     }
     double best = 0;
@@ -409,7 +411,7 @@ Int padded_columns(std::int64_t m, std::int64_t k) {
     return static_cast<Int>(pad ? std::max<std::int64_t>(k, 8) : k);
 }
 
-/** Workspace slot of the factor of a general solve. */
+/** Workspace slot of the LU factor of a general solve, and of det, logdet and lu. */
 constexpr int kSolveSlot = 15;
 
 /** From this order on, Cholesky factorizations of the upper triangle run recursive_potrf
@@ -521,20 +523,20 @@ void solve_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_
         // The workspace (not cleared when it grows) holds F, the matrix read column-major: aᵀ
         // for C order, a for a column-major stack. `along` says whether the system is solved
         // with F itself (aᵀ x = b, or a x = b with `columns`) or with Fᵀ or Fᴴ.
-        auto fw = workspace<T, kSolveSlot>(m * m);
+        std::int64_t ld = padded_ld<T>(m);
+        auto fw = workspace<T, kSolveSlot>(ld * m);
         bool along = transpose != columns;
         // The 1-norm of the operator solved with: the 1-norm of F or its infinity norm,
         // computed while the matrix is copied. It is nan for non-finite input, which must be
         // caught before the factorization.
-        double anorm = general_norm(src, m, along, fw.data());
+        double anorm = general_norm(src, m, along, fw.data(), ld);
         if (std::isnan(anorm)) {
             if (!all_finite(src, m * m)) {
                 fail_not_finite(name, t, count);
             }
-            anorm =
-                static_cast<double>(along ? norm1(fw.data(), m, false) : norm_inf(fw.data(), m));
+            anorm = static_cast<double>(along ? norm1(src, m, false) : norm_inf(src, m));
         }
-        Int info = lapack::getrf<T>(m, m, fw, m, ipiv.data());
+        Int info = lapack::getrf<T>(m, m, fw, ld, ipiv.data());
         if (info > 0) {
             fail_zero_pivot(name, t, count, "U", info, kDependent);
         }
@@ -544,12 +546,12 @@ void solve_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_
         if (flip) {
             conjugate(wb.data(), size);
         }
-        lapack::getrs<T>(trans, m, cols_all, fw, m, ipiv.data(), wb.data(), m);
+        lapack::getrs<T>(trans, m, cols_all, fw, ld, ipiv.data(), wb.data(), m);
         if (flip) {
             conjugate(wb.data(), size);
         }
         finish(false, true, anorm, [&] {
-            return lapack::gecon<T>(along ? '1' : 'I', m, fw, m, static_cast<Real<T>>(anorm));
+            return lapack::gecon<T>(along ? '1' : 'I', m, fw, ld, static_cast<Real<T>>(anorm));
         });
         return;
     }
@@ -714,7 +716,6 @@ void inv_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_t 
     const char* name = "inv";
     constexpr bool complex = is_complex_v<T>;
     const T* src = matrix_at<T>(a, t, n);
-    load_transposed(a, t, n, n, w);
     Real<T> anorm = 0;
     // The part of a that is read, for the check of non-finite input after a failure.
     bool whole = structure == Structure::General;
@@ -725,22 +726,30 @@ void inv_one(const NDArray& a, std::int64_t t, std::int64_t count, std::int64_t 
             fail_not_finite(name, t, count);
         }
     };
-    // inf can give a finite inverse (a zero for an infinite pivot): checked first.
-    failed();
+    // inf can give a finite inverse (a zero for an infinite pivot): checked first, for the
+    // general inverse while the matrix is copied into the factor's workspace.
+    if (!whole) {
+        load_transposed(a, t, n, n, w);
+        failed();
+    }
     T* result = w.data();
     switch (structure) {
     case Structure::General: {
-        anorm = columns ? norm1(w, n, false) : norm_inf(w, n);
-        Int info = lapack::getrf<T>(n, n, w.data(), n, ipiv.data());
+        std::int64_t ld = padded_ld<T>(n);
+        auto fw = workspace<T, kSolveSlot>(ld * n);
+        if (!copy_finite(src, n, n, fw.data(), ld)) {
+            fail_not_finite(name, t, count);
+        }
+        anorm = columns ? norm1(src, n, false) : norm_inf(src, n);
+        Int info = lapack::getrf<T>(n, n, fw, ld, ipiv.data());
         if (info > 0) {
-            failed();
             fail_zero_pivot(name, t, count, "U", info, kDependent);
         }
         std::fill(dst, dst + n * n, T(0));
         for (std::int64_t i = 0; i < n; ++i) {
             dst[i + i * n] = T(1);
         }
-        lapack::getrs<T>(columns ? 'T' : 'N', n, n, w.data(), n, ipiv.data(), dst, n);
+        lapack::getrs<T>(columns ? 'T' : 'N', n, n, fw, ld, ipiv.data(), dst, n);
         result = dst;
         break;
     }
@@ -885,25 +894,31 @@ NDArray inv(const NDArray& a_in, Structure structure, Conditioning& conditioning
 
 namespace {
 
-/** Run getrf on every matrix and pass (t, factor, ipiv) to `f`. With `as_lies` the matrix is
- * factored as it lies: a column-major stack (column_major) itself, or a C-order square matrix
- * whose result does not change under transposition (such as the determinant) as its transpose.
+/** Run getrf on every matrix and pass (t, factor, ld, ipiv, info) to `f`, the factor column-major
+ * in the calling thread's workspace with leading dimension ld (padded_ld). With `as_lies` the
+ * matrix is factored as it lies: a column-major stack (column_major) itself, or a C-order square
+ * matrix whose result does not change under transposition (such as the determinant) as its
+ * transpose; it is then checked for nan and inf while it is copied.
  */
 template <class T, class F>
 void each_lu(const char* name, const NDArray& a, std::int64_t count, std::int64_t m, std::int64_t n,
              F&& f, bool as_lies = false) {
+    std::int64_t ld = padded_ld<T>(m);
     for_each_matrix(count, std::max(m, n), [&](std::int64_t lo, std::int64_t hi) {
-        std::vector<T> w;
+        auto w = workspace<T, kSolveSlot>(ld * n);
         std::vector<Int> ipiv(static_cast<std::size_t>(std::min(m, n)));
         for (std::int64_t t = lo; t < hi; ++t) {
-            need_finite<T>(a, t, m * n, name, count);
-            if (as_lies) {
-                load_transposed(a, t, m, n, w);
+            const T* src = reinterpret_cast<const T*>(a.data()) + t * m * n;
+            if (as_lies || m == 1 || n == 1) {
+                if (!copy_finite(src, m, n, w.data(), ld)) {
+                    fail_not_finite(name, t, count);
+                }
             } else {
-                load(a, t, m, n, w);
+                need_finite<T>(a, t, m * n, name, count);
+                transpose_copy(src, m, n, n, w.data(), ld);
             }
-            Int info = m == 0 || n == 0 ? 0 : lapack::getrf<T>(m, n, w.data(), m, ipiv.data());
-            f(t, w, ipiv, info);
+            Int info = m == 0 || n == 0 ? 0 : lapack::getrf<T>(m, n, w.data(), ld, ipiv.data());
+            f(t, static_cast<const T*>(w.data()), ld, ipiv, info);
         }
     });
 }
@@ -936,7 +951,7 @@ NDArray det(const NDArray& a_in) {
         T* o = reinterpret_cast<T*>(out.data());
         each_lu<T>(
             name, a, count, n, n,
-            [&](std::int64_t t, std::vector<T>& w, std::vector<Int>& ipiv, Int info) {
+            [&](std::int64_t t, const T* w, std::int64_t ld, std::vector<Int>& ipiv, Int info) {
                 if (info > 0) {
                     o[t] = T(0);
                     return;
@@ -945,7 +960,7 @@ NDArray det(const NDArray& a_in) {
                 std::complex<double> mant = permutation_sign(ipiv);
                 long exponent = 0;
                 for (std::int64_t i = 0; i < n; ++i) {
-                    mant *= widen<std::complex<double>>(w[static_cast<std::size_t>(i + i * n)]);
+                    mant *= widen<std::complex<double>>(w[static_cast<std::size_t>(i + i * ld)]);
                     double size = std::max(std::fabs(mant.real()), std::fabs(mant.imag()));
                     int e = size == 0 ? 0 : std::ilogb(size);
                     mant = {std::ldexp(mant.real(), -e), std::ldexp(mant.imag(), -e)};
@@ -981,7 +996,7 @@ void logdet(const NDArray& a_in, NDArray& sign, NDArray& log_abs_det) {
         auto* l = reinterpret_cast<Real<T>*>(log_abs_det.data());
         each_lu<T>(
             name, a, count, n, n,
-            [&](std::int64_t t, std::vector<T>& w, std::vector<Int>& ipiv, Int info) {
+            [&](std::int64_t t, const T* w, std::int64_t ld, std::vector<Int>& ipiv, Int info) {
                 if (info > 0) {
                     s[t] = T(0);
                     l[t] = -std::numeric_limits<Real<T>>::infinity();
@@ -991,7 +1006,7 @@ void logdet(const NDArray& a_in, NDArray& sign, NDArray& log_abs_det) {
                 double sum = 0;
                 for (std::int64_t i = 0; i < n; ++i) {
                     std::complex<double> u =
-                        widen<std::complex<double>>(w[static_cast<std::size_t>(i + i * n)]);
+                        widen<std::complex<double>>(w[static_cast<std::size_t>(i + i * ld)]);
                     double mag = std::abs(u);
                     sum += std::log(mag);
                     phase *= u / mag;
@@ -1032,7 +1047,7 @@ void lu(const NDArray& a_in, bool packed, NDArray& l, NDArray& u, NDArray& perm)
         auto* p = reinterpret_cast<std::int64_t*>(perm.data());
         each_lu<T>(
             name, a, count, m, n,
-            [&](std::int64_t t, std::vector<T>& w, std::vector<Int>& ipiv, Int) {
+            [&](std::int64_t t, const T* w, std::int64_t ld, std::vector<Int>& ipiv, Int) {
                 std::int64_t* row = p + t * m;
                 for (std::int64_t i = 0; i < m; ++i) {
                     row[i] = i;
@@ -1041,21 +1056,36 @@ void lu(const NDArray& a_in, bool packed, NDArray& l, NDArray& u, NDArray& perm)
                     std::swap(row[i], row[ipiv[static_cast<std::size_t>(i)] - 1]);
                 }
                 if (packed) {
-                    store(w, m, t, m, n, l);
+                    store(w, ld, t, m, n, l);
                     return;
                 }
+                // The packed factor in C order (m x n) is moved by the tiled transpose into
+                // whichever of l (m x k) and u (k x n) has its shape; the other is copied from it
+                // row by row, and the triangles are set.
                 T* lo = reinterpret_cast<T*>(l.data()) + t * m * k;
                 T* up = reinterpret_cast<T*>(u.data()) + t * k * n;
-                for (std::int64_t i = 0; i < m; ++i) {
-                    for (std::int64_t j = 0; j < k; ++j) {
-                        lo[i * k + j] =
-                            i > j ? w[static_cast<std::size_t>(i + j * m)] : T(i == j ? 1 : 0);
-                    }
+                if (k == 0) {
+                    return;
+                }
+                bool tall = m >= n;
+                T* full = tall ? lo : up;
+                if (m == 1 || n == 1) {
+                    std::copy(w, w + m * n, full);
+                } else {
+                    transpose_copy(w, n, m, ld, full, n);
                 }
                 for (std::int64_t i = 0; i < k; ++i) {
-                    for (std::int64_t j = 0; j < n; ++j) {
-                        up[i * n + j] = i <= j ? w[static_cast<std::size_t>(i + j * m)] : T(0);
+                    T* lr = lo + i * k;
+                    T* ur = up + i * n;
+                    if (tall) {
+                        std::fill(ur, ur + i, T(0));
+                        std::copy(lr + i, lr + n, ur + i);
+                    } else {
+                        std::copy(ur, ur + i, lr);
+                        std::fill(ur, ur + i, T(0));
                     }
+                    lr[i] = T(1);
+                    std::fill(lr + i + 1, lr + k, T(0));
                 }
             },
             columns);

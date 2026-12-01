@@ -428,6 +428,30 @@ void expm_one(std::int64_t n, Mat<T>& a, Mat<T>& r, ExpmWork<T>& w) {
     square(s + s0);
 }
 
+/**
+ * Run `gees(t, z, ld)` on the column-major n x n t and z (leading dimension n) through buffers
+ * with padded columns (padded_ld), where gees is up to twice as fast with the same bits; the
+ * copies cost O(n²) against its O(n³).
+ */
+template <class T, class F>
+Int padded_gees(std::int64_t n, T* t, T* z, F&& gees) {
+    std::int64_t ld = padded_ld<T>(n, true);
+    if (ld == n) {
+        return gees(t, z, static_cast<Int>(n));
+    }
+    std::vector<T> tp(static_cast<std::size_t>(ld * n));
+    std::vector<T> zp(static_cast<std::size_t>(ld * n));
+    for (std::int64_t j = 0; j < n; ++j) {
+        std::copy(t + j * n, t + (j + 1) * n, tp.data() + j * ld);
+    }
+    Int info = gees(tp.data(), zp.data(), static_cast<Int>(ld));
+    for (std::int64_t j = 0; j < n; ++j) {
+        std::copy(tp.data() + j * ld, tp.data() + j * ld + n, t + j * n);
+        std::copy(zp.data() + j * ld, zp.data() + j * ld + n, z + j * n);
+    }
+    return info;
+}
+
 /** Complex Schur form a = z t zᴴ (t upper triangular), column-major, in place. */
 template <class C>
 void complex_schur(std::int64_t n, Mat<C>& t, Mat<C>& z, const char* function, std::int64_t index,
@@ -438,8 +462,10 @@ void complex_schur(std::int64_t n, Mat<C>& t, Mat<C>& z, const char* function, s
     }
     Int sdim = 0;
     std::vector<C> w(static_cast<std::size_t>(n));
-    Int info = lapack::gees('V', 'N', nullptr, n, t.data(), n, sdim, w.data(),
-                            static_cast<Real<C>*>(nullptr), z.data(), n);
+    Int info = padded_gees(n, t.data(), z.data(), [&](C* tp, C* zp, Int ld) {
+        return lapack::gees('V', 'N', nullptr, n, tp, ld, sdim, w.data(),
+                            static_cast<Real<C>*>(nullptr), zp, ld);
+    });
     if (info > 0) {
         fail(function, index, count, "did not converge in the Schur decomposition",
              "check the input for extreme values");
@@ -567,8 +593,9 @@ void real_schur(std::int64_t n, Mat<T>& t, Mat<T>& z, const char* function, std:
     Int sdim = 0;
     std::vector<T> wr(static_cast<std::size_t>(n));
     std::vector<T> wi(static_cast<std::size_t>(n));
-    Int info =
-        lapack::gees('V', 'N', nullptr, n, t.data(), n, sdim, wr.data(), wi.data(), z.data(), n);
+    Int info = padded_gees(n, t.data(), z.data(), [&](T* tp, T* zp, Int ld) {
+        return lapack::gees('V', 'N', nullptr, n, tp, ld, sdim, wr.data(), wi.data(), zp, ld);
+    });
     if (info > 0) {
         fail(function, index, count, "did not converge in the Schur decomposition",
              "check the input for extreme values");

@@ -314,6 +314,29 @@ void load(const NDArray& stack, std::int64_t t, std::int64_t m, std::int64_t n, 
     transpose_copy(src, m, n, n, w.data(), m);
 }
 
+/**
+ * Matrix t of a stack of m x n matrices into the column-major buffer w with leading dimension
+ * ld >= m (see padded_ld): transposed from a C-contiguous stack, copied as it is from a
+ * column-major one (`columns`).
+ */
+template <class T>
+void load_padded(const NDArray& stack, std::int64_t t, std::int64_t m, std::int64_t n,
+                 std::int64_t ld, std::vector<T>& w, bool columns = false) {
+    if (ld == m) {
+        load(stack, t, m, n, w, columns);
+        return;
+    }
+    const T* src = reinterpret_cast<const T*>(stack.data()) + t * m * n;
+    w.resize(static_cast<std::size_t>(ld * n));
+    if (columns || n == 1) {
+        for (std::int64_t j = 0; j < n; ++j) {
+            std::copy(src + j * m, src + (j + 1) * m, w.data() + j * ld);
+        }
+        return;
+    }
+    transpose_copy(src, m, n, n, w.data(), ld);
+}
+
 /** Matrix t of a stack of m x n matrices, copied as it lies: read column-major it is the
  * transpose of a C-order matrix, or the matrix itself from a column-major stack. */
 template <class T>
@@ -430,14 +453,75 @@ Real<T> lower_symmetric_norm(const T* w, std::int64_t n) {
 
 /** The column-major m x n buffer w (leading dimension ld) into matrix t of a C-order stack. */
 template <class T>
-void store(const std::vector<T>& w, std::int64_t ld, std::int64_t t, std::int64_t m, std::int64_t n,
+void store(const T* w, std::int64_t ld, std::int64_t t, std::int64_t m, std::int64_t n,
            const NDArray& stack) {
     T* dst = reinterpret_cast<T*>(stack.data()) + t * m * n;
     if (n == 1 || (m == 1 && ld == 1)) {
-        std::copy(w.begin(), w.begin() + m * n, dst);
+        std::copy(w, w + m * n, dst);
         return;
     }
-    transpose_copy(w.data(), n, m, ld, dst, n);
+    transpose_copy(w, n, m, ld, dst, n);
+}
+
+template <class T>
+void store(const std::vector<T>& w, std::int64_t ld, std::int64_t t, std::int64_t m, std::int64_t n,
+           const NDArray& stack) {
+    store(w.data(), ld, t, m, n, stack);
+}
+
+/**
+ * The leading dimension of a column-major workspace whose columns hold m values of T: m, or m
+ * plus 64 bytes where that makes Accelerate's factorizations faster without changing their bits
+ * (measured at one and ten threads). Columns a multiple of 4 KiB apart map to the same cache
+ * sets: getrf is 10 to 30% faster padded at orders 512 to 4096 there, but up to 4% slower at
+ * orders such as 640 and 768, so by default only such columns are padded. geqrf, gehrd and gesdd
+ * are 5 to 25% faster padded at every order with columns from 2 KiB on (`any_order`).
+ */
+template <class T>
+std::int64_t padded_ld(std::int64_t m, bool any_order = false) {
+    constexpr auto kSize = static_cast<std::int64_t>(sizeof(T));
+    bool pad = any_order ? m * kSize >= 2048 : m > 0 && (m * kSize) % 4096 == 0;
+    return pad ? m + 64 / kSize : m;
+}
+
+/**
+ * Copy the m x n column-major src (leading dimension m) to dst (leading dimension ld) and return
+ * whether its values are all finite (x - x is 0 exactly for finite x): one pass over the data
+ * instead of a check and a copy. Above kParallelTransposeElements blocks of columns run in
+ * parallel; a copy and a check give the same result for any split.
+ */
+template <class T>
+bool copy_finite(const T* src, std::int64_t m, std::int64_t n, T* dst, std::int64_t ld) {
+    using R = Real<T>;
+    constexpr std::int64_t kBlock = std::int64_t{1} << 14;
+    // Columns per block: about kBlock values.
+    std::int64_t per = std::max<std::int64_t>(1, kBlock / std::max<std::int64_t>(m, 1));
+    std::int64_t blocks = (n + per - 1) / per;
+    constexpr std::int64_t kParts = is_complex_v<T> ? 2 : 1;
+    auto block = [&](std::int64_t b) {
+        bool bad = false;
+        for (std::int64_t j = b * per; j < std::min(n, (b + 1) * per); ++j) {
+            const R* s = reinterpret_cast<const R*>(src + j * m);
+            R* d = reinterpret_cast<R*>(dst + j * ld);
+            for (std::int64_t i = 0; i < m * kParts; ++i) {
+                R x = s[i];
+                d[i] = x;
+                bad |= !(x - x == R(0));
+            }
+        }
+        return !bad;
+    };
+    if (m * n < kParallelTransposeElements || blocks < 2) {
+        bool finite = true;
+        for (std::int64_t b = 0; b < blocks; ++b) {
+            finite = block(b) && finite;
+        }
+        return finite;
+    }
+    std::vector<unsigned char> ok(static_cast<std::size_t>(blocks), 1);
+    parallel_for(blocks,
+                 [&](std::int64_t b) { ok[static_cast<std::size_t>(b)] = block(b) ? 1 : 0; });
+    return std::all_of(ok.begin(), ok.end(), [](unsigned char x) { return x != 0; });
 }
 
 /** The message of non-finite input: matrix arguments that are factored or decomposed must be
