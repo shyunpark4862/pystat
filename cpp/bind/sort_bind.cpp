@@ -409,7 +409,7 @@ void bind_sort(nb::module_& m) {
             Pair p = set_operands(a, b, "set_intersection");
             bool indices = bool_arg(return_indices, "set_intersection", "return_indices");
             Intersection r = maybe_without_gil(p.a.size() + p.b.size(),
-                                               [&] { return set_intersection(p.a, p.b); });
+                                               [&] { return set_intersection(p.a, p.b, indices); });
             if (!indices) {
                 return to_python(std::move(r.values));
             }

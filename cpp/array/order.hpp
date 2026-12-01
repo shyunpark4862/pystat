@@ -81,8 +81,11 @@ struct Intersection {
     std::vector<std::int64_t> a_index, b_index;
 };
 
-/** Sorted distinct values that occur in both `a` and `b`. @throws TypeError as set_union. */
-Intersection set_intersection(const NDArray& a, const NDArray& b);
+/**
+ * Sorted distinct values that occur in both `a` and `b`; b_index is computed only when `indices`
+ * is set. @throws TypeError as set_union.
+ */
+Intersection set_intersection(const NDArray& a, const NDArray& b, bool indices);
 
 /** Sorted distinct values of `a` that do not occur in `b`. @throws TypeError as set_union. */
 NDArray set_difference(const NDArray& a, const NDArray& b);

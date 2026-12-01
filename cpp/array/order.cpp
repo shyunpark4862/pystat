@@ -784,7 +784,7 @@ std::vector<std::int64_t> positions_where(const NDArray& mask, bool want) {
     return out;
 }
 
-Intersection set_intersection(const NDArray& a, const NDArray& b) {
+Intersection set_intersection(const NDArray& a, const NDArray& b, bool indices) {
     if (a.dtype() == DType::String && b.dtype() == DType::String) {
         // The elements of `a` that occur in `b` (by hashing), and the sorted distinct strings
         // among them with their first places: only common strings are sorted.
@@ -795,6 +795,9 @@ Intersection set_intersection(const NDArray& a, const NDArray& b) {
             r.a_index.push_back(held_a[static_cast<std::size_t>(k)]);
         }
         r.values = pick(sa, r.a_index);
+        if (!indices) {
+            return r;
+        }
         // First places in `b`: the common strings followed by the elements of `b` that hold one,
         // numbered by first appearance (by hashing), give the common strings the numbers 0 to
         // c - 1 and every such element the number of its string.
