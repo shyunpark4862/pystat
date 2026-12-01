@@ -201,6 +201,61 @@ std::int64_t strided_loop(const Shape& shape, const std::array<char*, N>& base,
 }
 
 /**
+ * Rows and columns of the tiles of tiled_loop: eight rows read a whole line of a transposed
+ * float64 operand, and 256 columns keep the runs of the others long.
+ */
+inline constexpr std::int64_t kTileRows = 8;
+inline constexpr std::int64_t kTileCols = 256;
+
+/**
+ * strided_loop, except that a two-dimensional loop in which some operand runs across its rows (a
+ * transposed operand: its step along the outer dimension is nonzero and shorter than along the
+ * inner one, which exceeds 16 bytes) is walked in tiles of kTileRows by kTileCols, so that the
+ * lines of that operand read for one row of a tile serve its next rows too. The edges left over
+ * are walked as strided_loop would. `inner` is called as by strided_loop, without a block index.
+ */
+template <int N, class Inner>
+void tiled_loop(const Shape& shape, const std::array<char*, N>& base,
+                const std::array<Shape, N>& strides, Inner&& inner, std::int64_t cost = 0) {
+    const LoopGeometry<N> g = coalesce<N>(shape, strides);
+    bool across = false;
+    if (g.nd == 2 && g.shape[0] >= 2 * kTileRows && g.shape[1] >= 2 * kTileCols) {
+        for (std::size_t k = 0; k < N; ++k) {
+            const std::int64_t outer = g.strides[k][0] < 0 ? -g.strides[k][0] : g.strides[k][0];
+            const std::int64_t run = g.strides[k][1] < 0 ? -g.strides[k][1] : g.strides[k][1];
+            across = across || (outer != 0 && outer < run && run > 16);
+        }
+    }
+    auto call = [&](std::int64_t, const std::array<char*, N>& p,
+                    const std::array<std::int64_t, N>& s, std::int64_t n) {
+        inner(p, s, n);
+    };
+    if (!across) {
+        strided_loop<N>(shape, base, strides, call, cost);
+        return;
+    }
+    const std::int64_t rows = g.shape[0], cols = g.shape[1];
+    const std::int64_t whole_rows = rows - rows % kTileRows, whole_cols = cols - cols % kTileCols;
+    std::array<Shape, N> tile_strides, edge_strides;
+    std::array<char*, N> right, bottom;
+    for (std::size_t k = 0; k < N; ++k) {
+        const std::int64_t s0 = g.strides[k][0], s1 = g.strides[k][1];
+        tile_strides[k] = Shape{kTileRows * s0, kTileCols * s1, s0, s1};
+        edge_strides[k] = Shape{s0, s1};
+        right[k] = base[k] + whole_cols * s1;
+        bottom[k] = base[k] + whole_rows * s0;
+    }
+    strided_loop<N>(Shape{whole_rows / kTileRows, whole_cols / kTileCols, kTileRows, kTileCols},
+                    base, tile_strides, call, cost);
+    if (whole_cols < cols) {
+        strided_loop<N>(Shape{whole_rows, cols - whole_cols}, right, edge_strides, call, cost);
+    }
+    if (whole_rows < rows) {
+        strided_loop<N>(Shape{rows - whole_rows, cols}, bottom, edge_strides, call, cost);
+    }
+}
+
+/**
  * Run `body(row)` for each of `rows` rows of `cols` elements, in parallel blocks of whole rows of
  * about kSerialElements elements; the blocks depend on the sizes only.
  */

@@ -150,9 +150,9 @@ void run_binary(const BinaryLoop& loop, const NDArray& a, const NDArray& b, cons
     std::array<Shape, 3> strides{out.strides(), broadcast_strides(a, out.shape()),
                                  broadcast_strides(b, out.shape())};
     if (cast_a == nullptr && cast_b == nullptr) {
-        strided_loop<3>(
+        tiled_loop<3>(
             out.shape(), base, strides,
-            [&](std::int64_t, const std::array<char*, 3>& p, const std::array<std::int64_t, 3>& s,
+            [&](const std::array<char*, 3>& p, const std::array<std::int64_t, 3>& s,
                 std::int64_t n) {
                 dispatch(loop, in, res, {p[1], s[1]}, {p[2], s[2]}, p[0], s[0], n);
             },
@@ -192,9 +192,9 @@ void run_unary(const UnaryLoop& loop, const NDArray& x, const NDArray& out) {
     std::array<char*, 2> base{out.data(), x.data()};
     std::array<Shape, 2> strides{out.strides(), broadcast_strides(x, out.shape())};
     if (cast_x == nullptr) {
-        strided_loop<2>(
+        tiled_loop<2>(
             out.shape(), base, strides,
-            [&](std::int64_t, const std::array<char*, 2>& p, const std::array<std::int64_t, 2>& s,
+            [&](const std::array<char*, 2>& p, const std::array<std::int64_t, 2>& s,
                 std::int64_t n) { dispatch(loop, in, res, {p[1], s[1]}, p[0], s[0], n); },
             cost);
         return;
