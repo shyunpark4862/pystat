@@ -613,7 +613,8 @@ void sort_typed(T* data, std::int64_t n, bool descending) {
         // Counted in fixed blocks, in parallel for long inputs.
         const std::int64_t per = pass_block(n);
         const std::int64_t blocks = (n + per - 1) / per;
-        std::vector<std::array<std::int64_t, 3>> tally(static_cast<std::size_t>(blocks));
+        // pass_block makes at most 64 blocks, so the tally stays on the stack.
+        std::array<std::array<std::int64_t, 3>, 64> tally;
         parallel_blocks(
             n, per,
             [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
@@ -628,7 +629,8 @@ void sort_typed(T* data, std::int64_t n, bool descending) {
             },
             kSampleSort);
         std::int64_t nans = 0, zeros = 0;
-        for (const auto& t : tally) {
+        for (std::int64_t b = 0; b < blocks; ++b) {
+            const auto& t = tally[static_cast<std::size_t>(b)];
             nans += t[0];
             zeros += t[1];
             negative_zeros += t[2];
