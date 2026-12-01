@@ -60,6 +60,32 @@ public:
         return e.buffer < blocks_.size() ? blocks_[e.buffer] + e.offset : heap_->view(e).data();
     }
 
+    /**
+     * The column's view of its heap as a value, for loops that keep it in registers: element
+     * stores may alias the column's members, a local copy of this cannot.
+     */
+    struct HeapBytes {
+        const char* const* starts;
+        std::size_t count;
+        const StringHeap* heap;
+
+        /**
+         * The bytes of `e` for a heap string, `fallback` for an inline one, chosen by a select
+         * rather than a branch on the length (which mispredicts on mixed lengths).
+         */
+        const char* or_inline(const StringElement& e, const char* fallback) const {
+            bool short_string = e.length <= kInlineBytes;
+            std::uint32_t b = short_string ? 0 : e.buffer;
+            if (b >= count) [[unlikely]] {
+                return short_string ? fallback : heap->view(e).data();
+            }
+            const char* p = starts[b] + (short_string ? 0 : e.offset);
+            return __builtin_unpredictable(short_string) ? fallback : p;
+        }
+    };
+
+    HeapBytes heap_bytes() const { return {blocks_.data(), blocks_.size(), heap_}; }
+
     /** The string of `e`, an element of this column (or one on its heap). */
     std::string_view view_of(const StringElement& e) const { return {bytes(e), e.length}; }
 
@@ -307,12 +333,13 @@ void running_count(std::int64_t n, std::int64_t per, Flag&& flag, Ready&& ready,
 }
 
 /**
- * Fill the elements of `out` (contiguous, `n` elements) by `f(appender, b, i)`, which returns
- * element i and may append bytes to block b of the appender. When `adopt` is given, the heap of
- * `out` first adopts its blocks, so `f` may return elements of `adopt` (indices unchanged).
+ * Fill the elements of `out` (contiguous) block by block: `f(appender, b, begin, end, o)` writes
+ * o[begin, end), the elements of block b, and may append bytes to block b of the appender. When
+ * `adopt` is given, the heap of `out` first adopts its blocks, so `f` may write elements of
+ * `adopt` (indices unchanged). For loops that keep their state in registers across a block.
  */
 template <class F>
-void fill_strings(NDArray& out, const StringHeap* adopt, F&& f) {
+void fill_string_blocks(NDArray& out, const StringHeap* adopt, F&& f) {
     std::int64_t n = out.size();
     StringHeap& heap = *out.strings();
     if (adopt != nullptr) {
@@ -323,12 +350,26 @@ void fill_strings(NDArray& out, const StringHeap* adopt, F&& f) {
     parallel_blocks(
         n, kStringBlock,
         [&](std::int64_t b, std::int64_t begin, std::int64_t end) {
-            for (std::int64_t i = begin; i < end; ++i) {
-                o[i] = f(appender, b, i);
-            }
+            f(appender, b, begin, end, o);
         },
         kSerialStrings);
     appender.publish();
+}
+
+/**
+ * Fill the elements of `out` (contiguous, `n` elements) by `f(appender, b, i)`, which returns
+ * element i and may append bytes to block b of the appender. When `adopt` is given, the heap of
+ * `out` first adopts its blocks, so `f` may return elements of `adopt` (indices unchanged).
+ */
+template <class F>
+void fill_strings(NDArray& out, const StringHeap* adopt, F&& f) {
+    fill_string_blocks(out, adopt,
+                       [&](StringAppender& appender, std::int64_t b, std::int64_t begin,
+                           std::int64_t end, StringElement* o) {
+                           for (std::int64_t i = begin; i < end; ++i) {
+                               o[i] = f(appender, b, i);
+                           }
+                       });
 }
 
 } // namespace pyst::strings

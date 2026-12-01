@@ -244,6 +244,17 @@ def test_ascii_and_unicode_paths_agree(items):
     assert values(S.find(y, "cD", from_end=True)) == [len(t) + 2 for t in items]
 
 
+POSITION = st.one_of(st.none(), st.integers(-20, 20))
+
+
+@given(st.lists(MIXED, min_size=1, max_size=20), POSITION, POSITION)
+def test_slice_matches_python(items, start, stop):
+    # Short and long arrays: from 64 strings on, kernels read the heap through a snapshot.
+    for x in (pyst.array(items), pyst.array(items * (1 + 64 // len(items)))):
+        expected = [t[start:stop] for t in values(x)]
+        assert values(S.slice(x, start=start, stop=stop)) == expected
+
+
 def test_unchanged_and_substring_results_share_input_bytes():
     x = pyst.array(["a long lower-case string", "  padded long string value  ", "ÉCOLE AND MORE"])
     lowered = ["a long lower-case string", "  padded long string value  ", "école and more"]

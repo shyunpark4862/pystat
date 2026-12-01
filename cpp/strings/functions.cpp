@@ -486,6 +486,42 @@ inline bool back_in_window(const StringElement& e, const char* s, std::size_t le
     return true;
 }
 
+/**
+ * The byte offsets a and z of code points k0 <= k1 < 16 of the string of element `e`, clamped to
+ * its length, from one window of its first 16 bytes and without a branch on the length or the
+ * bytes; `p` is where its bytes start (in the element for an inline string). `window` receives
+ * the 16 bytes, zero past the end. False when the string has more than 16 bytes and code point
+ * k1 does not start in the window.
+ */
+inline bool front_in_window(const StringElement& e, const char* p, std::size_t k0, std::size_t k1,
+                            uint8x16_t& window, std::size_t& a, std::size_t& z) {
+    std::size_t len = e.length;
+    // Two words inside the string, the second shifted to drop the bytes the first has. An
+    // inline string has 12 readable bytes with zeros after the string; a heap string has at
+    // least 13 bytes.
+    std::size_t have = std::max<std::size_t>(len, kInlineBytes);
+    std::size_t high = std::min<std::size_t>(8, have - 8);
+    std::uint64_t w1 = load64(p + high) >> (8 * (8 - high));
+    window = vcombine_u8(vcreate_u8(load64(p)), vcreate_u8(w1));
+    // Lanes past the end count as code point starts, so that positions past the end land at
+    // or after it and are clamped to it.
+    uint8x16_t past = vcgeq_u8(
+        lane_index(), vdupq_n_u8(static_cast<std::uint8_t>(std::min<std::size_t>(len, 16))));
+    uint8x16_t lead = vorrq_u8(vcgeq_s8(vreinterpretq_s8_u8(window), vdupq_n_s8(-64)), past);
+    std::uint64_t m =
+        vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(lead), 4)), 0) &
+        0x1111111111111111ULL;
+    for (std::size_t k = 0; k < k0; ++k) {
+        m &= m - 1;
+    }
+    a = std::min<std::size_t>(static_cast<std::size_t>(std::countr_zero(m)) / 4, len);
+    for (std::size_t k = k0; k < k1; ++k) {
+        m &= m - 1;
+    }
+    z = std::min<std::size_t>(static_cast<std::size_t>(std::countr_zero(m)) / 4, len);
+    return (m | std::uint64_t{len <= 16}) != 0;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------------------------
@@ -666,7 +702,12 @@ NDArray slice(const NDArray& x, std::optional<std::int64_t> start,
     const StringHeap* adopt = adoptable(col);
     bool negative = (start && *start < 0) || (stop && *stop < 0);
     bool both_from_end = start && *start < 0 && (!stop || *stop < 0);
-    fill_strings(out, adopt, [&](StringAppender& app, std::int64_t b, std::int64_t i) {
+    // Positions in the first 16 code points are found in a window of the first 16 bytes, for
+    // inline and heap strings, ASCII or not, alike.
+    std::int64_t from_cp = start.value_or(0);
+    std::int64_t to_cp = stop.value_or(-1);
+    bool front = from_cp >= 0 && from_cp <= to_cp && to_cp < 16;
+    auto general = [&](StringAppender& app, std::int64_t b, std::int64_t i) {
         const StringElement& e = col[i];
         const char* s = col.bytes(e);
         std::size_t len = e.length;
@@ -756,7 +797,36 @@ NDArray slice(const NDArray& x, std::optional<std::int64_t> start,
                     : a + byte_of(s + a, len - a, static_cast<std::size_t>(hi - lo));
         }
         return keep_substring(app, b, e, s, s + a, z - a, adopt != nullptr);
-    });
+    };
+    if (!front) {
+        fill_strings(out, adopt, general);
+        return out;
+    }
+    fill_string_blocks(out, adopt,
+                       [&](StringAppender& app, std::int64_t b, std::int64_t begin,
+                           std::int64_t end, StringElement* o) {
+                           // Locals, which the element stores cannot alias, stay in registers.
+                           const StringElement* elements = col.elements();
+                           const Column::HeapBytes heap = col.heap_bytes();
+                           const auto k0 = static_cast<std::size_t>(from_cp);
+                           const auto k1 = static_cast<std::size_t>(to_cp);
+                           const bool adopted = adopt != nullptr;
+                           for (std::int64_t i = begin; i < end; ++i) {
+                               const StringElement& e = elements[i];
+                               const char* p =
+                                   heap.or_inline(e, reinterpret_cast<const char*>(&e) + 4);
+                               uint8x16_t window;
+                               std::size_t a = 0;
+                               std::size_t z = 0;
+                               if (!front_in_window(e, p, k0, k1, window, a, z)) [[unlikely]] {
+                                   o[i] = general(app, b, i);
+                               } else if (z - a <= kInlineBytes) {
+                                   o[i] = inline_from_window(window, a, z - a);
+                               } else {
+                                   o[i] = keep_substring(app, b, e, p, p + a, z - a, adopted);
+                               }
+                           }
+                       });
     return out;
 }
 
