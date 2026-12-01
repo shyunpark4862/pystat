@@ -139,10 +139,17 @@ double estimate(std::int64_t rows, std::int64_t n, const Product<T>& fwd, const 
         // The published algorithm stops here when max(h) is h[ind_best]; that exit saves one
         // block of products but stopped at 80% of the norm on test matrices, so it is omitted:
         // the estimate only grows, and stays below the norm.
+        // The indices by decreasing h, ties in increasing order. Only the first ones are read:
+        // the fresh ones come within t + |history| places and the rest of ind within t more,
+        // so a partial sort of those places gives the order a full stable sort would.
         std::vector<std::int64_t> order(u(n));
         std::iota(order.begin(), order.end(), 0);
-        std::stable_sort(order.begin(), order.end(),
-                         [&](std::int64_t a, std::int64_t b) { return h[u(a)] > h[u(b)]; });
+        auto first = std::min(n, 2 * t + static_cast<std::int64_t>(history.size()));
+        std::partial_sort(order.begin(), order.begin() + first, order.end(),
+                          [&](std::int64_t a, std::int64_t b) {
+                              return h[u(a)] > h[u(b)] || (h[u(a)] == h[u(b)] && a < b);
+                          });
+        order.resize(u(first));
         std::vector<std::int64_t> fresh;
         for (std::int64_t i : order) {
             if (!history.contains(i)) {
