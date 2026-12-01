@@ -310,8 +310,12 @@ inline std::int64_t loop_blocks_upper_bound(const Shape& shape, std::int64_t cos
     for (std::int64_t e : shape) {
         total *= e;
     }
-    // Every block except the last of each row holds at least half of its elements.
-    return 2 * total / block_elements(cost) + 2;
+    // Every block except the last of each row holds at least half of the elements plan_blocks
+    // gives a block, which depend on the total only.
+    if (total == 0) {
+        return 2;
+    }
+    return 2 * total / plan_blocks(1, total, cost).per_block + 2;
 }
 
 } // namespace pyst
