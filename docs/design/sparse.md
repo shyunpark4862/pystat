@@ -202,8 +202,9 @@ Sections are written when their group lands.
   of the descendant, an order fixed by the tree alone, so independent subtrees can be factored
   in parallel later with the same bits; the dense kernels run outside pystat's parallel regions.
 - **LDLᵀ** (symmetric indefinite) is multifrontal on the same analysis: the supernodes are the
-  fronts, a front holds its own columns, the columns its children delayed and the rows below,
-  and its fully summed columns are eliminated with 1 × 1 or 2 × 2 pivots that pass the threshold
+  fronts, a front holds its own columns, the columns its children delayed and the rows below
+  (the supernode's rows of the symbolic analysis, which hold every row a child passes up), and
+  its fully summed columns are eliminated with 1 × 1 or 2 × 2 pivots that pass the threshold
   test of Duff and Reid; a column that fails is delayed to the parent front (MA57's approach), and
   the roots eliminate what remains with Bunch–Kaufman pivoting, so the factorization is accurate
   for saddle-point systems. Fronts run serially in postorder. The threshold u = 0.01 can still

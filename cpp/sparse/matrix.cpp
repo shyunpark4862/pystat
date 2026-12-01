@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <numeric>
 #include <vector>
 
@@ -144,52 +145,61 @@ SparseMatrix asformat(const SparseMatrix& a, bool csr) {
                         : std::lower_bound(old_ptr, old_ptr + old_lines, target) - old_ptr;
     }
     bounds[0] = 0;
-    std::vector<std::int64_t> count(static_cast<std::size_t>(blocks * lines), 0);
-    auto range = [&](std::int64_t b, auto&& body) {
-        std::int64_t lo = bounds[static_cast<std::size_t>(b)];
-        std::int64_t hi = bounds[static_cast<std::size_t>(b + 1)];
-        for (std::int64_t i = lo; i < hi; ++i) {
-            for (std::int64_t t = old_ptr[i]; t < old_ptr[i + 1]; ++t) {
-                body(i, t);
+    // Counts and offsets in 32 bits when they fit, which halves the table every entry
+    // updates at random.
+    auto transpose = [&]<class C>() {
+        std::vector<C> count(static_cast<std::size_t>(blocks * lines), 0);
+        auto range = [&](std::int64_t b, auto&& body) {
+            std::int64_t lo = bounds[static_cast<std::size_t>(b)];
+            std::int64_t hi = bounds[static_cast<std::size_t>(b + 1)];
+            for (std::int64_t i = lo; i < hi; ++i) {
+                for (std::int64_t t = old_ptr[i]; t < old_ptr[i + 1]; ++t) {
+                    body(i, t);
+                }
             }
-        }
-    };
-    auto run = [&](auto&& per_block) {
-        if (blocks == 1) {
-            per_block(0);
-        } else {
-            parallel_for(blocks, per_block);
-        }
-    };
-    run([&](std::int64_t b) {
-        std::int64_t* c = count.data() + b * lines;
-        range(b, [&](std::int64_t, std::int64_t t) { ++c[old_idx[t]]; });
-    });
-    // ptr: totals per new line, then the prefix sum; each block's offset within a line follows
-    // the blocks before it.
-    ptr[0] = 0;
-    for (std::int64_t j = 0; j < lines; ++j) {
-        std::int64_t base = ptr[j];
-        for (std::int64_t b = 0; b < blocks; ++b) {
-            std::int64_t& c = count[static_cast<std::size_t>(b * lines + j)];
-            std::int64_t k = c;
-            c = base;
-            base += k;
-        }
-        ptr[j + 1] = base;
-    }
-    // The value copy with the item size known at compile time.
-    with_item_word(item, [&]<class W>() {
-        constexpr std::int64_t kItem = sizeof(W);
+        };
+        auto run = [&](auto&& per_block) {
+            if (blocks == 1) {
+                per_block(0);
+            } else {
+                parallel_for(blocks, per_block);
+            }
+        };
         run([&](std::int64_t b) {
-            std::int64_t* next = count.data() + b * lines;
-            range(b, [&](std::int64_t i, std::int64_t t) {
-                std::int64_t p = next[old_idx[t]]++;
-                idx[p] = static_cast<std::int32_t>(i);
-                std::memcpy(dst + p * kItem, src + t * kItem, kItem);
+            C* c = count.data() + b * lines;
+            range(b, [&](std::int64_t, std::int64_t t) { ++c[old_idx[t]]; });
+        });
+        // ptr: totals per new line, then the prefix sum; each block's offset within a line follows
+        // the blocks before it.
+        ptr[0] = 0;
+        for (std::int64_t j = 0; j < lines; ++j) {
+            std::int64_t base = ptr[j];
+            for (std::int64_t b = 0; b < blocks; ++b) {
+                C& c = count[static_cast<std::size_t>(b * lines + j)];
+                std::int64_t k = c;
+                c = static_cast<C>(base);
+                base += k;
+            }
+            ptr[j + 1] = base;
+        }
+        // The value copy with the item size known at compile time.
+        with_item_word(item, [&]<class W>() {
+            constexpr std::int64_t kItem = sizeof(W);
+            run([&](std::int64_t b) {
+                C* next = count.data() + b * lines;
+                range(b, [&](std::int64_t i, std::int64_t t) {
+                    std::int64_t p = next[old_idx[t]]++;
+                    idx[p] = static_cast<std::int32_t>(i);
+                    std::memcpy(dst + p * kItem, src + t * kItem, kItem);
+                });
             });
         });
-    });
+    };
+    if (nnz <= std::numeric_limits<std::int32_t>::max()) {
+        transpose.template operator()<std::int32_t>();
+    } else {
+        transpose.template operator()<std::int64_t>();
+    }
     return out;
 }
 
