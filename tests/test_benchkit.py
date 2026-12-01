@@ -111,3 +111,14 @@ def test_case_files_draw_their_data_from_benchkit():
 
 def test_result_check_runs_on_a_case_with_automatic_variants():
     assert bench.check_case(_drawing_case()) == []
+
+
+def test_rounds_of_the_implementations_alternate():
+    order = []
+    timed = {name: [lambda n=name: order.append(n)] for name in "ab"}
+    result = bench.time_implementations(timed, rounds=3)
+    assert set(result) == {"a", "b"}
+    calibrated = order.index("b")
+    rest = order[calibrated:]
+    switches = sum(1 for x, y in zip(rest, rest[1:], strict=False) if x != y)
+    assert switches >= 2

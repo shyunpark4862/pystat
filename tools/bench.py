@@ -81,22 +81,39 @@ def _cycle(functions: list, passes: int) -> float:
     return time.perf_counter() - start
 
 
-def time_callable(functions: list, rounds: int) -> tuple[float, float]:
-    """The minimum and median over `rounds` of the seconds per call, where consecutive calls
-    cycle through `functions` (the variants of one input) and each round makes enough passes to
-    last at least MIN_SECONDS."""
+def _passes(functions: list) -> tuple[int, float]:
+    """The number of passes over `functions` that lasts at least MIN_SECONDS, and the seconds per
+    call of that calibrating run."""
     _cycle(functions, 1)
     passes = 1
     while True:
         elapsed = _cycle(functions, passes)
         if elapsed >= MIN_SECONDS:
-            break
+            return passes, elapsed / (passes * len(functions))
         passes *= 2 if elapsed == 0 else max(2, int(MIN_SECONDS / elapsed * 1.2))
-    calls = passes * len(functions)
-    samples = [elapsed / calls]
-    for _ in range(rounds - 1):
-        samples.append(_cycle(functions, passes) / calls)
-    return min(samples), statistics.median(samples)
+
+
+def time_implementations(timed: dict[str, list], rounds: int) -> dict[str, tuple[float, float]]:
+    """The minimum and median over `rounds` of the seconds per call of each implementation, where
+    consecutive calls cycle through its functions (the variants of one input). The rounds of the
+    implementations alternate, in an order that turns each round, so that a change of the
+    machine's state during the measurement (clock or cache mode) falls on all of them alike
+    instead of on whichever ran last."""
+    names = list(timed)
+    passes, samples = {}, {}
+    for name in names:
+        passes[name], first = _passes(timed[name])
+        samples[name] = [first]
+    for k in range(rounds - 1):
+        for name in names[k % len(names) :] + names[: k % len(names)]:
+            functions = timed[name]
+            samples[name].append(_cycle(functions, passes[name]) / (passes[name] * len(functions)))
+    return {name: (min(v), statistics.median(v)) for name, v in samples.items()}
+
+
+def time_callable(functions: list, rounds: int) -> tuple[float, float]:
+    """The minimum and median over `rounds` of the seconds per call of one implementation."""
+    return time_implementations({"": functions}, rounds)[""]
 
 
 def worker(module: str, name: str, rounds: int | str) -> int:
@@ -109,8 +126,8 @@ def worker(module: str, name: str, rounds: int | str) -> int:
     rows = []
     for size in case.sizes:
         inputs = case.inputs(size)
-        for impl, factory in case.impls.items():
-            best, median = time_callable([factory(data) for data in inputs], rounds)
+        timed = {impl: [factory(data) for data in inputs] for impl, factory in case.impls.items()}
+        for impl, (best, median) in time_implementations(timed, rounds).items():
             rows.append(
                 {"size": size, "impl": impl, "variants": len(inputs), "min": best, "median": median}
             )
