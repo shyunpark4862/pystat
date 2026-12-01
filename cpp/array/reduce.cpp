@@ -221,9 +221,14 @@ struct SumPolicy {
                 return false;
             }
             // Rows of at most a kilobyte follow each other closely enough that passes over the
-            // rows in their order stream better.
+            // rows in their order stream better; so do rows of up to two kilobytes that follow
+            // each other without a gap (the whole input is then one run), whose eight running
+            // sums still fit in L1.
             constexpr std::int64_t kShortRow = 1024;
-            const bool short_rows = nl * static_cast<std::int64_t>(sizeof(T)) <= kShortRow;
+            constexpr std::int64_t kAdjacentRow = 2048;
+            const std::int64_t row_bytes = nl * static_cast<std::int64_t>(sizeof(T));
+            const bool short_rows =
+                row_bytes <= kShortRow || (row_bytes <= kAdjacentRow && row_step == row_bytes);
             // An input of at most this many bytes is taken to be in cache.
             constexpr std::int64_t kResidentBytes = std::int64_t{2} << 20;
             const bool resident = total * static_cast<std::int64_t>(sizeof(T)) <= kResidentBytes;
