@@ -157,7 +157,12 @@ Sections are written when their group lands.
   double for complex dtypes, wrapping 64-bit integers for integer and `bool` results) and
   rounded once. Stored zeros of the operands and cancellations in the result stay stored.
   The matrix-vector product is one kernel (`cpp/linalg/csr.hpp`), shared with the CSR maps of
-  the iterative methods, so a float32 or complex64 operator also sums in double precision.
+  the iterative methods, so a float32 or complex64 operator also sums in double precision. It
+  sums each row in a fixed shape that depends on the row's length only: entry k of the row goes
+  into partial sum k mod 4 (real) or k mod 2 (complex, where each partial sum keeps the products
+  with the real and the imaginary part of the matrix entry apart until the row's end), and the
+  partial sums are added pairwise. Several independent chains of multiply-adds instead of one
+  made the product 1.2 to 1.6 times faster at one thread on rows of ten entries.
 - **Sparse times dense.** Rows of a CSR matrix are independent dot products, one thread each. A
   CSC matrix scatters its columns: the columns are cut into blocks of at least
   max(2¹⁸, 4 × rows × k) stored values,
