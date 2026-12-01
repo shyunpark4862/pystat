@@ -24,6 +24,8 @@ large point counts, 1 thread: each point is scrambled by a nested Owen-type hash
 applies one linear matrix scramble and digital shift per sequence, a weaker randomization.
 `astype` from float64 to integers at 10 to 10^3 elements: every call in these cases emits a
 CastWarning, and CPython's warning machinery alone costs more than the comparator's whole call.
+`strings/length bytes` against pyarrow: pystat reads 16-byte string views and writes int64
+lengths, about three times the memory traffic of Arrow's int32 offsets and int32 output.
 
 ## Summary
 
