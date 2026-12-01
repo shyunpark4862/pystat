@@ -1149,7 +1149,9 @@ bool scan_logical(const Source<1>& x) {
     for (std::size_t d = 0; d + 1 < nd; ++d) {
         rows *= g.shape[d];
     }
-    const BlockPlan plan = plan_blocks(rows, n, 1);
+    // Blocks of kBlockElements (no stated cost): testing an element costs far less than an
+    // addition, so the finer cut of loops with a cost would only add handovers.
+    const BlockPlan plan = plan_blocks(rows, n, 0);
     std::atomic<bool> decided{false};
     auto block = [&](std::int64_t b) {
         if (decided.load(std::memory_order_relaxed)) {
