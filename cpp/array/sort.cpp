@@ -11,10 +11,11 @@
  * skipped. Large inputs count and scatter fixed blocks in parallel, with each block's offsets per
  * bucket taken in block order, which yields the same sorted sequence as the serial pass.
  *
- * Two cheaper paths come first. Values already in order, either way, are kept or reversed after
+ * Three cheaper paths come first. Values already in order, either way, are kept or reversed after
  * one check that stops at the first chunk out of order. Keys that take few values (at most a
  * sixteenth of their number, and 2048) are counted in a hash table and written as runs; the table
- * gives up at the first key beyond that number.
+ * gives up at the first key beyond that number. Up to some 10^4 keys of evenly spread values are
+ * distributed over buckets of equal width and sorted by insertion within them.
  */
 
 #include "array/sort.hpp"
@@ -355,6 +356,87 @@ bool sort_few_distinct(K* k, std::int64_t n) {
     return true;
 }
 
+/** Most keys sort_by_buckets takes: beyond, the radix passes cost less per key. */
+constexpr std::int64_t kBucketSort = std::int64_t{1} << 14;
+
+/** Keys per bucket of sort_by_buckets on average, and the most it accepts in one bucket. */
+constexpr std::int64_t kBucketDensity = 2;
+constexpr std::uint32_t kBucketMost = 32;
+
+/**
+ * Sort the n keys k of values of type T (no nan) by distributing them over n / kBucketDensity
+ * buckets of equal width in value and sorting by insertion within each (a bucket sort; Knuth,
+ * vol. 3, section 5.2.5, exercise 30): a few passes over the keys where a radix sort makes one per
+ * byte. A float's bucket is floor((x - lo) scale), which rounding keeps non-decreasing in x, and
+ * an integer's is (x - lo) shifted right; so the buckets are in the order of the keys, and equal
+ * keys share one. False, with the keys unchanged, when a bucket would hold more than kBucketMost
+ * keys (values far from evenly spread) or the width is not finite (infinities).
+ */
+template <class T>
+bool sort_by_buckets(Key<T>* k, std::int64_t n) {
+    using K = Key<T>;
+    K lo = k[0], hi = k[0];
+    for (std::int64_t i = 1; i < n; ++i) {
+        lo = std::min(lo, k[i]);
+        hi = std::max(hi, k[i]);
+    }
+    const std::int64_t buckets = n / kBucketDensity;
+    // Bucket of every key, then the counts (shifted by one) of the buckets.
+    std::vector<std::uint32_t> work(static_cast<std::size_t>(n + buckets + 1), 0);
+    std::uint32_t* bucket = work.data();
+    std::uint32_t* count = bucket + n;
+    if constexpr (std::is_floating_point_v<T>) {
+        const double low = static_cast<double>(decode<T>(lo));
+        const double scale =
+            static_cast<double>(buckets) / (static_cast<double>(decode<T>(hi)) - low);
+        if (!std::isfinite(scale) || !std::isfinite(low)) {
+            return false;
+        }
+        const auto last = static_cast<double>(buckets - 1);
+        for (std::int64_t i = 0; i < n; ++i) {
+            const double t = std::min(last, (static_cast<double>(decode<T>(k[i])) - low) * scale);
+            bucket[i] = static_cast<std::uint32_t>(t);
+        }
+    } else {
+        // (hi - lo) >> shift stays below the largest power of two not above `buckets`.
+        const int shift = std::max(
+            0, static_cast<int>(std::bit_width(static_cast<K>(hi - lo))) -
+                   static_cast<int>(std::bit_width(static_cast<std::uint64_t>(buckets))) + 1);
+        for (std::int64_t i = 0; i < n; ++i) {
+            bucket[i] = static_cast<std::uint32_t>(static_cast<K>(k[i] - lo) >> shift);
+        }
+    }
+    for (std::int64_t i = 0; i < n; ++i) {
+        ++count[bucket[i] + 1];
+    }
+    std::uint32_t most = 0;
+    for (std::int64_t b = 1; b <= buckets; ++b) {
+        most = std::max(most, count[b]);
+    }
+    if (most > kBucketMost) {
+        return false;
+    }
+    for (std::int64_t b = 0; b < buckets; ++b) {
+        count[b + 1] += count[b];
+    }
+    const auto storage = std::make_unique_for_overwrite<K[]>(static_cast<std::size_t>(n));
+    K* sorted = storage.get();
+    for (std::int64_t i = 0; i < n; ++i) {
+        sorted[count[bucket[i]]++] = k[i];
+    }
+    // Keys move only within their bucket.
+    for (std::int64_t i = 1; i < n; ++i) {
+        const K x = sorted[i];
+        std::int64_t j = i;
+        for (; j > 0 && sorted[j - 1] > x; --j) {
+            sorted[j] = sorted[j - 1];
+        }
+        sorted[j] = x;
+    }
+    std::memcpy(k, sorted, static_cast<std::size_t>(n) * sizeof(K));
+    return true;
+}
+
 /** Sort a short run of keys, with their indices when Pairs, stably; for sample_sort's buckets. */
 template <class K, bool Pairs>
 void sort_short(K* k, std::int64_t* v, std::int64_t n) {
@@ -496,7 +578,10 @@ void sample_sort(K* k, std::int64_t* v, std::int64_t n) {
     });
 }
 
-/** Sort n keys, with their indices when Pairs; the order of equal keys is kept. */
+/**
+ * Sort n keys, with their indices when Pairs; the order of equal keys is kept. Keys alone are
+ * first offered to sort_few_distinct and sort_by_buckets by sort_typed.
+ */
 template <class K, bool Pairs>
 void sort_keys(K* k, std::int64_t* v, std::int64_t n) {
     if (n < 2) {
@@ -520,11 +605,6 @@ void sort_keys(K* k, std::int64_t* v, std::int64_t n) {
             std::sort(k, k + n);
         }
         return;
-    }
-    if constexpr (!Pairs) {
-        if (sort_few_distinct(k, n)) {
-            return;
-        }
     }
     if (n >= kSampleSort && num_threads() > 1) {
         sample_sort<K, Pairs>(k, v, n);
@@ -643,7 +723,19 @@ void sort_typed(T* data, std::int64_t n, bool descending) {
             }
         }
         if (nans > 0) {
-            std::stable_partition(data, data + n, [](T x) { return !std::isnan(x); });
+            // The other values move forward in place; the nans wait in a buffer of their own.
+            std::vector<T> nan_values;
+            nan_values.reserve(static_cast<std::size_t>(nans));
+            std::int64_t w = 0;
+            for (std::int64_t i = 0; i < n; ++i) {
+                const T x = data[i];
+                if (x != x) {
+                    nan_values.push_back(x);
+                } else {
+                    data[w++] = x;
+                }
+            }
+            std::copy(nan_values.begin(), nan_values.end(), data + w);
             m = n - nans;
         }
     }
@@ -659,7 +751,12 @@ void sort_typed(T* data, std::int64_t n, bool descending) {
             }
         },
         kSampleSort);
-    sort_keys<K, false>(keys, nullptr, m);
+    const bool done =
+        m >= kSmallSort && (sort_few_distinct(keys, m) ||
+                            (sizeof(T) >= 4 && m <= kBucketSort && sort_by_buckets<T>(keys, m)));
+    if (!done) {
+        sort_keys<K, false>(keys, nullptr, m);
+    }
     parallel_blocks(
         m, pass_block(m),
         [&](std::int64_t, std::int64_t begin, std::int64_t end) {
