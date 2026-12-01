@@ -67,6 +67,22 @@ def test_search_functions():
     assert values(S.starts_with(x, pyst.array(["ba", "다"]))) == [True, False]
 
 
+@pytest.mark.parametrize("pattern", ["qzx", "aq", "q가", "the"])
+def test_search_in_long_texts_at_every_position(pattern):
+    # Patterns with a rare byte are searched for by that byte alone in windows of 128 bytes; the
+    # decoys hold that byte without the pattern.
+    texts = []
+    for n in (130, 200, 300):
+        for at in range(n - len(pattern) + 1):
+            text = ("ab가 q " * 60)[:at] + pattern
+            texts.append(text + ("x가q " * 60)[: max(n - len(text), 0)])
+    texts += [("ab가 q " * 60)[:n] for n in range(100, 300, 7)]
+    x = pyst.array(texts)
+    assert values(S.find(x, pattern)) == [t.find(pattern) for t in texts]
+    assert values(S.contains(x, pattern)) == [pattern in t for t in texts]
+    assert values(S.count(x, pattern)) == [t.count(pattern) for t in texts]
+
+
 NUMERIC_RESULTS = [
     ("length", lambda x, **o: S.length(x, **o), pyst.int64),
     ("length", lambda x, **o: S.length(x, unit="bytes", **o), pyst.int64),

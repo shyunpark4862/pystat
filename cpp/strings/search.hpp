@@ -5,8 +5,10 @@
  *
  * Candidates are the positions where both the first and the last byte of the pattern match
  * (W. Mula, "SIMD-friendly algorithms for substring searching", 2016): 16 positions at a time
- * with NEON, 8 at a time in 64-bit words when the text is shorter, then one at a time. Each
- * candidate is confirmed by comparing the bytes between. Loads never pass the end of the text.
+ * with NEON, 8 at a time in 64-bit words when the text is shorter, then one at a time. A pattern
+ * with a rare byte (by a rough rank of byte frequencies in text) is first looked for by that byte
+ * alone, 128 positions at a time, so that long texts cost one test per byte. Each candidate is
+ * confirmed by comparing the bytes between. Loads never pass the end of the text.
  * Matching bytes of valid UTF-8 always start at a code point boundary, so byte search is code
  * point search.
  */
@@ -33,7 +35,15 @@ public:
     explicit Finder(std::string_view pattern)
         : p_(pattern.data()), m_(pattern.size()),
           first_(m_ > 0 ? static_cast<std::uint8_t>(p_[0]) : 0),
-          last_(m_ > 0 ? static_cast<std::uint8_t>(p_[m_ - 1]) : 0) {}
+          last_(m_ > 0 ? static_cast<std::uint8_t>(p_[m_ - 1]) : 0) {
+        for (std::size_t j = 1; j < m_; ++j) {
+            if (rarity(static_cast<std::uint8_t>(p_[j])) >
+                rarity(static_cast<std::uint8_t>(p_[rare_]))) {
+                rare_ = j;
+            }
+        }
+        rare_alone_ = m_ >= 2 && rarity(static_cast<std::uint8_t>(p_[rare_])) == kRare;
+    }
 
     std::size_t size() const { return m_; }
     std::uint8_t first() const { return first_; }
@@ -52,27 +62,15 @@ public:
             return hit == nullptr ? kNotFound
                                   : static_cast<std::size_t>(static_cast<const char*>(hit) - s);
         }
+        if (rare_alone_ && n - from >= m_ + 127) {
+            return find_rare(s, n, from);
+        }
         std::size_t i = from;
         std::size_t inner = m_ - 2;
         if (n >= m_ + 15) {
             uint8x16_t f = vdupq_n_u8(first_), l = vdupq_n_u8(last_);
             auto block16 = [&](std::size_t at, std::size_t skip = 0) {
-                uint8x16_t a = vld1q_u8(reinterpret_cast<const std::uint8_t*>(s + at));
-                uint8x16_t b = vld1q_u8(reinterpret_cast<const std::uint8_t*>(s + at + m_ - 1));
-                uint8x16_t eq = vandq_u8(vceqq_u8(a, f), vceqq_u8(b, l));
-                // Four bits per position, without the first `skip`.
-                std::uint64_t bits =
-                    vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(eq), 4)),
-                                  0) &
-                    (~std::uint64_t{0} << (4 * skip));
-                while (bits != 0) {
-                    std::size_t k = static_cast<std::size_t>(std::countr_zero(bits)) / 4;
-                    if (middle_equal(s + at + k + 1, inner)) {
-                        return at + k;
-                    }
-                    bits &= ~(std::uint64_t{0xF} << (4 * k));
-                }
-                return kNotFound;
+                return pair16(s, at, skip, f, l);
             };
             // The first 64 positions in blocks of 16, where a frequent pattern is found; then 64
             // positions at a time up to the first block with a candidate, one test of four
@@ -166,6 +164,11 @@ public:
             return at == kNotFound ? kNotFound : count_code_points(s, at);
         }
         if (n >= m_ + 63) {
+            if (rare_alone_ && !rare_in(s, 4)) {
+                // No match starts in the first 64 positions.
+                std::size_t at = find(s, n, 64, false);
+                return at == kNotFound ? kNotFound : count_code_points(s, at);
+            }
             // The first 64 positions at once, as bit masks of the candidates and of the
             // continuation bytes before them; then the search goes on from 64.
             std::uint64_t candidates = 0;
@@ -325,6 +328,102 @@ public:
     }
 
 private:
+    /**
+     * The first match among the 16 positions from `at` in the text at `s` (which has m + 15
+     * readable bytes from `at`), without the first `skip`: the candidates where the first and
+     * last bytes of the pattern (`f` and `l`, broadcast) match, confirmed in between.
+     */
+    std::size_t pair16(const char* s, std::size_t at, std::size_t skip, uint8x16_t f,
+                       uint8x16_t l) const {
+        uint8x16_t a = vld1q_u8(reinterpret_cast<const std::uint8_t*>(s + at));
+        uint8x16_t b = vld1q_u8(reinterpret_cast<const std::uint8_t*>(s + at + m_ - 1));
+        uint8x16_t eq = vandq_u8(vceqq_u8(a, f), vceqq_u8(b, l));
+        // Four bits per position, without the first `skip`.
+        std::uint64_t bits =
+            vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(eq), 4)), 0) &
+            (~std::uint64_t{0} << (4 * skip));
+        while (bits != 0) {
+            std::size_t k = static_cast<std::size_t>(std::countr_zero(bits)) / 4;
+            if (middle_equal(s + at + k + 1, m_ - 2)) {
+                return at + k;
+            }
+            bits &= ~(std::uint64_t{0xF} << (4 * k));
+        }
+        return kNotFound;
+    }
+
+    /** Whether the rare byte of the pattern is at its offset from one of the 16 * `blocks`
+     * positions at `s` (`blocks` even), which has m + 16 * blocks - 1 readable bytes. */
+    bool rare_in(const char* s, std::size_t blocks) const {
+        uint8x16_t r = vdupq_n_u8(static_cast<std::uint8_t>(p_[rare_]));
+        const auto* t = reinterpret_cast<const std::uint8_t*>(s + rare_);
+        // Pairs of ORs rather than a chain, which would wait on each step.
+        uint8x16_t any0 = vdupq_n_u8(0), any1 = vdupq_n_u8(0);
+        for (std::size_t q = 0; q < blocks; q += 2) {
+            any0 = vorrq_u8(any0, vceqq_u8(vld1q_u8(t + 16 * q), r));
+            any1 = vorrq_u8(any1, vceqq_u8(vld1q_u8(t + 16 * q + 16), r));
+        }
+        return vmaxvq_u32(vreinterpretq_u32_u8(vorrq_u8(any0, any1))) != 0;
+    }
+
+    /**
+     * find() from `from` in a text with m + 127 bytes or more after it, for a pattern with a
+     * rare byte: 128 positions at a time are tested for that byte alone, one test per byte
+     * instead of two, and only those with a hit in blocks of 16 by pair16().
+     */
+    std::size_t find_rare(const char* s, std::size_t n, std::size_t from) const {
+        uint8x16_t f = vdupq_n_u8(first_), l = vdupq_n_u8(last_);
+        std::size_t i = from;
+        for (; i + m_ + 127 <= n; i += 128) {
+            if (rare_in(s + i, 8)) {
+                for (std::size_t q = 0; q < 128; q += 16) {
+                    if (std::size_t hit = pair16(s, i + q, 0, f, l); hit != kNotFound) {
+                        return hit;
+                    }
+                }
+            }
+        }
+        // The last positions: the window of the last 128, without those already tested.
+        std::size_t j = n - m_ - 127;
+        if (i + m_ > n || !rare_in(s + j, 8)) {
+            return kNotFound;
+        }
+        for (std::size_t q = 0; q < 128; q += 16) {
+            std::size_t at = j + q;
+            if (at + 16 <= i) {
+                continue;
+            }
+            std::size_t hit = pair16(s, at, i > at ? i - at : 0, f, l);
+            if (hit != kNotFound) {
+                return hit;
+            }
+        }
+        return kNotFound;
+    }
+
+    /**
+     * A rough rank of how rare byte `c` is in text, higher for rarer bytes: blanks, the most
+     * frequent English letters and UTF-8 continuation bytes are common, other lower-case letters
+     * (but the six least frequent ones), digits and UTF-8 lead bytes less so, other bytes rare.
+     * Only the speed of a search depends on it.
+     */
+    static constexpr int rarity(std::uint8_t c) {
+        if (c == ' ' || (c >= 0x80 && c < 0xC0)) {
+            return 0;
+        }
+        if (std::string_view("etaoinshrdlu").find(static_cast<char>(c)) != std::string_view::npos) {
+            return 1;
+        }
+        if (std::string_view("jkqvxz").find(static_cast<char>(c)) == std::string_view::npos &&
+            ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c >= 0xC0)) {
+            return 2;
+        }
+        return kRare;
+    }
+
+    /** The rarity() of bytes rare enough to be searched for alone. */
+    static constexpr int kRare = 3;
+
     /** For the first 64 positions of a text of at least m + 63 bytes at `s`: bit j of
      * `candidates` for a candidate at j (first and last byte matching), bit j of `cont` for a
      * continuation byte at j. */
@@ -363,6 +462,11 @@ private:
     const char* p_;
     std::size_t m_;
     std::uint8_t first_, last_;
+    /** Offset in the pattern of its rarest byte by rarity(). */
+    std::size_t rare_ = 0;
+    /** Whether that byte is rare enough to be searched for alone (patterns of two bytes or more).
+     */
+    bool rare_alone_ = false;
 };
 
 } // namespace pyst::strings
