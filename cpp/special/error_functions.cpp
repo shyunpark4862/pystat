@@ -134,7 +134,7 @@ double erf_one(double x) {
     double b = std::fmin(a, 27.3);
     double h = b * b;
     double tail =
-        detail::exp_inline_times(-h, tail_factor(b, h, erfcx_large<detail::Scheme::Split>(b)));
+        detail::exp_inline_times(-h, tail_factor(b, h, erfcx_large<detail::Scheme::Estrin>(b)));
     double large = x < 0 ? 2.0 - tail : tail;
     double limit = x < 0 ? 2.0 : 0.0;
     return a <= 27.3 ? large : limit;
@@ -260,7 +260,7 @@ namespace {
         one, vmulq_f64(x, detail::polynomial_lanes(kErfSmall.pieces[0], vmulq_f64(x, x))));
     float64x2_t b = vminnmq_f64(vmaxnmq_f64(a, vdupq_n_f64(0.5)), vdupq_n_f64(27.3));
     float64x2_t h = vmulq_f64(b, b);
-    float64x2_t c = detail::piecewise_indexed_lanes<kErfcx, detail::Scheme::Split>(b);
+    float64x2_t c = detail::piecewise_indexed_lanes<kErfcx, detail::Scheme::Estrin>(b);
     float64x2_t l = vfmaq_f64(vnegq_f64(h), b, b);
     float64x2_t tail = detail::exp_inline_times_lanes(vnegq_f64(h), vfmsq_f64(c, c, l));
     float64x2_t large = vbslq_f64(vcltzq_f64(x), vsubq_f64(vdupq_n_f64(2.0), tail), tail);

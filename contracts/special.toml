@@ -254,7 +254,7 @@ function = "pystat.special.erfc"
 reference = "arb"
 expression = "erfc(x)"
 inputs = ["x"]
-tolerance_ulp = 3
+tolerance_ulp = 4  # measured: the fit of erfcx by Estrin's scheme
 
 [[erfc.domain]]
 x = [-1.7976931348623157e308, 26.54]

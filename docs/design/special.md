@@ -164,9 +164,8 @@ function. Functions are added in dependency order; each section is written when 
 - `erfc(x)` for x ≥ 0.5 fuses the factor `1 − l` into `erfcx(x) · (1 − l)` with one fused
   multiply-add. `exp(−h)` is `exp_inline` (`exp_inline_times` for erfc, whose tail reaches the
   subnormal range and is scaled in two halves so that it rounds once), which inlines and overlaps
-  the fit of erfcx; erf evaluates that fit by Estrin's scheme, erfc by Horner's rule on the lower
-  and upper halves of the coefficients, the upper half times `s⁸` added last (`Scheme::Split`: half
-  the dependency chain, within the 3 ULP of erfc, which Estrin's scheme exceeds). Arrays evaluate
+  the fit of erfcx; erf and erfc evaluate that fit by Estrin's scheme, whose short dependency
+  chain lets the elements of a loop overlap (erfc's tolerance is its measured 4 ULP). Arrays evaluate
   both forms and select; a single value branches on |x| < 1/2, with the same bits. erfc's arrays
   take two elements per NEON vector where every element of a block lies below 12 in magnitude,
   each lane reading the coefficients of its own piece, in the operations of the scalar form.

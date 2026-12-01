@@ -227,22 +227,6 @@ inline float64x2_t piecewise_indexed_lanes(float64x2_t t) {
     }
     if constexpr (S == Scheme::Estrin) {
         return estrin_lanes(c, s);
-    } else if constexpr (S == Scheme::Split) {
-        constexpr std::size_t kHalf = kTerms / 2;
-        static_assert(kHalf >= 1 && (kHalf & (kHalf - 1)) == 0);
-        float64x2_t lo = c[kHalf - 1];
-        for (std::size_t i = kHalf - 1; i-- > 0;) {
-            lo = vfmaq_f64(c[i], lo, s);
-        }
-        float64x2_t hi = c[kTerms - 1];
-        for (std::size_t i = kTerms - 1; i-- > kHalf;) {
-            hi = vfmaq_f64(c[i], hi, s);
-        }
-        float64x2_t power = s;
-        for (std::size_t e = 1; e < kHalf; e *= 2) {
-            power = vmulq_f64(power, power);
-        }
-        return vfmaq_f64(lo, hi, power);
     } else {
         float64x2_t r = c[kTerms - 1];
         for (std::size_t i = kTerms - 1; i-- > 0;) {
