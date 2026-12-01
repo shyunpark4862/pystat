@@ -293,7 +293,9 @@ struct ColumnSet {
     std::vector<std::uint64_t> high;
     std::vector<std::int32_t> words; // nonempty words of low, ascending
     std::vector<std::int32_t> columns;
+    std::int64_t high_words = 0; // the words of high in use for the current width
 
+    /** Room for columns 0 .. n - 1; the set is empty between rows, whatever n was before. */
     void reserve(std::int64_t n) {
         auto nl = static_cast<std::size_t>((n + 63) / 64);
         if (low.size() < nl) {
@@ -301,6 +303,7 @@ struct ColumnSet {
             high.assign((nl + 63) / 64, 0);
             words.resize(nl + 4);
         }
+        high_words = static_cast<std::int64_t>((nl + 63) / 64);
     }
 
     void mark(std::int32_t j) {
@@ -310,10 +313,7 @@ struct ColumnSet {
     }
 
     /** The nonempty words of low into `words` (clearing high); returns their number. */
-    std::int64_t nonempty() {
-        return take_bits(high.data(), nullptr, static_cast<std::int64_t>(high.size()),
-                         words.data());
-    }
+    std::int64_t nonempty() { return take_bits(high.data(), nullptr, high_words, words.data()); }
 
     /** The marked columns in ascending order (into `columns`), clearing the set. */
     std::int64_t take(std::int64_t at_most) {
@@ -355,11 +355,19 @@ SparseMatrix times_sparse(const SparseMatrix& a_in, const SparseMatrix& b_in) {
     // only). Each block forms its rows into its own buffers in one pass, then the blocks are
     // copied into place; every row is computed on its own, so the bits do not depend on the
     // split or the thread count.
+    // The rows of b that a's entries name lie anywhere in b: both passes fetch them ahead, the
+    // row pointers kAhead entries of a ahead and the row's indices and values kAhead / 2 ahead
+    // (whose pointers have arrived by then).
+    constexpr std::int64_t kAhead = 16;
+    const std::int64_t a_nnz = pa[m];
     std::vector<std::int64_t> starts{0};
     std::vector<std::int64_t> block_work;
     std::int64_t work = 0, here = 0;
     for (std::int64_t i = 0; i < m; ++i) {
         for (std::int64_t s = pa[i]; s < pa[i + 1]; ++s) {
+            if (s + kAhead < a_nnz) {
+                __builtin_prefetch(pb + ia[s + kAhead]);
+            }
             here += pb[ia[s] + 1] - pb[ia[s]];
         }
         here += 1;
@@ -381,8 +389,10 @@ SparseMatrix times_sparse(const SparseMatrix& a_in, const SparseMatrix& b_in) {
     auto numeric = [&]<class C>() {
         const C* x = reinterpret_cast<const C*>(va.data());
         const C* y = reinterpret_cast<const C*>(vb.data());
-        std::vector<std::vector<std::int32_t>> block_index(static_cast<std::size_t>(blocks));
-        std::vector<std::vector<C>> block_value(static_cast<std::size_t>(blocks));
+        // Each block's rows, in buffers sized by its products (a row has at most as many
+        // entries as products), written without being cleared first.
+        std::vector<std::unique_ptr<std::int32_t[]>> block_index(static_cast<std::size_t>(blocks));
+        std::vector<std::unique_ptr<C[]>> block_value(static_cast<std::size_t>(blocks));
         auto form = [&](std::int64_t blk) {
             // A dense accumulator that is zero outside the row being formed (entries are
             // cleared as they are read out, and the workspace grows with zeros), and the row's
@@ -392,15 +402,23 @@ SparseMatrix times_sparse(const SparseMatrix& a_in, const SparseMatrix& b_in) {
             thread_local ColumnSet set;
             set.reserve(n);
             C* sum = acc.data();
-            std::vector<std::int32_t>& bi = block_index[static_cast<std::size_t>(blk)];
-            std::vector<C>& bv = block_value[static_cast<std::size_t>(blk)];
-            // A row has at most as many entries as products (the work also counts one per row).
-            bi.reserve(static_cast<std::size_t>(block_work[static_cast<std::size_t>(blk)]));
-            bv.reserve(static_cast<std::size_t>(block_work[static_cast<std::size_t>(blk)]));
+            auto room = static_cast<std::size_t>(block_work[static_cast<std::size_t>(blk)]);
+            block_index[static_cast<std::size_t>(blk)] =
+                std::make_unique_for_overwrite<std::int32_t[]>(room);
+            block_value[static_cast<std::size_t>(blk)] = std::make_unique_for_overwrite<C[]>(room);
+            std::int32_t* bi = block_index[static_cast<std::size_t>(blk)].get();
+            C* bv = block_value[static_cast<std::size_t>(blk)].get();
+            std::int64_t q = 0;
             for (std::int64_t i = starts[static_cast<std::size_t>(blk)];
                  i < starts[static_cast<std::size_t>(blk) + 1]; ++i) {
                 std::int64_t products = 0;
                 for (std::int64_t s = pa[i]; s < pa[i + 1]; ++s) {
+                    if (s + kAhead < a_nnz) {
+                        __builtin_prefetch(pb + ia[s + kAhead]);
+                        std::int64_t next = pb[ia[s + kAhead / 2]];
+                        __builtin_prefetch(ib + next);
+                        __builtin_prefetch(y + next);
+                    }
                     std::int64_t r = ia[s];
                     C w = x[s];
                     products += pb[r + 1] - pb[r];
@@ -412,15 +430,13 @@ SparseMatrix times_sparse(const SparseMatrix& a_in, const SparseMatrix& b_in) {
                 }
                 std::int64_t c = set.take(std::min(products, n));
                 const std::int32_t* cols = set.columns.data();
-                std::size_t q = bi.size();
-                bi.resize(q + static_cast<std::size_t>(c));
-                bv.resize(q + static_cast<std::size_t>(c));
                 for (std::int64_t k = 0; k < c; ++k) {
                     std::int32_t j = cols[k];
-                    bi[q + static_cast<std::size_t>(k)] = j;
-                    bv[q + static_cast<std::size_t>(k)] = sum[j];
+                    bi[q + k] = j;
+                    bv[q + k] = sum[j];
                     sum[j] = C{};
                 }
+                q += c;
                 counts[static_cast<std::size_t>(i + 1)] = c;
             }
         };
@@ -439,10 +455,12 @@ SparseMatrix times_sparse(const SparseMatrix& a_in, const SparseMatrix& b_in) {
         auto place = [&](std::int64_t blk) {
             std::int64_t q =
                 counts[static_cast<std::size_t>(starts[static_cast<std::size_t>(blk)])];
-            const std::vector<std::int32_t>& bi = block_index[static_cast<std::size_t>(blk)];
-            const std::vector<C>& bv = block_value[static_cast<std::size_t>(blk)];
-            std::copy(bi.begin(), bi.end(), oi + q);
-            std::copy(bv.begin(), bv.end(), o + q);
+            std::int64_t len =
+                counts[static_cast<std::size_t>(starts[static_cast<std::size_t>(blk) + 1])] - q;
+            const std::int32_t* bi = block_index[static_cast<std::size_t>(blk)].get();
+            const C* bv = block_value[static_cast<std::size_t>(blk)].get();
+            std::copy(bi, bi + len, oi + q);
+            std::copy(bv, bv + len, o + q);
         };
         if (work < kSerialElements) {
             for (std::int64_t blk = 0; blk < blocks; ++blk) {
