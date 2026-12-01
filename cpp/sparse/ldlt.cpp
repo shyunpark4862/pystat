@@ -29,6 +29,7 @@
 
 #include "array/cast.hpp"
 #include "array/elementwise.hpp"
+#include "base/assert.hpp"
 #include "base/error.hpp"
 #include "base/thread_pool.hpp"
 #include "sparse/factor.hpp"
@@ -42,7 +43,8 @@ namespace {
 constexpr double kThreshold = 0.01;
 
 /** Where a contribution block lies on the stacks: its m variables (the first `delayed` of them
- * delayed columns) from `idx`, its m x m column-major values (full Hermitian) from `values`. */
+ * delayed columns) from `idx`, its lower triangle from `values`, packed by columns (column b
+ * holds rows b to m - 1). */
 struct Contribution {
     std::int64_t idx = 0, values = 0, m = 0, delayed = 0;
 };
@@ -72,107 +74,50 @@ T real_part(T v) {
     }
 }
 
-/** One front: assemble, eliminate what may be eliminated, leave the rest to the parent. */
+/**
+ * One front: eliminate what may be eliminated, leave the rest to the parent. The front is an
+ * nf x nf column-major block of which only the lower triangle (i >= j) is kept; the entry (i, j)
+ * above it is conj(at(j, i)).
+ *
+ * The fully summed columns are eliminated in panels of kPanelPivots pivots (the scheme of
+ * LAPACK's lasyf): a candidate column is brought up to date with the panel's earlier pivots when
+ * it is tested, in a work vector, and written back only when it becomes a pivot; when the panel
+ * is full, the remaining fully summed columns get the panel's update in matrix products. The
+ * rows and columns below the fully summed ones get all pivots' update at the end (finish()).
+ */
 template <class T>
 class FrontWork {
 public:
-    FrontWork(std::int64_t nf, std::int64_t npc, std::vector<std::int32_t>& idx, std::vector<T>& F,
-              std::vector<T>& w, std::vector<T>& l1, std::vector<T>& l2)
-        : w_(w), nf_(nf), npc_(npc), idx_(idx), F_(F), l1_(l1), l2_(l2) {}
-
-    T& at(std::int64_t i, std::int64_t j) { return F_[u(i + j * nf_)]; }
-
-    void swap(std::int64_t a, std::int64_t b) {
-        if (a == b) {
-            return;
-        }
-        for (std::int64_t j = 0; j < nf_; ++j) {
-            std::swap(at(a, j), at(b, j));
-        }
-        for (std::int64_t i = 0; i < nf_; ++i) {
-            std::swap(at(i, a), at(i, b));
-        }
-        std::swap(idx_[u(a)], idx_[u(b)]);
+    FrontWork(std::int64_t nf, std::int64_t npc, std::vector<std::int32_t>& idx, T* F,
+              std::vector<T>& w, std::vector<T>& tk, std::vector<T>& tr)
+        : w_(w), tk_(tk), tr_(tr), nf_(nf), npc_(npc), idx_(idx), F_(F) {
+        tk_.resize(u(nf));
+        tr_.resize(u(nf));
     }
 
-    /** max |F(i, k)| over rows i >= from, i not in {k, skip} (skip may be -1): the ranges
-     * between the excluded rows, each without a branch per row. */
-    R<T> column_max(std::int64_t k, std::int64_t from, std::int64_t skip) {
-        R<T> m = 0;
-        const T* col = &at(0, k);
-        auto range = [&](std::int64_t lo, std::int64_t hi) {
-            for (std::int64_t i = std::max(lo, from); i < hi; ++i) {
-                m = std::max(m, mag(col[i]));
-            }
-        };
-        std::int64_t e1 = std::min(k, skip), e2 = std::max(k, skip);
-        if (e1 < 0) {
-            range(0, e2);
-            range(e2 + 1, nf_);
-        } else {
-            range(0, e1);
-            range(e1 + 1, e2);
-            range(e2 + 1, nf_);
-        }
-        return m;
-    }
-
-    // Pivots update the fully summed columns only; the block of the rows and columns below
-    // them is updated once at the end by finish().
-    void pivot1(std::int64_t k) {
-        T d = real_part(at(k, k));
-        for (std::int64_t j = k + 1; j < npc_; ++j) {
-            T cj = conj_of(at(j, k)) / d;
-            if (cj == T{}) {
-                continue;
-            }
-            for (std::int64_t i = k + 1; i < nf_; ++i) {
-                at(i, j) -= at(i, k) * cj;
-            }
-        }
-        for (std::int64_t i = k + 1; i < nf_; ++i) {
-            at(i, k) /= d;
-        }
-    }
-
-    void pivot2(std::int64_t k) {
-        T a = real_part(at(k, k)), b = at(k + 1, k), c = real_part(at(k + 1, k + 1));
-        T det = a * c - b * conj_of(b);
-        std::int64_t m = nf_ - (k + 2);
-        l1_.resize(u(m));
-        l2_.resize(u(m));
-        for (std::int64_t t = 0; t < m; ++t) {
-            T x = at(k + 2 + t, k), y = at(k + 2 + t, k + 1);
-            l1_[u(t)] = (x * c - y * b) / det;
-            l2_[u(t)] = (y * a - x * conj_of(b)) / det;
-        }
-        for (std::int64_t s = 0; s < std::max<std::int64_t>(0, npc_ - (k + 2)); ++s) {
-            T xj = conj_of(at(k + 2 + s, k)), yj = conj_of(at(k + 2 + s, k + 1));
-            for (std::int64_t t = 0; t < m; ++t) {
-                at(k + 2 + t, k + 2 + s) -= l1_[u(t)] * xj + l2_[u(t)] * yj;
-            }
-        }
-        for (std::int64_t t = 0; t < m; ++t) {
-            at(k + 2 + t, k) = l1_[u(t)];
-            at(k + 2 + t, k + 1) = l2_[u(t)];
-        }
-    }
+    T& at(std::int64_t i, std::int64_t j) { return F_[i + j * nf_]; }
 
     /** Eliminate the fully summed columns that pass the tests; returns the number of pivots.
      * Pivot sizes go to psize (1, or 2 and 0). */
     std::int64_t eliminate(bool root, std::vector<std::uint8_t>& psize, const char* function) {
-        std::int64_t k = 0, end = npc_;
+        std::int64_t k = 0, end = npc_, k0 = 0;
+        const std::size_t first = psize.size();
         const R<T> alpha = static_cast<R<T>>((1.0 + std::sqrt(17.0)) / 8.0);
         const auto u_t = static_cast<R<T>>(kThreshold);
+        // The sizes of the panel's pivots, from its first one.
+        auto panel = [&] {
+            return psize.data() + first + u(k0);
+        };
         while (k < end) {
-            R<T> akk = mag(at(k, k));
+            refresh(k, k0, k, panel(), tk_.data());
+            R<T> akk = mag(tk_[u(k)]);
             if (root) {
                 // Bunch-Kaufman over the remaining columns, which are all fully summed.
                 std::int64_t r = -1;
                 R<T> gk = 0;
                 for (std::int64_t i = k + 1; i < nf_; ++i) {
-                    if (mag(at(i, k)) > gk) {
-                        gk = mag(at(i, k));
+                    if (mag(tk_[u(i)]) > gk) {
+                        gk = mag(tk_[u(i)]);
                         r = i;
                     }
                 }
@@ -184,118 +129,272 @@ public:
                                         "solution use iterative_least_squares");
                 }
                 if (akk >= alpha * gk) {
-                    pivot1(k);
+                    pivot1(k, tk_.data());
                     psize.push_back(1);
-                    ++k;
-                    continue;
-                }
-                R<T> gr = column_max(r, k, r);
-                if (akk * gr >= alpha * gk * gk) {
-                    pivot1(k);
-                    psize.push_back(1);
-                    ++k;
-                } else if (mag(at(r, r)) >= alpha * gr) {
-                    swap(k, r);
-                    pivot1(k);
-                    psize.push_back(1);
-                    ++k;
+                    k += 1;
                 } else {
-                    swap(r, k + 1);
-                    pivot2(k);
-                    psize.push_back(2);
-                    psize.push_back(0);
-                    k += 2;
+                    refresh(r, k0, k, panel(), tr_.data());
+                    R<T> gr = largest(tr_.data(), k, r, r);
+                    if (akk * gr >= alpha * gk * gk) {
+                        pivot1(k, tk_.data());
+                        psize.push_back(1);
+                        k += 1;
+                    } else if (mag(tr_[u(r)]) >= alpha * gr) {
+                        // Column r is the pivot: it moves to k, rows k and r trade places.
+                        swap(k, r);
+                        std::swap(tr_[u(k)], tr_[u(r)]);
+                        pivot1(k, tr_.data());
+                        psize.push_back(1);
+                        k += 1;
+                    } else {
+                        pivot2(k, r);
+                        psize.push_back(2);
+                        psize.push_back(0);
+                        k += 2;
+                    }
                 }
-                continue;
-            }
-            R<T> gk = column_max(k, k, -1);
-            if (akk > 0 && akk >= u_t * gk) {
-                pivot1(k);
-                psize.push_back(1);
-                ++k;
-                continue;
-            }
-            // The largest entry among the other fully summed rows, for a 2 x 2 pivot.
-            std::int64_t r = -1;
-            R<T> br = 0;
-            for (std::int64_t i = k + 1; i < end; ++i) {
-                if (mag(at(i, k)) > br) {
-                    br = mag(at(i, k));
-                    r = i;
+            } else {
+                R<T> gk = largest(tk_.data(), k, k, -1);
+                bool done = false;
+                if (akk > 0 && akk >= u_t * gk) {
+                    pivot1(k, tk_.data());
+                    psize.push_back(1);
+                    k += 1;
+                    done = true;
+                } else {
+                    // The largest entry among the other fully summed rows, for a 2 x 2 pivot.
+                    std::int64_t r = -1;
+                    R<T> br = 0;
+                    for (std::int64_t i = k + 1; i < end; ++i) {
+                        if (mag(tk_[u(i)]) > br) {
+                            br = mag(tk_[u(i)]);
+                            r = i;
+                        }
+                    }
+                    if (r >= 0) {
+                        refresh(r, k0, k, panel(), tr_.data());
+                        T a = real_part(tk_[u(k)]), b = tk_[u(r)], c = real_part(tr_[u(r)]);
+                        R<T> det = mag(a * c - b * conj_of(b));
+                        R<T> gk2 = largest(tk_.data(), k, k, r);
+                        R<T> gr2 = largest(tr_.data(), k, k, r);
+                        if (det > 0 && mag(c) * gk2 + mag(b) * gr2 <= det / u_t &&
+                            mag(b) * gk2 + mag(a) * gr2 <= det / u_t) {
+                            pivot2(k, r);
+                            psize.push_back(2);
+                            psize.push_back(0);
+                            k += 2;
+                            done = true;
+                        }
+                    }
+                }
+                if (!done) {
+                    // Delay column k: move it behind the remaining candidates, as out of date as
+                    // the other columns that wait for the panel's update.
+                    swap(k, end - 1);
+                    --end;
                 }
             }
-            if (r >= 0) {
-                T a = real_part(at(k, k)), b = at(r, k), c = real_part(at(r, r));
-                R<T> det = mag(a * c - b * conj_of(b));
-                R<T> gk2 = column_max(k, k, r);
-                R<T> gr2 = column_max(r, k, k);
-                if (det > 0 && mag(c) * gk2 + mag(b) * gr2 <= det / u_t &&
-                    mag(b) * gk2 + mag(a) * gr2 <= det / u_t) {
-                    swap(r, k + 1);
-                    pivot2(k);
-                    psize.push_back(2);
-                    psize.push_back(0);
-                    k += 2;
-                    continue;
-                }
+            if (k - k0 >= kPanelPivots) {
+                update_columns(k0, k, panel());
+                k0 = k;
             }
-            // Delay column k: move it behind the remaining candidates.
-            swap(k, end - 1);
-            --end;
+        }
+        if (k > k0) {
+            update_columns(k0, k, panel());
         }
         return k;
     }
 
-    /**
-     * After p pivots: the rows and columns below the fully summed ones get the update
-     * F22 -= L21 D L21^H in one matrix product, and the upper part of the block between the
-     * delayed columns and those rows is mirrored from the lower part.
-     */
+    /** After p pivots: the lower triangle of the rows and columns below the fully summed ones
+     * gets the update F22 -= L21 D L21^H. */
     void finish(std::int64_t p, const std::uint8_t* psize) {
         std::int64_t n2 = nf_ - npc_;
-        if (n2 > 0 && p > 0) {
-            // W = L21 D (n2 x p), then F22 -= W L21^H.
-            w_.assign(u(n2 * p), T{});
-            for (std::int64_t c = 0; c < p; ++c) {
-                if (psize[c] == 0) {
-                    continue;
-                }
-                if (psize[c] == 1) {
-                    T d = real_part(at(c, c));
-                    for (std::int64_t i = 0; i < n2; ++i) {
-                        w_[u(i + c * n2)] = at(npc_ + i, c) * d;
-                    }
-                } else {
-                    T a = real_part(at(c, c)), b = at(c + 1, c), cc = real_part(at(c + 1, c + 1));
-                    for (std::int64_t i = 0; i < n2; ++i) {
-                        T x = at(npc_ + i, c), y = at(npc_ + i, c + 1);
-                        w_[u(i + c * n2)] = x * a + y * b;
-                        w_[u(i + (c + 1) * n2)] = x * conj_of(b) + y * cc;
-                    }
-                }
-            }
-            minus_product(n2, p, w_.data(), &at(npc_, 0), nf_, &at(npc_, npc_), nf_);
+        if (n2 == 0 || p == 0) {
+            return;
         }
-        for (std::int64_t i = p; i < npc_; ++i) {
-            for (std::int64_t j = npc_; j < nf_; ++j) {
-                at(i, j) = conj_of(at(j, i));
-            }
-        }
+        times_d(0, p, psize, npc_);
+        lower_minus_product(n2, n2, p, w_.data(), n2, &at(npc_, 0), nf_, &at(npc_, npc_), nf_);
     }
 
 private:
-    /** c (m x m) -= w (m x k) * l^H with l (m x k, leading dimension ldl). */
-    static void minus_product(std::int64_t m, std::int64_t k, const T* w, const T* l,
-                              std::int64_t ldl, T* c, std::int64_t ldc) {
-        blas::gemm(CblasColMajor, CblasNoTrans, blas::adjoint_if<T>(true), m, m, k, T(-1), w, m, l,
-                   ldl, T(1), c, ldc);
+    /** Pivots per panel of the fully summed columns. */
+    static constexpr std::int64_t kPanelPivots = 32;
+
+    /** Columns per matrix product of lower_minus_product: the diagonal blocks also compute
+     * their upper parts, a share of about kPanel / n of the work. */
+    static constexpr std::int64_t kPanel = 64;
+
+    /** The symmetric interchange of rows and columns a and b, on the lower triangle. */
+    void swap(std::int64_t a, std::int64_t b) {
+        if (a == b) {
+            return;
+        }
+        if (a > b) {
+            std::swap(a, b);
+        }
+        for (std::int64_t j = 0; j < a; ++j) {
+            std::swap(at(a, j), at(b, j));
+        }
+        std::swap(at(a, a), at(b, b));
+        // Between a and b, column a and row b trade places, conjugated.
+        for (std::int64_t j = a + 1; j < b; ++j) {
+            T t = at(j, a);
+            at(j, a) = conj_of(at(b, j));
+            at(b, j) = conj_of(t);
+        }
+        at(b, a) = conj_of(at(b, a));
+        for (std::int64_t i = b + 1; i < nf_; ++i) {
+            std::swap(at(i, a), at(i, b));
+        }
+        std::swap(idx_[u(a)], idx_[u(b)]);
+    }
+
+    /**
+     * t[i] for rows i >= k: column j of the front (the rows above j read along row j) with the
+     * update of the panel's pivots k0 .. k - 1 (sizes ps[c - k0]), L D l^H for row l of L at j.
+     */
+    void refresh(std::int64_t j, std::int64_t k0, std::int64_t k, const std::uint8_t* ps, T* t) {
+        for (std::int64_t i = k; i < j; ++i) {
+            t[i] = conj_of(at(j, i));
+        }
+        std::copy(&at(j, j), &at(0, j) + nf_, t + j);
+        for (std::int64_t c = k0; c < k; ++c) {
+            std::uint8_t size = ps[c - k0];
+            if (size == 1) {
+                T coef = real_part(at(c, c)) * conj_of(at(j, c));
+                if (coef == T{}) {
+                    continue;
+                }
+                const T* lc = &at(0, c);
+                for (std::int64_t i = k; i < nf_; ++i) {
+                    t[i] -= lc[i] * coef;
+                }
+            } else if (size == 2) {
+                T a = real_part(at(c, c)), b = at(c + 1, c), cc = real_part(at(c + 1, c + 1));
+                T x = conj_of(at(j, c)), y = conj_of(at(j, c + 1));
+                T ca = a * x + conj_of(b) * y, cb = b * x + cc * y;
+                const T* l1 = &at(0, c);
+                const T* l2 = &at(0, c + 1);
+                for (std::int64_t i = k; i < nf_; ++i) {
+                    t[i] -= l1[i] * ca + l2[i] * cb;
+                }
+            }
+        }
+    }
+
+    /** max |t[i]| over rows i >= from, i not in {e1, e2} (either may be below from). */
+    R<T> largest(const T* t, std::int64_t from, std::int64_t e1, std::int64_t e2) const {
+        R<T> m = 0;
+        auto range = [&](std::int64_t lo, std::int64_t hi) {
+            for (std::int64_t i = lo; i < hi; ++i) {
+                m = std::max(m, mag(t[i]));
+            }
+        };
+        std::int64_t lo = std::min(e1, e2), hi = std::max(e1, e2);
+        if (hi < from) {
+            range(from, nf_);
+        } else if (lo < from || lo == hi) {
+            range(from, hi);
+            range(hi + 1, nf_);
+        } else {
+            range(from, lo);
+            range(lo + 1, hi);
+            range(hi + 1, nf_);
+        }
+        return m;
+    }
+
+    /** A 1 x 1 pivot at k with the up-to-date column t: column k becomes L's. */
+    void pivot1(std::int64_t k, const T* t) {
+        T d = real_part(t[k]);
+        at(k, k) = d;
+        for (std::int64_t i = k + 1; i < nf_; ++i) {
+            at(i, k) = t[i] / d;
+        }
+    }
+
+    /** A 2 x 2 pivot at k and r (moved to k + 1), with the up-to-date columns in tk_ and tr_. */
+    void pivot2(std::int64_t k, std::int64_t r) {
+        std::copy(tk_.data() + k, tk_.data() + nf_, &at(k, k));
+        swap(r, k + 1);
+        std::swap(tr_[u(r)], tr_[u(k + 1)]);
+        std::copy(tr_.data() + k + 1, tr_.data() + nf_, &at(k + 1, k + 1));
+        T a = real_part(at(k, k)), b = at(k + 1, k), c = real_part(at(k + 1, k + 1));
+        T det = a * c - b * conj_of(b);
+        at(k, k) = a;
+        at(k + 1, k + 1) = c;
+        for (std::int64_t i = k + 2; i < nf_; ++i) {
+            T x = at(i, k), y = at(i, k + 1);
+            at(i, k) = (x * c - y * b) / det;
+            at(i, k + 1) = (y * a - x * conj_of(b)) / det;
+        }
+    }
+
+    /** w_ (rows from .. nf_ - 1 by pivots c0 .. c1 - 1, column-major) = L D; ps from c0. */
+    void times_d(std::int64_t c0, std::int64_t c1, const std::uint8_t* ps, std::int64_t from) {
+        std::int64_t m = nf_ - from;
+        w_.resize(u(m * (c1 - c0)));
+        for (std::int64_t c = c0; c < c1; ++c) {
+            std::uint8_t size = ps[c - c0];
+            T* wc = w_.data() + (c - c0) * m;
+            if (size == 1) {
+                T d = real_part(at(c, c));
+                for (std::int64_t i = 0; i < m; ++i) {
+                    wc[i] = at(from + i, c) * d;
+                }
+            } else if (size == 2) {
+                T a = real_part(at(c, c)), b = at(c + 1, c), cc = real_part(at(c + 1, c + 1));
+                for (std::int64_t i = 0; i < m; ++i) {
+                    T x = at(from + i, c), y = at(from + i, c + 1);
+                    wc[i] = x * a + y * b;
+                    wc[i + m] = x * conj_of(b) + y * cc;
+                }
+            }
+        }
+    }
+
+    /** The fully summed columns k .. npc_ - 1 (delayed ones included) get the update of the
+     * panel's pivots k0 .. k - 1 (sizes ps from k0). */
+    void update_columns(std::int64_t k0, std::int64_t k, const std::uint8_t* ps) {
+        if (k == npc_) {
+            return;
+        }
+        times_d(k0, k, ps, k);
+        std::int64_t m = nf_ - k;
+        lower_minus_product(m, npc_ - k, k - k0, w_.data(), m, &at(k, k0), nf_, &at(k, k), nf_);
+    }
+
+    /** The lower trapezoid (i >= j) of c (m x n, n <= m) -= w (m x k) * l^H with l (n x k):
+     * small blocks by columns in loops, others in column panels of kPanel by matrix products,
+     * each from its diagonal block down. */
+    static void lower_minus_product(std::int64_t m, std::int64_t n, std::int64_t k, const T* w,
+                                    std::int64_t ldw, const T* l, std::int64_t ldl, T* c,
+                                    std::int64_t ldc) {
+        if (m * n * k < 8192) {
+            for (std::int64_t j = 0; j < n; ++j) {
+                T* cj = c + j * ldc;
+                for (std::int64_t q = 0; q < k; ++q) {
+                    T lj = conj_of(l[j + q * ldl]);
+                    const T* wq = w + q * ldw;
+                    for (std::int64_t i = j; i < m; ++i) {
+                        cj[i] -= wq[i] * lj;
+                    }
+                }
+            }
+            return;
+        }
+        for (std::int64_t j = 0; j < n; j += kPanel) {
+            std::int64_t nb = std::min(kPanel, n - j);
+            blas::gemm(CblasColMajor, CblasNoTrans, blas::adjoint_if<T>(true), m - j, nb, k, T(-1),
+                       w + j, ldw, l + j, ldl, T(1), c + j + j * ldc, ldc);
+        }
     }
 
     std::vector<T>& w_;
+    std::vector<T>&tk_, &tr_;
     std::int64_t nf_, npc_;
     std::vector<std::int32_t>& idx_;
-    std::vector<T>& F_;
-    std::vector<T>&l1_, &l2_;
+    T* F_;
 };
 
 template <class T>
@@ -328,7 +427,7 @@ void factor_fronts(const Symbolic& s, const T* avals, Output<T>& out, const char
     std::vector<std::int64_t> where(u(s.n), -1);
     std::vector<std::int32_t> idx;
     std::vector<std::int64_t> rel;
-    std::vector<T> F, w, l1, l2;
+    std::vector<T> F, w, tk, tr;
     out.L.reserve(u(s.value_ptr[u(ns)]));
     out.idx.reserve(u(s.rows_ptr[u(ns)]));
     out.d.reserve(u(s.n));
@@ -355,19 +454,26 @@ void factor_fronts(const Symbolic& s, const T* avals, Output<T>& out, const char
         for (std::int64_t t = 0; t < nf; ++t) {
             where[u(idx[u(t)])] = t;
         }
-        F.assign(u(nf * nf), T{});
+        // Only the lower triangle is cleared and kept; the buffer only grows.
+        if (F.size() < u(nf * nf)) {
+            F.resize(u(nf * nf));
+        }
+        if (nf <= 32) {
+            std::fill(F.begin(), F.begin() + nf * nf, T{}); // one call for a small front
+        } else {
+            for (std::int64_t j = 0; j < nf; ++j) {
+                std::fill(F.begin() + j * nf + j, F.begin() + (j + 1) * nf, T{});
+            }
+        }
+        // a's lower entries of the front's own columns lie in the lower triangle: their rows are
+        // the column's own or later ones, or rows below the fully summed ones.
         for (std::int64_t j = f; j < l; ++j) {
             std::int64_t pj = where[u(j)];
             for (std::int64_t q = s.lptr[u(j)]; q < s.lptr[u(j + 1)]; ++q) {
                 std::int64_t pi = where[u(s.lrow[u(q)])];
+                PYST_ASSERT(pi >= pj);
                 T v = avals[s.lsrc[u(q)]];
-                if (s.lconj[u(q)]) {
-                    v = conj_of(v);
-                }
-                F[u(pi + pj * nf)] += v;
-                if (pi != pj) {
-                    F[u(pj + pi * nf)] += conj_of(v);
-                }
+                F[u(pi + pj * nf)] += s.lconj[u(q)] ? conj_of(v) : v;
             }
         }
         for (std::int64_t c = 0; c < nkids; ++c) {
@@ -380,12 +486,29 @@ void factor_fronts(const Symbolic& s, const T* avals, Output<T>& out, const char
             for (std::int64_t a = 0; a < m; ++a) {
                 rel[u(a)] = where[u(ci[a])];
             }
+            // The child's rows below its delayed columns keep their order in the front, so
+            // their columns land in the lower triangle as they are; a delayed column may meet
+            // rows that come before it in the front, whose entries go to the transposed place.
+            const T* src = cv;
             for (std::int64_t b = 0; b < m; ++b) {
-                T* column = F.data() + rel[u(b)] * nf;
-                const T* src = cv + b * m;
-                for (std::int64_t a = 0; a < m; ++a) {
-                    column[rel[u(a)]] += src[a];
+                std::int64_t rb = rel[u(b)];
+                if (b < ch.delayed) {
+                    for (std::int64_t a = b; a < m; ++a) {
+                        std::int64_t ra = rel[u(a)];
+                        if (ra >= rb) {
+                            F[u(ra + rb * nf)] += src[a - b];
+                        } else {
+                            F[u(rb + ra * nf)] += conj_of(src[a - b]);
+                        }
+                    }
+                } else {
+                    T* column = F.data() + rb * nf;
+                    for (std::int64_t a = b; a < m; ++a) {
+                        PYST_ASSERT(rel[u(a)] >= rb);
+                        column[rel[u(a)]] += src[a - b];
+                    }
                 }
+                src += m - b;
             }
         }
         if (nkids > 0) {
@@ -393,7 +516,7 @@ void factor_fronts(const Symbolic& s, const T* avals, Output<T>& out, const char
             cb_idx.resize(u(first.idx));
             cb_values.resize(u(first.values));
         }
-        FrontWork<T> work(nf, npc, idx, F, w, l1, l2);
+        FrontWork<T> work(nf, npc, idx, F.data(), w, tk, tr);
         std::size_t first_pivot = out.psize.size();
         std::int64_t p = work.eliminate(s.sparent[u(k)] < 0, out.psize, function);
         work.finish(p, out.psize.data() + first_pivot);
@@ -401,16 +524,17 @@ void factor_fronts(const Symbolic& s, const T* avals, Output<T>& out, const char
         out.idx.insert(out.idx.end(), idx.begin(), idx.end());
         out.front_ptr.push_back(static_cast<std::int64_t>(out.idx.size()));
         out.npiv.push_back(p);
+        std::size_t at = out.L.size();
+        out.L.resize(at + u(p * nf));
         for (std::int64_t c = 0; c < p; ++c) {
             std::uint8_t size = out.psize[first_pivot + u(c)];
             out.d.push_back(real_part(F[u(c + c * nf)]));
             out.e.push_back(size == 2 ? F[u(c + 1 + c * nf)] : T{});
-            // Column c of L: zeros down to the pivot block, then the entries below it.
+            // Column c of L: zeros down to the pivot block (from the resize), then the entries
+            // below it.
             std::int64_t from = size == 2 ? c + 2 : c + 1;
-            std::size_t at = out.L.size();
-            out.L.insert(out.L.end(), F.begin() + c * nf, F.begin() + (c + 1) * nf);
-            std::fill(out.L.begin() + static_cast<std::ptrdiff_t>(at),
-                      out.L.begin() + static_cast<std::ptrdiff_t>(at) + from, T{});
+            std::copy(F.begin() + c * nf + from, F.begin() + (c + 1) * nf,
+                      out.L.begin() + static_cast<std::ptrdiff_t>(at + u(c * nf + from)));
         }
         out.lptr.push_back(static_cast<std::int64_t>(out.L.size()));
         for (std::int64_t t = 0; t < nf; ++t) {
@@ -425,9 +549,15 @@ void factor_fronts(const Symbolic& s, const T* avals, Output<T>& out, const char
                     .m = m,
                     .delayed = npc - p};
             cb_idx.insert(cb_idx.end(), idx.begin() + p, idx.end());
+            std::size_t top = cb_values.size();
+            cb_values.resize(top + u(m * (m + 1) / 2));
+            T* dst = cb_values.data() + top;
             for (std::int64_t b = 0; b < m; ++b) {
-                auto col = F.begin() + p + (p + b) * nf;
-                cb_values.insert(cb_values.end(), col, col + m);
+                const T* col = F.data() + (p + b) + (p + b) * nf;
+                for (std::int64_t a = 0; a < m - b; ++a) {
+                    dst[a] = col[a];
+                }
+                dst += m - b;
             }
         }
     }

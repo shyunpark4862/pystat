@@ -2781,39 +2781,39 @@
     "float": "-0x1.0000000000000p+0"
    },
    {
-    "float": "0x1.aed0dae52abe7p+10"
+    "float": "0x1.aed0dae52abdcp+10"
    }
   ]
  },
  "ldlt refactorize": {
   "head": [
    {
-    "float": "-0x1.ca8698ba6cfd8p+1"
+    "float": "-0x1.ca8698ba70037p+1"
    },
    {
-    "float": "0x1.c775e20ba002cp+2"
+    "float": "0x1.c775e20b9e966p+2"
    },
    {
-    "float": "-0x1.58d12b336911bp+1"
+    "float": "-0x1.58d12b3366e67p+1"
    },
    {
-    "float": "-0x1.ee80e5cd5dee0p+1"
+    "float": "-0x1.ee80e5cd5a325p+1"
    },
    {
-    "float": "-0x1.34feb3ce6f088p+3"
+    "float": "-0x1.34feb3ce6e682p+3"
    },
    {
-    "float": "0x1.8ce4f8a58a592p+3"
+    "float": "0x1.8ce4f8a589103p+3"
    },
    {
-    "float": "0x1.586b5d16ed826p+2"
+    "float": "0x1.586b5d16eb7e2p+2"
    },
    {
-    "float": "0x1.54da25d21c8b9p+3"
+    "float": "0x1.54da25d21b404p+3"
    }
   ],
   "ndarray": "float64",
-  "sha256": "15aa1392c175ae27a7463f29488bf358b0de037ce3637e67711aedeece8df438",
+  "sha256": "4dcba845256506105936a9e31f12862a8ac1762bc2b172a8b33d2a61931bd0e4",
   "shape": [
    14400,
    3
@@ -2822,32 +2822,32 @@
  "ldlt solve": {
   "head": [
    {
-    "float": "-0x1.57e4f28bd4553p+3"
+    "float": "-0x1.57e4f28bd401dp+3"
    },
    {
-    "float": "0x1.55986988b7cdap+4"
+    "float": "0x1.55986988b4dcdp+4"
    },
    {
-    "float": "-0x1.029ce0668cb4ap+3"
+    "float": "-0x1.029ce0668aa74p+3"
    },
    {
-    "float": "-0x1.72e0ac5a075adp+3"
+    "float": "-0x1.72e0ac5a042bap+3"
    },
    {
-    "float": "-0x1.cf7e0db5a7839p+4"
+    "float": "-0x1.cf7e0db5a6b58p+4"
    },
    {
-    "float": "0x1.29abba7c2841ap+5"
+    "float": "0x1.29abba7c279a0p+5"
    },
    {
-    "float": "0x1.025085d130666p+4"
+    "float": "0x1.025085d12ff04p+4"
    },
    {
-    "float": "0x1.ff4738bb28a00p+4"
+    "float": "0x1.ff4738bb2807cp+4"
    }
   ],
   "ndarray": "float64",
-  "sha256": "aed53beea980f69f164644a13ebb9da379ccea28c30f0598f3946596247dc9a1",
+  "sha256": "bc9867436425d7844e1b25ba72bf7031203387448c7b7e8cc59dfdd417cdd293",
   "shape": [
    14400,
    3
@@ -2856,32 +2856,32 @@
  "ldlt solve vector": {
   "head": [
    {
-    "float": "-0x1.57e4f28bd4829p+3"
+    "float": "-0x1.57e4f28bd562cp+3"
    },
    {
-    "float": "-0x1.72e0ac5a07823p+3"
+    "float": "-0x1.72e0ac5a0445ap+3"
    },
    {
-    "float": "0x1.025085d130435p+4"
+    "float": "0x1.025085d13004dp+4"
    },
    {
-    "float": "-0x1.6804c08f16408p+2"
+    "float": "-0x1.6804c08f171dep+2"
    },
    {
-    "float": "0x1.65caafc53c4c8p+2"
+    "float": "0x1.65caafc5392b0p+2"
    },
    {
-    "float": "0x1.2af2485804942p+2"
+    "float": "0x1.2af24858028bfp+2"
    },
    {
-    "float": "-0x1.6f60d0429ff82p+4"
+    "float": "-0x1.6f60d0429f5e1p+4"
    },
    {
-    "float": "0x1.4bfda5f8ccc93p+4"
+    "float": "0x1.4bfda5f8cd783p+4"
    }
   ],
   "ndarray": "float64",
-  "sha256": "6a0403d0a40ff7c3f00f5747061167b787a98572b2ecd98fc1dd9ccd3f3349fe",
+  "sha256": "689cb0dd736d1b2d97c5eb7ba1becf45450f19d66e2702a8a6f1e1c2e0fef8e1",
   "shape": [
    14400
   ]

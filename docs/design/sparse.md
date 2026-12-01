@@ -212,7 +212,12 @@ Sections are written when their group lands.
   its fully summed columns are eliminated with 1 × 1 or 2 × 2 pivots that pass the threshold
   test of Duff and Reid; a column that fails is delayed to the parent front (MA57's approach), and
   the roots eliminate what remains with Bunch–Kaufman pivoting, so the factorization is accurate
-  for saddle-point systems. Fronts run serially in postorder. The threshold u = 0.01 can still
+  for saddle-point systems. Fronts run serially in postorder. Fronts and contribution blocks keep
+  their lower triangle only (half the memory traffic of full blocks), and the fully summed
+  columns are eliminated in panels of 32 pivots as in LAPACK's `lasyf`: a candidate column is
+  brought up to date with the panel's earlier pivots when it is tested, and the panel's update
+  of the other fully summed columns, like the final update of the rows below, is a matrix
+  product. The threshold u = 0.01 can still
   leave a backward error above n ε on random indefinite matrices,
   so `factor_solve` refines: while the normwise backward error of some column exceeds n ε and
   decreases, it solves for the residual (from a's lower triangle, kept in the factor) and
