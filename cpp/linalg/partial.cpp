@@ -18,13 +18,12 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
-#include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <memory>
 #include <numeric>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "array/cast.hpp"
@@ -42,10 +41,18 @@ namespace {
 
 using C = std::complex<double>;
 
-// The smallest Krylov subspace of the restarted methods: from 30 to 40 vectors the products to
-// convergence fall by a third on a 2-D Laplacian of 4 * 10^4 rows (clustered largest
-// eigenvalues) and stay within 10% on random and decaying spectra.
-constexpr std::int64_t kMinSubspace = 40;
+/**
+ * The subspace sizes of the restarted methods for k wanted pairs of an operator of order n: the
+ * first cycle runs to max(3k + 1, 30) vectors and the later ones to max(3k + 1, 40), both at most
+ * n. A problem that converges in the first cycle pays for no more vectors than it needs, and one
+ * that restarts gains from the larger subspace: from 30 to 40 vectors the products to convergence
+ * fall by a third on a 2-D Laplacian of 4 * 10^4 rows (clustered largest eigenvalues) and stay
+ * within 10% on random and decaying spectra.
+ */
+std::pair<std::int64_t, std::int64_t> subspace_sizes(std::int64_t k, std::int64_t n) {
+    return {std::min<std::int64_t>(n, std::max<std::int64_t>(3 * k + 1, 30)),
+            std::min<std::int64_t>(n, std::max<std::int64_t>(3 * k + 1, 40))};
+}
 
 /** Columns of an n x m basis, column-major. */
 template <class T>
@@ -220,9 +227,8 @@ std::vector<std::int64_t> wanted_order(const std::vector<C>& z, const std::strin
 template <class T>
 PartialResult lanczos(const Operator& a, const PartialOptions& o, std::string which) {
     std::int64_t n = a.rows, k = o.k;
-    // The subspace: max(3k + 1, 30) vectors; on 2-D Laplacians (clustered, double eigenvalues)
-    // this needs about as many products as ARPACK's 2k + 1 with implicit restarts.
-    std::int64_t m = std::min<std::int64_t>(n, std::max<std::int64_t>(3 * k + 1, kMinSubspace));
+    // The subspace sizes of the first and of the later cycles (subspace_sizes).
+    auto [m1, m] = subspace_sizes(k, n);
     double tol = o.tol.value_or(epsilon_of(o.precision));
     std::int64_t max_iter = o.max_iter.value_or(std::max<std::int64_t>(1000, 10 * n));
     Apply<T> op(a, false);
@@ -233,6 +239,7 @@ PartialResult lanczos(const Operator& a, const PartialOptions& o, std::string wh
     std::int64_t j0 = 0;
     bool converged = false;
     std::vector<std::int64_t> order;
+    std::int64_t mm = m1;
     double beta = 0;
     // A coupling at rounding level means an invariant subspace: dividing by it would amplify
     // noise, so it is set to 0 and the basis continues with a fresh vector.
@@ -254,7 +261,8 @@ PartialResult lanczos(const Operator& a, const PartialOptions& o, std::string wh
         }
     };
     for (std::int64_t restart = 0; restart < max_iter; ++restart) {
-        for (std::int64_t j = j0; j < m; ++j) {
+        mm = restart == 0 ? m1 : m;
+        for (std::int64_t j = j0; j < mm; ++j) {
             T* w = v.col(j + 1);
             op.forward(v.col(j), w);
             orthogonalize(v, j + 1, w, h);
@@ -267,7 +275,7 @@ PartialResult lanczos(const Operator& a, const PartialOptions& o, std::string wh
             if (breakdown(beta)) {
                 beta = 0;
             }
-            if (j + 1 < m) {
+            if (j + 1 < mm) {
                 H[u(j + 1 + j * m)] = T(beta);
                 H[u(j + (j + 1) * m)] = T(beta);
             }
@@ -275,12 +283,17 @@ PartialResult lanczos(const Operator& a, const PartialOptions& o, std::string wh
                 for (std::int64_t t = 0; t < n; ++t) {
                     w[t] /= beta;
                 }
-            } else if (j + 1 < m) {
+            } else if (j + 1 < mm) {
                 fresh_vector(j + 1, restart, w);
             }
         }
-        // The projected matrix (the coupling of the last basis vector is beta).
-        small_eigh<T>(m, H, theta, S, o.function);
+        // The projected matrix, the leading mm x mm block of H (the coupling of the last basis
+        // vector is beta).
+        std::vector<T> hp(u(mm * mm));
+        for (std::int64_t c = 0; c < mm; ++c) {
+            std::copy_n(H.data() + c * m, mm, hp.data() + c * mm);
+        }
+        small_eigh<T>(mm, std::move(hp), theta, S, o.function);
         std::vector<C> z(theta.begin(), theta.end());
         order = wanted_order(z, which);
         double scale = 0;
@@ -290,12 +303,12 @@ PartialResult lanczos(const Operator& a, const PartialOptions& o, std::string wh
         std::int64_t done = 0;
         for (std::int64_t i = 0; i < k; ++i) {
             std::int64_t c = order[u(i)];
-            double res = std::abs(beta * S[u(m - 1 + c * m)]);
+            double res = std::abs(beta * S[u(mm - 1 + c * mm)]);
             if (res <= tol * scale || beta == 0) {
                 ++done;
             }
         }
-        if (done == k || m == n) {
+        if (done == k || mm == n) {
             converged = true;
             break;
         }
@@ -303,20 +316,20 @@ PartialResult lanczos(const Operator& a, const PartialOptions& o, std::string wh
             break;
         }
         // Thick restart: keep the wanted Ritz vectors and some more, then the residual vector.
-        std::int64_t keep = std::min<std::int64_t>(m - 1, k + (m - k) / 2);
+        std::int64_t keep = std::min<std::int64_t>(mm - 1, k + (mm - k) / 2);
         {
-            std::vector<T> sel(u(m * keep));
+            std::vector<T> sel(u(mm * keep));
             for (std::int64_t i = 0; i < keep; ++i) {
-                std::copy_n(S.data() + order[u(i)] * m, m, sel.data() + i * m);
+                std::copy_n(S.data() + order[u(i)] * mm, mm, sel.data() + i * mm);
             }
-            rotate_in_place(v, m, sel, keep);
+            rotate_in_place(v, mm, sel, keep);
         }
-        std::memcpy(v.col(keep), v.col(m), u(n) * sizeof(T));
+        std::memcpy(v.col(keep), v.col(mm), u(n) * sizeof(T));
         std::fill(H.begin(), H.end(), T{});
         for (std::int64_t i = 0; i < keep; ++i) {
             std::int64_t c = order[u(i)];
             H[u(i + i * m)] = T(theta[u(c)]);
-            T b = T(beta) * S[u(m - 1 + c * m)];
+            T b = T(beta) * S[u(mm - 1 + c * mm)];
             H[u(keep + i * m)] = b;
             H[u(i + keep * m)] = conj_of(b);
         }
@@ -382,8 +395,8 @@ PartialResult lanczos(const Operator& a, const PartialOptions& o, std::string wh
         double t = theta[u(c)];
         wv[q] = o.shift_invert ? o.sigma.real() + 1 / t : t;
         std::fill(y.begin(), y.end(), T{});
-        for (std::int64_t r = 0; r < m; ++r) {
-            T s = S[u(r + c * m)];
+        for (std::int64_t r = 0; r < mm; ++r) {
+            T s = S[u(r + c * mm)];
             const T* src = v.col(r);
             for (std::int64_t i = 0; i < n; ++i) {
                 y[u(i)] += s * src[i];
@@ -490,9 +503,7 @@ PartialResult partial_eig(const Operator& a, const PartialOptions& o) {
                          o.which + "\"; pass one of these");
     }
     std::string which = o.shift_invert ? "largest_magnitude" : o.which;
-    // The subspace: max(3k + 1, 30) vectors (measured on 2-D Laplacians to need no more
-    // products than ARPACK's 2k + 1 with implicit restarts).
-    std::int64_t m = std::min<std::int64_t>(n, std::max<std::int64_t>(3 * k + 1, kMinSubspace));
+    auto [m1, m] = subspace_sizes(k, n);
     double tol = o.tol.value_or(epsilon_of(o.precision));
     std::int64_t max_iter = o.max_iter.value_or(std::max<std::int64_t>(1000, 10 * n));
     Apply<C> op(a, false);
@@ -507,8 +518,10 @@ PartialResult partial_eig(const Operator& a, const PartialOptions& o) {
         return H[u(r + c * (m + 1))];
     };
     double anorm = 0;
+    std::int64_t mm = m1;
     for (std::int64_t restart = 0; restart < max_iter; ++restart) {
-        for (std::int64_t j = j0; j < m; ++j) {
+        mm = restart == 0 ? m1 : m;
+        for (std::int64_t j = j0; j < mm; ++j) {
             C* w = v.col(j + 1);
             op.forward(v.col(j), w);
             orthogonalize(v, j + 1, w, h);
@@ -539,34 +552,34 @@ PartialResult partial_eig(const Operator& a, const PartialOptions& o) {
                 }
             }
         }
-        // Schur form of the leading m x m block; the residual row is row m of H.
-        t.assign(u(m * m), C{});
-        for (std::int64_t c = 0; c < m; ++c) {
-            for (std::int64_t r = 0; r < m; ++r) {
-                t[u(r + c * m)] = at(r, c);
+        // Schur form of the leading mm x mm block; the residual row is row mm of H.
+        t.assign(u(mm * mm), C{});
+        for (std::int64_t c = 0; c < mm; ++c) {
+            for (std::int64_t r = 0; r < mm; ++r) {
+                t[u(r + c * mm)] = at(r, c);
             }
         }
-        small_schur(m, t, z);
-        ritz.resize(u(m));
-        for (std::int64_t i = 0; i < m; ++i) {
-            ritz[u(i)] = t[u(i + i * m)];
+        small_schur(mm, t, z);
+        ritz.resize(u(mm));
+        for (std::int64_t i = 0; i < mm; ++i) {
+            ritz[u(i)] = t[u(i + i * mm)];
         }
         order = wanted_order(ritz, which);
-        std::vector<int> select(u(m), 0);
-        std::int64_t keep = std::min<std::int64_t>(m - 1, k + (m - k) / 2);
-        if (m == n) {
-            keep = m;
+        std::vector<int> select(u(mm), 0);
+        std::int64_t keep = std::min<std::int64_t>(mm - 1, k + (mm - k) / 2);
+        if (mm == n) {
+            keep = mm;
         }
         // trsen keeps the relative order of what it moves, so the k wanted values go first in
         // one pass and the other kept ones follow in a second.
         for (std::int64_t i = 0; i < k; ++i) {
             select[u(order[u(i)])] = 1;
         }
-        reorder(m, t, z, select);
+        reorder(mm, t, z, select);
         if (keep > k) {
-            std::vector<C> diag(u(m));
-            for (std::int64_t i = 0; i < m; ++i) {
-                diag[u(i)] = t[u(i + i * m)];
+            std::vector<C> diag(u(mm));
+            for (std::int64_t i = 0; i < mm; ++i) {
+                diag[u(i)] = t[u(i + i * mm)];
             }
             std::vector<std::int64_t> next = wanted_order(diag, which);
             std::fill(select.begin(), select.end(), 0);
@@ -574,37 +587,37 @@ PartialResult partial_eig(const Operator& a, const PartialOptions& o) {
                 select[u(i)] = 1;
             }
             std::int64_t added = 0;
-            for (std::int64_t i = 0; i < m && added < keep - k; ++i) {
+            for (std::int64_t i = 0; i < mm && added < keep - k; ++i) {
                 if (next[u(i)] >= k) {
                     select[u(next[u(i)])] = 1;
                     ++added;
                 }
             }
-            reorder(m, t, z, select);
+            reorder(mm, t, z, select);
         }
         // Residuals of the leading k Ritz pairs: |b^T z x| with b the residual row.
-        std::vector<C> brow(u(m), C{});
-        for (std::int64_t c = 0; c < m; ++c) {
-            for (std::int64_t r = 0; r < m; ++r) {
-                brow[u(c)] += at(m, r) * z[u(r + c * m)];
+        std::vector<C> brow(u(mm), C{});
+        for (std::int64_t c = 0; c < mm; ++c) {
+            for (std::int64_t r = 0; r < mm; ++r) {
+                brow[u(c)] += at(mm, r) * z[u(r + c * mm)];
             }
         }
-        triangular_vectors(m, t, x);
+        triangular_vectors(mm, t, x);
         double scale = 0;
-        for (std::int64_t i = 0; i < m; ++i) {
-            scale = std::max(scale, std::abs(t[u(i + i * m)]));
+        for (std::int64_t i = 0; i < mm; ++i) {
+            scale = std::max(scale, std::abs(t[u(i + i * mm)]));
         }
         std::int64_t done = 0;
         for (std::int64_t i = 0; i < k; ++i) {
             C r{};
             for (std::int64_t q = 0; q <= i; ++q) {
-                r += brow[u(q)] * x[u(q + i * m)];
+                r += brow[u(q)] * x[u(q + i * mm)];
             }
             if (std::abs(r) <= tol * scale) {
                 ++done;
             }
         }
-        if (done == k || m == n) {
+        if (done == k || mm == n) {
             converged = true;
             // The basis rotated by z, for the eigenvectors.
             break;
@@ -613,12 +626,12 @@ PartialResult partial_eig(const Operator& a, const PartialOptions& o) {
             break;
         }
         // Krylov-Schur restart: keep the leading `keep` Schur vectors.
-        rotate_in_place(v, m, z, keep);
-        std::memcpy(v.col(keep), v.col(m), u(n) * sizeof(C));
+        rotate_in_place(v, mm, z, keep);
+        std::memcpy(v.col(keep), v.col(mm), u(n) * sizeof(C));
         std::fill(H.begin(), H.end(), C{});
         for (std::int64_t c = 0; c < keep; ++c) {
             for (std::int64_t r = 0; r <= c; ++r) {
-                at(r, c) = t[u(r + c * m)];
+                at(r, c) = t[u(r + c * mm)];
             }
             at(keep, c) = brow[u(c)];
         }
@@ -629,7 +642,7 @@ PartialResult partial_eig(const Operator& a, const PartialOptions& o) {
     std::iota(picked.begin(), picked.end(), 0);
     std::vector<C> lead(u(k));
     for (std::int64_t i = 0; i < k; ++i) {
-        lead[u(i)] = t[u(i + i * m)];
+        lead[u(i)] = t[u(i + i * mm)];
     }
     std::vector<std::int64_t> rank = wanted_order(lead, which);
     PartialResult out;
@@ -640,16 +653,16 @@ PartialResult partial_eig(const Operator& a, const PartialOptions& o) {
     std::vector<C> zx(u(m)), y(u(n));
     for (std::int64_t q = 0; q < k; ++q) {
         std::int64_t c = rank[u(q)];
-        C lam = t[u(c + c * m)];
+        C lam = t[u(c + c * mm)];
         wv[q] = o.shift_invert ? o.sigma + C(1) / lam : lam;
         std::fill(zx.begin(), zx.end(), C{});
-        for (std::int64_t r = 0; r < m; ++r) {
+        for (std::int64_t r = 0; r < mm; ++r) {
             for (std::int64_t s = 0; s <= c; ++s) {
-                zx[u(r)] += z[u(r + s * m)] * x[u(s + c * m)];
+                zx[u(r)] += z[u(r + s * mm)] * x[u(s + c * mm)];
             }
         }
         std::fill(y.begin(), y.end(), C{});
-        for (std::int64_t r = 0; r < m; ++r) {
+        for (std::int64_t r = 0; r < mm; ++r) {
             const C* src = v.col(r);
             for (std::int64_t i = 0; i < n; ++i) {
                 y[u(i)] += zx[u(r)] * src[i];
@@ -687,8 +700,7 @@ struct Triplets {
 template <class T>
 Triplets<T> bidiagonalization(const Operator& a, const PartialOptions& o) {
     std::int64_t rows = a.rows, cols = a.cols, k = o.k;
-    std::int64_t m = std::min<std::int64_t>(std::min(rows, cols),
-                                            std::max<std::int64_t>(3 * k + 1, kMinSubspace));
+    auto [m1, m] = subspace_sizes(k, std::min(rows, cols));
     double tol = o.tol.value_or(epsilon_of(o.precision));
     std::int64_t max_iter = o.max_iter.value_or(std::max<std::int64_t>(1000, 10 * (rows + cols)));
     Apply<T> op(a, true);
@@ -720,10 +732,11 @@ Triplets<T> bidiagonalization(const Operator& a, const PartialOptions& o) {
             w[t] /= s;
         }
     };
-    std::int64_t j0 = 0, mc = m;
+    std::int64_t j0 = 0, mm = m1, mc = m1;
     bool converged = false;
     for (std::int64_t restart = 0; restart < max_iter; ++restart) {
-        for (std::int64_t j = j0; j < m; ++j) {
+        mm = restart == 0 ? m1 : m;
+        for (std::int64_t j = j0; j < mm; ++j) {
             // a p_j = sum_i B[i, j] q_i + alpha_j q_j: the column of B above the diagonal (beta
             // of the step before, or the restart's arrow) is subtracted first, so that the
             // reorthogonalization only removes rounding errors and one pass mostly suffices.
@@ -761,41 +774,40 @@ Triplets<T> bidiagonalization(const Operator& a, const PartialOptions& o) {
             if (breakdown(beta)) {
                 beta = 0;
             }
-            if (j + 1 < m) {
+            if (j + 1 < mm) {
                 B[u(j + (j + 1) * m)] = T(beta);
             }
             if (beta > 0) {
                 scale(pj, cols, beta);
-            } else if (j + 1 < m) {
+            } else if (j + 1 < mm) {
                 fresh_vector(p, j + 1, pj);
             }
         }
         // The SVD of the projected matrix: B = ub diag(sigma) vt, sigma descending. Once Q spans
         // all rows, a^H = (P B^H + beta p e^T) Q^H exactly, so B gains the column beta e_m and P
         // its last vector.
-        mc = m == rows ? m + 1 : m;
-        std::vector<T> work(u(m * mc), T{});
-        std::copy(B.begin(), B.end(), work.begin());
-        if (mc > m) {
-            work[u(m - 1 + m * m)] = T(beta);
+        mc = mm == rows ? mm + 1 : mm;
+        std::vector<T> work(u(mm * mc), T{});
+        for (std::int64_t c = 0; c < mm; ++c) {
+            std::copy_n(B.data() + c * m, mm, work.data() + c * mm);
         }
-        ub.assign(u(m * m), T{});
+        if (mc > mm) {
+            work[u(mm - 1 + mm * mm)] = T(beta);
+        }
+        ub.assign(u(mm * mm), T{});
         vt.assign(u(mc * mc), T{});
-        if (lapack::gesdd<T>('A', m, mc, work.data(), m, sigma.data(), ub.data(), m, vt.data(),
+        if (lapack::gesdd<T>('A', mm, mc, work.data(), mm, sigma.data(), ub.data(), mm, vt.data(),
                              mc) != 0) {
             throw LinAlgError("partial_svd: the projected SVD did not converge; check that the "
                               "operator's products are finite");
         }
         std::int64_t done = 0;
         for (std::int64_t i = 0; i < k; ++i) {
-            if (std::abs(beta * ub[u(m - 1 + i * m)]) <= tol * sigma[0] || beta == 0) {
+            if (std::abs(beta * ub[u(mm - 1 + i * mm)]) <= tol * sigma[0] || beta == 0) {
                 ++done;
             }
         }
-        if (std::getenv("PYST_DBG")) {
-            std::fprintf(stderr, "restart %lld m %lld\n", (long long)restart, (long long)m);
-        }
-        if (done == k || m == std::min(rows, cols)) {
+        if (done == k || mm == std::min(rows, cols)) {
             converged = true;
             break;
         }
@@ -803,22 +815,22 @@ Triplets<T> bidiagonalization(const Operator& a, const PartialOptions& o) {
             break;
         }
         // Thick restart: P <- [P V_keep, p_m], Q <- Q U_keep, and B <- [diag(sigma) rho].
-        std::int64_t keep = std::min<std::int64_t>(m - 1, k + (m - k) / 2);
+        std::int64_t keep = std::min<std::int64_t>(mm - 1, k + (mm - k) / 2);
         {
-            std::vector<T> sel(u(m * keep));
+            std::vector<T> sel(u(mm * keep));
             for (std::int64_t i = 0; i < keep; ++i) {
-                for (std::int64_t r = 0; r < m; ++r) {
-                    sel[u(r + i * m)] = conj_of(vt[u(i + r * m)]);
+                for (std::int64_t r = 0; r < mm; ++r) {
+                    sel[u(r + i * mm)] = conj_of(vt[u(i + r * mc)]);
                 }
             }
-            rotate_in_place(p, m, sel, keep);
-            rotate_in_place(q, m, ub, keep);
+            rotate_in_place(p, mm, sel, keep);
+            rotate_in_place(q, mm, ub, keep);
         }
-        std::memcpy(p.col(keep), p.col(m), u(cols) * sizeof(T));
+        std::memcpy(p.col(keep), p.col(mm), u(cols) * sizeof(T));
         std::fill(B.begin(), B.end(), T{});
         for (std::int64_t i = 0; i < keep; ++i) {
             B[u(i + i * m)] = T(sigma[u(i)]);
-            B[u(i + keep * m)] = T(beta) * conj_of(ub[u(m - 1 + i * m)]);
+            B[u(i + keep * m)] = T(beta) * conj_of(ub[u(mm - 1 + i * mm)]);
         }
         j0 = keep;
     }
@@ -834,7 +846,7 @@ Triplets<T> bidiagonalization(const Operator& a, const PartialOptions& o) {
         }
     }
     rotate(p, mc, sel, k, out.v.data());
-    rotate(q, m, ub, k, out.u.data());
+    rotate(q, mm, ub, k, out.u.data());
     return out;
 }
 
