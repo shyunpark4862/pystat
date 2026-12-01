@@ -107,3 +107,7 @@ def test_case_files_draw_their_data_from_benchkit():
         lines = [line for line in path.read_text().splitlines() if "default_rng(" in line]
         # A comparator's own generator is state of the implementation, not input data.
         assert all('"numpy_pcg64"' in line for line in lines), path.name
+
+
+def test_result_check_runs_on_a_case_with_automatic_variants():
+    assert bench.check_case(_drawing_case()) == []

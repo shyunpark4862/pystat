@@ -140,7 +140,7 @@ def check_case(case) -> list[str]:
     problems = []
     sizes = check_sizes(case)
     runs = [(size, 0) for size in sizes]
-    if case.variants > 1:
+    if case.variants != 1:
         runs.insert(1, (sizes[0], 1))
     for size, variant in runs:
         where = f"size {size}" + (f" variant {variant}" if variant else "")
