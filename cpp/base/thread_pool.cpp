@@ -94,7 +94,9 @@ struct Job {
 
 /**
  * The workers. After a loop a worker spins for a short while before it sleeps, so loops that
- * follow each other closely (one Python call after another) do not pay a wake-up each.
+ * follow each other closely (one Python call after another) do not pay a wake-up each. A loop is
+ * handed over without a lock: workers that spin see it in one atomic ticket, and only the wake-up
+ * of sleeping workers and of a sleeping caller goes through the mutex.
  */
 class Pool {
 public:
@@ -122,16 +124,16 @@ public:
     void run(Job& job) {
         // Jobs from different Python threads queue here; one loop uses the pool at a time.
         std::lock_guard<std::mutex> submit(submit_mutex_);
-        {
-            // The job and its generation change together under the mutex, so a worker always
-            // reads a matching pair.
+        job_.store(&job, std::memory_order_relaxed);
+        remaining_.store(job.workers, std::memory_order_relaxed);
+        // The ticket publishes the job and how many workers take part. A worker that takes part
+        // holds the loop open until it is done, so the job it reads after the ticket is this one.
+        const std::uint64_t generation =
+            (ticket_.load(std::memory_order_relaxed) >> kWorkerBits) + 1;
+        ticket_.store(generation << kWorkerBits | static_cast<std::uint64_t>(job.workers));
+        if (sleepers_.load() > 0) {
             std::lock_guard<std::mutex> lock(mutex_);
-            job_ = &job;
-            remaining_.store(job.workers);
-            generation_.fetch_add(1);
-            if (sleepers_.load() > 0) {
-                wake_.notify_all();
-            }
+            wake_.notify_all();
         }
         {
             ParallelScope scope;
@@ -139,13 +141,16 @@ public:
         }
         if (!spin_until([this] { return remaining_.load() == 0; })) {
             std::unique_lock<std::mutex> lock(mutex_);
+            waiting_.store(true);
             done_.wait(lock, [this] { return remaining_.load() == 0; });
+            waiting_.store(false);
         }
-        std::lock_guard<std::mutex> lock(mutex_);
-        job_ = nullptr;
     }
 
 private:
+    /** Low bits of the ticket that hold the number of workers taking part. */
+    static constexpr int kWorkerBits = 16;
+
     /** Spin until `ready()` or the spin time runs out; true when ready. */
     template <class F>
     static bool spin_until(F ready) {
@@ -166,7 +171,7 @@ private:
         std::uint64_t seen = 0;
         while (true) {
             auto fresh = [&] {
-                return stopping_.load() || generation_.load() != seen;
+                return stopping_.load() || ticket_.load() != seen;
             };
             if (!spin_until(fresh)) {
                 std::unique_lock<std::mutex> lock(mutex_);
@@ -177,22 +182,17 @@ private:
             if (stopping_.load()) {
                 return;
             }
-            Job* job = nullptr;
-            {
-                std::lock_guard<std::mutex> lock(mutex_);
-                seen = generation_.load();
-                // A worker that does not take part in a loop may look after the loop finished
-                // and its job was cleared; it only records the generation.
-                job = job_ != nullptr && index < job_->workers ? job_ : nullptr;
-            }
-            if (job == nullptr) {
+            seen = ticket_.load();
+            // A worker that does not take part only records the ticket; the loop may be over.
+            const auto workers = static_cast<int>(seen & ((std::uint64_t{1} << kWorkerBits) - 1));
+            if (index >= workers) {
                 continue;
             }
             {
                 ParallelScope scope;
-                job->run();
+                job_.load(std::memory_order_relaxed)->run();
             }
-            if (remaining_.fetch_sub(1) == 1) {
+            if (remaining_.fetch_sub(1) == 1 && waiting_.load()) {
                 std::lock_guard<std::mutex> lock(mutex_);
                 done_.notify_one();
             }
@@ -205,11 +205,13 @@ private:
     std::condition_variable wake_;
     std::condition_variable done_;
     // Sequentially consistent atomics: a worker that is about to sleep and a caller that
-    // publishes a job see each other (sleepers_ against generation_).
-    Job* job_ = nullptr; ///< guarded by mutex_
+    // publishes a job see each other (sleepers_ against ticket_), and so do the last worker and
+    // a caller that is about to sleep (waiting_ against remaining_).
+    std::atomic<Job*> job_{nullptr};
+    std::atomic<std::uint64_t> ticket_{0}; ///< Generation, then kWorkerBits of worker count.
     std::atomic<int> remaining_{0};
     std::atomic<int> sleepers_{0};
-    std::atomic<std::uint64_t> generation_{0};
+    std::atomic<bool> waiting_{false};
     std::atomic<bool> stopping_{false};
 };
 
