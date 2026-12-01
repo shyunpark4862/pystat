@@ -428,8 +428,12 @@ sparse products run inline. Results are `PartialEig(w, v, converged)` and
 
 Algorithms:
 
-- `structure="hermitian"`: thick-restart Lanczos (Wu and Simon 2000) with full reorthogonalization by
-  classical Gram-Schmidt applied twice as BLAS gemv. The subspace has max(3k + 1, 30) vectors and
+- Every restarted method reorthogonalizes by classical Gram-Schmidt as BLAS gemv, with a second
+  pass only when the first shrinks the vector's norm below 1/sqrt(2) (Daniel, Gragg, Kaufman and
+  Stewart 1976). The subspace has max(3k + 1, 40) vectors: from 30 to 40 the products to
+  convergence fall by a third on a 2-D Laplacian of 4 * 10^4 rows and stay within 10% on random
+  and decaying spectra. A restart rotates the basis in place, in blocks of 256 rows.
+- `structure="hermitian"`: thick-restart Lanczos (Wu and Simon 2000) with full reorthogonalization;
   a restart keeps the k wanted Ritz vectors and half of the rest. The projected matrix holds only
   the Lanczos coefficients and the restart's arrow: the reorthogonalization coefficients are
   rounding noise, and storing them couples converged pairs back in, so residual estimates
@@ -449,7 +453,8 @@ Algorithms:
 - `partial_svd`, `method="lanczos"` (default): thick-restart Golub-Kahan-Lanczos
   bidiagonalization (Baglama and Reichel 2005) with full reorthogonalization of both bases, the
   subspace and restart sizes of the Hermitian case, and the SVD of the projected matrix by
-  gesdd; residual estimates are those of a itself. It converges like Lanczos on a^H a, in a third
+  gesdd. Each new vector first loses its known components (the column of B above the diagonal,
+  or alpha_j p_j), so that one reorthogonalization pass suffices; residual estimates are those of a itself. It converges like Lanczos on a^H a, in a third
   of the time of Lanczos on the dilation [[0, a], [a^H, 0]] (measured on a 2-D Laplacian of
   10^4 rows). Needs the adjoint (a `LinearOperator` with its rmatvec). `method="randomized"` (Halko, Martinsson and Tropp
   2011): a Gaussian block of k + `oversamples` (default 10) columns, `power_iterations`
