@@ -139,27 +139,64 @@ void each_entry(const SparseMatrix& a, F f) {
     }
 }
 
-/** The pattern of a + a^T without the diagonal. */
+/** The pattern of a + a^T without the diagonal, each vertex's neighbours sorted and distinct:
+ * the merge of its line of a with its line of a's transpose (both sorted). */
 Graph symmetric_graph(const SparseMatrix& a) {
     Graph g;
-    g.n = a.rows;
-    std::vector<std::int64_t> deg(u(g.n + 1), 0);
-    each_entry(a, [&](std::int64_t r, std::int64_t c, std::int64_t) {
-        if (r != c) {
-            ++deg[u(r + 1)];
-            ++deg[u(c + 1)];
+    std::int64_t n = a.rows;
+    g.n = n;
+    const std::int64_t* p = a.ptr();
+    const std::int32_t* ix = a.idx();
+    std::int64_t nnz = a.nnz();
+    // The transposed pattern, by counting sort: lines visited in order give sorted lines.
+    std::vector<std::int64_t> tp(u(n + 1), 0);
+    for (std::int64_t t = 0; t < nnz; ++t) {
+        ++tp[u(ix[t] + 1)];
+    }
+    std::partial_sum(tp.begin(), tp.end(), tp.begin());
+    std::vector<std::int32_t> ti(u(nnz));
+    {
+        std::vector<std::int64_t> next(tp.begin(), tp.end() - 1);
+        for (std::int64_t line = 0; line < n; ++line) {
+            for (std::int64_t t = p[line]; t < p[line + 1]; ++t) {
+                ti[u(next[u(ix[t])]++)] = static_cast<std::int32_t>(line);
+            }
         }
-    });
-    std::partial_sum(deg.begin(), deg.end(), deg.begin());
-    g.ptr = deg;
-    g.adj.resize(u(deg.back()));
-    std::vector<std::int64_t> next(deg.begin(), deg.end() - 1);
-    each_entry(a, [&](std::int64_t r, std::int64_t c, std::int64_t) {
-        if (r != c) {
-            g.adj[u(next[u(r)]++)] = static_cast<std::int32_t>(c);
-            g.adj[u(next[u(c)]++)] = static_cast<std::int32_t>(r);
+    }
+    g.ptr.resize(u(n + 1));
+    g.adj.resize(u(2 * nnz));
+    std::int32_t* out = g.adj.data();
+    std::int64_t w = 0;
+    g.ptr[0] = 0;
+    for (std::int64_t i = 0; i < n; ++i) {
+        const std::int32_t* x = ix + p[i];
+        const std::int32_t* xe = ix + p[i + 1];
+        const std::int32_t* y = ti.data() + tp[u(i)];
+        const std::int32_t* ye = ti.data() + tp[u(i + 1)];
+        auto put = [&](std::int32_t v) {
+            if (v != i) {
+                out[w++] = v;
+            }
+        };
+        while (x < xe && y < ye) {
+            if (*x < *y) {
+                put(*x++);
+            } else if (*y < *x) {
+                put(*y++);
+            } else {
+                put(*x++);
+                ++y;
+            }
         }
-    });
+        while (x < xe) {
+            put(*x++);
+        }
+        while (y < ye) {
+            put(*y++);
+        }
+        g.ptr[u(i + 1)] = w;
+    }
+    g.adj.resize(u(w));
     return g;
 }
 
@@ -184,12 +221,15 @@ Graph relabel(const Graph& g, const std::vector<std::int32_t>& perm,
     return h;
 }
 
-/** Elimination tree of the symmetric pattern (Liu's algorithm with path compression). */
-std::vector<std::int64_t> etree(const Graph& g) {
+/** Elimination tree of the symmetric pattern g in the numbering perm (new -> old), inv (old ->
+ * new): Liu's algorithm with path compression. */
+std::vector<std::int64_t> etree(const Graph& g, const std::vector<std::int32_t>& perm,
+                                const std::vector<std::int32_t>& inv) {
     std::vector<std::int64_t> parent(u(g.n), -1), ancestor(u(g.n), -1);
     for (std::int64_t j = 0; j < g.n; ++j) {
-        for (std::int64_t t = g.ptr[u(j)]; t < g.ptr[u(j + 1)]; ++t) {
-            std::int64_t r = g.adj[u(t)];
+        std::int32_t v = perm[u(j)];
+        for (std::int64_t t = g.ptr[u(v)]; t < g.ptr[u(v + 1)]; ++t) {
+            std::int64_t r = inv[u(g.adj[u(t)])];
             if (r >= j) {
                 continue;
             }
@@ -229,8 +269,7 @@ std::shared_ptr<Symbolic> analyse(const SparseMatrix& a, const std::string& orde
     }
     // Postorder the elimination tree so that supernodes are contiguous.
     std::vector<std::int32_t> inv = inverse(perm);
-    Graph h = relabel(g, perm, inv);
-    std::vector<std::int64_t> parent = etree(h);
+    std::vector<std::int64_t> parent = etree(g, perm, inv);
     std::vector<std::int32_t> post = postorder(parent);
     std::vector<std::int32_t> final_perm(u(n));
     for (std::int64_t k = 0; k < n; ++k) {
@@ -245,7 +284,7 @@ std::shared_ptr<Symbolic> analyse(const SparseMatrix& a, const std::string& orde
     }
     perm = final_perm;
     inv = inverse(perm);
-    h = relabel(g, perm, inv);
+    Graph h = relabel(g, perm, inv);
     // Column counts of L in O(nnz(a)) (Gilbert, Ng and Peyton 1994): the columns are in
     // postorder; each leaf of a row subtree adds one, the least common ancestor of consecutive
     // leaves subtracts one, and the counts accumulate up the tree.
@@ -317,16 +356,29 @@ std::shared_ptr<Symbolic> analyse(const SparseMatrix& a, const std::string& orde
         }
     }
     // Rows of each supernode: its columns, the lower pattern of its columns, and the rows of its
-    // children below it.
-    std::vector<std::vector<std::int64_t>> kids(u(ns));
+    // children below it. Children by parent, CSR-like, in increasing order.
+    s->sparent.assign(u(ns), -1);
+    std::vector<std::int64_t> kid_ptr(u(ns + 1), 0);
     for (std::int64_t k = 0; k < ns; ++k) {
         std::int64_t last = s->super[u(k + 1)] - 1;
         if (par[u(last)] >= 0) {
-            kids[u(s->col_super[u(par[u(last)])])].push_back(k);
+            s->sparent[u(k)] = s->col_super[u(par[u(last)])];
+            ++kid_ptr[u(s->sparent[u(k)] + 1)];
+        }
+    }
+    std::partial_sum(kid_ptr.begin(), kid_ptr.end(), kid_ptr.begin());
+    std::vector<std::int64_t> kids(u(kid_ptr[u(ns)]));
+    {
+        std::vector<std::int64_t> next(kid_ptr.begin(), kid_ptr.end() - 1);
+        for (std::int64_t k = 0; k < ns; ++k) {
+            if (s->sparent[u(k)] >= 0) {
+                kids[u(next[u(s->sparent[u(k)])]++)] = k;
+            }
         }
     }
     s->rows_ptr.assign(u(ns + 1), 0);
     s->value_ptr.assign(u(ns + 1), 0);
+    s->rows.reserve(u(n + h.ptr[u(n)]));
     std::vector<std::int64_t> seen(u(n), -1);
     std::vector<std::int32_t> extra;
     for (std::int64_t k = 0; k < ns; ++k) {
@@ -341,7 +393,8 @@ std::shared_ptr<Symbolic> analyse(const SparseMatrix& a, const std::string& orde
                 }
             }
         }
-        for (std::int64_t c : kids[u(k)]) {
+        for (std::int64_t q = kid_ptr[u(k)]; q < kid_ptr[u(k + 1)]; ++q) {
+            std::int64_t c = kids[u(q)];
             for (std::int64_t t = s->rows_ptr[u(c)]; t < s->rows_ptr[u(c + 1)]; ++t) {
                 std::int64_t i = s->rows[u(t)];
                 if (i >= l && seen[u(i)] != k) {
@@ -359,33 +412,7 @@ std::shared_ptr<Symbolic> analyse(const SparseMatrix& a, const std::string& orde
         std::int64_t nrow = s->rows_ptr[u(k + 1)] - s->rows_ptr[u(k)];
         s->value_ptr[u(k + 1)] = s->value_ptr[u(k)] + nrow * (l - f);
     }
-    s->sparent.assign(u(ns), -1);
-    for (std::int64_t k = 0; k < ns; ++k) {
-        for (std::int64_t c : kids[u(k)]) {
-            s->sparent[u(c)] = k;
-        }
-    }
-    // Where each stored entry of the lower triangle of a goes in the factor's blocks.
     s->perm = perm;
-    s->amap.assign(u(a.nnz()), -1);
-    s->aconj.assign(u(a.nnz()), 0);
-    each_entry(a, [&](std::int64_t r, std::int64_t c, std::int64_t t) {
-        if (r < c) {
-            return;
-        }
-        std::int64_t i = inv[u(r)], j = inv[u(c)];
-        bool flip = i < j;
-        if (flip) {
-            std::swap(i, j);
-        }
-        std::int64_t k = s->col_super[u(j)];
-        const std::int32_t* first = s->rows.data() + s->rows_ptr[u(k)];
-        const std::int32_t* last = s->rows.data() + s->rows_ptr[u(k + 1)];
-        std::int64_t pos = std::lower_bound(first, last, static_cast<std::int32_t>(i)) - first;
-        std::int64_t nrow = last - first;
-        s->amap[u(t)] = s->value_ptr[u(k)] + (j - s->super[u(k)]) * nrow + pos;
-        s->aconj[u(t)] = flip ? 1 : 0;
-    });
     // The lower triangle of the permuted matrix by columns.
     s->lptr.assign(u(n + 1), 0);
     each_entry(a, [&](std::int64_t r, std::int64_t c, std::int64_t) {
@@ -410,6 +437,25 @@ std::shared_ptr<Symbolic> analyse(const SparseMatrix& a, const std::string& orde
             s->lsrc[u(q)] = t;
             s->lconj[u(q)] = flip ? 1 : 0;
         });
+    }
+    // Where each stored entry of the lower triangle of a goes in the factor's blocks (-1 for the
+    // upper triangle): by supernode, through the position of each of its rows.
+    s->amap.assign(u(a.nnz()), -1);
+    s->aconj.assign(u(a.nnz()), 0);
+    for (std::int64_t k = 0; k < ns; ++k) {
+        std::int64_t first = s->rows_ptr[u(k)];
+        std::int64_t nrow = s->rows_ptr[u(k + 1)] - first;
+        for (std::int64_t t = 0; t < nrow; ++t) {
+            seen[u(s->rows[u(first + t)])] = t;
+        }
+        for (std::int64_t j = s->super[u(k)]; j < s->super[u(k + 1)]; ++j) {
+            std::int64_t base = s->value_ptr[u(k)] + (j - s->super[u(k)]) * nrow;
+            for (std::int64_t q = s->lptr[u(j)]; q < s->lptr[u(j + 1)]; ++q) {
+                std::int64_t t = s->lsrc[u(q)];
+                s->amap[u(t)] = base + seen[u(s->lrow[u(q)])];
+                s->aconj[u(t)] = s->lconj[u(q)];
+            }
+        }
     }
     s->a_csr = a.csr;
     s->a_indptr = a.indptr.copy();

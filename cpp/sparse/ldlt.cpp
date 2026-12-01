@@ -316,10 +316,13 @@ void factor_fronts(const Symbolic& s, const T* avals, Output<T>& out, const char
     std::vector<std::int32_t> cb_idx;
     std::vector<T> cb_values;
     std::vector<std::int64_t> where(u(s.n), -1);
-    std::vector<std::int32_t> idx, rest;
+    std::vector<std::int32_t> idx;
     std::vector<T> F, w, l1, l2;
     out.L.reserve(u(s.value_ptr[u(ns)]));
     out.idx.reserve(u(s.rows_ptr[u(ns)]));
+    out.d.reserve(u(s.n));
+    out.e.reserve(u(s.n));
+    out.psize.reserve(u(s.n));
     for (std::int64_t k = 0; k < ns; ++k) {
         std::int64_t f = s.super[u(k)], l = s.super[u(k + 1)];
         const std::int64_t* kid = kids.data() + kid_ptr[u(k)];
@@ -333,29 +336,10 @@ void factor_fronts(const Symbolic& s, const T* avals, Output<T>& out, const char
             idx.insert(idx.end(), cb_idx.begin() + ch.idx, cb_idx.begin() + ch.idx + ch.delayed);
         }
         auto npc = static_cast<std::int64_t>(idx.size());
-        for (std::int64_t t = 0; t < npc; ++t) {
-            where[u(idx[u(t)])] = t;
-        }
-        rest.clear();
-        auto add_rest = [&](std::int32_t i) {
-            if (where[u(i)] == -1) {
-                where[u(i)] = -2;
-                rest.push_back(i);
-            }
-        };
-        for (std::int64_t j = f; j < l; ++j) {
-            for (std::int64_t q = s.lptr[u(j)]; q < s.lptr[u(j + 1)]; ++q) {
-                add_rest(s.lrow[u(q)]);
-            }
-        }
-        for (std::int64_t c = 0; c < nkids; ++c) {
-            const Contribution& ch = cb[u(kid[c])];
-            for (std::int64_t t = 0; t < ch.m; ++t) {
-                add_rest(cb_idx[u(ch.idx + t)]);
-            }
-        }
-        std::sort(rest.begin(), rest.end());
-        idx.insert(idx.end(), rest.begin(), rest.end());
+        // The rows below: the symbolic rows of the supernode below its columns, which hold the
+        // lower pattern of its columns and the rows of its children's contributions (sorted).
+        idx.insert(idx.end(), s.rows.begin() + s.rows_ptr[u(k)] + (l - f),
+                   s.rows.begin() + s.rows_ptr[u(k + 1)]);
         auto nf = static_cast<std::int64_t>(idx.size());
         for (std::int64_t t = 0; t < nf; ++t) {
             where[u(idx[u(t)])] = t;
@@ -400,16 +384,16 @@ void factor_fronts(const Symbolic& s, const T* avals, Output<T>& out, const char
         out.idx.insert(out.idx.end(), idx.begin(), idx.end());
         out.front_ptr.push_back(static_cast<std::int64_t>(out.idx.size()));
         out.npiv.push_back(p);
-        std::size_t base = out.L.size();
-        out.L.resize(base + u(nf * p), T{});
         for (std::int64_t c = 0; c < p; ++c) {
             std::uint8_t size = out.psize[first_pivot + u(c)];
             out.d.push_back(real_part(F[u(c + c * nf)]));
             out.e.push_back(size == 2 ? F[u(c + 1 + c * nf)] : T{});
+            // Column c of L: zeros down to the pivot block, then the entries below it.
             std::int64_t from = size == 2 ? c + 2 : c + 1;
-            for (std::int64_t i = from; i < nf; ++i) {
-                out.L[base + u(i + c * nf)] = F[u(i + c * nf)];
-            }
+            std::size_t at = out.L.size();
+            out.L.insert(out.L.end(), F.begin() + c * nf, F.begin() + (c + 1) * nf);
+            std::fill(out.L.begin() + static_cast<std::ptrdiff_t>(at),
+                      out.L.begin() + static_cast<std::ptrdiff_t>(at) + from, T{});
         }
         out.lptr.push_back(static_cast<std::int64_t>(out.L.size()));
         for (std::int64_t t = 0; t < nf; ++t) {
@@ -424,11 +408,9 @@ void factor_fronts(const Symbolic& s, const T* avals, Output<T>& out, const char
                     .m = m,
                     .delayed = npc - p};
             cb_idx.insert(cb_idx.end(), idx.begin() + p, idx.end());
-            cb_values.resize(cb_values.size() + u(m * m));
-            T* dst = cb_values.data() + mine.values;
             for (std::int64_t b = 0; b < m; ++b) {
-                std::memcpy(dst + b * m, F.data() + (p + (p + b) * nf),
-                            static_cast<std::size_t>(m) * sizeof(T));
+                auto col = F.begin() + p + (p + b) * nf;
+                cb_values.insert(cb_values.end(), col, col + m);
             }
         }
     }

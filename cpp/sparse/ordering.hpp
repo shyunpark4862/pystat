@@ -12,7 +12,8 @@
 
 namespace pyst::sparse {
 
-/** A symmetric pattern without its diagonal: neighbours of each of n vertices, CSR-like. */
+/** A symmetric pattern without its diagonal: neighbours of each of n vertices, CSR-like, sorted
+ * and distinct. */
 struct Graph {
     std::int64_t n = 0;
     std::vector<std::int64_t> ptr; // n + 1

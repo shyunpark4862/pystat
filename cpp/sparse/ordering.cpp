@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <memory>
 
 namespace pyst::sparse {
 
@@ -17,54 +18,58 @@ namespace {
 
 enum Status : char { kVariable, kElement, kAbsorbed, kMerged, kDense };
 
-/** Doubly linked lists of variables by degree. */
+/**
+ * Doubly linked lists of variables by degree, each a ring through its own sentinel node n + d,
+ * so that insertion and removal take no branches. A variable is inserted at the head.
+ */
 struct Buckets {
-    std::vector<std::int32_t> head, next, prev;
-    std::vector<std::int64_t> where;
-    explicit Buckets(std::int64_t n)
-        : head(static_cast<std::size_t>(n + 1), -1), next(static_cast<std::size_t>(n), -1),
-          prev(static_cast<std::size_t>(n), -1), where(static_cast<std::size_t>(n), -1) {}
-    void insert(std::int32_t i, std::int64_t d) {
-        auto ui = static_cast<std::size_t>(i);
-        auto ud = static_cast<std::size_t>(d);
-        where[ui] = d;
-        prev[ui] = -1;
-        next[ui] = head[ud];
-        if (head[ud] >= 0) {
-            prev[static_cast<std::size_t>(head[ud])] = i;
+    std::int64_t n;
+    std::vector<std::int32_t> next, prev;
+    explicit Buckets(std::int64_t n_)
+        : n(n_), next(static_cast<std::size_t>(2 * n_ + 1)),
+          prev(static_cast<std::size_t>(2 * n_ + 1)) {
+        for (std::int64_t k = n; k <= 2 * n; ++k) {
+            next[static_cast<std::size_t>(k)] = static_cast<std::int32_t>(k);
+            prev[static_cast<std::size_t>(k)] = static_cast<std::int32_t>(k);
         }
-        head[ud] = i;
     }
+    /** The first variable of degree d, or -1. */
+    std::int32_t head(std::int64_t d) const {
+        std::int32_t h = next[static_cast<std::size_t>(n + d)];
+        return h < n ? h : -1;
+    }
+    void insert(std::int32_t i, std::int64_t d) {
+        auto s = static_cast<std::int32_t>(n + d);
+        std::int32_t first = next[static_cast<std::size_t>(s)];
+        next[static_cast<std::size_t>(i)] = first;
+        prev[static_cast<std::size_t>(i)] = s;
+        prev[static_cast<std::size_t>(first)] = i;
+        next[static_cast<std::size_t>(s)] = i;
+    }
+    /** Remove variable i, which must be in a list. */
     void remove(std::int32_t i) {
-        auto ui = static_cast<std::size_t>(i);
-        if (where[ui] < 0) {
-            return;
-        }
-        if (prev[ui] >= 0) {
-            next[static_cast<std::size_t>(prev[ui])] = next[ui];
-        } else {
-            head[static_cast<std::size_t>(where[ui])] = next[ui];
-        }
-        if (next[ui] >= 0) {
-            prev[static_cast<std::size_t>(next[ui])] = prev[ui];
-        }
-        where[ui] = -1;
+        std::int32_t a = prev[static_cast<std::size_t>(i)];
+        std::int32_t b = next[static_cast<std::size_t>(i)];
+        next[static_cast<std::size_t>(a)] = b;
+        prev[static_cast<std::size_t>(b)] = a;
     }
 };
 
 /**
  * Variable-length integer lists in one pool: each list has an offset, a length and a capacity;
  * a full list moves to the end of the pool with twice the room, and the pool is compacted when
- * most of it is garbage. Avoids one allocation per vertex.
+ * most of it is garbage. Avoids one allocation per vertex; the pool grows without initializing
+ * its room.
  */
 struct Lists {
-    std::vector<std::int32_t> pool;
+    std::unique_ptr<std::int32_t[]> pool;
+    std::int64_t used = 0, room = 0;
     std::vector<std::int64_t> off, len, cap;
     std::int64_t live = 0;
     explicit Lists(std::int64_t n)
         : off(static_cast<std::size_t>(n), 0), len(static_cast<std::size_t>(n), 0),
           cap(static_cast<std::size_t>(n), 0) {}
-    std::int32_t* begin(std::int64_t i) { return pool.data() + off[static_cast<std::size_t>(i)]; }
+    std::int32_t* begin(std::int64_t i) { return pool.get() + off[static_cast<std::size_t>(i)]; }
     std::int32_t* end(std::int64_t i) { return begin(i) + len[static_cast<std::size_t>(i)]; }
     std::int64_t size(std::int64_t i) const { return len[static_cast<std::size_t>(i)]; }
     void reserve(std::int64_t i, std::int64_t want) {
@@ -72,13 +77,16 @@ struct Lists {
         if (cap[ui] >= want) {
             return;
         }
-        if (static_cast<std::int64_t>(pool.size()) > 4 * live + 1024) {
+        if (used > 4 * live + 1024) {
             compact();
         }
         std::int64_t c = std::max<std::int64_t>(want, 2 * cap[ui] + 4);
-        auto start = static_cast<std::int64_t>(pool.size());
-        pool.resize(static_cast<std::size_t>(start + c));
-        std::copy(pool.begin() + off[ui], pool.begin() + off[ui] + len[ui], pool.begin() + start);
+        if (used + c > room) {
+            grow(std::max(2 * room, used + c));
+        }
+        std::int64_t start = used;
+        used += c;
+        std::copy(pool.get() + off[ui], pool.get() + off[ui] + len[ui], pool.get() + start);
         live += c - cap[ui];
         off[ui] = start;
         cap[ui] = c;
@@ -103,16 +111,23 @@ struct Lists {
         len[ui] = 0;
         cap[ui] = 0;
     }
+    void grow(std::int64_t to) {
+        std::unique_ptr<std::int32_t[]> fresh(new std::int32_t[static_cast<std::size_t>(to)]);
+        std::copy(pool.get(), pool.get() + used, fresh.get());
+        pool.swap(fresh);
+        room = to;
+    }
     void compact() {
-        std::vector<std::int32_t> fresh;
-        fresh.reserve(static_cast<std::size_t>(live));
+        std::unique_ptr<std::int32_t[]> fresh(
+            new std::int32_t[static_cast<std::size_t>(std::max<std::int64_t>(live, room))]);
+        std::int64_t at = 0;
         for (std::size_t i = 0; i < off.size(); ++i) {
-            auto start = static_cast<std::int64_t>(fresh.size());
-            fresh.insert(fresh.end(), pool.begin() + off[i], pool.begin() + off[i] + len[i]);
-            fresh.resize(static_cast<std::size_t>(start + cap[i]));
-            off[i] = start;
+            std::copy(pool.get() + off[i], pool.get() + off[i] + len[i], fresh.get() + at);
+            off[i] = at;
+            at += cap[i];
         }
         pool.swap(fresh);
+        used = at;
     }
 };
 
@@ -173,7 +188,11 @@ void eliminate(std::int64_t n, std::int64_t N, std::vector<char>& status, Lists&
     std::vector<std::int64_t> external(u(n), 0), hash(u(n), 0);
     // Hash buckets: the first variable of each bucket and the next one in it; a bucket's
     // variables in increasing order.
-    std::vector<std::int32_t> hhead(u(n), -1), hnext(u(n), -1), group;
+    std::int64_t hsize = 1;
+    while (hsize < n) {
+        hsize *= 2;
+    }
+    std::vector<std::int32_t> hhead(u(hsize), -1), hnext(u(n), -1), group;
     auto append_chain = [&](std::int32_t v) {
         for (std::int32_t k = v; k >= 0; k = chain_next[u(k)]) {
             order.push_back(k);
@@ -186,10 +205,10 @@ void eliminate(std::int64_t n, std::int64_t N, std::vector<char>& status, Lists&
         return Span{adj.begin(i) + nvar[u(i)], adj.end(i)};
     };
     while (remaining > 0) {
-        while (buckets.head[u(mindeg)] < 0) {
+        while (buckets.head(mindeg) < 0) {
             ++mindeg;
         }
-        std::int32_t p = buckets.head[u(mindeg)];
+        std::int32_t p = buckets.head(mindeg);
         buckets.remove(p);
         // L_p: the variables adjacent to p, directly or through its elements.
         std::int64_t lstamp = ++stamp;
@@ -284,7 +303,7 @@ void eliminate(std::int64_t n, std::int64_t N, std::vector<char>& status, Lists&
             *w++ = p;
             adj.truncate(i, w - adj.begin(i));
             external[u(i)] = ext;
-            hash[u(i)] = h % n;
+            hash[u(i)] = h & (hsize - 1);
         }
         // Supervariables: variables of L_p with the same lists, found within hash buckets. The
         // smallest index of a set stays and the others follow it in increasing order. (Keeping
@@ -399,8 +418,6 @@ std::vector<std::int32_t> amd(const Graph& g) {
                 tmp.push_back(j);
             }
         }
-        std::sort(tmp.begin(), tmp.end());
-        tmp.erase(std::unique(tmp.begin(), tmp.end()), tmp.end());
         adj.assign(i, tmp.data(), tmp.data() + tmp.size());
         nvar[u(i)] = static_cast<std::int32_t>(tmp.size());
         degree[u(i)] = static_cast<std::int64_t>(tmp.size());
