@@ -146,6 +146,14 @@ def _normwise(ours, theirs, rtol):
     return None
 
 
+def _swaps_applied(swaps):
+    """LAPACK's row interchanges (row i swapped with row swaps[i], in order) as a permutation."""
+    order = np.arange(len(swaps))
+    for i, j in enumerate(swaps):
+        order[[i, j]] = order[[j, i]]
+    return order
+
+
 def _invariant(ours, theirs=None, rtol=1e-8):
     """Compare quantities that do not depend on the free choices of a decomposition (signs and
     phases of vectors, order, representation): `ours` maps pystat's output, `theirs` (default
@@ -1366,6 +1374,10 @@ def _compares():
         "lu F-order": (
             _invariant(_arrays, lambda o: (o[1], o[2], np.argsort(o[0]))),
             "scipy returns the inverse permutation first; it is inverted",
+        ),
+        "lu packed": (
+            _invariant(_arrays, lambda o: (o[0], _swaps_applied(o[1]))),
+            "scipy returns LAPACK's row interchanges; they are applied to give the permutation",
         ),
         "least_squares": (_invariant(_arrays, lambda o: (o[0], o[2])), "x and the rank only"),
         "least_squares svd": (_invariant(_arrays, lambda o: (o[0], o[2])), "x and the rank only"),
