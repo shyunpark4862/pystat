@@ -16,8 +16,11 @@ transforms and the algorithm of each kernel.
   double; `bool` and integers become `float64`. The result dtype follows from the input dtype and
   the transform alone: complex for `fft`, `ifft` and `rfft`, real for `irfft`, and the input's
   kind (real or complex) for DCT and DST, which transform real and imaginary parts separately.
-- **Axes.** The transform runs over the axes in the order given, one axis at a time, on a
-  C-contiguous array of the computation dtype (the input itself when it already is one, else one
+- **Axes.** The transform runs over the axes one axis at a time, the last axis of the array
+  first and then the others from the end, whatever order `axis` lists them in (transforms along
+  different axes commute; the contiguous rows first read the caller's array once in order and
+  leave only in-place passes over the result: a 256³ complex `fft` takes about 88 against 95 ms
+  at one thread and 13.5 against 14.5 ms at ten), on a C-contiguous array of the computation dtype (the input itself when it already is one, else one
   cast copy); nothing is transposed. Along the last axis each row is transformed in place of its
   memory, except complex rows of at most 32 values, eight or more of them: those go through
   blocks of interleaved lines like the other axes (one call per row costs more than the
@@ -35,8 +38,8 @@ transforms and the algorithm of each kernel.
   into the result first and transformed there in place at one thread, or at any thread count
   when its lines are 2¹⁶ or more values apart: the blocks of lines would otherwise fault in the
   fresh pages of the result a few values at a time, which costs more than the copy. `rfft` transforms the last of `axis` first (real to half spectrum)
-  and the others as complex FFTs; `irfft` does the complex inverses first and the real inverse
-  along the last axis last.
+  and the others as complex FFTs, last axis first; `irfft` does the complex inverses first and
+  the real inverse along the last of `axis` last.
 - **Threads.** Lines are independent and every line gets the bits of a transform of that line
   alone, whatever its layout, block width or position in a block (the lane operations of a
   stage are the same for one and for many lines), so blocks of rows or lines can follow the

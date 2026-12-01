@@ -225,12 +225,12 @@ NDArray complex_axes(const NDArray& x_in, const AxesSpec& spec, Norm norm, bool 
                      bool owned) {
     DType out = is_single(x_in.dtype()) ? DType::Complex64 : DType::Complex128;
     NDArray x = x_in;
-    for (std::size_t i = 0; i < spec.axes.size(); ++i) {
+    for (std::size_t i : last_axis_first(spec)) {
         int axis = spec.axes[i];
         std::int64_t n = length_for(spec, i, x);
         double factor = norm_factor(norm, n, inverse);
         if (!is_complex(x.dtype())) {
-            // Real input takes the real plan along the first axis.
+            // Real input takes the real plan along the first axis transformed.
             DType real = out == DType::Complex64 ? DType::Float32 : DType::Float64;
             x = real_to_complex(x, axis, n, inverse, factor, real);
             owned = true;

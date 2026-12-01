@@ -36,7 +36,7 @@
  "dct float32 axis": {
   "head": [
    {
-    "float": "0x1.1d6f8a0000000p+5"
+    "float": "0x1.1d6f880000000p+5"
    },
    {
     "float": "0x1.8337940000000p+5"
@@ -45,23 +45,23 @@
     "float": "0x1.02b7b80000000p+4"
    },
    {
-    "float": "0x1.959d780000000p+4"
+    "float": "0x1.959d7a0000000p+4"
    },
    {
-    "float": "-0x1.8ca7b00000000p+4"
+    "float": "-0x1.8ca7ac0000000p+4"
    },
    {
     "float": "0x1.17ba500000000p+2"
    },
    {
-    "float": "0x1.d73c800000000p+2"
+    "float": "0x1.d73c860000000p+2"
    },
    {
-    "float": "0x1.290f820000000p+4"
+    "float": "0x1.290f800000000p+4"
    }
   ],
   "ndarray": "float32",
-  "sha256": "9468f09a681d339db4e8c6bb90a5e04b04199f8a1ae4d6e0fea7fccd313876ad",
+  "sha256": "966d2fc8fef63fb62d3ca8df1e8e86ddcbe3f5f1180c103cbb70a4f7f92898a7",
   "shape": [
    24,
    30,
@@ -445,17 +445,17 @@
    {
     "complex": [
      {
-      "float": "0x1.17ac3aa9514e0p-1"
+      "float": "0x1.17ac3aa9514e8p-1"
      },
      {
-      "float": "0x1.aa9d3ef68016ap+1"
+      "float": "0x1.aa9d3ef68016bp+1"
      }
     ]
    },
    {
     "complex": [
      {
-      "float": "-0x1.896ba4ecfb90fp-1"
+      "float": "-0x1.896ba4ecfb910p-1"
      },
      {
       "float": "0x1.0906b7d73d34dp+3"
@@ -465,10 +465,10 @@
    {
     "complex": [
      {
-      "float": "0x1.a8583f9404808p+1"
+      "float": "0x1.a8583f9404806p+1"
      },
      {
-      "float": "-0x1.280ff4b1060c4p+2"
+      "float": "-0x1.280ff4b1060c3p+2"
      }
     ]
    },
@@ -488,17 +488,17 @@
       "float": "-0x1.0e126263ed11bp+2"
      },
      {
-      "float": "-0x1.d3b77778d1fe0p+1"
+      "float": "-0x1.d3b77778d1fdcp+1"
      }
     ]
    },
    {
     "complex": [
      {
-      "float": "-0x1.75a29cd130adep+2"
+      "float": "-0x1.75a29cd130ae0p+2"
      },
      {
-      "float": "-0x1.8c3093005ed4ep+2"
+      "float": "-0x1.8c3093005ed4cp+2"
      }
     ]
    },
@@ -508,13 +508,13 @@
       "float": "-0x1.b59019a726644p+2"
      },
      {
-      "float": "-0x1.4518ec964fdedp+3"
+      "float": "-0x1.4518ec964fdeep+3"
      }
     ]
    }
   ],
   "ndarray": "complex128",
-  "sha256": "5c5d7ded1c54429edf49c51b0ffb259c385d90e0e6f1d45758d479c22c2c81cf",
+  "sha256": "90d94e9cae85b0149ce6ec1d945fc31ddfb80dae39235092c163b80d654384f8",
   "shape": [
    24,
    30,

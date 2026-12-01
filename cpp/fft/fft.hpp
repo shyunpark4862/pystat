@@ -24,7 +24,7 @@ struct AxesSpec {
     std::vector<std::int64_t> n;
 };
 
-/** fft or ifft over the axes, in the given order. */
+/** fft or ifft over the axes, the last axis of the array first. */
 NDArray fft(const NDArray& x, const AxesSpec& spec, Norm norm, bool inverse);
 
 /** rfft (real input, last axis halved) and irfft (Hermitian half-spectrum, real output). */

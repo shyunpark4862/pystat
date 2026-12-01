@@ -528,7 +528,8 @@ NDArray trig(const NDArray& x_in, const AxesSpec& spec, Norm norm, int type, boo
     if (spec.axes.empty()) {
         return cast(x, d, ignored);
     }
-    for (std::size_t i = 0; i < spec.axes.size(); ++i) {
+    bool first = true;
+    for (std::size_t i : last_axis_first(spec)) {
         int axis = spec.axes[i];
         std::int64_t n = length_for(spec, i, x);
         if (!sine && type == 1 && n < 2) {
@@ -542,7 +543,7 @@ NDArray trig(const NDArray& x_in, const AxesSpec& spec, Norm norm, int type, boo
         // Copies and temporaries of this call are transformed in place when the length stays.
         NDArray src = contiguous_as(x, d);
         bool in_place =
-            (i > 0 || src.data() != x.data()) && src.shape()[static_cast<std::size_t>(axis)] == n;
+            (!first || src.data() != x.data()) && src.shape()[static_cast<std::size_t>(axis)] == n;
         NDArray dst = in_place ? src : NDArray::allocate(d, with_length(x, axis, n));
         Lines g = lines_of(src.shape(), axis);
         if (!in_place && src.shape()[static_cast<std::size_t>(axis)] == n && copy_first(g)) {
@@ -561,6 +562,7 @@ NDArray trig(const NDArray& x_in, const AxesSpec& spec, Norm norm, int type, boo
                        reinterpret_cast<double*>(dst.data()), g, n, rs);
         }
         x = dst;
+        first = false;
     }
     return x;
 }

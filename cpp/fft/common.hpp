@@ -280,6 +280,20 @@ void scatter(const E* buf, E* dst, const Lines& g, std::int64_t rows, const Line
     scatter(buf, dst, g, rows, b, [](std::int64_t, E v) { return v; });
 }
 
+/** The positions in spec.axes in the order the transform runs: the last axis of the array
+ * first, then the others from the end. Transforms along different axes commute; starting with
+ * the contiguous rows reads the caller's array once in order and leaves only in-place passes
+ * over the result. */
+inline std::vector<std::size_t> last_axis_first(const AxesSpec& spec) {
+    std::vector<std::size_t> order(spec.axes.size());
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        order[i] = i;
+    }
+    std::sort(order.begin(), order.end(),
+              [&](std::size_t a, std::size_t b) { return spec.axes[a] > spec.axes[b]; });
+    return order;
+}
+
 /** The transform length along spec.axes[i]: spec.n[i], or the length of that axis of x. */
 inline std::int64_t length_for(const AxesSpec& spec, std::size_t i, const NDArray& x) {
     std::int64_t n = spec.n[i];
