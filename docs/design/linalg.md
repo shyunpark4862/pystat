@@ -45,6 +45,19 @@ lands.
   each matrix is copied into a column-major buffer and back by one transpose kernel (32 x 32
   tiles of 8 x 8 register blocks, walked by destination panels, parallel above 2¹⁸ elements;
   about 6 times faster than the naive loop at 4096²).
+- **Padded workspaces.** Accelerate's factorizations slow down when the columns of the matrix
+  they work on lie a multiple of 2 or 4 KiB apart (cache-set conflicts). Matrices are factored in
+  workspaces whose columns are padded by 64 bytes (`padded_ld`), which gives the same bits:
+  `getrf` (solve, inv, det, logdet, lu) where a column is a multiple of 4 KiB long, 10 to 30%
+  faster at orders 512 to 4096 (other orders such as 640 and 768 lose up to 4% padded);
+  `geqrf`, `geqp3` and `orgqr` (qr), `gesdd` (svd and the norms and condition numbers from
+  singular values), `gehrd` (hessenberg), `gees` (schur, sqrtm, logm), `gges` (qz) and
+  `geev`/`ggev` (eig of general matrices and pencils) from columns of 2 KiB on, 5 to 35% faster
+  and `geev` and `gees` up to 2.4 times at orders 512 and 1024 (measured at one and ten
+  threads). `potrf` and `syevd` are left unpadded: padding slows `potrf` at most orders and
+  changes the bits of `syevd`. `geqrf` and `orgqr` with padded columns were swept under
+  libgmalloc outside the band of the blocked `geqrf` and on its panels without a write past an
+  allocation.
 - **Batches.** Matrices up to order 64 (and solves whose right-hand sides have at most 64
   columns) run in parallel blocks of about 2¹⁴ elements (the block size depends on n only);
   there Accelerate runs on the calling thread, and every matrix is
@@ -226,7 +239,9 @@ lands.
   `circulant(c)` (first column c) from one auxiliary vector; `kron`, `block_diag(arrays)` (a list or tuple of
   at least one matrix, leading axes broadcast) and `cross` (3-vectors along `axis`) broadcast as usual.
 - `matrix_power(a, n)`: repeated squaring with `gemm`, `n < 0` through `inv` (so a singular
-  matrix raises and a nearly singular one warns); an empty matrix makes no products.
+  matrix raises and a nearly singular one warns); an empty matrix makes no products. A dry run
+  of the powering counts the scratch matrices the exponent needs (at most three), whose rows are
+  padded; above the workspace cap they are allocated for the call without being cleared.
 - `ldl(a, *, structure="hermitian")` (`"symmetric"` for complex symmetric input): Bunch–Kaufman (`sytrf`/`hetrf`) on the lower triangle; the factor
   is `L = P(1) L(1) P(2) L(2) ...`, and with q the composition of the interchanges `L[q]` is unit
   lower triangular: column k of it holds the multipliers of step k permuted by the interchanges

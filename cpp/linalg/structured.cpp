@@ -896,9 +896,10 @@ NDArray matrix_power(const NDArray& a_in, std::int64_t power, Conditioning& cond
     // Repeated squaring: a^e from the binary digits of e, low to high. The current square lives
     // in the input or in a scratch buffer, the product so far in the input or a scratch buffer;
     // the last product (or the last square, for a power of two) is written into the output, so
-    // that no result is copied. A dry run counts the scratch buffers e needs (at most five).
-    // `step(dry, mul)` walks the digits and calls mul(x, y, to) for every product, where x, y
-    // and to are buffer indices: -1 the input, -2 the output, 0 and up the scratch buffers.
+    // that no result is copied. A dry run counts the scratch buffers e needs (at most three: the
+    // square, the product so far and the next one). `step(mul)` walks the digits and calls
+    // mul(x, y, to) for every product, where x, y and to are buffer indices: -1 the input, -2 the
+    // output, 0 and up the scratch buffers.
     auto step = [&](auto&& mul) {
         int square = -1;
         int result = -3;
