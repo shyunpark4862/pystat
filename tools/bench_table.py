@@ -67,7 +67,9 @@ applies one linear matrix scramble and digital shift per sequence, a weaker rand
 `astype` from float64 to integers at 10 to 10^3 elements: every call in these cases emits a
 CastWarning, and CPython's warning machinery alone costs more than the comparator's whole call.
 `strings/length bytes` against pyarrow: pystat reads 16-byte string views and writes int64
-lengths, about three times the memory traffic of Arrow's int32 offsets and int32 output."""
+lengths, about three times the memory traffic of Arrow's int32 offsets and int32 output.
+`linalg/eig_tridiagonal` with vectors near 10^3: new arrays are always C-contiguous, so the
+column-major eigenvectors from LAPACK are transposed, while scipy returns them F-ordered."""
 
 
 def size_text(size: int) -> str:
