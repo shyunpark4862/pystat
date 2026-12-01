@@ -91,11 +91,6 @@ struct Lists {
         off[ui] = start;
         cap[ui] = c;
     }
-    void push(std::int64_t i, std::int32_t v) {
-        reserve(i, size(i) + 1);
-        pool[static_cast<std::size_t>(off[static_cast<std::size_t>(i)] +
-                                      len[static_cast<std::size_t>(i)]++)] = v;
-    }
     void assign(std::int64_t i, const std::int32_t* first, const std::int32_t* last) {
         len[static_cast<std::size_t>(i)] = 0;
         reserve(i, last - first);
@@ -239,14 +234,13 @@ void eliminate(std::int64_t n, std::int64_t N, std::vector<char>& status, Lists&
         append_chain(p);
         remaining -= weight[u(p)];
         std::int64_t lpw = 0;
+        // The lists of L_p drop eliminated variables, the variables now joined through p and
+        // absorbed elements, and end with p, in the room that p or an absorbed element of p
+        // left; |L_e \ L_p| of their other elements is counted.
+        std::int64_t wstamp = ++stamp;
         for (std::int32_t i : lp) {
             buckets.remove(i);
             lpw += weight[u(i)];
-        }
-        // The lists of L_p drop eliminated variables, the variables now joined through p and
-        // absorbed elements, and end with p; |L_e \ L_p| of their other elements is counted.
-        std::int64_t wstamp = ++stamp;
-        for (std::int32_t i : lp) {
             std::int32_t* first = adj.begin(i);
             std::int32_t* last = adj.end(i);
             std::int32_t* mid = first + nvar[u(i)];
@@ -271,9 +265,8 @@ void eliminate(std::int64_t n, std::int64_t N, std::vector<char>& status, Lists&
                 we[u(e)] -= wi;
                 *w++ = e;
             }
-            auto kept = w - first;
-            adj.truncate(i, kept);
-            adj.push(i, p);
+            *w++ = p;
+            adj.truncate(i, w - first);
         }
         // Elements covered by L_p are absorbed into p; external degrees and hashes of the
         // remaining lists.
