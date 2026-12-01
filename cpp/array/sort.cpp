@@ -751,9 +751,12 @@ void sort_typed(T* data, std::int64_t n, bool descending) {
             }
         },
         kSampleSort);
+    // Buckets pay for floats of four and eight bytes and for 64-bit integers; the four radix
+    // passes of 32-bit integers cost less.
+    constexpr bool kBuckets = std::is_floating_point_v<T> ? sizeof(T) >= 4 : sizeof(T) == 8;
     const bool done =
         m >= kSmallSort && (sort_few_distinct(keys, m) ||
-                            (sizeof(T) >= 4 && m <= kBucketSort && sort_by_buckets<T>(keys, m)));
+                            (kBuckets && m <= kBucketSort && sort_by_buckets<T>(keys, m)));
     if (!done) {
         sort_keys<K, false>(keys, nullptr, m);
     }
