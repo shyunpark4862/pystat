@@ -430,13 +430,16 @@ void run_pass(const Source<Policy::kOperands>& src, int axis, const Policy& poli
     // Tiles of lanes are independent, so their width changes only the speed, never a result.
     // Wide tiles read each row of the input in long runs, which the hardware prefetches; a tree
     // keeps a partial row per level and takes narrower tiles than a fold. Tiles narrow only when
-    // there would be too few tasks for the threads.
+    // there would be too few tasks for the threads, and never below two cache lines of partial
+    // results, so that no two threads share the lines they write and each row is read in runs.
     const std::int64_t tile_bytes = Policy::kTree ? 32768 : 32768;
+    const std::int64_t narrowest =
+        std::max<std::int64_t>(16, 128 / static_cast<std::int64_t>(sizeof(P)));
     std::int64_t tile =
-        std::max<std::int64_t>(16, tile_bytes / static_cast<std::int64_t>(sizeof(P)));
+        std::max<std::int64_t>(narrowest, tile_bytes / static_cast<std::int64_t>(sizeof(P)));
     if (total >= kSerialReduce && num_threads() > 1) {
         std::int64_t want = independent_blocks(4);
-        while (tile > 16 && n_outer * ((n_lanes + tile - 1) / tile) * chunks < want) {
+        while (tile > narrowest && n_outer * ((n_lanes + tile - 1) / tile) * chunks < want) {
             tile /= 2;
         }
     }
