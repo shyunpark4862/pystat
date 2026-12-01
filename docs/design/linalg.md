@@ -52,8 +52,9 @@ lands.
   faster at orders 512 to 4096 (other orders such as 640 and 768 lose up to 4% padded);
   `geqrf`, `geqp3` and `orgqr` (qr), `gesdd` (svd and the norms and condition numbers from
   singular values), `gehrd` (hessenberg), `gees` (schur, sqrtm, logm), `gges` (qz) and
-  `geev`/`ggev` (eig of general matrices and pencils) from columns of 2 KiB on, 5 to 35% faster
-  and `geev` and `gees` up to 2.4 times at orders 512 and 1024 (measured at one and ten
+  `geev`/`ggev` (eig of general matrices and pencils) and `pstrf` (pivoted `cholesky` above
+  order 64) from columns of 2 KiB on, 5 to 35% faster, `geev` and `gees` up to 2.4 times at
+  orders 512 and 1024 and `pstrf` 1.3 to 2 times at orders 256 to 2048 (measured at one and ten
   threads). `potrf` and `syevd` are left unpadded: padding slows `potrf` at most orders and
   changes the bits of `syevd`. `geqrf` and `orgqr` with padded columns were swept under
   libgmalloc outside the band of the blocked `geqrf` and on its panels without a write past an
