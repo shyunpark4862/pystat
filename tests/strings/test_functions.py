@@ -31,6 +31,26 @@ def test_normalize_matches_unicode_forms(items, form):
     assert got == [unicodedata.normalize(form, t) for t in items]
 
 
+@pytest.mark.parametrize("form", ["NFD", "NFKD"])
+def test_decomposition_reorders_combining_marks(form):
+    # Marks out of canonical order across code points (ạ́, ệ after a mark), within
+    # one decomposition and after wide code points take the reordering path; the rest map code
+    # point by code point.
+    items = [
+        "ạ́",
+        "́ệ",
+        "ệ̣",
+        "ﬁ한국어 ǅ",
+        "x\U0001d15ẹ́",
+        "Ạ̊",
+        "ᾅ̓",
+        "plain ascii",
+    ]
+    assert values(S.normalize(pyst.array(items), form=form)) == [
+        unicodedata.normalize(form, t) for t in items
+    ]
+
+
 def test_case_functions():
     x = pyst.array(["Straße", "ÉCOLE"])
     assert values(S.lower(x)) == ["straße", "école"]

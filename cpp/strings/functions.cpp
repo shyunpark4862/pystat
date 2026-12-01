@@ -290,6 +290,148 @@ inline std::size_t fold_code_point(std::int32_t c, char* out) {
     return n;
 }
 
+/**
+ * Decomposition of the code points below 0x10000 by utf8proc with `options` (those of NFD or
+ * NFKD), made on first use. Entry c holds the UTF-8 of the decomposition of c at
+ * bytes[offset, offset + length), or length 0 when c maps to itself, and the canonical combining
+ * classes of the first and last code point of the decomposition. utf8proc decomposes every code
+ * point on its own and then puts runs of combining marks in canonical order; a string whose
+ * decomposition is not already in that order is left to utf8proc.
+ */
+struct DecompositionTable {
+    struct Entry {
+        std::uint32_t offset;
+        std::uint8_t length;
+        std::uint8_t first, last;
+        /** Whether the decomposition itself is not in canonical order. */
+        bool unordered;
+    };
+    std::vector<Entry> map;
+    std::string bytes;
+    /** Largest ratio of the UTF-8 length of a decomposition to that of its code point. */
+    std::size_t growth = 1;
+};
+
+inline std::uint8_t combining_class(std::int32_t c) {
+    return static_cast<std::uint8_t>(utf8proc_get_property(c)->combining_class);
+}
+
+/** The table of `options`, which is UTF8PROC_STABLE with the flags of NFD or of NFKD. */
+const DecompositionTable& decomposition_table(int options) {
+    auto make = [](int flags) {
+        DecompositionTable t;
+        t.map.resize(0x10000);
+        for (std::int32_t c = 0x80; c < 0x10000; ++c) {
+            DecompositionTable::Entry& entry = t.map[static_cast<std::size_t>(c)];
+            if (c >= 0xD800 && c < 0xE000) {
+                entry = {0, 0, 0, 0, false};
+                continue;
+            }
+            utf8proc_int32_t parts[32];
+            utf8proc_int32_t boundary = 0;
+            utf8proc_ssize_t k =
+                utf8proc_decompose_char(c, parts, 32, static_cast<unsigned>(flags), &boundary);
+            if (k < 1 || k > 32) {
+                // Not expected for a valid code point: such strings are left to utf8proc.
+                entry = {0, 0, 0, 0, true};
+                continue;
+            }
+            entry.first = combining_class(parts[0]);
+            entry.last = combining_class(parts[k - 1]);
+            entry.unordered = false;
+            for (utf8proc_ssize_t j = 1; j < k; ++j) {
+                std::uint8_t before = combining_class(parts[j - 1]);
+                std::uint8_t here = combining_class(parts[j]);
+                entry.unordered = entry.unordered || (here != 0 && before > here);
+            }
+            if (k == 1 && parts[0] == c) {
+                entry.offset = 0;
+                entry.length = 0;
+                continue;
+            }
+            char utf8[32 * 4];
+            std::size_t length = 0;
+            for (utf8proc_ssize_t j = 0; j < k; ++j) {
+                length += static_cast<std::size_t>(encode(parts[j], utf8 + length));
+            }
+            entry.offset = static_cast<std::uint32_t>(t.bytes.size());
+            entry.length = static_cast<std::uint8_t>(length);
+            t.bytes.append(utf8, length);
+            std::size_t own = c < 0x800 ? 2 : 3;
+            t.growth = std::max(t.growth, (length + own - 1) / own);
+        }
+        return t;
+    };
+    // Each table is made when its form is first used.
+    if ((options & UTF8PROC_COMPAT) != 0) {
+        static const DecompositionTable compatibility =
+            make(UTF8PROC_STABLE | UTF8PROC_DECOMPOSE | UTF8PROC_COMPAT);
+        return compatibility;
+    }
+    static const DecompositionTable canonical = make(UTF8PROC_STABLE | UTF8PROC_DECOMPOSE);
+    return canonical;
+}
+
+/**
+ * Decompositions of code points from 0x10000 on have at most this many bytes per byte of the
+ * code point (four code points of four bytes; checked when one is made).
+ */
+constexpr std::size_t kWideGrowth = 4;
+
+/**
+ * Write the decomposition of the non-ASCII text `s` by table `t` (from options `options`) at
+ * `out`, which has room for s.size() * max(t.growth, kWideGrowth) bytes; returns the number of
+ * bytes, or kNotFound when the combining marks of the result need reordering (left to
+ * utf8proc).
+ */
+inline std::size_t decompose_by_table(const DecompositionTable& t, int options, std::string_view s,
+                                      char* out) {
+    const char* p = s.data();
+    const char* end = p + s.size();
+    std::size_t k = 0;
+    std::uint8_t last = 0; // Combining class of the last code point written.
+    while (p < end) {
+        if (static_cast<std::uint8_t>(*p) < 0x80) {
+            out[k++] = *p++;
+            last = 0;
+            continue;
+        }
+        const char* start = p;
+        std::int32_t c = decode(p);
+        if (c >= 0x10000) {
+            utf8proc_int32_t parts[4];
+            utf8proc_int32_t boundary = 0;
+            utf8proc_ssize_t n =
+                utf8proc_decompose_char(c, parts, 4, static_cast<unsigned>(options), &boundary);
+            if (n < 1 || n > 4) {
+                return kNotFound;
+            }
+            for (utf8proc_ssize_t j = 0; j < n; ++j) {
+                std::uint8_t here = combining_class(parts[j]);
+                if (here != 0 && last > here) {
+                    return kNotFound;
+                }
+                last = here;
+                k += static_cast<std::size_t>(encode(parts[j], out + k));
+            }
+            continue;
+        }
+        const DecompositionTable::Entry& entry = t.map[static_cast<std::size_t>(c)];
+        if (entry.unordered || (entry.first != 0 && last > entry.first)) {
+            return kNotFound;
+        }
+        last = entry.last;
+        if (entry.length == 0) {
+            std::memcpy(out + k, start, static_cast<std::size_t>(p - start));
+            k += static_cast<std::size_t>(p - start);
+        } else {
+            std::memcpy(out + k, t.bytes.data() + entry.offset, entry.length);
+            k += entry.length;
+        }
+    }
+    return k;
+}
+
 template <CaseMap Map>
 StringElement map_case_element(StringAppender& app, std::int64_t b, const StringElement& e,
                                const Column& col, bool adopted) {
@@ -593,12 +735,24 @@ NDArray normalize(const NDArray& x, int options) {
     Column col(x);
     NDArray out = new_strings(x.shape());
     const StringHeap* adopt = adoptable(col);
+    // The decomposing forms map code point by code point from a table, the composing ones
+    // through utf8proc.
+    const DecompositionTable* table =
+        (options & UTF8PROC_COMPOSE) == 0 ? &decomposition_table(options) : nullptr;
+    std::size_t growth = table != nullptr ? std::max(table->growth, kWideGrowth) : 0;
     fill_strings(out, adopt, [&](StringAppender& app, std::int64_t b, std::int64_t i) {
         const StringElement& e = col[i];
         std::string_view s = col.view_of(e);
         // Every normalization form leaves ASCII text as it is.
         if (element_is_ascii(e, s.data())) {
             return keep_substring(app, b, e, s.data(), s.data(), s.size(), adopt != nullptr);
+        }
+        if (table != nullptr) {
+            char* w = app.scratch(b, s.size() * growth);
+            std::size_t k = decompose_by_table(*table, options, s, w);
+            if (k != kNotFound) {
+                return result_or_same(app, b, e, s, w, k, adopt != nullptr);
+            }
         }
         std::string_view r = utf8proc_apply(s, options, "normalize");
         char* w = app.scratch(b, r.size());
