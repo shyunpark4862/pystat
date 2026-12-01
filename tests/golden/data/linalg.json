@@ -2783,15 +2783,15 @@
    {
     "complex": [
      {
-      "float": "0x1.633062f1a43ccp-1"
+      "float": "0x1.633062f1a43bap-1"
      },
      {
-      "float": "-0x1.70c2d9173e062p-1"
+      "float": "-0x1.70c2d9173e074p-1"
      }
     ]
    },
    {
-    "float": "0x1.6573d1b5cb3bdp+1"
+    "float": "0x1.6573d1b5cb3bep+1"
    }
   ]
  },
@@ -2800,15 +2800,15 @@
    {
     "complex": [
      {
-      "float": "0x1.633062f1a43ccp-1"
+      "float": "0x1.633062f1a43bap-1"
      },
      {
-      "float": "-0x1.70c2d9173e062p-1"
+      "float": "-0x1.70c2d9173e074p-1"
      }
     ]
    },
    {
-    "float": "0x1.6573d1b5cb3bdp+1"
+    "float": "0x1.6573d1b5cb3bep+1"
    }
   ]
  },

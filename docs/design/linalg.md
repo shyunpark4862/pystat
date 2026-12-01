@@ -128,7 +128,9 @@ lands.
   identity (faster than `getri` in Accelerate), the others use the inverse routines (`sytri`/
   `hetri`, `potri`, `trtri`); a symmetric or Hermitian inverse is mirrored from the computed
   triangle so that it is exactly symmetric.
-- `det(a)` is the product of U's diagonal with the sign of the permutation, accumulated as a
+- `det(a)` is the product of U's diagonal with the sign of the permutation (U of `getrf`, or up to
+  order 32 of pystat's unblocked elimination with the same pivoting, 1.1 to 2.5 times as fast
+  per matrix of a batch), accumulated as a
   mantissa and a binary exponent so that it overflows only when the determinant does; a singular
   matrix gives 0. `logdet(a)` returns `LogDet(sign, log_abs_det)`: the sign is ±1 (a unit complex
   number for complex input) and `(0, -inf)` for a singular matrix.
