@@ -20,6 +20,7 @@ NO_MARGIN = 1.2
 
 # Cases below 1.0 / between 1.0 and 1.2 at worst, per module, after each earlier stage.
 HISTORY_TITLES = (
+    "After pass 9, one input",
     "After pass 7",
     "Cases overhauled",
     "After review 2",
@@ -30,13 +31,43 @@ HISTORY_TITLES = (
     "Before",
 )
 HISTORY = {
-    "array": ("11 / 41", "41 / 55", "5 / 5", "4 / 7", "4 / 7", "5 / 24", "23 / 44", "64 / 43"),
-    "fft": ("1 / 1", "14 / 3", "0 / 0", "0 / 0", "0 / 0", "0 / 0", "0 / 2", "5 / 3"),
-    "linalg": ("4 / 25", "9 / 58", "0 / 8", "0 / 8", "0 / 8", "0 / 8", "2 / 12", "3 / 10"),
-    "random": ("0 / 0", "2 / 0", "0 / 0", "0 / 0", "0 / 0", "0 / 0", "0 / 0", "4 / 4"),
-    "sparse": ("1 / 7", "6 / 10", "0 / 2", "0 / 2", "0 / 2", "0 / 2", "2 / 4", "10 / 4"),
-    "special": ("3 / 17", "29 / 22", "2 / 12", "2 / 12", "7 / 10", "15 / 9", "36 / 7", "41 / 3"),
-    "strings": ("0 / 2", "3 / 5", "0 / 0", "0 / 0", "0 / 0", "0 / 0", "0 / 2", "21 / 3"),
+    "array": (
+        "6 / 41",
+        "11 / 41",
+        "41 / 55",
+        "5 / 5",
+        "4 / 7",
+        "4 / 7",
+        "5 / 24",
+        "23 / 44",
+        "64 / 43",
+    ),
+    "fft": ("0 / 0", "1 / 1", "14 / 3", "0 / 0", "0 / 0", "0 / 0", "0 / 0", "0 / 2", "5 / 3"),
+    "linalg": (
+        "1 / 29",
+        "4 / 25",
+        "9 / 58",
+        "0 / 8",
+        "0 / 8",
+        "0 / 8",
+        "0 / 8",
+        "2 / 12",
+        "3 / 10",
+    ),
+    "random": ("0 / 0", "0 / 0", "2 / 0", "0 / 0", "0 / 0", "0 / 0", "0 / 0", "0 / 0", "4 / 4"),
+    "sparse": ("0 / 6", "1 / 7", "6 / 10", "0 / 2", "0 / 2", "0 / 2", "0 / 2", "2 / 4", "10 / 4"),
+    "special": (
+        "2 / 11",
+        "3 / 17",
+        "29 / 22",
+        "2 / 12",
+        "2 / 12",
+        "7 / 10",
+        "15 / 9",
+        "36 / 7",
+        "41 / 3",
+    ),
+    "strings": ("0 / 2", "0 / 2", "3 / 5", "0 / 0", "0 / 0", "0 / 0", "0 / 0", "0 / 2", "21 / 3"),
 }
 
 INTRO = """\
@@ -52,9 +83,10 @@ gives the ratio of the slowest comparison at each size. The baselines are in
 A size below 1.0 is a shortfall of its own (docs/process.md 5.4, rule 6): the last section lists
 every size below 1.0 in a case whose geometric mean is at least 1.0.
 
-Measured with `tools/bench.py --rounds 3 --promote` (minimum of three rounds per size), Apple M4
-Pro, release build, after eight optimization passes, the final review and the cases it added, with
-no other heavy process running.
+Measured with `tools/bench.py --rounds 3 --promote` (minimum of three rounds per size, each size
+timed on up to eight independently drawn inputs cycled call by call), Apple M4 Pro on AC power,
+release build, after nine optimization passes, the final review and the cases it added, with no
+other heavy process running. The history columns timed one input per size.
 
 Where pystat and the comparator share a floor, parity (0.9) is the target (docs/process.md 5.4):
 scalar calls against `math`, `to_numpy`, and `astype` with the CastWarning the conventions require.
