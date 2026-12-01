@@ -26,7 +26,11 @@ transforms and the algorithm of each kernel.
   blocks of interleaved lines like the other axes (one call per row costs more than the
   transform), in buffers of 4 kB (16 rows of 16 values: 10 against 18 ms for 2¹⁹ rows with
   32), gathered and scattered one row at a time. Along any other axis the lines of one outer block that follow each other in memory are
-  taken up to 32 at a time: a plan executes such a block as interleaved columns, value j of
+  taken up to 32 at a time, as many as fill 2 MB of buffer at one thread; when threads share the
+  second-level cache, as many as fill 128 kB but at least one 128-byte cache line per value
+  position (ten threads, 8192 rows of 1024 along axis 0: complex FFT 5.4 against 9.4 ms with 8
+  lines rather than 32), which also makes the blocks many enough to balance across the threads
+  (the width changes no bits). A plan executes such a block as interleaved columns, value j of
   column b at j·inner + b, so its first Stockham stage reads the array and its last writes the
   result directly, with one or two interleaved buffers in between (section 2). Padding, the real
   and the trigonometric kernels go through a buffer of the block instead, whose pre- and

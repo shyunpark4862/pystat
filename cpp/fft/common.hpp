@@ -177,10 +177,20 @@ inline std::int64_t line_width(const Lines& g, std::int64_t n, std::int64_t byte
     constexpr std::int64_t kMaxLines = 32;
     // Short whole rows (inner = 1) run fastest in buffers of a few kilobytes (16 rows of 16
     // complex values: 10 against 18 ms for 2^19 rows with 32).
-    std::int64_t buffer = g.inner == 1 ? std::int64_t{1} << 12 : std::int64_t{1} << 21;
-    std::int64_t w =
-        std::clamp<std::int64_t>(buffer / (std::max<std::int64_t>(n, 1) * bytes), 4, kMaxLines);
-    return g.inner == 1 ? w : std::min(w, g.inner);
+    if (g.inner == 1) {
+        return std::clamp<std::int64_t>(
+            (std::int64_t{1} << 12) / (std::max<std::int64_t>(n, 1) * bytes), 4, kMaxLines);
+    }
+    // Lines along another axis take buffers of up to 2 MB at one thread. When threads share the
+    // second-level cache, buffers of 128 kB (the first-level cache) but at least one 128-byte
+    // cache line per value position keep their working sets apart and the blocks many enough
+    // to balance (ten threads, 8192 rows of 1024 values along axis 0: complex FFT 5.4 against
+    // 9.4 ms with 8 lines rather than 32, DCT-II 4.1 against 5.4 ms with 16).
+    std::int64_t line = std::max<std::int64_t>(n, 1) * bytes;
+    std::int64_t w = num_threads() > 1
+                         ? std::max<std::int64_t>((std::int64_t{1} << 17) / line, 128 / bytes)
+                         : (std::int64_t{1} << 21) / line;
+    return std::min(std::clamp<std::int64_t>(w, 4, kMaxLines), g.inner);
 }
 
 /** Run f(block) for every block of `width` lines of g, in parallel groups of blocks whose size
