@@ -545,6 +545,10 @@ NDArray trig(const NDArray& x_in, const AxesSpec& spec, Norm norm, int type, boo
             (i > 0 || src.data() != x.data()) && src.shape()[static_cast<std::size_t>(axis)] == n;
         NDArray dst = in_place ? src : NDArray::allocate(d, with_length(x, axis, n));
         Lines g = lines_of(src.shape(), axis);
+        if (!in_place && src.shape()[static_cast<std::size_t>(axis)] == n && copy_first(g)) {
+            copy_bytes(src.data(), dst.data(), src.size() * src.itemsize());
+            src = dst;
+        }
         if (complex) {
             // The real and imaginary parts are lines of a real array with a trailing axis of 2.
             g.inner *= 2;

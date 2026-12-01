@@ -253,6 +253,11 @@ NDArray complex_axes(const NDArray& x_in, const AxesSpec& spec, Norm norm, bool 
         bool in_place =
             (owned || src.data() != x.data()) && src.shape()[static_cast<std::size_t>(axis)] == n;
         NDArray dst = in_place ? src : NDArray::allocate(out, with_length(x, axis, n));
+        if (!in_place && axis != x.ndim() - 1 && src.shape()[static_cast<std::size_t>(axis)] == n &&
+            copy_first(lines_of(src.shape(), axis))) {
+            copy_bytes(src.data(), dst.data(), src.size() * src.itemsize());
+            src = dst;
+        }
         if (axis != x.ndim() - 1 || (n <= kShortRow && src.size() >= 8 * n)) {
             if (out == DType::Complex64) {
                 complex_lines<float>(src, axis, dst, n, inverse, factor);

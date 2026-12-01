@@ -31,7 +31,10 @@ transforms and the algorithm of each kernel.
   transposed C-contiguous array) is transformed along its rows the same way, without a copy: the
   first stage reads blocks of 4 to 32 neighbouring rows in place (narrow blocks whose buffers
   stay in the first-level cache), and the interleaved result is stored row by row. Temporaries of a multi-axis call and copies
-  are transformed in place. `rfft` transforms the last of `axis` first (real to half spectrum)
+  are transformed in place; along an axis other than the last, the caller's array is copied
+  into the result first and transformed there in place at one thread, or at any thread count
+  when its lines are 2¹⁶ or more values apart: the blocks of lines would otherwise fault in the
+  fresh pages of the result a few values at a time, which costs more than the copy. `rfft` transforms the last of `axis` first (real to half spectrum)
   and the others as complex FFTs; `irfft` does the complex inverses first and the real inverse
   along the last axis last.
 - **Threads.** Lines are independent and every line gets the bits of a transform of that line

@@ -123,6 +123,32 @@ inline Lines lines_of(const Shape& shape, int axis) {
     return g;
 }
 
+/** Lines at least this many values apart (a megabyte of complex128 values) are copied first at
+ * any thread count (copy_first). */
+inline constexpr std::int64_t kCopyFirstInner = std::int64_t{1} << 16;
+
+/**
+ * Whether a transform along an axis other than the last, from the caller's array into a new
+ * result of the same shape, copies the input into the result and transforms that in place
+ * (results are the same either way). Its blocks of lines would otherwise write the fresh pages of
+ * the result a few values at a time, `inner` values apart, and the page faults of that pattern
+ * cost more than the copy: at one thread 2.9 against 3.3 ms for 1024 x 1024 complex128 values
+ * along axis 0 and 95 to 103 against 112 to 117 ms for 256^3 along all axes, at ten threads 16
+ * against 17 ms for 256^3; but at ten threads 7.7 against 6.6 ms for 8192 x 1024 along axis 0,
+ * where the faults are spread over the threads.
+ */
+inline bool copy_first(const Lines& g) {
+    return g.inner > 1 && (num_threads() == 1 || g.inner >= kCopyFirstInner);
+}
+
+/** Copy `bytes` bytes from `from` to `to` (which do not overlap) in parallel blocks. */
+inline void copy_bytes(const char* from, char* to, std::int64_t bytes) {
+    parallel_blocks(bytes, std::int64_t{1} << 20,
+                    [&](std::int64_t, std::int64_t b0, std::int64_t b1) {
+                        std::memcpy(to + b0, from + b0, static_cast<std::size_t>(b1 - b0));
+                    });
+}
+
 /**
  * Up to `width` neighbouring lines transformed together: lines of one outer block that follow
  * each other in memory (inner > 1), or whole rows (inner = 1). Line b of the block starts at
